@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import jwt from 'jsonwebtoken';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getCliSecret } from '@/common/helpers/permissions-helpers';
 import { resetOperatorPassword, runAppJob } from '@/orbis-cli';
 import type { AppJob } from '@runtipi/common/schemas/app-job';
@@ -63,7 +63,13 @@ it('authorizes the existing reset endpoint and refreshes a stale request without
     handled = true;
     response.writeHead(201).end(JSON.stringify({ success: true }));
   });
-  await expect(resetOperatorPassword(directory, password, port)).resolves.toBeUndefined();
+  const deadline = vi.spyOn(AbortSignal, 'timeout');
+  try {
+    await expect(resetOperatorPassword(directory, password, port)).resolves.toBeUndefined();
+    expect(deadline).toHaveBeenCalledWith(195_000);
+  } finally {
+    deadline.mockRestore();
+  }
   expect(handled).toBe(true);
   expect(await readFile(join(directory, '.secrets', 'cli-secret'), 'utf8')).toBe(secret);
   await expect(readFile(marker())).rejects.toMatchObject({ code: 'ENOENT' });

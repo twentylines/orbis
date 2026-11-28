@@ -80,7 +80,7 @@ def submit_operator_reset(runtime, password):
     master, terminal = pty.openpty()
     process = None
     received = bytearray()
-    deadline = time.monotonic() + 85
+    deadline = time.monotonic() + 225
     secret = password.encode('ascii')
 
     def read():

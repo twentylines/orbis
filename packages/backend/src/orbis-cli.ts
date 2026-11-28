@@ -15,6 +15,10 @@ import { readCliSecret } from './common/helpers/permissions-helpers';
 class ResetError extends Error {}
 class AppJobError extends Error {}
 
+// A reset waits for Root credential checks, the commit, and session cleanup.
+// The broker can wait up to three minutes for one protected exchange.
+const operatorResetTimeoutMs = 195_000;
+
 const usage = `Usage:
   orbis-cli reset-password
   orbis-cli app backup <app-id>:<store-id>
@@ -70,7 +74,7 @@ function submitPasswordReset(port: number, secret: string, newPassword: string) 
         path: '/api/auth/reset-password',
         method: 'POST',
         agent: false,
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(operatorResetTimeoutMs),
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
