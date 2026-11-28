@@ -770,8 +770,8 @@ def observe_progress(target, result):
             samples.append((time.monotonic(), host_pid, work, missing_reason))
             if work is not None:
                 last_operation = work[0]
-            elif missing_reason == 'http-502' and last_operation and not route_gap:
-                route_gap.append(progress_route_readback(last_operation))
+            elif missing_reason in ('http-502', 'http-503') and last_operation and not route_gap:
+                route_gap.append({'reason': missing_reason, **progress_route_readback(last_operation)})
             stop.wait(0.25)
     observer = Thread(target=collect, name='native-progress-readback')
     observer.start()
@@ -799,7 +799,7 @@ def observe_progress(target, result):
             'longestBetweenBoundReadsMs': round(1000 * max(gaps)) if gaps else None,
         }
         if route_gap:
-            result['targetProgress']['firstBadGatewayReadback'] = route_gap[0]
+            result['targetProgress']['firstUnavailableReadback'] = route_gap[0]
 
 
 def session(operation, credential):
@@ -1356,6 +1356,44 @@ def verify_adopted_layout_fixture(evidence):
             'legacy-layout-private-cli-key-refused')
 
 
+def legacy_helper_failure_readback(source, pin, identity, original):
+    """Expose fixed source coordinates for a replay on the disposable runner."""
+    output = {'legacyCacheStillPresent': (HOST / '__pycache__').exists(),
+              'oldHelperHealthy': False, 'helperReplay': 'not-observed'}
+    helper_source = None
+    try:
+        executed_launcher(source, 'bridge', pin)
+        selection, = (WORK / 'bridge' / 'custody').iterdir()
+        helper_source = selection / 'scripts'
+        launcher = load('orbis-host-upgrade-launcher')
+        custody = sha(launcher.read_file(selection / 'installer-source-selection.json', 16384))
+        observed = load('orbis-host-service-setup').read_socket_status()
+        require(observed.get('currentTag') == STABLE[0] and observed.get('currentDigest') == STABLE[2]
+                and observed.get('coreHealth') == 'healthy' and observed.get('imageMatches') is True
+                and not observed.get('job') and app_data(identity) == original,
+                'legacy-helper-diagnostics-original-unverified')
+        output['oldHelperHealthy'] = True
+        # Preserve the original attempted installer result. The additional
+        # exact extracted helper replay runs only on the disposable fixture.
+        helper = load('orbis-host-service-upgrade', helper_source)
+        helper.upgrade(ROOT, 'default', helper_source, str(ROOT), source_custody=custody)
+    except Exception as verified_error:
+        current = verified_error
+        locations = []
+        while current is not None and len(locations) < 3:
+            trace = traceback.extract_tb(current.__traceback__)
+            points = [f'{Path(site.filename).name}:{site.lineno}' for site in trace
+                      if Path(site.filename).parent in (helper_source, HOST, SCRIPTS)]
+            kind = next((item.__name__ for item in (ValueError, OSError, RuntimeError, KeyError, TypeError)
+                         if isinstance(current, item)), 'other')
+            locations.append({'kind': kind, 'sites': points[-8:]})
+            current = current.__cause__
+        output.update(helperReplay='refused', helperReplaySites=locations)
+    else:
+        output['helperReplay'] = 'completed'
+    return output
+
+
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
@@ -1500,7 +1538,12 @@ def fixture(environment, result, resources):
     if bridge:
         result['phase'] = 'guided-bridge'
         fence('bridge-intent', predecessor)
-        launch(source, 'bridge', 900)
+        try:
+            launch(source, 'bridge', 900)
+        except Refused as error:
+            if adopted_layout and error.evidence.get('installerFailureSites'):
+                result['legacyHelperReadback'] = legacy_helper_failure_readback(source, predecessor, identity, original)
+            raise
         result['phase'] = 'bridge-readback'
         bridge_receipt = executed_launcher(source, 'bridge', predecessor)
         operation, _, _ = verified_operation(check_host(predecessor), STABLE, predecessor, 'none', ())
