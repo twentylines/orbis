@@ -220,6 +220,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
         self.assertEqual(plan["snapshotBytes"], 256)
         self.assertFalse(plan["runningAppsMustBeStopped"])
         self.assertEqual(plan["runtipiReviewSha256"], "1" * 64)
+        tools.verify_runtipi_configuration_staging.assert_called_once_with(self.root, reader)
         tools.review.assert_called_once_with(self.root, reader, self.snapshot, UPDATE.checkpoint_path(self.snapshot),
                                              scope=UPDATE.CONTROLLER.SCOPE, backup=True)
         tools.APPS.digest.assert_called_once_with({"approved": True})

@@ -613,6 +613,8 @@ def update_plan(root: Path, current: dict[str, str], target: dict[str, str], con
     verify_release(target)
     if scoped:
         tools, reader = controller_tools(context)
+        if cross_base:
+            tools.verify_runtipi_configuration_staging(root, reader)
         checkpoint = tools.review(root, reader, snapshot, checkpoint_path(snapshot), scope=CONTROLLER.SCOPE, backup=cross_base)
         snapshot_bytes = checkpoint["storage"]["estimatedBytes"]
     else:

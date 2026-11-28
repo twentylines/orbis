@@ -257,6 +257,51 @@ class TransactionTests(unittest.TestCase):
         return current, target, binding
 
     @unittest.skipUnless(shutil.which("docker"), "Docker Compose is unavailable")
+    def test_runtipi_staging_keeps_a_reviewed_shared_root_unchanged(self):
+        current, target, binding = self.runtipi_configuration_fixture()
+        self.root.chmod(0o775)
+        (self.root / "VERSION").chmod(0o664)
+        originals = {name: (self.root / name).stat().st_mode for name in TX.RUNTIPI_CONFIGURATION_FILES}
+        TX.checkpoint(self.root, self.docker, self.review(), host_writers_stopped=True)
+        args = (self.root, self.docker, self.journal, current, target, binding)
+        receipt = TX.prepare_runtipi_configuration(*args)
+        layout = TX.APPS.HOST.AUTHORITY.LAYOUT
+        with layout.R._reviewed_ancestry(self.root) as (ancestors, _):
+            enrollment = {"plan": {"ancestry": ancestors}}
+        folder = f".orbis-runtipi-412-{binding['operationId']}"
+        with mock.patch.object(layout, "read", return_value=None):
+            with self.assertRaisesRegex(TX.TransactionError, "root is not protected"):
+                TX.verify_runtipi_configuration_staging(self.root, self.docker)
+        original_replace = TX._replace_runtipi_configuration_file
+
+        def interrupt_after_rename(*arguments):
+            original_replace(*arguments)
+            raise Interrupted()
+
+        with mock.patch.object(layout, "read", return_value=enrollment), \
+             mock.patch.object(layout, "namespace", return_value=self.private), \
+             mock.patch.object(layout.R, "filesystem", side_effect=("installation", "other")):
+            with self.assertRaisesRegex(TX.TransactionError, "on the installation filesystem"):
+                TX.verify_runtipi_configuration_staging(self.root, self.docker)
+        with mock.patch.object(layout, "read", return_value=enrollment), \
+             mock.patch.object(layout, "namespace", return_value=self.private), \
+             mock.patch.object(layout.R, "filesystem", return_value="same reviewed filesystem"):
+            TX.verify_runtipi_configuration_staging(self.root, self.docker)
+            with mock.patch.object(TX, "_replace_runtipi_configuration_file", side_effect=interrupt_after_rename):
+                with self.assertRaises(Interrupted):
+                    TX.stage_runtipi_configuration(*args)
+            self.assertFalse((self.root / folder).exists())
+            self.assertEqual((self.private / folder).stat().st_mode & 0o777, 0o700)
+            self.assertEqual(TX.runtipi_configuration_recovery_state(*args),
+                             {".env": "target", "VERSION": "source", "orbis-compose.yml": "source"})
+            self.assertEqual(TX.stage_runtipi_configuration(*args), receipt)
+            self.assertFalse((self.private / folder).exists())
+            self.assertEqual(TX.runtipi_configuration_recovery_state(*args),
+                             {name: "target" for name in TX.RUNTIPI_CONFIGURATION_FILES})
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o775)
+        self.assertEqual({name: (self.root / name).stat().st_mode for name in originals}, originals)
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose is unavailable")
     def test_runtipi_pair_is_prepared_only_from_its_sealed_backup_and_reconciles_mixed_files(self):
         current, target, binding = self.runtipi_configuration_fixture()
         originals = {name: (self.root / name).read_bytes() for name in TX.RUNTIPI_CONFIGURATION_FILES}

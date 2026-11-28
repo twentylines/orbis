@@ -1332,7 +1332,10 @@ def prepare_adopted_layout_fixture():
     archive = path.parent.with_name('.' + path.parent.name + '-fixture-v3')
     require(not os.path.lexists(archive), 'legacy-fixture-reset-history-exists')
     path.parent.rename(archive)
+    owner = pwd.getpwnam('runner')
+    os.chown(ROOT, owner.pw_uid, owner.pw_gid)
     ROOT.chmod(0o775)
+    (ROOT / 'VERSION').chmod(0o664)
     plan = reset.review_external_legacy(ROOT, reset_daemon, 'default')
     adopted = reset.prepare_external_reviewed(ROOT, reset_daemon, 'default', reset.review_plan_sha256(plan))
     require(adopted['schema'] == reset.SCHEMA_V4, 'legacy-fixture-reviewed-reset-refused')
@@ -1372,12 +1375,14 @@ def prepare_adopted_layout_fixture():
     compiled = Path(py_compile.compile(str(HOST / 'orbis-host-service.py'), doraise=True))
     compiled.chmod(0o600)
     require(compiled.is_file() and compiled.parent == cache, 'legacy-helper-bytecode-unverified')
-    return marker, sha(marker.read_bytes()), layout.namespace(ROOT)
+    return marker, sha(marker.read_bytes()), layout.namespace(ROOT), (owner.pw_uid, owner.pw_gid)
 
 
 def verify_adopted_layout_fixture(evidence):
-    marker, expected, namespace = evidence
-    require(sha(marker.read_bytes()) == expected and stat.S_IMODE(ROOT.stat().st_mode) == 0o775,
+    marker, expected, namespace, owner = evidence
+    details = ROOT.stat()
+    require(sha(marker.read_bytes()) == expected and stat.S_IMODE(details.st_mode) == 0o775
+            and (details.st_uid, details.st_gid) == owner and stat.S_IMODE((ROOT / 'VERSION').stat().st_mode) == 0o664,
             'legacy-layout-installation-changed')
     require(not (HOST / '__pycache__').exists(), 'legacy-helper-bytecode-still-in-runtime')
     selected = namespace / '.secrets'

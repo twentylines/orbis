@@ -18,7 +18,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import importlib.util
 
 
@@ -473,44 +473,76 @@ def _read_configuration_file(directory, name):
 
 
 @contextmanager
-def _runtipi_staging_directory(root, operation, after, staging, *, create=False):
+def _runtipi_staging_parent(root, reader):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        install = os.open(root, flags)
+        stack.callback(os.close, install)
+        info = os.fstat(install)
+        if info.st_uid == os.geteuid() and not info.st_mode & 0o022:
+            yield install, install
+            return
+        # Stage on the installation filesystem so each rename stays atomic.
+        # The reviewed shared root remains the destination only.
+        layout = APPS.HOST.AUTHORITY.LAYOUT
+        daemon = APPS.digest_daemon(reader)
+        enrollment = layout.read(root, daemon, reader.context)
+        if enrollment is None:
+            raise TransactionError("The installation root is not protected for Runtipi configuration staging")
+        ancestry, seal = stack.enter_context(layout.R._reviewed_ancestry(root))
+        observed = {"device": info.st_dev, "inode": info.st_ino, "uid": info.st_uid,
+                    "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+        if ancestry != enrollment["plan"]["ancestry"] or observed != ancestry[-1]:
+            raise TransactionError("The reviewed installation root changed before Runtipi configuration staging")
+        protected = layout.namespace(root)
+        parent = stack.enter_context(layout.R._control_descriptor(protected))
+        parent_info = os.fstat(parent)
+        layout.R._require_private(parent_info)
+        if (parent_info.st_dev != info.st_dev
+                or layout.R.filesystem(root) != layout.R.filesystem(protected)):
+            raise TransactionError("Runtipi configuration staging requires protected storage on the installation filesystem")
+        seal()
+        yield install, parent
+
+
+def verify_runtipi_configuration_staging(root, reader):
+    with _runtipi_staging_parent(root, reader):
+        pass
+
+
+@contextmanager
+def _runtipi_staging_directory(root, reader, operation, after, staging, *, create=False):
     name = f".orbis-runtipi-412-{operation}"
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(root, flags)
-    children = None
-    try:
-        info = os.fstat(directory)
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
-            raise TransactionError("The installation root is not protected for Runtipi configuration staging")
+    with _runtipi_staging_parent(root, reader) as (install, parent), ExitStack() as stack:
+        info = os.fstat(parent)
         if create:
             try:
-                os.mkdir(name, mode=0o700, dir_fd=directory)
+                os.mkdir(name, mode=0o700, dir_fd=parent)
             except FileExistsError:
                 pass
-            os.fsync(directory)
+            os.fsync(parent)
         try:
-            children = os.open(name, flags, dir_fd=directory)
+            stage = os.open(name, flags, dir_fd=parent)
         except FileNotFoundError:
             if create:
                 raise
-        if children is not None:
-            details = os.fstat(children)
+            stage = None
+        if stage is not None:
+            stack.callback(os.close, stage)
+            details = os.fstat(stage)
             if (not staging or staging["phase"] != "staging" or details.st_uid != info.st_uid
                     or details.st_dev != info.st_dev or stat.S_IMODE(details.st_mode) != 0o700):
                 raise TransactionError("An unreviewed Runtipi configuration staging directory exists")
-            names = os.listdir(children)
+            names = os.listdir(stage)
             pending = RUNTIPI_CONFIGURATION_ORDER[staging["completed"]:staging["completed"] + 1]
             if any(file not in pending for file in names):
                 raise TransactionError("An unreviewed file exists in Runtipi configuration staging")
             for file in names:
-                body, metadata = _read_configuration_file(children, file)
+                body, metadata = _read_configuration_file(stage, file)
                 if metadata.st_uid != info.st_uid or not after[file].startswith(body):
                     raise TransactionError("An interrupted Runtipi configuration file has unreviewed bytes")
-        yield directory, name, children
-    finally:
-        if children is not None:
-            os.close(children)
-        os.close(directory)
+        yield install, parent, name, stage
 
 
 def _replace_runtipi_configuration_file(directory, stage, name, source, target, backup):
@@ -555,7 +587,7 @@ def stage_runtipi_configuration(root, reader, path, current, target, binding):
     operation = binding["operationId"]
     staging = _runtipi_staging(record, receipt)
     observed = _runtipi_staged_prefix(states, staging)
-    with _runtipi_staging_directory(root, operation, after, staging):
+    with _runtipi_staging_directory(root, reader, operation, after, staging):
         pass
     if staging is None:
         staging = {"receiptSha256": APPS.digest(receipt), "completed": 0, "phase": "staging"}
@@ -566,13 +598,13 @@ def stage_runtipi_configuration(root, reader, path, current, target, binding):
         return receipt
     staging["completed"] = observed
     save(record)
-    with _runtipi_staging_directory(root, operation, after, staging, create=True) as (directory, folder, stage):
+    with _runtipi_staging_directory(root, reader, operation, after, staging, create=True) as (directory, parent, folder, stage):
         for name in RUNTIPI_CONFIGURATION_ORDER[observed:]:
             _replace_runtipi_configuration_file(directory, stage, name, before[name], after[name], backup)
             staging["completed"] += 1
             save(record)
-        os.rmdir(folder, dir_fd=directory)
-        os.fsync(directory)
+        os.rmdir(folder, dir_fd=parent)
+        os.fsync(parent)
     if any(state != "target" for state in _runtipi_file_states(root, before, after, backup).values()):
         raise TransactionError("The target Runtipi files were not completely staged")
     _verify_runtipi_compose(root, receipt["compatibility"]["prospectiveComposeSha256"])
@@ -581,10 +613,10 @@ def stage_runtipi_configuration(root, reader, path, current, target, binding):
     return receipt
 
 
-def _runtipi_configuration_recovery(root, record, path, current, target, binding):
+def _runtipi_configuration_recovery(root, reader, record, path, current, target, binding):
     receipt, states, _, after, _ = _read_runtipi_configuration(root, record, path, current, target, binding)
     staging = _runtipi_staging(record, receipt)
-    with _runtipi_staging_directory(root, binding["operationId"], after, staging):
+    with _runtipi_staging_directory(root, reader, binding["operationId"], after, staging):
         pass
     if staging is None and any(state != "source" for state in states.values()):
         raise TransactionError("Runtipi configuration changed before staging was authorized")
@@ -596,7 +628,7 @@ def runtipi_configuration_recovery_state(root, reader, path, current, target, bi
     record = read_record(path, root, reader)
     if record["stage"] == "recovered":
         raise TransactionError("No active Runtipi configuration preparation is available")
-    receipt, states = _runtipi_configuration_recovery(root, record, path, current, target, binding)
+    receipt, states = _runtipi_configuration_recovery(root, reader, record, path, current, target, binding)
     if record["stage"] == "ready":
         _runtipi_staged_prefix(states, _runtipi_staging(record, receipt))
     return states
@@ -609,7 +641,7 @@ def verify_restored_runtipi_configuration(root, reader, path, current, target, b
     stages = ("ready",) if reconstructed else ("starting", "recovered")
     if type(reconstructed) is not bool or record["stage"] not in stages:
         raise TransactionError("Runtipi configuration recovery has not returned to original startup")
-    receipt, states = _runtipi_configuration_recovery(root, record, path, current, target, binding)
+    receipt, states = _runtipi_configuration_recovery(root, reader, record, path, current, target, binding)
     if any(state != "source" for state in states.values()):
         raise TransactionError("The original Runtipi configuration has not been completely restored")
     if os.path.lexists(root / f".orbis-runtipi-412-{binding['operationId']}"):
