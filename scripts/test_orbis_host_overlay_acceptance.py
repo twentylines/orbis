@@ -530,6 +530,30 @@ class DockerSocketIdentityTests(unittest.TestCase):
     def test_both_current_socket_mounts_pass_without_container_mutation(self):
         self.assertEqual(self.runtime.live_docker_sockets(), {'controller': 'current', 'proxy': 'current'})
 
+    def test_mount_reordering_is_accepted_but_a_changed_bind_is_rejected(self):
+        for definition in self.containers.values():
+            definition['Mounts'].append({'Destination': '/data', 'Source': '/srv/data', 'Type': 'bind'})
+        original_inspect = self.runtime.inspect.side_effect
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                self.runtime.socket_in_root.reset_mock()
+
+                def reflected(reference):
+                    result = original_inspect(reference)
+                    if reference == result['Id']:
+                        result['Mounts'].reverse()
+                        if changed:
+                            result['Mounts'][0]['Source'] = '/srv/different'
+                    return result
+
+                self.runtime.inspect.side_effect = reflected
+                if changed:
+                    with self.assertRaisesRegex(ValueError, 'stale Docker connection'):
+                        self.runtime.live_docker_sockets(allow_stale_controller=True)
+                else:
+                    self.assertEqual(self.runtime.live_docker_sockets(allow_stale_controller=True),
+                                     {'controller': 'current', 'proxy': 'current'})
+
     def test_stale_proxy_always_rejected_with_sanitized_reason(self):
         self.bound[1].st_ino = 1456
         with self.assertRaisesRegex(ValueError, 'stale Docker connection'):
