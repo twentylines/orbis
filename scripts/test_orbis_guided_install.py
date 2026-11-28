@@ -1262,13 +1262,46 @@ class ExplicitChannelTests(GuidedFixture):
             with self.assertRaisesRegex(ValueError, "confirm the required"):
                 GUIDE.update_existing(Path("/unused"), SimpleNamespace(context="test"), target, display)
             request.reset_mock()
-            request.side_effect = [helper, helper, plan, {"jobId": plan["planId"]}, FileNotFoundError(), complete]
+            request.side_effect = [
+                helper, helper, plan, {"jobId": plan["planId"]},
+                FileNotFoundError(), GUIDE.HostStatusUnavailableError("host status is unavailable"), complete,
+            ]
             self.assertEqual(GUIDE.update_existing(Path("/unused"), SimpleNamespace(context="test"), target, display)["result"],
                              "orbis-updated")
-            sleep.assert_called_once_with(1)
+            self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(1)])
+            self.assertEqual([call.args[1] for call in request.call_args_list].count("/v1/apply"), 1)
+            request.reset_mock()
+            request.side_effect = [
+                helper, helper, plan, {"jobId": plan["planId"]},
+                GUIDE.HostStatusUnavailableError("host status is unavailable"),
+                {**complete, "job": {"id": "different", "state": "complete"}},
+            ]
+            with self.assertRaisesRegex(ValueError, "The update status changed"):
+                GUIDE.update_existing(Path("/unused"), SimpleNamespace(context="test"), target, display)
             self.assertEqual([call.args[1] for call in request.call_args_list].count("/v1/apply"), 1)
         upgrade.upgrade.assert_not_called()
         sentinel.assert_not_called()
+
+    def test_only_the_host_status_unavailable_response_is_classified_as_transient(self):
+        unavailable = {"error": "host status is unavailable"}
+        cases = [
+            ("/v1/status", 503, unavailable, GUIDE.HostStatusUnavailableError),
+            ("/v1/status", 403, unavailable, ValueError),
+            ("/v1/status", 503, {"error": "other failure"}, ValueError),
+            ("/v1/apply", 503, unavailable, ValueError),
+            ("/v1/status", 503, [], ValueError),
+        ]
+        for endpoint, status, body, error_type in cases:
+            with self.subTest(endpoint=endpoint, status=status, body=body):
+                response = mock.Mock(status=status)
+                response.read.return_value = json.dumps(body).encode()
+                with mock.patch.object(GUIDE.REPLACE, "UnixConnection") as connect:
+                    connect.return_value.getresponse.return_value = response
+                    data = {"planId": "fixture"} if endpoint == "/v1/apply" else None
+                    with self.assertRaises(error_type) as rejected:
+                        GUIDE.host_request(Path("/unused/socket"), endpoint, data)
+                    self.assertIs(type(rejected.exception), error_type)
+                    connect.return_value.close.assert_called_once_with()
 
     def test_nightly_policy_keeps_following_nightly_when_latest_artifact_is_stable(self):
         current = {**MANIFEST, "tag": "v1.0.0", "digest": "sha256:" + "d" * 64}

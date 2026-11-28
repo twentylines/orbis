@@ -435,6 +435,10 @@ def release_order(tag):
     return (*map(int, match.group(1, 2, 3)), int(pre is None), identifiers if pre else ())
 
 
+class HostStatusUnavailableError(ValueError):
+    pass
+
+
 def host_request(socket_path, endpoint, body=None):
     connection = REPLACE.UnixConnection(str(socket_path))
     connection.timeout = 120
@@ -446,10 +450,13 @@ def host_request(socket_path, endpoint, body=None):
         if len(raw) > 1024 * 1024:
             raise ValueError("The update service response exceeded its limit")
         result = json.loads(raw)
-        if not 200 <= response.status < 300:
-            raise ValueError(result.get("error", "The update request was rejected"))
         if not isinstance(result, dict):
             raise ValueError("The update service returned an invalid response")
+        if not 200 <= response.status < 300:
+            if (endpoint == "/v1/status" and body is None and response.status == 503
+                    and result == {"error": "host status is unavailable"}):
+                raise HostStatusUnavailableError(result["error"])
+            raise ValueError(result.get("error", "The update request was rejected"))
         return result
     finally:
         connection.close()
@@ -571,7 +578,7 @@ def update_existing(root, reader, target, display, *, without_host_service=False
         while time.monotonic() < deadline:
             try:
                 status = host_request(socket_path, "/v1/status")
-            except OSError:
+            except (OSError, HostStatusUnavailableError):
                 # The coordinated update replaces this listener. Keep observing
                 # the accepted job without resubmitting it during that gap.
                 time.sleep(1)
