@@ -485,8 +485,7 @@ def _runtipi_staging_parent(root, reader):
         # Stage on the installation filesystem so each rename stays atomic.
         # The reviewed shared root remains the destination only.
         layout = APPS.HOST.AUTHORITY.LAYOUT
-        daemon = APPS.digest_daemon(reader)
-        enrollment = layout.read(root, daemon, reader.context)
+        enrollment = layout.read(root, reader.daemon(), reader.context)
         if enrollment is None:
             raise TransactionError("The installation root is not protected for Runtipi configuration staging")
         ancestry, seal = stack.enter_context(layout.R._reviewed_ancestry(root))

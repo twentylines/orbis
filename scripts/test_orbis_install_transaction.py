@@ -269,9 +269,10 @@ class TransactionTests(unittest.TestCase):
         with layout.R._reviewed_ancestry(self.root) as (ancestors, _):
             enrollment = {"plan": {"ancestry": ancestors}}
         folder = f".orbis-runtipi-412-{binding['operationId']}"
-        with mock.patch.object(layout, "read", return_value=None):
+        with mock.patch.object(layout, "read", return_value=None) as read_layout:
             with self.assertRaisesRegex(TX.TransactionError, "root is not protected"):
                 TX.verify_runtipi_configuration_staging(self.root, self.docker)
+        read_layout.assert_called_once_with(self.root, self.docker.daemon_id, self.docker.context)
         original_replace = TX._replace_runtipi_configuration_file
 
         def interrupt_after_rename(*arguments):
