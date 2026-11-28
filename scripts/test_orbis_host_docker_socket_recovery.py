@@ -376,6 +376,13 @@ class LocalDockerTests(unittest.TestCase):
             self.docker.restart(ID, ENGINE)
         self.service.HOST.run.assert_not_called()
 
+    def test_restart_does_not_require_the_full_id_in_docker_output(self):
+        self.service.HOST.run.return_value = SimpleNamespace(returncode=0, stdout=ID[:12] + '\n')
+        self.docker.restart(ID, ENGINE)
+        self.service.HOST.run.return_value = SimpleNamespace(returncode=1, stdout=ID + '\n')
+        with self.assertRaises(ValueError):
+            self.docker.restart(ID, ENGINE)
+
     def test_enrollment_requires_exact_docker_image_id_and_digest(self):
         run = self.service.HOST.run
         for image in ({'Id': 'foreign', 'RepoDigests': [REFERENCE]}, {'Id': IMAGE_ID, 'RepoDigests': []}):

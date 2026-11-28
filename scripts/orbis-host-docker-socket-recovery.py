@@ -212,7 +212,9 @@ class LocalDocker:
         require(re.fullmatch(r'[a-f0-9]{64}', identifier)
                 and socket_identity(Path(SOCKETS[0]).lstat()) == engine[2])
         result = self.command(['container', 'restart', '--time', '30', identifier])
-        require(result.returncode == 0 and result.stdout.strip() == identifier)
+        # Docker's display identifier can vary. Recovery verifies the retained
+        # exact identity and its new socket and process after the command.
+        require(result.returncode == 0)
 
 
 class Recovery:

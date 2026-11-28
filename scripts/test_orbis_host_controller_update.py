@@ -940,6 +940,51 @@ class CliStorageTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError): self.updater.prepare_cli_storage(self.record)
         self.assertFalse((self.root / '.secrets').exists())
 
+    def reviewed_group_writable_root(self):
+        self.root.chmod(0o775)
+        namespace = self.root.parent / 'protected-layout'
+        namespace.mkdir(mode=0o700)
+        layout = SimpleNamespace(read=mock.Mock(return_value={'verified': True}), namespace=mock.Mock(return_value=namespace))
+        self.updater.host = SimpleNamespace(AUTHORITY=SimpleNamespace(LAYOUT=layout))
+        self.updater.context = 'fixture-context'
+        self.record['daemonId'] = 'fixture-daemon'
+        return namespace, layout
+
+    def test_adopted_group_writable_root_uses_protected_cli_storage_without_changing_permissions(self):
+        namespace, layout = self.reviewed_group_writable_root()
+        self.updater.prepare_cli_storage(self.record)
+        source = namespace / '.secrets'
+        self.assertEqual(self.record['cliStorage']['source'], str(source))
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o775)
+        layout.read.assert_called_with(self.root, 'fixture-daemon', 'fixture-context')
+        self.assertFalse((self.root / '.secrets').exists())
+        # Docker can create this empty nested mount point while starting the candidate.
+        (self.root / '.secrets').mkdir(mode=0o755)
+        key = source / 'cli-secret'
+        key.write_bytes(os.urandom(32).hex().encode())
+        key.chmod(0o600)
+        bind = {'Type': 'bind', 'Source': str(source), 'Destination': C.CLI_TARGET, 'RW': True}
+        self.updater.require_cli_storage(self.record, candidate={'Mounts': [bind]}, require_key=True)
+        self.assertIsNotNone(self.record['cliStorage']['keySha256'])
+        self.assertEqual(list((self.root / '.secrets').iterdir()), [])
+
+    def test_group_writable_root_without_positive_layout_leaves_both_key_paths_unallocated(self):
+        namespace, layout = self.reviewed_group_writable_root()
+        layout.read.return_value = None
+        with self.assertRaisesRegex(ValueError, 'verified private bind'):
+            self.updater.prepare_cli_storage(self.record)
+        self.assertFalse((namespace / '.secrets').exists())
+        self.assertFalse((self.root / '.secrets').exists())
+
+    def test_adopted_group_writable_root_preserves_an_existing_legacy_key_for_review(self):
+        namespace, _ = self.reviewed_group_writable_root()
+        key = self.key()
+        original = key.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Existing CLI authentication storage'):
+            self.updater.prepare_cli_storage(self.record)
+        self.assertEqual(key.read_bytes(), original)
+        self.assertFalse((namespace / '.secrets').exists())
+
     def test_existing_bind_and_key_survive_both_mount_encodings(self):
         key = self.key()
         digest = C.hashlib.sha256(key.read_bytes()).hexdigest()

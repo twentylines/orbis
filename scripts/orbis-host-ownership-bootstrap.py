@@ -82,6 +82,57 @@ def verify_installer_storage(host, root, reference, context=None):
     return selected
 
 
+def require_completed_legacy_installer(host, root, legacy, context):
+    """A completed Keep receipt is history once Root has adopted protected storage."""
+    def refuse():
+        return ValueError('A legacy installer marker needs reconciliation before protected recovery.')
+
+    try:
+        with ExitStack() as pins:
+            directory = pins.enter_context(host.CREDENTIAL_FENCE._directory(root, protected=False))
+            fd = os.open(legacy.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory.fd)
+            pins.callback(os.close, fd)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 65536):
+                raise refuse()
+            body = os.read(fd, 65537)
+            if len(body) != info.st_size:
+                raise refuse()
+            marker = C.json_body(body)
+            if (set(marker) != {'schema', 'root', 'dockerContext', 'kind', 'journal', 'executor', 'executorSha256'}
+                    or marker['schema'] != 'orbis.installer-pointer.v1' or marker['root'] != str(root)
+                    or marker['dockerContext'] != context or marker['kind'] != 'replacement'
+                    or not all(isinstance(marker[key], str) for key in ('journal', 'executor', 'executorSha256'))):
+                raise refuse()
+            history = host.AUTHORITY.LAYOUT.STATE_ROOT.parent
+            journal_path, executor_path = Path(marker['journal']), Path(marker['executor'])
+            if (not all(path.is_absolute() and path.is_relative_to(history) for path in (journal_path, executor_path))
+                    or executor_path.name != 'orbis-install-replace.py'):
+                raise refuse()
+            journal = C.PinnedFile(journal_path, limit=1024 * 1024, private=True)
+            pins.callback(journal.close)
+            executor = C.PinnedFile(executor_path, limit=1024 * 1024, private=True)
+            pins.callback(executor.close)
+            if hashlib.sha256(executor.body).hexdigest() != marker['executorSha256']:
+                raise refuse()
+            record = C.json_body(journal.body)
+            review = record.get('review')
+            if (record.get('schema') != 'orbis.installation-replacement.v1' or record.get('stage') != 'complete'
+                    or type(review) is not dict or review.get('root') != str(root)
+                    or review.get('dockerContext') != context or review.get('mode') != 'keep'):
+                raise refuse()
+            journal.verify()
+            executor.verify()
+            directory.check()
+            expected = C.seal(info)
+            if (C.seal(os.fstat(fd)) != expected
+                    or C.seal(os.stat(legacy.name, dir_fd=directory.fd, follow_symlinks=False)) != expected):
+                raise refuse()
+    except (OSError, ValueError) as error:
+        raise refuse() from error
+
+
 def installer_pointer_path(host, root, context=None):
     root = Path(root)
     legacy = root / '.orbis-installation.json'
@@ -89,7 +140,7 @@ def installer_pointer_path(host, root, context=None):
     if selected is None:
         return legacy
     if os.path.lexists(legacy):
-        raise ValueError('A legacy installer marker needs reconciliation before protected recovery.')
+        require_completed_legacy_installer(host, root, legacy, context)
     return host.AUTHORITY.LAYOUT.namespace(root) / 'installer-pointer.json'
 
 

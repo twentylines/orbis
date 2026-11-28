@@ -136,10 +136,10 @@ def cli_mounts(body):
     return result
 
 
-def require_cli_mounts(root, mounts, *, required):
+def require_cli_mounts(root, mounts, *, required, storage_root=None):
     if not isinstance(mounts, list) or any(not isinstance(mount, dict) for mount in mounts):
         raise ValueError('CLI authentication mount information is invalid')
-    source = str(root / '.secrets')
+    source = str((storage_root if storage_root is not None else root) / '.secrets')
     selected = []
     for mount in mounts:
         target, origin = mount.get('Destination'), mount.get('Source')
@@ -1344,11 +1344,12 @@ class ControllerUpdate:
                 or not isinstance(security, list) or any(not isinstance(value, str) for value in security)
                 or any('rootless' in value or ('userns' in value and host.get('UsernsMode') != 'host') for value in security)):
             raise CapabilityError('The target CLI authentication requires a verified root-owned private bind')
-        observed = require_cli_mounts(self.root, record['source'].get('Mounts'), required=False)
-        intended = require_cli_mounts(self.root, cli_mounts(body), required=False)
+        storage_root = self.cli_storage_root(daemon.get('ID'))
+        observed = require_cli_mounts(self.root, record['source'].get('Mounts'), required=False, storage_root=storage_root)
+        intended = require_cli_mounts(self.root, cli_mounts(body), required=False, storage_root=storage_root)
         if observed != intended:
             raise ValueError('The source CLI authentication bind intent changed')
-        storage = cli_storage(self.root, create=True)
+        storage = cli_storage(storage_root, create=True)
         if not intended:
             if host.get('Mounts') is None:
                 host['Mounts'] = []
@@ -1357,17 +1358,44 @@ class ControllerUpdate:
         record['cliStorage'] = storage
         self.require_cli_storage(record)
 
+    def cli_storage_root(self, daemon_id):
+        if not stat.S_IMODE(self.root.lstat().st_mode) & 0o022:
+            return self.root
+        # A reviewed installation may be group-writable. Place a new CLI key
+        # in its existing protected namespace and keep the user directory mode.
+        # A legacy key already serving this installation requires separate review.
+        layout = self.host.AUTHORITY.LAYOUT
+        if not isinstance(daemon_id, str) or not daemon_id or layout.read(self.root, daemon_id, self.context) is None:
+            raise ValueError('CLI authentication requires a verified private bind for this installation')
+        placeholder = self.root / '.secrets'
+        try:
+            directory = os.open(placeholder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            pass
+        else:
+            try:
+                # Docker can create the empty nested mount point in /data.
+                # The original directory must never hold an existing key.
+                opened = os.fstat(directory)
+                if (opened.st_uid != CLI_OWNER or opened.st_mode & 0o022 or os.listdir(directory)
+                        or not os.path.samestat(opened, placeholder.lstat())):
+                    raise ValueError('Existing CLI authentication storage needs protected review')
+            finally:
+                os.close(directory)
+        return layout.namespace(self.root)
+
     def require_cli_storage(self, record, *, candidate=None, require_key=False):
         storage = record.get('cliStorage')
         if storage is None:
             return
-        current = cli_storage(self.root)
+        storage_root = self.cli_storage_root(record.get('daemonId'))
+        current = cli_storage(storage_root)
         if (set(storage) != set(current) or any(storage[key] != current[key] for key in current if key != 'keySha256')
                 or storage['keySha256'] is not None and storage['keySha256'] != current['keySha256']):
             raise ValueError('The private target CLI authentication storage changed')
-        require_cli_mounts(self.root, cli_mounts(record['body']), required=True)
+        require_cli_mounts(self.root, cli_mounts(record['body']), required=True, storage_root=storage_root)
         if candidate is not None:
-            require_cli_mounts(self.root, candidate.get('Mounts'), required=True)
+            require_cli_mounts(self.root, candidate.get('Mounts'), required=True, storage_root=storage_root)
         if require_key:
             if current['keySha256'] is None:
                 raise ValueError('The healthy controller did not establish its private CLI authentication key')

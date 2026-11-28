@@ -142,6 +142,60 @@ class BootstrapTests(unittest.TestCase):
         with self.assertRaises(ValueError): B.verify_installer_storage(self.host, self.root, {'schema': B.INSTALLER_STORAGE_PROTOCOL}, 'local')
         self.assertEqual(self.snapshot(), before)
 
+    def completed_keep_installer(self):
+        namespace = self.layout.namespace(self.root)
+        namespace.mkdir(parents=True, mode=0o700)
+        layout = {'root': str(self.root), 'context': 'local'}
+        self.layout.read = lambda *_: layout
+        journal, executor = self.state / 'history.json', self.state / 'orbis-install-replace.py'
+        record = {'schema': 'orbis.installation-replacement.v1', 'stage': 'complete',
+                  'review': {'root': str(self.root), 'dockerContext': 'local', 'mode': 'keep'}}
+        executor.write_bytes(b'# fixture executor must never execute\n')
+        pointer = {'schema': 'orbis.installer-pointer.v1', 'kind': 'replacement',
+                   'root': str(self.root), 'dockerContext': 'local', 'journal': str(journal),
+                   'executor': str(executor), 'executorSha256': hashlib.sha256(executor.read_bytes()).hexdigest()}
+        legacy = self.root / '.orbis-installation.json'
+        for path, value in ((legacy, pointer), (journal, record), (namespace / 'layout.json', layout)):
+            path.write_text(json.dumps(value))
+            path.chmod(0o600)
+        executor.chmod(0o600)
+        return namespace, legacy, journal, executor, pointer, record
+
+    def test_adopted_installer_selects_protected_pointer_without_altering_completed_keep_history(self):
+        namespace, _, _, _, _, _ = self.completed_keep_installer()
+        before = self.snapshot()
+        self.assertEqual(B.installer_pointer_path(self.host, self.root, 'local'), namespace / 'installer-pointer.json')
+        self.assertEqual(self.snapshot(), before)
+
+    def test_adopted_installer_refuses_unsafe_or_unresolved_legacy_history(self):
+        namespace, legacy, journal, executor, pointer, record = self.completed_keep_installer()
+        for case in ('in-progress', 'fresh', 'foreign-root', 'foreign-context', 'executor-changed', 'missing-journal', 'linked-marker'):
+            with self.subTest(case=case):
+                legacy.unlink(missing_ok=True)
+                journal.write_text(json.dumps(record))
+                journal.chmod(0o600)
+                legacy.write_text(json.dumps(pointer))
+                legacy.chmod(0o600)
+                executor.write_bytes(b'# fixture executor must never execute\n')
+                if case == 'in-progress':
+                    journal.write_text(json.dumps({**record, 'stage': 'prepared'}))
+                elif case == 'fresh':
+                    journal.write_text(json.dumps({**record, 'review': {**record['review'], 'mode': 'fresh'}}))
+                elif case == 'foreign-root':
+                    journal.write_text(json.dumps({**record, 'review': {**record['review'], 'root': str(self.folder)}}))
+                elif case == 'foreign-context':
+                    legacy.write_text(json.dumps({**pointer, 'dockerContext': 'other'}))
+                elif case == 'executor-changed':
+                    executor.write_bytes(b'# changed')
+                elif case == 'missing-journal':
+                    journal.unlink()
+                else:
+                    legacy.unlink()
+                    legacy.symlink_to(journal)
+                with self.assertRaisesRegex(ValueError, 'legacy installer marker needs reconciliation'):
+                    B.installer_pointer_path(self.host, self.root, 'local')
+                self.assertFalse((namespace / 'installer-pointer.json').exists())
+
     def test_positive_empty_target_receipt_is_private_and_bound_to_root_daemon_and_publication(self):
         reference = self.birth()
         self.assertEqual(os.listdir(self.root), [])

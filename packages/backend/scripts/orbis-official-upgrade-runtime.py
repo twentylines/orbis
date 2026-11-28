@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import platform
 import pwd
+import py_compile
 import re
 import secrets
 import shutil
@@ -72,6 +73,7 @@ ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'TMPDIR': s
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-custody-recovery': 'target-custody'}
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
+ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 
 
 class Refused(ValueError):
@@ -1309,18 +1311,61 @@ def verify_committed_return(source, target, result):
     result['committedReconciliationVerified'] = True
 
 
+def prepare_adopted_layout_fixture():
+    """Reproduce retained Keep history and helper bytecode from an older install."""
+    layout = load('orbis-host-layout')
+    daemon = run(DOCKER + ['info', '--format', '{{.ID}}'])
+    plan = layout.review(ROOT, daemon, 'default')
+    layout.prepare(ROOT, daemon, 'default', layout.plan_sha256(plan))
+    require(layout.read(ROOT, daemon, 'default') is not None, 'legacy-existing-layout-unverified')
+    history = STATE / 'fixture-previous-installer'
+    history.mkdir(mode=0o700)
+    journal, executor = history / 'replacement.json', history / 'orbis-install-replace.py'
+    executor.write_bytes((SCRIPTS / 'orbis-install-replace.py').read_bytes())
+    executor.chmod(0o600)
+    journal.write_text(json.dumps({'schema': 'orbis.installation-replacement.v1', 'stage': 'complete',
+        'review': {'root': str(ROOT), 'dockerContext': 'default', 'mode': 'keep'}}))
+    journal.chmod(0o600)
+    marker = ROOT / '.orbis-installation.json'
+    marker.rename(history / 'fixture-initial-installer.json')
+    marker.write_text(json.dumps({'schema': 'orbis.installer-pointer.v1', 'kind': 'replacement',
+        'root': str(ROOT), 'dockerContext': 'default', 'journal': str(journal), 'executor': str(executor),
+        'executorSha256': sha(executor.read_bytes())}))
+    marker.chmod(0o600)
+    compiled = Path(py_compile.compile(str(HOST / 'orbis-host-service.py'), doraise=True))
+    require(compiled.is_file() and compiled.parent == HOST / '__pycache__', 'legacy-helper-bytecode-unverified')
+    return marker, sha(marker.read_bytes()), layout.namespace(ROOT)
+
+
+def verify_adopted_layout_fixture(evidence):
+    marker, expected, namespace = evidence
+    require(sha(marker.read_bytes()) == expected and stat.S_IMODE(ROOT.stat().st_mode) == 0o775,
+            'legacy-layout-installation-changed')
+    require(not (HOST / '__pycache__').exists(), 'legacy-helper-bytecode-still-in-runtime')
+    selected = namespace / '.secrets'
+    container = json.loads(run(DOCKER + ['inspect', '--format', '{{json .Mounts}}', 'runtipi']))
+    require(sum(row.get('Destination') == '/data/.secrets' and row.get('Source') == str(selected)
+                and row.get('Type') == 'bind' and row.get('RW') is True for row in container) == 1,
+            'legacy-layout-private-cli-bind-refused')
+    key = (selected / 'cli-secret').lstat()
+    require(stat.S_ISREG(key.st_mode) and stat.S_IMODE(key.st_mode) == 0o600
+            and key.st_uid == 0 and key.st_nlink == 1 and key.st_size == 64,
+            'legacy-layout-private-cli-key-refused')
+
+
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
-                           'installed-cli-update', 'updates-after-enrollment', PUBLIC_DISCOVERY_CASE),
+                           'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE),
             'draft-upgrade-case-refused')
     if draft_case:
         require(not environment.keys() & {'STABLE_BRIDGE', 'CHECKPOINT_RECOVERY', 'CORE_COMMIT_RECOVERY',
                                           'INSTALLED_CLI_UPDATE', 'PRE_EFFECT_RECOVERY', 'OTA_DELIVERY'},
                 'draft-upgrade-case-conflict')
     public_discovery = draft_case == PUBLIC_DISCOVERY_CASE
-    paired_updates = draft_case in ('updates-after-enrollment', PUBLIC_DISCOVERY_CASE)
+    adopted_layout = draft_case == ADOPTED_LAYOUT_CASE
+    paired_updates = draft_case in ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE)
     target = target_pin(environment)
     predecessor = source_pin(target)
     mode = environment.get('STABLE_BRIDGE', 'false')
@@ -1384,6 +1429,9 @@ def fixture(environment, result, resources):
     isolate_dashboard()
     result['phase'] = 'guided-source'
     if initial == STABLE:
+        if adopted_layout:
+            ROOT.mkdir(mode=0o775)
+            ROOT.chmod(0o775)
         fence('stable-install-intent', STABLE)
         launch(bootstrap, 'source', 600, channel='stable')
         result['phase'] = 'stable-install-readback'
@@ -1445,6 +1493,9 @@ def fixture(environment, result, resources):
     identity = seed(cookie, initial)
     original = app_data(identity)
     http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+    if adopted_layout:
+        result['phase'] = 'legacy-layout-preparation'
+        legacy_layout = prepare_adopted_layout_fixture()
     prior_operations = ()
     if bridge:
         result['phase'] = 'guided-bridge'
@@ -1461,6 +1512,8 @@ def fixture(environment, result, resources):
             require(app_data(identity) == original, 'bridge-fixture-continuity-refused')
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        if adopted_layout:
+            verify_adopted_layout_fixture(legacy_layout)
         result['stableBridgeVerified'] = True
     proxy = run(DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}', 'runtipi-reverse-proxy'])
     require(proxy.endswith(' true'), 'source-ingress-refused')
@@ -1560,6 +1613,9 @@ def fixture(environment, result, resources):
         require(app_data(identity) == original, 'fixture-continuity-refused')
         require(run(DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}',
                              'runtipi-reverse-proxy']) == proxy, 'proxy-continuity-refused')
+        if adopted_layout:
+            verify_adopted_layout_fixture(legacy_layout)
+            result['adoptedLayoutUpgradeVerified'] = True
         result.update(coordinatedUpgradePassed=True, markerChecks=2, appAndProxyUninterrupted=True)
         result['phase'] = 'installed-private-network'
         verify_internal_network()

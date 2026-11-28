@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import py_compile
 import tempfile
 import unittest
 import uuid
@@ -21,6 +22,41 @@ class OrbisHostServiceUpgradeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
+
+    def test_legacy_bytecode_is_staged_outside_the_bound_helper_copy(self):
+        installed, workspace = self.base.resolve() / 'installed', self.base.resolve() / 'workspace'
+        installed.mkdir(mode=0o700)
+        workspace.mkdir(mode=0o700)
+        module = installed / 'orbis-fixture.py'
+        module.write_text('value = 1\n')
+        cached = Path(py_compile.compile(str(module), doraise=True))
+        body = cached.read_bytes()
+        with mock.patch.object(UPGRADE.HOST.CREDENTIAL_FENCE, 'OWNER', os.geteuid()):
+            UPGRADE.stage_legacy_host_bytecode(installed, workspace)
+            UPGRADE.stage_legacy_host_bytecode(installed, workspace)
+        self.assertEqual(sorted(path.name for path in installed.iterdir()), [module.name])
+        self.assertEqual((workspace / '__pycache__' / cached.name).read_bytes(), body)
+
+    def test_unknown_or_linked_bytecode_entries_are_left_in_place(self):
+        installed, workspace = self.base.resolve() / 'installed', self.base.resolve() / 'workspace'
+        installed.mkdir(mode=0o700)
+        workspace.mkdir(mode=0o700)
+        module = installed / 'orbis-fixture.py'
+        module.write_text('value = 1\n')
+        cached = Path(py_compile.compile(str(module), doraise=True))
+        unknown = cached.parent / 'unrecognized.json'
+        unknown.write_text('{}')
+        with mock.patch.object(UPGRADE.HOST.CREDENTIAL_FENCE, 'OWNER', os.geteuid()):
+            with self.assertRaisesRegex(ValueError, 'cache needs review'):
+                UPGRADE.stage_legacy_host_bytecode(installed, workspace)
+            self.assertTrue(unknown.exists())
+            unknown.unlink()
+            cached.unlink()
+            cached.symlink_to(module)
+            with self.assertRaisesRegex(ValueError, 'cache needs review'):
+                UPGRADE.stage_legacy_host_bytecode(installed, workspace)
+        self.assertTrue(cached.is_symlink())
+        self.assertEqual(list(workspace.iterdir()), [])
 
     def test_interrupted_component_copy_uses_exact_bound_maintenance_and_leaves_workspace(self):
         root = self.base / 'install'
