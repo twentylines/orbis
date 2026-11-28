@@ -29,10 +29,10 @@ class InstallerEndpointTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/installer-site.yml').read_text()
         triggers = workflow.split('\npermissions:', 1)[0]
         self.assertNotIn('  push:', triggers)
-        self.assertIn("workflows: ['Orbis release']", triggers)
+        self.assertIn("workflows: ['Orbis release', 'Qualify Orbis OTA rollout']", triggers)
         self.assertIn('public_release_run:', triggers)
         start = workflow.index('          [[ "$UPSTREAM_RUN"')
-        end = workflow.index('\n      - name: Require the verified public upgrade', start)
+        end = workflow.index('\n      - name: Require the completed OTA rollout', start)
         admission = textwrap.dedent(workflow[start:end])
         # Run the production filter against synthetic API responses. This
         # invokes jq with the workflow's actual expressions and never calls GitHub.
@@ -85,16 +85,17 @@ gh() {
         self.assertNotIn('ref: main', workflow)
         self.assertLess(workflow.index('git/ref/heads/main'), workflow.index('scripts/publish-installer-site.py "$INSTALLER_WORK/'))
 
-    def test_coordinated_installer_requires_the_current_hosted_public_ota_receipt(self):
+    def test_coordinated_installer_requires_a_successful_final_rollout_on_main(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/installer-site.yml').read_text()
-        step = workflow.split('      - name: Require the verified public upgrade\n', 1)[1].split('\n  verify:', 1)[0]
+        step = workflow.split('      - name: Require the completed OTA rollout\n', 1)[1].split('\n  verify:', 1)[0]
         admission = textwrap.dedent(step.split('        run: |\n', 1)[1])
         gh = '''
 gh() {
   case "$*" in
     "api repos/$GITHUB_REPOSITORY/actions/runs/123") printf '%s\n' "$FIXTURE_RUN" ;;
-    "api repos/$GITHUB_REPOSITORY/actions/runs/123/artifacts") printf '%s\n' "$FIXTURE_ARTIFACTS" ;;
-    "run download 123 --repo $GITHUB_REPOSITORY --name orbis-qualified-public-ota-123-2 --dir "*)
+    "api repos/$GITHUB_REPOSITORY/actions/runs/123/artifacts?per_page=100") printf '%s\n' "$FIXTURE_ARTIFACTS" ;;
+    "api repos/$GITHUB_REPOSITORY/compare/$ROLLOUT_HEAD...$GITHUB_SHA?per_page=1") printf '%s\n' "$FIXTURE_COMPARISON" ;;
+    "run download 123 --repo $GITHUB_REPOSITORY --name orbis-installer-rollout-123-2 --dir "*)
       printf '%s\n' "$FIXTURE_APPROVAL" > "${!#}/approval.json" ;;
     *) return 2 ;;
   esac
@@ -102,70 +103,47 @@ gh() {
 '''
         repo = 'twentylines/orbis'
         head = 'a' * 40
-        run = {'path': '.github/workflows/draft-upgrade-runtime.yml', 'event': 'workflow_dispatch', 'status': 'completed',
+        previous_head = 'c' * 40
+        run = {'path': '.github/workflows/ota-rollout.yml', 'event': 'workflow_dispatch', 'status': 'completed',
                'conclusion': 'success', 'head_repository': {'full_name': repo}, 'head_branch': 'main', 'head_sha': head, 'run_attempt': 2}
-        artifact = {'name': 'orbis-qualified-public-ota-123-2', 'expired': False, 'size_in_bytes': 400}
+        ahead = {'status': 'ahead', 'ahead_by': 2, 'behind_by': 0, 'base_commit': {'sha': previous_head},
+                 'merge_base_commit': {'sha': previous_head}}
+        artifact = {'name': 'orbis-installer-rollout-123-2', 'expired': False, 'size_in_bytes': 400}
         approval = {'schema': 'orbis.installer-qualified-approval.v1', 'tag': 'v0.9.2-beta.17', 'commit': head, 'digest': 'sha256:' + 'b' * 64}
         cases = [
-            ('exact', run, [artifact], approval, True),
-            ('wrong-source', {**run, 'head_sha': 'c' * 40}, [artifact], approval, False),
-            ('wrong-workflow', {**run, 'path': '.github/workflows/release.yml'}, [artifact], approval, False),
-            ('failed-runtime', {**run, 'conclusion': 'failure'}, [artifact], approval, False),
-            ('old-attempt', run, [{**artifact, 'name': 'orbis-qualified-public-ota-123-1'}], approval, False),
-            ('duplicate', run, [artifact, artifact], approval, False),
-            ('invalid-digest', run, [artifact], {**approval, 'digest': 'invalid'}, False),
+            ('exact', run, [artifact], approval, 'workflow_dispatch', {}, True),
+            ('descendant', {**run, 'head_sha': previous_head}, [artifact], approval, 'workflow_dispatch', ahead, True),
+            ('diverged', {**run, 'head_sha': previous_head}, [artifact], approval, 'workflow_dispatch',
+             {**ahead, 'status': 'diverged', 'behind_by': 1}, None),
+            ('unrelated-merge-base', {**run, 'head_sha': previous_head}, [artifact], approval, 'workflow_dispatch',
+             {**ahead, 'merge_base_commit': {'sha': 'd' * 40}}, None),
+            ('public-smoke-test', {**run, 'path': '.github/workflows/draft-upgrade-runtime.yml'}, [artifact], approval,
+             'workflow_dispatch', {}, None),
+            ('failed-rollout', {**run, 'conclusion': 'failure'}, [artifact], approval, 'workflow_dispatch', {}, None),
+            ('first-phase-event', run, [], approval, 'workflow_run', {}, False),
+            ('first-phase-manual', run, [], approval, 'workflow_dispatch', {}, None),
+            ('old-attempt', run, [{**artifact, 'name': 'orbis-installer-rollout-123-1'}], approval, 'workflow_dispatch', {}, None),
+            ('duplicate', run, [artifact, artifact], approval, 'workflow_dispatch', {}, None),
+            ('invalid-digest', run, [artifact], {**approval, 'digest': 'invalid'}, 'workflow_dispatch', {}, None),
         ]
-        for name, metadata, artifacts, receipt, accepted in cases:
+        for name, metadata, artifacts, receipt, event, comparison, publish in cases:
             with self.subTest(name=name):
                 output = Path(self.temp.name) / name
                 result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-euo', 'pipefail', '-c', gh + admission],
                     env={**os.environ, 'GITHUB_OUTPUT': str(output), 'GITHUB_REPOSITORY': repo, 'GITHUB_SHA': head, 'UPSTREAM_RUN': '123',
-                         'GITHUB_WORKSPACE': self.temp.name, 'FIXTURE_RUN': json.dumps(metadata),
+                         'GITHUB_WORKSPACE': self.temp.name, 'GITHUB_EVENT_NAME': event, 'FIXTURE_RUN': json.dumps(metadata),
+                         'ROLLOUT_HEAD': metadata['head_sha'], 'FIXTURE_COMPARISON': json.dumps(comparison),
                          'FIXTURE_ARTIFACTS': json.dumps({'artifacts': artifacts}), 'FIXTURE_APPROVAL': json.dumps(receipt)},
                     capture_output=True, check=False, text=True)
-                self.assertEqual(result.returncode == 0, accepted, result.stderr)
-                if accepted:
+                self.assertEqual(result.returncode == 0, publish is not None, result.stderr)
+                if publish:
                     identity, status = output.read_text().splitlines()
                     self.assertEqual(json.loads(identity.removeprefix('approval=')), approval)
                     self.assertEqual(status, 'publish=true')
+                elif publish is False:
+                    self.assertEqual(output.read_text(), 'publish=false\n')
                 else:
                     self.assertFalse(output.exists())
-
-    def test_public_ota_receipt_requires_completion_and_continuous_progress(self):
-        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/draft-upgrade-runtime.yml').read_text()
-        step = workflow.split('      - name: Seal verified public OTA identity\n', 1)[1].split('\n      - name:', 1)[0]
-        seal = textwrap.dedent(step.split('        run: |\n', 1)[1])
-        directory = Path(self.temp.name) / '.orbis-upgrade-qualification'
-        directory.mkdir()
-        tag = 'v0.9.2-beta.17'
-        commit = 'a' * 40
-        digest = 'sha256:' + 'b' * 64
-        receipt = {'schema': 'orbis.official-upgrade-runtime.v1', 'phase': 'complete', 'passed': True,
-                   'draftRehearsal': 'public-discovery-after-enrollment', 'runtipi': '4.12.0',
-                   'draftManifestAsset': 'qualified-release-manifest.json', 'legacyQualifiedTargetHiddenVerified': True,
-                   'stableBridgeVerified': True, 'updatesPlanApplyVerified': True, 'updatesApiVerified': True,
-                   'componentTerminalVerified': True, 'markerChecks': 2, 'target': tag, 'targetCommit': commit,
-                   'targetDigest': digest, 'draftTargetDigest': digest,
-                   'targetProgress': {'boundToTerminalOperation': True, 'boundSamples': 40, 'missingSamplesBetweenBoundReads': 0}}
-        for name, changes, accepted in [
-            ('exact', {}, True),
-            ('draft-only', {'draftRehearsal': 'updates-after-enrollment'}, False),
-            ('wrong-target', {'draftTargetDigest': 'sha256:' + 'c' * 64}, False),
-            ('progress-gap', {'targetProgress': {**receipt['targetProgress'], 'missingSamplesBetweenBoundReads': 1}}, False),
-            ('interrupted', {'phase': 'in-app-update-apply', 'passed': False}, False),
-        ]:
-            with self.subTest(name=name):
-                (directory / 'result.json').write_text(json.dumps({**receipt, **changes}))
-                result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-euo', 'pipefail', '-c', seal],
-                    cwd=self.temp.name, env={**os.environ, 'DRAFT_TARGET_TAG': tag, 'DRAFT_RELEASE_COMMIT': commit},
-                    capture_output=True, check=False, text=True)
-                self.assertEqual(result.returncode == 0, accepted, result.stderr)
-                approval = (directory / 'approval.json').read_text()
-                if accepted:
-                    self.assertEqual(json.loads(approval), {'schema': 'orbis.installer-qualified-approval.v1',
-                                                           'tag': tag, 'commit': commit, 'digest': digest})
-                else:
-                    self.assertEqual(approval, '')
 
     def setUp(self):
         self.release = {"schema": "orbis.release.v1", "image": "ghcr.io/twentylines/orbis", "tag": "v1.0.0", "commit": "a" * 40, "digest": "sha256:" + "b" * 64, "installationProtocol": "orbis.installation-state.v1", "runtipiCompatibility": "4.10.1"}

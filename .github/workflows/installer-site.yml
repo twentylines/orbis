@@ -2,7 +2,7 @@ name: Orbis installer endpoint
 
 on:
   workflow_run:
-    workflows: ['Orbis release']
+    workflows: ['Orbis release', 'Qualify Orbis OTA rollout']
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -10,8 +10,8 @@ on:
         description: Successful public release workflow run to verify
         required: false
         type: string
-      qualified_runtime_run:
-        description: Successful public discovery and update rehearsal to verify
+      qualified_rollout_run:
+        description: Successful final OTA rollout to verify
         required: false
         type: string
 
@@ -36,7 +36,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           PUBLIC_RUN: ${{ inputs.public_release_run }}
-          QUALIFIED_RUN: ${{ inputs.qualified_runtime_run }}
+          QUALIFIED_RUN: ${{ inputs.qualified_rollout_run }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
           if [[ -n "$QUALIFIED_RUN" ]]; then
@@ -45,7 +45,7 @@ jobs:
             [[ -n "$PUBLIC_RUN" ]]
           fi
       - name: Require a verified public release
-        if: github.event_name == 'workflow_run' || inputs.qualified_runtime_run == ''
+        if: (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Orbis release') || inputs.public_release_run != ''
         id: public
         shell: bash
         env:
@@ -64,27 +64,39 @@ jobs:
           ')"
           echo "publish=$published" >> "$GITHUB_OUTPUT"
 
-      - name: Require the verified public upgrade
-        if: github.event_name == 'workflow_dispatch' && inputs.qualified_runtime_run != ''
+      - name: Require the completed OTA rollout
+        if: (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Qualify Orbis OTA rollout') || inputs.qualified_rollout_run != ''
         id: qualified
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM_RUN: ${{ inputs.qualified_runtime_run }}
+          UPSTREAM_RUN: ${{ inputs.qualified_rollout_run || github.event.workflow_run.id }}
         run: |
           [[ "$UPSTREAM_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
           run_path="repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN"
           run="$(gh api "$run_path")"
-          attempt="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
-            select((.path | split("@")[0]) == ".github/workflows/draft-upgrade-runtime.yml"
+          attempt="$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select((.path | split("@")[0]) == ".github/workflows/ota-rollout.yml"
               and .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"
-              and .head_repository.full_name == $repo and .head_branch == "main" and .head_sha == $sha)
+              and .head_repository.full_name == $repo and .head_branch == "main")
             | .run_attempt | select(type == "number" and . >= 1 and floor == .)
           ' <<< "$run")"
-          name="orbis-qualified-public-ota-$UPSTREAM_RUN-$attempt"
-          gh api "$run_path/artifacts" | jq -e --arg name "$name" '
-            [.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 4096)] | length == 1
-          ' > /dev/null
+          rollout_head="$(jq -er '.head_sha | select(type == "string" and test("^[a-f0-9]{40}$"))' <<< "$run")"
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          name="orbis-installer-rollout-$UPSTREAM_RUN-$attempt"
+          artifacts="$(gh api "$run_path/artifacts?per_page=100" | jq -ce --arg name "$name" '[.artifacts[] | select(.name == $name)]')"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$artifacts" == '[]' ]]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          jq -e 'length == 1 and all(.[]; .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 4096)' <<< "$artifacts" > /dev/null
+          if [[ "$rollout_head" != "$GITHUB_SHA" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$rollout_head...$GITHUB_SHA?per_page=1" |
+              jq -e --arg base "$rollout_head" '
+                .status == "ahead" and .ahead_by > 0 and .behind_by == 0
+                and .base_commit.sha == $base and .merge_base_commit.sha == $base
+              ' > /dev/null
+          fi
           umask 077
           proof="$(mktemp -d "$GITHUB_WORKSPACE/.orbis-qualified-proof.XXXXXX")"
           gh run download "$UPSTREAM_RUN" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$proof"

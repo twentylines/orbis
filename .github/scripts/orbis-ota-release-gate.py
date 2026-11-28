@@ -244,7 +244,7 @@ def release(identity, commit, base, expected_draft, directory, reader):
     return draft
 
 
-def promote(case_runs, public_run, output, directory):
+def promote(case_runs, public_run, output, directory, installer_approval=None):
     need(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
          "OTA rollout requires the canonical main branch.")
     pair = chosen_pair(case_runs, public_run, directory)
@@ -267,6 +267,10 @@ def promote(case_runs, public_run, output, directory):
     identity, still_draft = (target, target_draft) if first_phase else (bridge, bridge_draft)
     if still_draft:
         gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
+    if not first_phase and installer_approval is not None:
+        with installer_approval.open("x") as stream:
+            json.dump({"schema": "orbis.installer-qualified-approval.v1", "tag": target["tag"],
+                       "commit": commit, "digest": target["digest"]}, stream)
     with output.open("a") as stream:
         stream.write(f"bridge_tag={bridge['tag']}\nbridge_run={bridge['publisher']}\n"
                      f"target_tag={target['tag']}\ntarget_run={target['publisher']}\nrelease_commit={commit}\n")
@@ -282,6 +286,7 @@ def main():
     dispatch.add_argument("--case-runs", required=True)
     dispatch.add_argument("--public-run", type=int)
     dispatch.add_argument("--output", type=Path, required=True)
+    dispatch.add_argument("--installer-approval", type=Path)
     args = parser.parse_args()
     if args.mode == "seal":
         approval = rehearsal_receipt(json.loads(args.result.read_bytes()), os.environ)
@@ -289,7 +294,7 @@ def main():
             json.dump(approval, output, sort_keys=True)
     else:
         with tempfile.TemporaryDirectory(prefix=".orbis-ota-rollout-", dir=Path.cwd()) as work:
-            promote(json.loads(args.case_runs), args.public_run, args.output, Path(work))
+            promote(json.loads(args.case_runs), args.public_run, args.output, Path(work), args.installer_approval)
 
 
 if __name__ == "__main__":

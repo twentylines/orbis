@@ -70,7 +70,9 @@ class UpgradeReleaseGateTest(unittest.TestCase):
 
     def test_public_result_must_prove_legacy_safe_discovery_of_the_qualified_manifest(self):
         for bad in ({"legacyQualifiedTargetHiddenVerified": False}, {"draftManifestAsset": "release-manifest.json"},
-                    {"targetCommit": "f" * 40}, {"targetDigest": "sha256:" + "c" * 64}):
+                    {"targetCommit": "f" * 40}, {"targetDigest": "sha256:" + "c" * 64},
+                    {"draftRehearsal": "updates-after-enrollment"}, {"phase": "in-app-update-apply", "passed": False},
+                    {"targetProgress": {**terminal(gate.PUBLIC)["targetProgress"], "missingSamplesBetweenBoundReads": 1}}):
             with self.subTest(bad=bad), self.assertRaises(gate.Refused):
                 seal(gate.PUBLIC, {**terminal(gate.PUBLIC), **bad})
 
@@ -177,13 +179,22 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                  patch.object(gate, "release", side_effect=observe):
                 directory = Path(tmp)
                 output = directory / "output"
+                approval = directory / "approval.json"
                 with self.assertRaises(subprocess.CalledProcessError):
-                    gate.promote(RUNS, public_run, output, directory)
+                    gate.promote(RUNS, public_run, output, directory, approval)
                 self.assertFalse(output.exists())
-                gate.promote(RUNS, public_run, output, directory)
+                self.assertFalse(approval.exists())
+                gate.promote(RUNS, public_run, output, directory, approval)
                 self.assertIn(f"{role}_tag={pair[role]['tag']}\n", output.read_text())
                 self.assertEqual(len(edits), 1)
                 self.assertEqual(qualified.call_count, 2)
+                if public_run is None:
+                    self.assertFalse(approval.exists())
+                else:
+                    self.assertEqual(json.loads(approval.read_bytes()), {
+                        "schema": "orbis.installer-qualified-approval.v1", "tag": pair["target"]["tag"],
+                        "commit": SOURCE, "digest": pair["target"]["digest"],
+                    })
 
     def test_already_public_release_requires_an_exact_public_readback(self):
         identity = seal("adopted-layout-updates")["target"]
