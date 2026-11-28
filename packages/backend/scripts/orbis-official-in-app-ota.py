@@ -81,6 +81,7 @@ def accept(runtime, cookie, source, target):
 def terminal(runtime, operation, source, target, *, seconds=1000):
     service = runtime.load('orbis-host-service')
     deadline = time.monotonic() + seconds
+    worker_poll = 0.0
     while time.monotonic() < deadline:
         job = service.read_private(runtime.STATE / 'job.json')
         if job is None or job.get('id') != operation:
@@ -93,8 +94,14 @@ def terminal(runtime, operation, source, target, *, seconds=1000):
         state = job.get('state')
         if state == 'complete':
             return
-        if state in TERMINAL:
+        if state in TERMINAL or state == 'interrupted':
             raise runtime.Refused('ota-operation-failed', acceptedJobState=state)
         runtime.require(state in ACTIVE, 'ota-operation-state-invalid')
+        now = time.monotonic()
+        if state == 'running' and job.get('worker') and now >= worker_poll:
+            worker_poll = now + 2
+            worker_state = runtime.ota_worker_state(operation)
+            if worker_state == 'failed':
+                raise runtime.Refused('ota-worker-stopped-before-terminal', acceptedJobState=state)
         time.sleep(0.3)
     raise runtime.Refused('ota-operation-terminal-not-observed')

@@ -1905,10 +1905,39 @@ def observer_return_readback(launcher, directory, operation):
     return {**evidence, 'attempts': attempts}
 
 
+def ota_worker_state(operation):
+    supervision = load('orbis-host-upgrade-supervision')
+    try:
+        unit = supervision.Runtime().unit(supervision.unit_name(operation))
+        state = unit['ActiveState']
+        return state if state in ('inactive', 'failed', 'active', 'activating', 'deactivating') else 'unverified'
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return 'unverified'
+
+
+def worker_failure_sites(supervision, operation):
+    # Publish coordinates from the verified product source only. The journal
+    # can contain runtime data and its raw lines must stay on the runner.
+    worker = supervision.unit_name(operation)
+    output = run(['/usr/bin/journalctl', '--no-pager', '--quiet', '--output=cat',
+                  '--lines=100', '_SYSTEMD_UNIT=' + worker], timeout=5, code='worker-failure-journal-unavailable')
+    bootstrap = str(supervision.operation_directory(STATE, operation) / 'bootstrap/scripts')
+    origins = (bootstrap, str(HOST))
+    files = {item.name for item in SCRIPTS.glob('orbis-*.py')}
+    sites = []
+    for origin in origins:
+        pattern = re.escape(origin) + r'/([a-z0-9-]+\.py)", line ([1-9][0-9]{0,4}), in [a-zA-Z_][a-zA-Z0-9_<>]*'
+        locations = [{'file': match[1], 'line': int(match[2])}
+                     for match in re.finditer(r'^  File "' + pattern + r'$', output, re.MULTILINE)
+                     if match[1] in files]
+        sites.extend(locations)
+    return sites[-20:]
+
+
 def failure_readback(environment, result):
     phase = result.get('phase')
     if phase not in ('guided-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
-                     'checkpoint-recovery', 'committed-recovery', 'installed-private-network',
+                     'in-app-update-apply', 'checkpoint-recovery', 'committed-recovery', 'installed-private-network',
                      'installed-app-cli', 'installed-store-cli-update'):
         return
     try:
@@ -1975,6 +2004,10 @@ def failure_readback(environment, result):
                     'diagnostic-target-mismatch')
             phases, _ = component_journal(directory, operation, target_body)
             result['componentJournalPhases'] = list(phases)
+        if phase == 'in-app-update-apply' and job.get('worker'):
+            result['otaWorkerState'] = ota_worker_state(operation)
+            supervision = load('orbis-host-upgrade-supervision')
+            result['otaWorkerFailureSites'] = worker_failure_sites(supervision, operation)
         if phase == 'checkpoint-recovery':
             result['reconciliationClaims'] = sum(bool(re.fullmatch(r'reconciliation-[a-f0-9]{32}\.json', name)) for name in names)
             supervision = load('orbis-host-upgrade-supervision')
