@@ -2037,9 +2037,27 @@ def legacy_overlay_preflight(service, saved):
             return {'stage': 'controller-publication', 'outcome': 'different'}
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as error:
         frames = traceback.extract_tb(error.__traceback__)
+        if error.__cause__ is not None:
+            frames.extend(traceback.extract_tb(error.__cause__.__traceback__))
         sites = [f'{path.name}:{frame.lineno}' for frame in frames if (path := Path(frame.filename)).parent == HOST
                  and re.fullmatch(r'orbis-[a-z0-9-]+\.py', path.name)]
-        return {'stage': stage, 'outcome': 'refused', 'installedSites': sites[-6:]}
+        result = {'stage': stage, 'outcome': 'refused', 'installedSites': sites[-6:]}
+        if stage == 'docker-sockets':
+            comparisons = {'rawOrderChanges': 0, 'actualMountChanges': 0}
+            try:
+                for name in ('runtipi', 'runtipi-reverse-proxy'):
+                    for _ in range(8):
+                        before = runtime.inspect(name)
+                        after = runtime.inspect(before['Id'])
+                        left, right = before['Mounts'], after['Mounts']
+                        comparisons['rawOrderChanges'] += left != right
+                        comparisons['actualMountChanges'] += sorted(left, key=lambda mount: mount['Destination']) != sorted(
+                            right, key=lambda mount: mount['Destination'])
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+                pass
+            else:
+                result['mountComparisons'] = comparisons
+        return result
     return {'stage': 'controller-snapshot', 'outcome': 'verified'}
 
 
