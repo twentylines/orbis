@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Validate installed upgrade receipts before publishing either release of a pair."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from importlib.util import module_from_spec, spec_from_file_location
+
+
+REPO = "twentylines/orbis"
+REHEARSAL_WORKFLOW = ".github/workflows/draft-upgrade-runtime.yml"
+PUBLISH_WORKFLOW = ".github/workflows/release.yml"
+TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}-beta\.[0-9]{1,8}")
+RUN = re.compile(r"[1-9][0-9]{0,19}")
+SHA = re.compile(r"[a-f0-9]{40}")
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+PUBLIC = "public-discovery-after-enrollment"
+INSTALLER_ASSETS = {"install-orbis.py": 1024 * 1024, "orbis-installer-manifest.json": 65536,
+                    "orbis-installer.tar.gz": 64 * 1024 * 1024}
+PRE_EFFECT = ("pre-effect-recovery-complete", "preEffectTerminalVerified", "componentEffectsAbsent")
+CASES = {
+    "source-selection-recovery": PRE_EFFECT,
+    "target-custody-recovery": PRE_EFFECT,
+    "checkpoint-recovery": ("checkpoint-recovery-complete", "componentTerminalVerified", "originalReleaseVerified"),
+    "core-commit-recovery": ("complete", "committedReconciliationVerified", "componentTerminalVerified"),
+    "installed-cli-update": ("complete", "installedAppUpdateVerified", "installedAppBackupVerified"),
+    "updates-after-enrollment": ("complete", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
+    "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "updatesPlanApplyVerified",
+                               "stableBridgeVerified", "componentTerminalVerified"),
+    PUBLIC: ("complete", "legacyQualifiedTargetHiddenVerified", "stableBridgeVerified", "updatesPlanApplyVerified",
+             "updatesApiVerified", "componentTerminalVerified"),
+}
+
+REQUIRED_CASES = (CASES.keys() - {PUBLIC}) | {"adopted-layout-updates-arm64"}
+
+
+class Refused(ValueError):
+    pass
+
+
+def need(condition, message):
+    if not condition:
+        raise Refused(message)
+
+
+def release_assets(role):
+    name = "release-manifest.json" if role == "bridge" else "qualified-release-manifest.json"
+    return {name: 16 * 1024, **INSTALLER_ASSETS}
+
+
+def run(*args):
+    return subprocess.check_output(args, timeout=120)
+
+
+def gh(*args):
+    return run("gh", *args)
+
+
+def rehearsal_receipt(result, environment):
+    case = environment["DRAFT_UPGRADE_CASE"]
+    phase, *requirements = CASES[case]
+    architecture = environment["DRAFT_ARCHITECTURE"]
+    need(architecture in {"amd64", "arm64"} and result.get("rehearsalArchitecture") == architecture,
+         "The installed runner did not verify the requested architecture.")
+    receipt_case = case if architecture == "amd64" else f"{case}-arm64"
+    bridge_run, target_run = (int(environment[f"DRAFT_{role}_RUN"]) for role in ("BRIDGE", "TARGET"))
+    bridge_tag, target_tag = (environment[f"DRAFT_{role}_TAG"] for role in ("BRIDGE", "TARGET"))
+    commit = environment.get("DRAFT_RELEASE_COMMIT") or environment["GITHUB_SHA"]
+    bridge_digest, target_digest = (result[f"draft{role}Digest"] for role in ("Source", "Target"))
+    progress = result["targetProgress"]
+    need(
+        result.get("schema") == "orbis.official-upgrade-runtime.v1"
+        and result.get("passed") is True and result.get("phase") == phase
+        and result.get("draftRehearsal") == case
+        and result.get("draftPublisherRuns") == [bridge_run, target_run]
+        and result.get("markerChecks") == 2
+        and all(result.get(field) is True for field in requirements)
+        and progress.get("boundToTerminalOperation") is True
+        and type(progress.get("boundSamples")) is int and progress["boundSamples"] > 0
+        and progress.get("missingSamplesBetweenBoundReads") == 0,
+        "Installed upgrade evidence is incomplete.",
+    )
+    if case == PUBLIC:
+        need(
+            result.get("runtipi") == "4.12.0"
+            and result.get("draftManifestAsset") == "qualified-release-manifest.json"
+            and (result.get("target"), result.get("targetCommit"), result.get("targetDigest"))
+            == (target_tag, commit, target_digest),
+            "Public discovery evidence does not match the qualified release.",
+        )
+    approval = {
+        "schema": "orbis.ota-rehearsal.v1", "case": receipt_case, "commit": commit,
+        "bridge": {"tag": bridge_tag, "publisher": bridge_run, "digest": bridge_digest,
+                   "assets": result["draftAssetDigests"][bridge_tag]},
+        "target": {"tag": target_tag, "publisher": target_run, "digest": target_digest,
+                   "assets": result["draftAssetDigests"][target_tag]},
+    }
+    return validate_receipt(approval, receipt_case)
+
+
+def validate_receipt(receipt, case):
+    need(
+        isinstance(receipt, dict) and set(receipt) == {"schema", "case", "commit", "bridge", "target"}
+        and receipt["schema"] == "orbis.ota-rehearsal.v1" and receipt["case"] == case
+        and SHA.fullmatch(receipt["commit"]),
+        "The rehearsal receipt has an invalid identity.",
+    )
+    for role in ("bridge", "target"):
+        item = receipt[role]
+        need(
+            isinstance(item, dict) and set(item) == {"tag", "publisher", "digest", "assets"}
+            and TAG.fullmatch(item["tag"]) and DIGEST.fullmatch(item["digest"])
+            and type(item["publisher"]) is int and RUN.fullmatch(str(item["publisher"])),
+            "The rehearsal receipt has an invalid release identity.",
+        )
+        assets = item["assets"]
+        need(isinstance(assets, dict) and assets.keys() == release_assets(role).keys()
+             and all(DIGEST.fullmatch(digest) for digest in assets.values()),
+             "The rehearsal did not verify all required release assets.")
+    need(
+        all(receipt["bridge"][field] != receipt["target"][field] for field in ("tag", "publisher", "digest")),
+        "An OTA pair must contain two distinct releases.",
+    )
+    return receipt
+
+
+def workflow(run_id, path):
+    need(RUN.fullmatch(str(run_id)), "A workflow run ID is invalid.")
+    state = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
+    need(
+        state["path"].partition("@")[0] == path and state["head_branch"] == "main"
+        and state["head_repository"]["full_name"] == REPO and state["event"] == "workflow_dispatch"
+        and state["status"] == "completed" and state["conclusion"] == "success"
+        and type(state["run_attempt"]) is int and state["run_attempt"] >= 1,
+        "The required workflow run did not pass on main.",
+    )
+    return state
+
+
+def download_receipt(run_id, case, work):
+    state = workflow(run_id, REHEARSAL_WORKFLOW)
+    artifact_name = f"orbis-ota-rehearsal-{run_id}-{state['run_attempt']}"
+    assets = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"))["artifacts"]
+    found = [item for item in assets if item["name"] == artifact_name]
+    need(
+        len(found) == 1 and found[0]["expired"] is False and 0 < found[0]["size_in_bytes"] <= 4096,
+        "The exact successful rehearsal has no valid receipt.",
+    )
+    directory = work / str(run_id)
+    directory.mkdir()
+    gh("run", "download", str(run_id), "--repo", REPO, "--name", artifact_name, "--dir", str(directory))
+    body = directory / "rehearsal.json"
+    need(list(directory.iterdir()) == [body] and 0 < body.stat().st_size <= 4096, "Unexpected rehearsal artifact.")
+    return validate_receipt(json.loads(body.read_bytes()), case)
+
+
+def chosen_pair(case_runs, public_run, work):
+    cases = REQUIRED_CASES
+    need(isinstance(case_runs, dict) and case_runs.keys() == cases, "Supply one passing run for each required rehearsal.")
+    runs = list(case_runs.values())
+    need(
+        all(type(value) is int and RUN.fullmatch(str(value)) for value in runs) and len(set(runs)) == len(cases),
+        "Each required rehearsal must use a distinct workflow run.",
+    )
+    need(public_run is None or public_run not in runs, "The public rehearsal must be a separate run.")
+    receipts = [download_receipt(case_runs[case], case, work) for case in sorted(cases)]
+    if public_run is not None:
+        receipts.append(download_receipt(public_run, PUBLIC, work))
+    for item in receipts:
+        item.pop("case")
+    pair = receipts[0]
+    need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
+    return pair
+
+
+def load_script(name):
+    spec = spec_from_file_location(name.replace("-", "_"), Path(__file__).resolve().parents[2] / "scripts" / f"{name}.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def release(identity, commit, base, draft, directory, reader):
+    tag = identity["tag"]
+    need(workflow(identity["publisher"], PUBLISH_WORKFLOW)["head_sha"] == commit, "The publisher source changed.")
+    need(reader.git_tag_commit(tag) == commit, "The release tag source changed.")
+    metadata = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "tagName,isDraft,isPrerelease,assets"))
+    manifest = "release-manifest.json" if base == "4.10.1" else "qualified-release-manifest.json"
+    limits = release_assets("bridge" if base == "4.10.1" else "target")
+    assets = {entry["name"]: entry for entry in metadata["assets"]}
+    need(
+        (metadata["tagName"], metadata["isDraft"], metadata["isPrerelease"]) == (tag, draft, True)
+        and len(metadata["assets"]) == len(limits) and assets.keys() == limits.keys()
+        and all(type(entry["size"]) is int and 0 < entry["size"] <= limits[name]
+                and entry["digest"] == identity["assets"][name] for name, entry in assets.items()),
+        "The candidate visibility or release assets changed.",
+    )
+    path = directory / manifest
+    directory.mkdir()
+    gh("release", "download", tag, "--repo", REPO, "--dir", str(directory), "--pattern", manifest)
+    core = path.read_bytes()
+    entry = assets[manifest]
+    need(len(core) == entry["size"] and "sha256:" + hashlib.sha256(core).hexdigest() == entry["digest"],
+         "The Core manifest does not match the installed rehearsals.")
+    value = reader.PLAN.validate_manifest(json.loads(core))
+    need(
+        (value["tag"], value["commit"], value["digest"], value["runtipiCompatibility"], value["image"])
+        == (tag, commit, identity["digest"], base, f"ghcr.io/{REPO}"),
+        "The release manifest does not match the installed rehearsals.",
+    )
+    if not draft:
+        checked = reader.check(tag)
+        need(checked["commit"] == commit and checked["image"] == f"ghcr.io/{REPO}@{identity['digest']}",
+             "Public release readback does not match qualification.")
+
+
+def promote(case_runs, public_run, output, directory):
+    need(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
+         "OTA rollout requires the canonical main branch.")
+    pair = chosen_pair(case_runs, public_run, directory)
+    commit = pair["commit"]
+    current = os.environ["GITHUB_SHA"]
+    need(SHA.fullmatch(current) and run("git", "rev-parse", "HEAD").decode().strip() == current,
+         "The release gate checkout changed.")
+    run("git", "merge-base", "--is-ancestor", commit, current)
+    bridge, target = pair["bridge"], pair["target"]
+    reader = load_script("orbis-release-check")
+    release(bridge, commit, "4.10.1", True, directory / "bridge", reader)
+    release(target, commit, "4.12.0", public_run is None, directory / "target", reader)
+    need(reader.PLAN.POLICY.version_order(bridge["tag"], target["tag"]) == -1, "The bridge must precede the target.")
+    need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
+         "Main changed while the OTA qualifications were being checked.")
+    identity = target if public_run is None else bridge
+    gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
+    with output.open("a") as stream:
+        stream.write(f"bridge_tag={bridge['tag']}\nbridge_run={bridge['publisher']}\n"
+                     f"target_tag={target['tag']}\ntarget_run={target['publisher']}\nrelease_commit={commit}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    seal = modes.add_parser("seal")
+    seal.add_argument("result", type=Path)
+    seal.add_argument("receipt", type=Path)
+    dispatch = modes.add_parser("promote")
+    dispatch.add_argument("--case-runs", required=True)
+    dispatch.add_argument("--public-run", type=int)
+    dispatch.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.mode == "seal":
+        approval = rehearsal_receipt(json.loads(args.result.read_bytes()), os.environ)
+        with args.receipt.open("x") as output:
+            json.dump(approval, output, sort_keys=True)
+    else:
+        with tempfile.TemporaryDirectory(prefix=".orbis-ota-rollout-", dir=Path.cwd()) as work:
+            promote(json.loads(args.case_runs), args.public_run, args.output, Path(work))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refused as exc:
+        raise SystemExit(str(exc)) from None
+    except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"OTA release verification refused ({type(exc).__name__}).") from None

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'New Nightly tag, for example v0.6.0-beta.1'
+        description: 'New Orbis release candidate tag, for example v0.9.2-beta.22'
         required: true
         type: string
       runtipi_412:
@@ -12,12 +12,9 @@ on:
         type: boolean
         default: false
       candidate_only:
-        description: 'Keep this build out of the public update catalogue while it is being verified'
+        description: 'Deprecated compatibility input. All builds are draft candidates.'
         type: boolean
-        default: false
-  push:
-    tags:
-      - 'v*'
+        default: true
 
 permissions:
   contents: read
@@ -46,7 +43,6 @@ jobs:
       DOCKER_BUILD_SUMMARY: 'false'
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       RUNTIPI_COMPATIBILITY: ${{ inputs.runtipi_412 && '4.12.0' || '4.10.1' }}
-      CANDIDATE_ONLY: ${{ inputs.candidate_only && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,12 +60,8 @@ jobs:
         run: python3 scripts/orbis-release-metadata.py --tag "$RELEASE_TAG" --notes "releases/${RELEASE_TAG}.md" --github-output "$GITHUB_OUTPUT"
 
       - name: Prepare an unpushed local candidate ref for source-bound metadata
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          IS_PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          test "$IS_PRERELEASE" = true
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
           else
@@ -157,13 +149,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.sha }}
         run: |
-          flags=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            flags+=(--create-tag)
-          fi
-          python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" "${flags[@]}"
+          python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" --create-tag
 
-      - name: Create GitHub release or unpublished update candidate
+      - name: Create an unpublished update candidate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPLAY_VERSION: ${{ steps.metadata.outputs.displayVersion }}
@@ -183,20 +171,12 @@ jobs:
           if [[ "$IS_PRERELEASE" == true ]]; then
             flags+=(--prerelease)
           fi
-          if [[ "$CANDIDATE_ONLY" == true || "$RUNTIPI_COMPATIBILITY" == 4.12.0 ]]; then
-            # Legacy updaters discover public releases before checking compatibility.
-            flags+=(--draft --latest=false)
-          elif [[ "$IS_PRERELEASE" == true ]]; then
-            flags+=(--latest=false)
-          else
-            flags+=(--latest)
-          fi
-          gh release create "$RELEASE_TAG" "$core_manifest_asset" installer-assets/install-orbis.py installer-assets/orbis-installer-manifest.json installer-assets/orbis-installer.tar.gz "${flags[@]}"
+          # Public rollout requires installed qualification of these exact assets.
+          gh release create "$RELEASE_TAG" "$core_manifest_asset" installer-assets/install-orbis.py installer-assets/orbis-installer-manifest.json installer-assets/orbis-installer.tar.gz "${flags[@]}" --draft --latest=false
 
-      - name: Verify the GitHub release is public
-        if: env.CANDIDATE_ONLY == 'false' && env.RUNTIPI_COMPATIBILITY == '4.10.1'
+      - name: Verify the GitHub candidate is a draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "$RELEASE_TAG" --json tagName,isDraft,publishedAt |
-            jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and .isDraft == false and .publishedAt != null' > /dev/null
+          gh release view "$RELEASE_TAG" --json tagName,isDraft |
+            jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and .isDraft == true' > /dev/null

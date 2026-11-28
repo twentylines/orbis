@@ -2089,6 +2089,17 @@ class HostService:
         return None
 
     def core_operation_progress(self):
+        # A producer can atomically replace a protected record during its read.
+        # Recheck the entire observation and keep every identity check in place.
+        for attempt in range(3):
+            try:
+                return self._read_core_operation_progress()
+            except (OSError, ValueError):
+                if attempt == 2:
+                    raise
+                time.sleep(0.015)
+
+    def _read_core_operation_progress(self):
         job = self.read_core_operation_record(self.job_file, optional=True)
         if job is None:
             return {"version": 1, "job": None}

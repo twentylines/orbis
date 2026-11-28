@@ -64,6 +64,7 @@ STABLE_SENTINEL = {'version': '0.1.0-dev.19', 'sha256': '4a3c29039b768dbae15a562
 PAIRED_SENTINEL = {'version': '0.1.0-dev.25', 'sha256': 'f6a90314f76a9e9367741e16ce55fc2bf8dd88105ac6964aea3d2c6ffb6c1f16',
                    'sourceCommit': '79df3acbdadb35630f471a35d17cd4d6a711eccb'}
 DRAFT_SENTINEL_PINS = {}
+FIXTURE_ARCHITECTURES = {'amd64': 'x86_64', 'arm64': 'aarch64'}
 ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 65536,
           'orbis-installer.tar.gz': 64 * 1024 * 1024, 'release-manifest.json': 16384}
 CORE_MANIFEST = 'release-manifest.json'
@@ -238,7 +239,8 @@ def protect_fixture_timezone():
 
 
 def preflight(environment):
-    require(os.getuid() == os.geteuid() == 0 and sys.platform == 'linux' and platform.machine() == 'x86_64'
+    machine = FIXTURE_ARCHITECTURES.get(environment.get('DRAFT_ARCHITECTURE', 'amd64'))
+    require(os.getuid() == os.geteuid() == 0 and sys.platform == 'linux' and platform.machine() == machine
             and environment.get('GITHUB_ACTIONS') == 'true' and environment.get('RUNNER_ENVIRONMENT') == 'github-hosted'
             and environment.get('GITHUB_REPOSITORY') == REPO and environment.get('GITHUB_REF') == 'refs/heads/main'
             and Path('/run/systemd/system').is_dir(), 'hosted-root-scope-required')
@@ -330,9 +332,10 @@ def publisher(pin, reader, boot, launcher, token, *, staged_draft=False):
         require((publication.get('conclusion'), publication.get('head_sha'), publication.get('path', '').partition('@')[0])
                 == ('success', commit, '.github/workflows/release.yml'), 'official-publisher-mismatch')
     checked = reader.check(tag)
+    runner = next(arch for arch, machine in FIXTURE_ARCHITECTURES.items() if machine == platform.machine())
     require((checked['tag'], checked['commit'], checked['image'], checked['runtipiCompatibility'],
              checked['installationProtocol']) == (tag, commit, f'{IMAGE}@{digest}', base, 'orbis.installation-state.v1')
-            and 'linux/amd64' in checked['platforms'], 'official-image-mismatch')
+            and f'linux/{runner}' in checked['platforms'], 'official-image-mismatch')
 
     published = json.loads(fetch(f'{api}/releases/tags/{tag}', 512 * 1024))
     assets = published['assets']
@@ -1313,9 +1316,32 @@ def verify_committed_return(source, target, result):
 
 def prepare_adopted_layout_fixture():
     """Reproduce retained Keep history and helper bytecode from an older install."""
-    # The original fresh installer requires a private root. Reproduce the
-    # later shared layout before sealing its adopted directory identity.
+    reset = load('orbis-reset-authority')
+    apps = load('orbis-install-apps')
+    reset_daemon = apps.digest_daemon(apps.Docker('default'))
+    fresh = reset.read_external_enrollment(ROOT, reset_daemon, 'default')
+    path = reset.external_directory(ROOT)
+    mounts = json.loads(run(DOCKER + ['inspect', '--format', '{{json .Mounts}}', 'runtipi']))
+    reset.require_runtime(ROOT, mounts, fresh)
+    require(fresh['schema'] == reset.SCHEMA_V3 and not any(path.iterdir()), 'legacy-fixture-fresh-reset-in-use')
+
+    # The original fresh install has a private root and a v3 reset receipt.
+    # The adopted legacy layout uses a reviewed v4 reset mount. Preserve the
+    # original fixture authority and recreate only its disposable controller.
+    run(DOCKER + ['stop', '--time', '10', 'runtipi'], timeout=25, code='legacy-fixture-stop-refused')
+    archive = path.parent.with_name('.' + path.parent.name + '-fixture-v3')
+    require(not os.path.lexists(archive), 'legacy-fixture-reset-history-exists')
+    path.parent.rename(archive)
     ROOT.chmod(0o775)
+    plan = reset.review_external_legacy(ROOT, reset_daemon, 'default')
+    adopted = reset.prepare_external_reviewed(ROOT, reset_daemon, 'default', reset.review_plan_sha256(plan))
+    require(adopted['schema'] == reset.SCHEMA_V4, 'legacy-fixture-reviewed-reset-refused')
+    run(DOCKER + load('orbis-host').compose_args(ROOT) + [
+        'up', '--detach', '--no-deps', '--force-recreate', '--no-build', '--pull', 'never',
+        '--wait', '--wait-timeout', '180', 'runtipi'], timeout=210, code='legacy-fixture-restart-refused')
+    mounts = json.loads(run(DOCKER + ['inspect', '--format', '{{json .Mounts}}', 'runtipi']))
+    reset.require_runtime(ROOT, mounts, reset.read_external_enrollment(ROOT, reset_daemon, 'default'))
+    check_host(STABLE)
     layout = load('orbis-host-layout')
     daemon = run(DOCKER + ['info', '--format', '{{.ID}}'])
     plan = layout.review(ROOT, daemon, 'default')
@@ -1467,9 +1493,15 @@ def fixture(environment, result, resources):
         resources.enter_context(transport.activate())
         result['draftTransport'] = True
         result['draftRehearsal'] = draft_case
+        result['rehearsalArchitecture'] = environment.get('DRAFT_ARCHITECTURE', 'amd64')
         result['draftPublisherRuns'] = [predecessor[4], target[4]]
         result['draftSourceDigest'] = predecessor[2]
         result['draftTargetDigest'] = target[2]
+        result['draftAssetDigests'] = {
+            pin[0]: {item['name']: item['digest'] for item in json.loads(
+                transport.read(private_input / pin[0] / 'metadata.json', 16384))['assets']}
+            for pin in (predecessor, target)
+        }
     result['phase'] = 'publisher'
     modules = [load(name) for name in ('orbis-release-check', 'install-orbis', 'orbis-host-upgrade-launcher')]
     source, candidate = [publisher(pin, *modules, environment.get('GITHUB_TOKEN'), staged_draft=bool(draft_case))

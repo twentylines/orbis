@@ -1,0 +1,68 @@
+name: Qualify Orbis OTA rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      case_runs:
+        description: JSON object mapping every private rehearsal to its successful run ID
+        required: true
+        type: string
+      public_run:
+        description: Leave blank to start public discovery. Supply its successful run ID to release the bridge and installer.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbis-ota-rollout
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require installed upgrade evidence and publish the appropriate release
+        id: promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CASE_RUNS: ${{ inputs.case_runs }}
+          PUBLIC_RUN: ${{ inputs.public_run }}
+        run: |
+          public=()
+          if [[ -n "$PUBLIC_RUN" ]]; then
+            public+=(--public-run "$PUBLIC_RUN")
+          fi
+          python3 -B .github/scripts/orbis-ota-release-gate.py promote --case-runs "$CASE_RUNS" "${public[@]}" --output "$GITHUB_OUTPUT"
+
+      - name: Start the installable Nightly catalogue rehearsal
+        if: inputs.public_run == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRIDGE: ${{ steps.promotion.outputs.bridge_tag }}
+          BRIDGE_RUN: ${{ steps.promotion.outputs.bridge_run }}
+          TARGET: ${{ steps.promotion.outputs.target_tag }}
+          TARGET_RUN: ${{ steps.promotion.outputs.target_run }}
+          RELEASE_COMMIT: ${{ steps.promotion.outputs.release_commit }}
+        run: |
+          gh workflow run draft-upgrade-runtime.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f rehearsal=public-discovery-after-enrollment -f release_commit="$RELEASE_COMMIT" \
+            -f bridge_tag="$BRIDGE" -f bridge_run="$BRIDGE_RUN" -f target_tag="$TARGET" -f target_run="$TARGET_RUN"
+
+      - name: Start installer endpoint verification
+        if: inputs.public_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_RUN: ${{ inputs.public_run }}
+        run: gh workflow run installer-site.yml --repo "$GITHUB_REPOSITORY" --ref main -f qualified_runtime_run="$PUBLIC_RUN"

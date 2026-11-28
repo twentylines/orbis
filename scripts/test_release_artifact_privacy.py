@@ -712,32 +712,30 @@ class ArtifactTests(unittest.TestCase):
 
     def test_release_flags_keep_unqualified_updates_out_of_public_discovery(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
+        triggers = workflow.split("\npermissions:", 1)[0]
+        self.assertNotIn("  push:", triggers)
         start = workflow.index('          flags=(--verify-tag')
-        end = workflow.index('          gh release create', start)
-        script = workflow[start:end] + 'printf "%s\\n" "${flags[@]}"\n'
-        for base in ('4.10.1', '4.12.0'):
-            for candidate in (False, True):
-                for prerelease in (False, True):
-                    with self.subTest(base=base, candidate=candidate, prerelease=prerelease):
-                        environment = {
-                            **os.environ,
-                            'RUNTIPI_COMPATIBILITY': base,
-                            'CANDIDATE_ONLY': str(candidate).lower(),
-                            'IS_PRERELEASE': str(prerelease).lower(),
-                            'DISPLAY_VERSION': '0.9.2',
-                        }
-                        result = subprocess.run(
-                            ['/bin/bash', '--noprofile', '--norc', '-eu', '-c', script],
-                            env=environment, check=True, capture_output=True, text=True,
-                        )
-                        draft = candidate or base == '4.12.0'
-                        expected = ['--verify-tag', '--title', 'Orbis 0.9.2', '--notes-file', 'release-notes.md']
-                        if prerelease:
-                            expected.append('--prerelease')
-                        if draft:
-                            expected.append('--draft')
-                        expected.append('--latest=false' if draft or prerelease else '--latest')
-                        self.assertCountEqual(result.stdout.splitlines(), expected)
+        end = workflow.index('\n\n      - name: Verify the GitHub candidate is a draft', start)
+        script = 'gh() { printf "%s\\n" "$@"; }\n' + workflow[start:end]
+        for prerelease in (False, True):
+            with self.subTest(prerelease=prerelease):
+                environment = {
+                    **os.environ,
+                    'RELEASE_TAG': TAG,
+                    'CANDIDATE_ONLY': 'false',
+                    'core_manifest_asset': 'release-manifest.json',
+                    'IS_PRERELEASE': str(prerelease).lower(),
+                    'DISPLAY_VERSION': '0.9.2',
+                }
+                result = subprocess.run(
+                    ['/bin/bash', '--noprofile', '--norc', '-eu', '-c', script],
+                    env=environment, check=True, capture_output=True, text=True,
+                )
+                fields = result.stdout.splitlines()
+                self.assertIn('--draft', fields)
+                self.assertIn('--latest=false', fields)
+                self.assertNotIn('--latest', fields)
+                self.assertEqual('--prerelease' in fields, prerelease)
 
     def test_candidate_workflow_cannot_create_release_or_git_refs(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/candidate.yml').read_text()
@@ -755,7 +753,7 @@ class ArtifactTests(unittest.TestCase):
     def test_coordinated_drafts_upload_only_the_qualified_manifest_name(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
         start = workflow.index('          core_manifest_asset=release-manifest.json')
-        end = workflow.index('\n\n      - name: Verify the GitHub release is public', start)
+        end = workflow.index('\n\n      - name: Verify the GitHub candidate is a draft', start)
         shell = 'gh() { printf "%s\\n" "$@"; }\n' + workflow[start:end]
         original = b'{"schema":"approved fixture manifest"}\n'
         (self.root / 'release-manifest.json').write_bytes(original)
@@ -765,7 +763,7 @@ class ArtifactTests(unittest.TestCase):
                                         cwd=self.root, capture_output=True, check=True, text=True,
                                         env={**os.environ, 'RELEASE_DIR': str(self.root), 'RELEASE_TAG': TAG,
                                              'RUNTIPI_COMPATIBILITY': base, 'DISPLAY_VERSION': TAG,
-                                             'IS_PRERELEASE': 'true', 'CANDIDATE_ONLY': 'true'})
+                                             'IS_PRERELEASE': 'true'})
                 filenames = [Path(line).name for line in result.stdout.splitlines() if line.endswith('release-manifest.json')]
                 self.assertEqual(filenames, [asset])
                 self.assertEqual((self.root / asset).read_bytes(), original)

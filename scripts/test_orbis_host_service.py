@@ -1166,6 +1166,40 @@ class HostServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.service.core_operation_progress()
 
+    def test_core_progress_reopens_a_job_replaced_during_a_protected_read(self):
+        @contextmanager
+        def private_fixture_directory(path):
+            descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                yield descriptor
+            finally:
+                os.close(descriptor)
+
+        identifier = str(uuid.uuid4())
+        snapshot = self.snapshots / f"orbis-{TARGET['tag']}-{identifier}"
+        job = {'schema': 'orbis.host-service-job.v1', 'id': identifier, 'state': 'running',
+               'snapshot': str(snapshot), 'targetTag': TARGET['tag'], 'current': CURRENT, 'target': TARGET}
+        SERVICE.write_private(self.service.job_file, job)
+        original = SERVICE.HOST.AUTHORITY.protected_file
+        replaced = False
+
+        @contextmanager
+        def replace_before_seal(directory, name, maximum):
+            nonlocal replaced
+            with original(directory, name, maximum) as body:
+                if name == self.service.job_file.name and not replaced:
+                    replaced = True
+                    SERVICE.write_private(self.service.job_file, {**job, 'state': 'recovering'})
+                yield body
+
+        with mock.patch.object(SERVICE.HOST.AUTHORITY, 'protected_directory', side_effect=private_fixture_directory), \
+                mock.patch.object(SERVICE.HOST.AUTHORITY, 'OWNER', os.geteuid()), \
+                mock.patch.object(SERVICE.HOST.AUTHORITY, 'protected_file', side_effect=replace_before_seal):
+            response = self.service.core_operation_progress()
+        self.assertTrue(replaced)
+        self.assertEqual(response, {'version': 1, 'job': {'id': identifier, 'targetTag': TARGET['tag'],
+                                                         'state': 'recovering', 'phase': 'recovering'}})
+
     def test_status_reads_durable_startup_progress_only_for_the_matching_active_transaction(self):
         identifier = str(uuid.uuid4())
         snapshot = self.snapshots / f"orbis-{TARGET['tag']}-{identifier}"
