@@ -71,8 +71,12 @@ def accept(runtime, cookie, source, target):
     if source[3] != target[3]:
         runtime.require(plan.get('backupPolicy') == 'automatic', 'ota-cross-base-checkpoint-missing')
     # A lost reply is never retried. The protected job must settle under this exact ID.
-    accepted, _ = runtime.http('POST', HOST + '/apply', body={'planId': plan['planId']},
-                               cookie=cookie, timeout=45, expect=(202,))
+    try:
+        accepted, _ = runtime.http('POST', HOST + '/apply', body={'planId': plan['planId']},
+                                   cookie=cookie, timeout=45, expect=(202,))
+    except runtime.Refused as error:
+        error.evidence['reviewedPlanId'] = plan['planId']
+        raise
     runtime.require(isinstance(accepted, dict) and accepted.get('jobId') == plan['planId']
                     and accepted.get('state') in ACTIVE, 'ota-accepted-operation-invalid')
     return accepted['jobId']

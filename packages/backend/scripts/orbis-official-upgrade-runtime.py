@@ -64,6 +64,7 @@ STABLE_SENTINEL = {'version': '0.1.0-dev.19', 'sha256': '4a3c29039b768dbae15a562
 PAIRED_SENTINEL = {'version': '0.1.0-dev.25', 'sha256': 'f6a90314f76a9e9367741e16ce55fc2bf8dd88105ac6964aea3d2c6ffb6c1f16',
                    'sourceCommit': '79df3acbdadb35630f471a35d17cd4d6a711eccb'}
 DRAFT_SENTINEL_PINS = {}
+VERIFIED_REFUSAL_SITES = {}
 FIXTURE_ARCHITECTURES = {'amd64': 'x86_64', 'arm64': 'aarch64'}
 ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 65536,
           'orbis-installer.tar.gz': 64 * 1024 * 1024, 'release-manifest.json': 16384}
@@ -377,7 +378,11 @@ def publisher(pin, reader, boot, launcher, token, *, staged_draft=False):
     path = WORK / (tag + '.py')
     with path.open('xb') as output:
         output.write(files['install-orbis.py'])
-    return path, installer_signals(closure), {name: (len(body), sha(body)) for name, body in closure.items()}
+    signals = installer_signals(closure)
+    for message, exact, site in signals:
+        if exact:
+            VERIFIED_REFUSAL_SITES.setdefault(message, set()).add((tag, site))
+    return path, signals, {name: (len(body), sha(body)) for name, body in closure.items()}
 
 
 def installer_failure(path, signals=()):
@@ -708,6 +713,11 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
                     }
                     if isinstance(message, str):
                         reason['updateRefusal'] = notices.get(message, 'unclassified')
+                        sites = sorted(VERIFIED_REFUSAL_SITES.get(message.encode(), ()))
+                        if sites:
+                            reason['verifiedUpdateRefusalSites'] = [
+                                {'tag': tag, 'site': site} for tag, site in sites[:8]
+                            ]
             raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status, **reason)
         mime = (response.getheader('Content-Type') or '').split(';')[0]
         return (json.loads(data) if data and mime == 'application/json' else None,
@@ -2024,6 +2034,16 @@ def failure_readback(environment, result):
         service = load('orbis-host-service', HOST)
         job = service.read_private(STATE / 'job.json')
         if not job or job.get('target', {}).get('digest') != target[2] or job.get('current', {}).get('digest') != source[2]:
+            reviewed = result.get('reviewedPlanId')
+            if (isinstance(reviewed, str) and str(uuid.UUID(reviewed, version=4)) == reviewed and
+                    result.get('loopbackRoute') == 'update-apply'):
+                saved = service.read_private(STATE / f'plan-{reviewed}.json')
+                if (saved and saved.get('id') == reviewed and saved.get('target', {}).get('digest') == target[2]
+                        and saved.get('current', {}).get('digest') == source[2]):
+                    result['reviewedUpdatePlanVerified'] = True
+                    receipt = service.read_private(STATE / 'core-overlays' / reviewed / 'acceptance.json')
+                    if receipt and receipt.get('phase') in ('allocating', 'abort-approved', 'aborted', 'accepted'):
+                        result['updateOverlayAcceptance'] = receipt['phase']
             return
         state = job.get('state')
         if state in ('complete', 'running', 'interrupted', 'rolled-back', 'failed', 'recovering'):
