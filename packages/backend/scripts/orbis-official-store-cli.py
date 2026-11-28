@@ -25,6 +25,31 @@ BACKUPS_ROUTE = '/api/backups/' + quote(URN, safe='')
 TASK_PHASES = {'preparing', 'pulling_images', 'stopping', 'backing_up', 'copying', 'archiving', 'saving',
                'migrating', 'publishing', 'starting', 'verifying', 'committing', 'recovering'}
 TASK_STATUSES = {'queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed', 'interrupted', 'unconfirmed'}
+RESET_REFUSALS = {
+    b'The Orbis state directory is not private.': 'state-directory',
+    b'The existing password reset request needs review.': 'existing-request',
+    b'Could not create the local password reset request.': 'request-write',
+    b'The local Orbis CLI key is unavailable.': 'cli-key',
+    b'Orbis could not confirm the password reset.': 'unconfirmed-api',
+    b'Orbis did not authorize the password reset.': 'unauthorized-api',
+    b'A password reset is already running.': 'active-reset',
+    b'The passwords do not match.': 'confirmation-mismatch',
+    b'Password reset cancelled.': 'cancelled',
+    b'Could not complete the command.': 'unexpected-cli-error',
+}
+
+
+def reset_refusal(runtime, received, exit_code):
+    reason = next((kind for message, kind in RESET_REFUSALS.items() if message in received), 'unrecognized')
+    evidence = {'resetCliRefusal': reason, 'resetCliExitCode': exit_code}
+    try:
+        mode = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'stat', '-c', '%a', '/data/state'],
+                           code='fixture-reset-state-mode-unavailable')
+        if re.fullmatch(r'[0-7]{3,4}', mode):
+            evidence['resetStateDirectoryMode'] = mode
+    except (runtime.Refused, OSError, subprocess.SubprocessError):
+        pass
+    return runtime.Refused('fixture-reset-terminal-refused', **evidence)
 
 
 def submit_operator_reset(runtime, password):
@@ -61,8 +86,9 @@ def submit_operator_reset(runtime, password):
             runtime.require(os.write(master, secret + b'\n') == len(secret) + 1, 'fixture-reset-input-incomplete')
         while read():
             pass
-        runtime.require(process.wait(timeout=5) == 0 and b'The Orbis operator password was reset.' in received,
-                        'fixture-reset-terminal-refused')
+        exit_code = process.wait(timeout=5)
+        if exit_code != 0 or b'The Orbis operator password was reset.' not in received:
+            raise reset_refusal(runtime, received, exit_code)
     finally:
         if process is not None and process.poll() is None:
             process.kill()
