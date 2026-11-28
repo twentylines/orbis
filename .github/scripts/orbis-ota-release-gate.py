@@ -21,6 +21,10 @@ RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 PUBLIC = "public-discovery-after-enrollment"
+LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
+LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
+LEGACY_CHECKS = ("complete", "legacyBridgeViaUpdatesVerified", "stableBridgeVerified",
+                 "updatesPlanApplyVerified", "componentTerminalVerified")
 INSTALLER_ASSETS = {"install-orbis.py": 1024 * 1024, "orbis-installer-manifest.json": 65536,
                     "orbis-installer.tar.gz": 64 * 1024 * 1024}
 PRE_EFFECT = ("pre-effect-recovery-complete", "preEffectTerminalVerified", "componentEffectsAbsent")
@@ -33,11 +37,15 @@ CASES = {
     "updates-after-enrollment": ("complete", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
     "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "updatesPlanApplyVerified",
                                "stableBridgeVerified", "componentTerminalVerified"),
+    LEGACY_CASES[0]: LEGACY_CHECKS,
+    LEGACY_CASES[1]: (*LEGACY_CHECKS, "adoptedLayoutUpgradeVerified"),
     PUBLIC: ("complete", "legacyQualifiedTargetHiddenVerified", "stableBridgeVerified", "updatesPlanApplyVerified",
              "updatesApiVerified", "componentTerminalVerified"),
 }
 
-REQUIRED_CASES = (CASES.keys() - {PUBLIC}) | {"adopted-layout-updates-arm64"}
+REQUIRED_CASES = (CASES.keys() - {PUBLIC}) | {
+    case + "-arm64" for case in ("adopted-layout-updates", *LEGACY_CASES)
+}
 
 
 class Refused(ValueError):
@@ -86,6 +94,17 @@ def rehearsal_receipt(result, environment):
         and progress.get("missingSamplesBetweenBoundReads") == 0,
         "Installed upgrade evidence is incomplete.",
     )
+    if case in LEGACY_CASES:
+        bridge_progress = result.get("legacyBridgeProgress") or {}
+        need(
+            (result.get("legacyStartTag"), result.get("legacyStartDigest")) == LEGACY_START
+            and bridge_progress.get("boundToTerminalOperation") is True
+            and type(bridge_progress.get("boundSamples")) is int and bridge_progress["boundSamples"] > 0
+            and bridge_progress.get("missingSamplesBetweenBoundReads") == 0
+            and len(bridge_progress.get("operations", ())) == len(progress.get("operations", ())) == 1
+            and bridge_progress["operations"] != progress["operations"],
+            "Legacy Updates must finish two distinct operations from the released installation with continuous progress.",
+        )
     if case == PUBLIC:
         need(
             result.get("runtipi") == "4.12.0"

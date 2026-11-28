@@ -25,7 +25,11 @@ def terminal(case, arch="amd64"):
         "draftAssetDigests": {ENV[f"DRAFT_{role.upper()}_TAG"]: {
             name: "sha256:" + "0" * 64 for name in gate.release_assets(role)
         } for role in ("bridge", "target")},
-        "targetProgress": {"boundToTerminalOperation": True, "boundSamples": 120, "missingSamplesBetweenBoundReads": 0},
+        "legacyStartTag": gate.LEGACY_START[0], "legacyStartDigest": gate.LEGACY_START[1],
+        "legacyBridgeProgress": {"boundToTerminalOperation": True, "boundSamples": 110,
+                                 "missingSamplesBetweenBoundReads": 0, "operations": ["bridge-operation"]},
+        "targetProgress": {"boundToTerminalOperation": True, "boundSamples": 120,
+                           "missingSamplesBetweenBoundReads": 0, "operations": ["target-operation"]},
         "runtipi": "4.12.0", "draftManifestAsset": "qualified-release-manifest.json",
         "target": ENV["DRAFT_TARGET_TAG"], "targetCommit": SOURCE, "targetDigest": "sha256:" + "b" * 64,
         **dict.fromkeys(requirements, True)
@@ -67,6 +71,24 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                     {"targetCommit": "f" * 40}, {"targetDigest": "sha256:" + "c" * 64}):
             with self.subTest(bad=bad), self.assertRaises(gate.Refused):
                 seal(gate.PUBLIC, {**terminal(gate.PUBLIC), **bad})
+
+    def test_completed_cli_bootstrap_cannot_replace_updates_from_the_legacy_release(self):
+        for case in gate.LEGACY_CASES:
+            self.assertIn(case, CASES)
+            self.assertIn(case + "-arm64", CASES)
+            for changed in (
+                {"legacyBridgeViaUpdatesVerified": False},
+                {"legacyStartTag": "v0.9.0"},
+                {"legacyStartDigest": "sha256:" + "a" * 64},
+                {"legacyBridgeProgress": {**terminal(case)["legacyBridgeProgress"], "missingSamplesBetweenBoundReads": 1}},
+                {"legacyBridgeProgress": {**terminal(case)["legacyBridgeProgress"], "operations": ["target-operation"]}},
+            ):
+                with self.subTest(case=case, changed=changed), self.assertRaises(gate.Refused):
+                    seal(case, {**terminal(case), **changed})
+        enrolled_only = {case: run for case, run in RUNS.items() if not case.startswith("legacy-")}
+        with patch.object(gate, "download_receipt") as download, self.assertRaises(gate.Refused):
+            gate.chosen_pair(enrolled_only, None, Path("."))
+        download.assert_not_called()
 
     def test_requires_distinct_run_for_every_case_before_accessing_github(self):
         with patch.object(gate, "download_receipt") as download:

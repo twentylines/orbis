@@ -75,6 +75,7 @@ DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-custody-recovery': 'target-custody'}
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
+LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
 
 
 class Refused(ValueError):
@@ -1434,19 +1435,46 @@ def legacy_helper_failure_readback(source, pin, identity, original):
     return output
 
 
+def legacy_bridge_updates(credential, predecessor, result):
+    helper = load('orbis-official-in-app-ota', Path(__file__).parent)
+    runtime = sys.modules[__name__]
+    cookie = session('login', credential)
+    helper.select_nightly(runtime, cookie)
+    build(cookie, STABLE)
+    progress_result = {}
+    started = time.monotonic()
+    # Use the installed 0.9.1 HTTP API. The fixture supplies authenticated
+    # draft assets to the existing Host reader, as for the target update.
+    try:
+        with observe_progress(predecessor[0], progress_result):
+            operation = helper.accept(runtime, cookie, STABLE, predecessor)
+            helper.terminal(runtime, operation, STABLE, predecessor)
+    finally:
+        if 'targetProgress' in progress_result:
+            result['legacyBridgeProgress'] = progress_result['targetProgress']
+        result['legacyBridgeElapsedMs'] = round((time.monotonic() - started) * 1000)
+    progress = result['legacyBridgeProgress']
+    progress['boundToTerminalOperation'] = progress['operations'] == [operation]
+    require(progress['boundToTerminalOperation'] and progress['boundSamples'] > 0
+            and progress['missingSamplesBetweenBoundReads'] == 0, 'legacy-bridge-progress-not-verified')
+    return operation
+
+
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
-                           'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE),
+                           'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE,
+                           PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES),
             'draft-upgrade-case-refused')
     if draft_case:
         require(not environment.keys() & {'STABLE_BRIDGE', 'CHECKPOINT_RECOVERY', 'CORE_COMMIT_RECOVERY',
                                           'INSTALLED_CLI_UPDATE', 'PRE_EFFECT_RECOVERY', 'OTA_DELIVERY'},
                 'draft-upgrade-case-conflict')
     public_discovery = draft_case == PUBLIC_DISCOVERY_CASE
-    adopted_layout = draft_case == ADOPTED_LAYOUT_CASE
-    paired_updates = draft_case in ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE)
+    legacy_updates = draft_case in LEGACY_UPDATES_CASES
+    adopted_layout = draft_case in (ADOPTED_LAYOUT_CASE, LEGACY_UPDATES_CASES[1])
+    paired_updates = legacy_updates or draft_case in ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE)
     target = target_pin(environment)
     predecessor = source_pin(target)
     mode = environment.get('STABLE_BRIDGE', 'false')
@@ -1580,19 +1608,31 @@ def fixture(environment, result, resources):
     if adopted_layout:
         result['phase'] = 'legacy-layout-preparation'
         legacy_layout = prepare_adopted_layout_fixture()
+    proxy_inspect = DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}',
+                              'runtipi-reverse-proxy']
+    legacy_proxy = run(proxy_inspect) if legacy_updates else None
     prior_operations = ()
     if bridge:
+        bridge_started = time.monotonic()
         result['phase'] = 'guided-bridge'
         fence('bridge-intent', predecessor)
-        try:
-            launch(source, 'bridge', 900)
-        except Refused as error:
-            if adopted_layout and error.evidence.get('installerFailureSites'):
-                result['legacyHelperReadback'] = legacy_helper_failure_readback(source, predecessor, identity, original)
-            raise
+        if legacy_updates:
+            result['phase'] = 'legacy-in-app-bridge'
+            result.update(legacyStartTag=STABLE[0], legacyStartDigest=STABLE[2])
+            bridge_operation = legacy_bridge_updates(credential, predecessor, result)
+        else:
+            try:
+                launch(source, 'bridge', 900)
+            except Refused as error:
+                if adopted_layout and error.evidence.get('installerFailureSites'):
+                    result['legacyHelperReadback'] = legacy_helper_failure_readback(source, predecessor, identity, original)
+                raise
+            bridge_receipt = executed_launcher(source, 'bridge', predecessor)
         result['phase'] = 'bridge-readback'
-        bridge_receipt = executed_launcher(source, 'bridge', predecessor)
         operation, _, _ = verified_operation(check_host(predecessor), STABLE, predecessor, 'none', ())
+        if legacy_updates:
+            require(operation == bridge_operation, 'legacy-bridge-operation-changed')
+            result['legacyBridgeViaUpdatesVerified'] = True
         quiescent(operation)
         prior_operations = (operation,)
         cookie = session('login', credential)
@@ -1604,8 +1644,9 @@ def fixture(environment, result, resources):
         if adopted_layout:
             verify_adopted_layout_fixture(legacy_layout)
         result['stableBridgeVerified'] = True
-    proxy = run(DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}', 'runtipi-reverse-proxy'])
-    require(proxy.endswith(' true'), 'source-ingress-refused')
+        result['bridgeElapsedMs'] = round((time.monotonic() - bridge_started) * 1000)
+    proxy = run(proxy_inspect)
+    require(proxy.endswith(' true') and (legacy_proxy is None or proxy == legacy_proxy), 'source-ingress-refused')
     result['snapshotEstimateBytes'] = checkpoint_limit()
     result['phase'] = 'guided-target'
     fence('apply-intent', target)
@@ -1679,7 +1720,7 @@ def fixture(environment, result, resources):
         else:
             launch(candidate, 'target', 1500)
     result['phase'] = 'terminal-readback'
-    if bridge and ota_operation is None:
+    if bridge and not legacy_updates and ota_operation is None:
         require(executed_launcher(candidate, 'target', target) != bridge_receipt, 'launcher-receipt-replayed')
     target_host = check_host(target)
     completed(target_host, predecessor, target, prior_operations, interrupted=committed_fault)
@@ -1941,14 +1982,14 @@ def worker_failure_sites(supervision, operation):
 
 def failure_readback(environment, result):
     phase = result.get('phase')
-    if phase not in ('guided-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
+    if phase not in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
                      'in-app-update-apply', 'checkpoint-recovery', 'committed-recovery', 'installed-private-network',
                      'installed-app-cli', 'installed-store-cli-update'):
         return
     try:
         upgrade = target_pin(environment)
         predecessor = source_pin(upgrade)
-        bridge = phase in ('guided-bridge', 'bridge-readback')
+        bridge = phase in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback')
         source, target, intent = (STABLE, predecessor, 'bridge-intent') if bridge else (predecessor, upgrade, 'apply-intent')
         if (WORK / intent).read_bytes() != (target[2] + '\n').encode('ascii'):
             return
@@ -2009,7 +2050,7 @@ def failure_readback(environment, result):
                     'diagnostic-target-mismatch')
             phases, _ = component_journal(directory, operation, target_body)
             result['componentJournalPhases'] = list(phases)
-        if phase == 'in-app-update-apply' and job.get('worker'):
+        if phase in ('in-app-update-apply', 'legacy-in-app-bridge') and job.get('worker'):
             result['otaWorkerState'] = ota_worker_state(operation)
             supervision = load('orbis-host-upgrade-supervision')
             result['otaWorkerFailureSites'] = worker_failure_sites(supervision, operation)

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       case_runs:
-        description: JSON object mapping every private rehearsal to its successful run ID
+        description: JSON object mapping each installed rehearsal, including direct Updates from Stable, to its successful run ID
         required: true
         type: string
       public_run:

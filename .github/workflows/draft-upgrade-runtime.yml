@@ -42,6 +42,8 @@ on:
           - installed-cli-update
           - updates-after-enrollment
           - adopted-layout-updates
+          - legacy-updates
+          - legacy-adopted-layout-updates
           - public-discovery-after-enrollment
 
 permissions:
@@ -52,7 +54,7 @@ jobs:
   qualify:
     if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ (inputs.rehearsal == 'updates-after-enrollment' || inputs.rehearsal == 'adopted-layout-updates' || inputs.rehearsal == 'public-discovery-after-enrollment') && 55 || 45 }}
+    timeout-minutes: ${{ (inputs.rehearsal == 'updates-after-enrollment' || inputs.rehearsal == 'adopted-layout-updates' || inputs.rehearsal == 'public-discovery-after-enrollment' || startsWith(inputs.rehearsal, 'legacy-')) && 55 || 45 }}
     env:
       DRAFT_ARCHITECTURE: ${{ inputs.architecture }}
       DRAFT_UPGRADE_CASE: ${{ inputs.rehearsal }}
