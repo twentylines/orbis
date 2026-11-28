@@ -1313,6 +1313,9 @@ def verify_committed_return(source, target, result):
 
 def prepare_adopted_layout_fixture():
     """Reproduce retained Keep history and helper bytecode from an older install."""
+    # The original fresh installer requires a private root. Reproduce the
+    # later shared layout before sealing its adopted directory identity.
+    ROOT.chmod(0o775)
     layout = load('orbis-host-layout')
     daemon = run(DOCKER + ['info', '--format', '{{.ID}}'])
     plan = layout.review(ROOT, daemon, 'default')
@@ -1429,9 +1432,6 @@ def fixture(environment, result, resources):
     isolate_dashboard()
     result['phase'] = 'guided-source'
     if initial == STABLE:
-        if adopted_layout:
-            ROOT.mkdir(mode=0o775)
-            ROOT.chmod(0o775)
         fence('stable-install-intent', STABLE)
         launch(bootstrap, 'source', 600, channel='stable')
         result['phase'] = 'stable-install-readback'
