@@ -205,7 +205,7 @@ def load_script(name):
     return module
 
 
-def release(identity, commit, base, draft, directory, reader):
+def release(identity, commit, base, expected_draft, directory, reader):
     tag = identity["tag"]
     need(workflow(identity["publisher"], PUBLISH_WORKFLOW)["head_sha"] == commit, "The publisher source changed.")
     need(reader.git_tag_commit(tag) == commit, "The release tag source changed.")
@@ -213,8 +213,11 @@ def release(identity, commit, base, draft, directory, reader):
     manifest = "release-manifest.json" if base == "4.10.1" else "qualified-release-manifest.json"
     limits = release_assets("bridge" if base == "4.10.1" else "target")
     assets = {entry["name"]: entry for entry in metadata["assets"]}
+    draft = metadata["isDraft"]
     need(
-        (metadata["tagName"], metadata["isDraft"], metadata["isPrerelease"]) == (tag, draft, True)
+        metadata["tagName"] == tag
+        and metadata["isPrerelease"] is True
+        and type(draft) is bool and (expected_draft is None or draft is expected_draft)
         and len(metadata["assets"]) == len(limits) and assets.keys() == limits.keys()
         and all(type(entry["size"]) is int and 0 < entry["size"] <= limits[name]
                 and entry["digest"] == identity["assets"][name] for name, entry in assets.items()),
@@ -235,8 +238,10 @@ def release(identity, commit, base, draft, directory, reader):
     )
     if not draft:
         checked = reader.check(tag)
-        need(checked["commit"] == commit and checked["image"] == f"ghcr.io/{REPO}@{identity['digest']}",
+        need((checked["commit"], checked["image"], checked["runtipiCompatibility"], checked.get("installationProtocol"))
+             == (commit, f"ghcr.io/{REPO}@{identity['digest']}", base, value.get("installationProtocol")),
              "Public release readback does not match qualification.")
+    return draft
 
 
 def promote(case_runs, public_run, output, directory):
@@ -250,13 +255,18 @@ def promote(case_runs, public_run, output, directory):
     run("git", "merge-base", "--is-ancestor", commit, current)
     bridge, target = pair["bridge"], pair["target"]
     reader = load_script("orbis-release-check")
-    release(bridge, commit, "4.10.1", True, directory / "bridge", reader)
-    release(target, commit, "4.12.0", public_run is None, directory / "target", reader)
+    # The release selected for this phase may already be public if the previous
+    # run lost the publication reply or stopped before dispatching the next job.
+    # The companion release must still be in the visibility required by this phase.
+    first_phase = public_run is None
+    bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge", reader)
+    target_draft = release(target, commit, "4.12.0", None if first_phase else False, directory / "target", reader)
     need(reader.PLAN.POLICY.version_order(bridge["tag"], target["tag"]) == -1, "The bridge must precede the target.")
     need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
          "Main changed while the OTA qualifications were being checked.")
-    identity = target if public_run is None else bridge
-    gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
+    identity, still_draft = (target, target_draft) if first_phase else (bridge, bridge_draft)
+    if still_draft:
+        gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
     with output.open("a") as stream:
         stream.write(f"bridge_tag={bridge['tag']}\nbridge_run={bridge['publisher']}\n"
                      f"target_tag={target['tag']}\ntarget_run={target['publisher']}\nrelease_commit={commit}\n")

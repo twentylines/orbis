@@ -1,6 +1,8 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -136,11 +138,88 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                  patch.object(gate, "gh", side_effect=[json.dumps({"object": {"sha": SOURCE}}), b""]) as gh, \
                  patch.object(gate, "load_script", return_value=reader), \
                  patch.object(gate, "chosen_pair", return_value=seal("adopted-layout-updates")), \
-                 patch.object(gate, "release") as release:
+                 patch.object(gate, "release", side_effect=(True, public_run is None)) as release:
                 directory = Path(tmp)
                 gate.promote(RUNS, public_run, directory / "output", directory)
-                self.assertEqual([call.args[3] for call in release.call_args_list], [True, public_run is None])
+                expected_visibility = [True, None] if public_run is None else [None, False]
+                self.assertEqual([call.args[3] for call in release.call_args_list], expected_visibility)
                 self.assertEqual(gh.call_args.args[:3], ("release", "edit", expected))
+
+    def test_resuming_after_a_lost_publication_reply_does_not_publish_twice(self):
+        for public_run, role in ((None, "target"), (1001, "bridge")):
+            reader = Mock()
+            reader.PLAN.POLICY.version_order.return_value = -1
+            pair = seal("adopted-layout-updates")
+            draft = {"bridge": True, "target": public_run is None}
+            edits = []
+
+            def observe(identity, _commit, _base, expected, _directory, _reader):
+                current = draft["bridge" if identity is pair["bridge"] else "target"]
+                if expected is not None:
+                    self.assertIs(current, expected)
+                return current
+
+            def github(*arguments):
+                if arguments[0] == "api":
+                    return json.dumps({"object": {"sha": SOURCE}})
+                self.assertEqual(arguments[:3], ("release", "edit", pair[role]["tag"]))
+                edits.append(arguments[:3])
+                draft[role] = False
+                raise subprocess.CalledProcessError(1, "gh")
+
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp, \
+                 patch.dict(gate.os.environ, {"GITHUB_SHA": SOURCE, "GITHUB_REPOSITORY": gate.REPO,
+                                              "GITHUB_REF": "refs/heads/main"}), \
+                 patch.object(gate, "run", return_value=SOURCE.encode()), \
+                 patch.object(gate, "gh", side_effect=github), \
+                 patch.object(gate, "load_script", return_value=reader), \
+                 patch.object(gate, "chosen_pair", return_value=pair) as qualified, \
+                 patch.object(gate, "release", side_effect=observe):
+                directory = Path(tmp)
+                output = directory / "output"
+                with self.assertRaises(subprocess.CalledProcessError):
+                    gate.promote(RUNS, public_run, output, directory)
+                self.assertFalse(output.exists())
+                gate.promote(RUNS, public_run, output, directory)
+                self.assertIn(f"{role}_tag={pair[role]['tag']}\n", output.read_text())
+                self.assertEqual(len(edits), 1)
+                self.assertEqual(qualified.call_count, 2)
+
+    def test_already_public_release_requires_an_exact_public_readback(self):
+        identity = seal("adopted-layout-updates")["target"]
+        manifest = "qualified-release-manifest.json"
+        image = f"ghcr.io/{gate.REPO}"
+        value = {"tag": identity["tag"], "commit": SOURCE, "digest": identity["digest"],
+                 "runtipiCompatibility": "4.12.0", "image": image}
+        body = json.dumps(value).encode()
+        identity["assets"][manifest] = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        metadata = {"tagName": identity["tag"], "isDraft": False, "isPrerelease": True,
+                    "assets": [{"name": name, "size": len(body) if name == manifest else 10, "digest": digest}
+                               for name, digest in identity["assets"].items()]}
+        reader = Mock()
+        reader.git_tag_commit.return_value = SOURCE
+        reader.PLAN.validate_manifest.side_effect = lambda raw: raw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, change in (("matching", {}), ("other-commit", {"commit": "2" * 40}),
+                                  ("other-base", {"runtipiCompatibility": "4.10.1"})):
+                directory = Path(tmp) / label
+                reader.check.return_value = {"commit": SOURCE, "image": f"{image}@{identity['digest']}",
+                                             "runtipiCompatibility": "4.12.0", **change}
+
+                def github(*arguments):
+                    if arguments[:2] == ("release", "view"):
+                        return json.dumps(metadata)
+                    self.assertEqual(arguments[:2], ("release", "download"))
+                    (directory / manifest).write_bytes(body)
+
+                with self.subTest(case=label), patch.object(gate, "gh", side_effect=github), \
+                     patch.object(gate, "workflow", return_value={"head_sha": SOURCE}):
+                    if not change:
+                        self.assertIs(gate.release(identity, SOURCE, "4.12.0", None, directory, reader), False)
+                    else:
+                        with self.assertRaisesRegex(gate.Refused, "Public release readback"):
+                            gate.release(identity, SOURCE, "4.12.0", None, directory, reader)
 
     def test_moved_main_refuses_publication_even_after_all_rehearsals_pass(self):
         reader = Mock()
