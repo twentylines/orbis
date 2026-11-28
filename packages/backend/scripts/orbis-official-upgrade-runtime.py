@@ -398,7 +398,6 @@ def installer_failure(path, signals=()):
         b'The installation parent must be root-owned ': 'guided-installation-parent-refused',
         b'HTTP Error ': 'guided-publisher-request-refused',
         b'Host administration requires ': 'guided-systemd-prerequisite-refused',
-        b'The supported local package boundary ': 'guided-docker-platform-refused',
     }
     steps = {
         b'Detecting existing installations': 'detect',
@@ -422,6 +421,16 @@ def installer_failure(path, signals=()):
             evidence['installerStep'] = steps[step[1]]
         elif line.startswith(b'Verified installer. Recovery files: '):
             evidence['installerStep'] = 'verified-launcher'
+    if evidence.get('installerStep') == 'apply-upgrade':
+        known.update({
+            b'host status is unavailable': 'guided-host-status-unavailable',
+            b'The update status changed. Inspect job ': 'guided-host-status-job-changed',
+            b'The update service returned an invalid response': 'guided-host-status-invalid',
+            b'The update service response exceeded its limit': 'guided-host-response-over-limit',
+            b'Expecting value: line ': 'guided-host-invalid-json',
+            b'IncompleteRead(': 'guided-host-incomplete-response',
+            b'The supported local package boundary ': 'guided-docker-platform-refused',
+        })
     for line in reversed(tail):
         for prefix in (b'Orbis installer could not start: ', b'Orbis installation stopped: '):
             if line.startswith(prefix):
@@ -2148,7 +2157,10 @@ def failure_readback(environment, result):
                     'diagnostic-target-mismatch')
             phases, _ = component_journal(directory, operation, target_body)
             result['componentJournalPhases'] = list(phases)
-        if phase in ('in-app-update-apply', 'legacy-in-app-bridge') and job.get('worker'):
+        inspect_worker = phase in ('in-app-update-apply', 'legacy-in-app-bridge') or (
+            phase == 'guided-target' and result.get('error') == 'commit-interruption-not-observed'
+        )
+        if inspect_worker and job.get('worker'):
             result['otaWorkerState'] = ota_worker_state(operation)
             supervision = load('orbis-host-upgrade-supervision')
             result['otaWorkerFailureSites'] = worker_failure_sites(supervision, operation)
