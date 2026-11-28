@@ -1,9 +1,15 @@
 """Exercise the installed CLI through a disposable, two-revision app store."""
 
+import errno
 import json
+import os
 from pathlib import Path
+import pty
 import re
 import secrets
+import select
+import subprocess
+import termios
 import time
 from urllib.parse import quote
 import uuid
@@ -19,6 +25,72 @@ BACKUPS_ROUTE = '/api/backups/' + quote(URN, safe='')
 TASK_PHASES = {'preparing', 'pulling_images', 'stopping', 'backing_up', 'copying', 'archiving', 'saving',
                'migrating', 'publishing', 'starting', 'verifying', 'committing', 'recovering'}
 TASK_STATUSES = {'queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed', 'interrupted', 'unconfirmed'}
+
+
+def submit_operator_reset(runtime, password):
+    master, terminal = pty.openpty()
+    process = None
+    received = bytearray()
+    deadline = time.monotonic() + 85
+    secret = password.encode('ascii')
+
+    def read():
+        remaining = deadline - time.monotonic()
+        runtime.require(remaining > 0 and select.select([master], [], [], remaining)[0], 'fixture-reset-terminal-timeout')
+        try:
+            chunk = os.read(master, 4096)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return False
+        received.extend(chunk)
+        runtime.require(len(received) <= 16384 and secret not in received, 'fixture-reset-terminal-output-invalid')
+        return bool(chunk)
+
+    try:
+        settings = termios.tcgetattr(terminal)
+        settings[3] &= ~termios.ECHO
+        termios.tcsetattr(terminal, termios.TCSANOW, settings)
+        process = subprocess.Popen(runtime.DOCKER + ['exec', '-it', 'runtipi', 'orbis-cli', 'reset-password'],
+                                   env=runtime.ENV, cwd=runtime.WORK, stdin=terminal, stdout=terminal, stderr=terminal)
+        os.close(terminal)
+        terminal = None
+        for prompt in (b'New password: ', b'Confirm new password: '):
+            while prompt not in received:
+                runtime.require(read(), 'fixture-reset-prompt-missing')
+            runtime.require(os.write(master, secret + b'\n') == len(secret) + 1, 'fixture-reset-input-incomplete')
+        while read():
+            pass
+        runtime.require(process.wait(timeout=5) == 0 and b'The Orbis operator password was reset.' in received,
+                        'fixture-reset-terminal-refused')
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
+        if terminal is not None:
+            os.close(terminal)
+        os.close(master)
+
+
+def verify_installed_operator_reset(runtime, credential, target):
+    old_session = runtime.session('login', credential)
+    route = '/api/tasks/attention'
+    runtime.http('GET', route, cookie=old_session)
+    replacement = {**credential, 'password': secrets.token_urlsafe(32)}
+    submit_operator_reset(runtime, replacement['password'])
+    runtime.http('GET', route, cookie=old_session, expect=(401,))
+    failure, cookies = runtime.http('POST', '/api/auth/login', body=credential, expect=(400,))
+    runtime.require(isinstance(failure, dict) and failure.get('message') == 'AUTH_ERROR_INVALID_CREDENTIALS'
+                    and not cookies, 'fixture-reset-old-password-not-rejected')
+    new_session = runtime.session('login', replacement)
+    try:
+        runtime.require(new_session != old_session, 'fixture-reset-session-reused')
+        runtime.build(new_session, target)
+        runtime.http('GET', route, cookie=new_session)
+    finally:
+        runtime.http('POST', '/api/auth/logout', cookie=new_session, expect=(204,))
+
+
 STAGE_READBACK = r"""
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');

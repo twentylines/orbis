@@ -1809,6 +1809,10 @@ def fixture(environment, result, resources):
             result['installedAppUpdateVerified'] = True
     finally:
         http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+    if draft_case == 'installed-cli-update':
+        result['phase'] = 'installed-operator-reset'
+        module.verify_installed_operator_reset(sys.modules[__name__], credential, target)
+        result['installedOperatorResetVerified'] = True
     result.update(phase='complete', source=predecessor[0], target=target[0], targetCommit=target[1], targetDigest=target[2],
                   runtipi=target[3], sentinel=sentinel_pin(target)['version'],
                   markerChecks=2, appAndProxyUninterrupted=True,
