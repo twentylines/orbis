@@ -76,6 +76,7 @@ DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-cus
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
+DRAFT_STABLE_CASES = ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES)
 
 
 class Refused(ValueError):
@@ -326,7 +327,14 @@ def publisher(pin, reader, boot, launcher, token, *, staged_draft=False):
         headers['Authorization'] = 'Bearer ' + token
 
     def fetch(url, limit):
-        return reader.read_url(url, limit, headers if url.startswith(api + '/') else None)[0]
+        try:
+            return reader.read_url(url, limit, headers if url.startswith(api + '/') else None)[0]
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            raise Refused('official-publisher-fetch-refused', publisherTag=tag, fetchStatus=status) from None
+        except OSError:
+            raise Refused('official-publisher-fetch-unavailable', publisherTag=tag) from None
 
     if not staged_draft:
         publication = json.loads(fetch(f'{api}/actions/runs/{run_id}', 512 * 1024))
@@ -666,7 +674,9 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
     routes = {'/api/health': 'health', '/api/user-context': 'setup-context', '/api/auth/register': 'register',
               '/api/auth/login': 'login', '/api/auth/logout': 'logout', '/api/system/build': 'build',
               '/login': 'login-page', '/api/links': 'links', '/api/custom-apps': 'custom-app', '/api/tasks': 'tasks',
-              '/api/system/core-update-progress': 'core-update-progress'}
+              '/api/system/core-update-progress': 'core-update-progress',
+              '/api/host-updates/channel': 'update-channel', '/api/system/orbis-release-channels': 'update-channels',
+              '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply'}
     kind = routes.get(path, 'app-install' if path.startswith('/api/app-lifecycle/') else 'other')
     connection = HTTPConnection('127.0.0.1', PORT, timeout=timeout)
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{PORT}'}
@@ -680,7 +690,25 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
         response = connection.getresponse()
         data = response.read(maximum + 1)
         if response.status not in expect or len(data) > maximum:
-            raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status)
+            reason = {}
+            if kind in ('update-channel', 'update-plan', 'update-apply') and 0 < len(data) <= 4096:
+                try:
+                    error_body = json.loads(data)
+                except (UnicodeError, ValueError):
+                    error_body = None
+                if isinstance(error_body, dict):
+                    message = error_body.get('message')
+                    notices = {
+                        'host operation could not start': 'host-operation-unavailable',
+                        'The Orbis host service returned an invalid response.': 'host-response-invalid',
+                        'The Orbis host service is unavailable.': 'host-service-unavailable',
+                        'another host update is in progress': 'host-update-active',
+                        'current and target image digests are identical': 'already-installed',
+                        'target manifest does not match the verified GitHub and GHCR release': 'manifest-mismatch',
+                    }
+                    if isinstance(message, str):
+                        reason['updateRefusal'] = notices.get(message, 'unclassified')
+            raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status, **reason)
         mime = (response.getheader('Content-Type') or '').split(';')[0]
         return (json.loads(data) if data and mime == 'application/json' else None,
                 [value for name, value in response.getheaders() if name.lower() == 'set-cookie'])
@@ -1474,7 +1502,7 @@ def fixture(environment, result, resources):
     public_discovery = draft_case == PUBLIC_DISCOVERY_CASE
     legacy_updates = draft_case in LEGACY_UPDATES_CASES
     adopted_layout = draft_case in (ADOPTED_LAYOUT_CASE, LEGACY_UPDATES_CASES[1])
-    paired_updates = legacy_updates or draft_case in ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE)
+    paired_updates = draft_case in DRAFT_STABLE_CASES
     target = target_pin(environment)
     predecessor = source_pin(target)
     mode = environment.get('STABLE_BRIDGE', 'false')

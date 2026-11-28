@@ -25,6 +25,46 @@ def selection(environment):
     return commit, ((bridge_tag, '4.10.1', int(bridge_run)), (target_tag, '4.12.0', int(target_run)))
 
 
+def acquire_tag_readback(runtime, reader, gh, root, tag, commit):
+    def reference(filename, query):
+        body = gh('api', f'repos/{REPO}/{query}', limit=16384)
+        (root / filename).write_bytes(body)
+        return json.loads(body)
+
+    ref = reference('ref.json', f'git/ref/tags/{tag}')
+    annotated = None
+    if ref.get('object', {}).get('type') == 'tag':
+        sha = ref['object'].get('sha')
+        runtime.require(type(sha) is str and reader.PLAN.COMMIT.fullmatch(sha), 'tag-object-refused')
+        annotated = reference('tag.json', f'git/tags/{sha}')
+    runtime.require(reader.tag_commit(ref, annotated) == commit, 'tag-commit-refused')
+
+
+def acquire_stable_readback(runtime, reader, gh):
+    tag, commit, _digest, _base, run = runtime.STABLE
+    root = INPUT / 'stable-readback'
+    root.mkdir(mode=0o700)
+
+    def keep(name, query, limit):
+        body = gh('api', f'repos/{REPO}/{query}', limit=limit)
+        (root / name).write_bytes(body)
+        return json.loads(body)
+
+    workflow = keep('publisher.json', f'actions/runs/{run}', 512 * 1024)
+    runtime.require((workflow.get('head_sha'), workflow.get('conclusion'), workflow.get('path', '').partition('@')[0])
+                    == (commit, 'success', '.github/workflows/release.yml'), 'stable-publisher-proof-refused')
+    release = keep('metadata.json', f'releases/tags/{tag}', 512 * 1024)
+    reader.release_asset(release, tag)
+    runtime.require(release.get('prerelease') is False, 'stable-release-visibility-refused')
+    acquire_tag_readback(runtime, reader, gh, root, tag, commit)
+    selected = keep('commit.json', f'git/commits/{commit}', 65536)
+    tree_sha = selected.get('tree', {}).get('sha')
+    runtime.require(selected.get('sha') == commit and type(tree_sha) is str
+                    and reader.PLAN.COMMIT.fullmatch(tree_sha), 'stable-commit-tree-refused')
+    tree = keep('tree.json', f'git/trees/{tree_sha}?recursive=1', 4 * 1024 * 1024)
+    runtime.require(tree.get('sha') == tree_sha and tree.get('truncated') is False, 'stable-tree-readback-refused')
+
+
 def acquire(runtime, environment):
     require = runtime.require
     require(os.getuid() == os.geteuid() == 0
@@ -46,13 +86,15 @@ def acquire(runtime, environment):
     boot = runtime.load('install-orbis')
     launcher = runtime.load('orbis-host-upgrade-launcher')
 
-    def gh(*args):
+    def gh(*args, limit=1024 * 1024):
         result = subprocess.run(['gh', *args], check=False, capture_output=True, timeout=90)
-        require(result.returncode == 0 and len(result.stdout) < 1024 * 1024, 'draft-acquisition-request-refused')
+        require(result.returncode == 0 and len(result.stdout) <= limit, 'draft-acquisition-request-refused')
         return result.stdout
 
     os.umask(0o077)
     INPUT.mkdir(mode=0o700)
+    if environment.get('DRAFT_UPGRADE_CASE') in runtime.DRAFT_STABLE_CASES:
+        acquire_stable_readback(runtime, reader, gh)
     pins = []
     for index, (tag, base, run) in enumerate(drafts):
         is_draft = not (public_target and index == 1)
@@ -73,6 +115,7 @@ def acquire(runtime, environment):
                     and runtime.DIGEST.fullmatch(item['digest']), 'draft-asset-size-refused')
         directory = INPUT / tag
         directory.mkdir()
+        acquire_tag_readback(runtime, reader, gh, directory, tag, commit)
         gh('release', 'download', tag, '--repo', REPO, '--dir', str(directory),
            *(argument for name in sorted(limits) for argument in ('--pattern', name)))
         files = {}

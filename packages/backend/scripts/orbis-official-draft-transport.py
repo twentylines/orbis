@@ -47,6 +47,36 @@ def read(path, limit):
         return body
 
 
+def tag_readback_routes(source, origin, tag):
+    ref = json.loads(read(source / 'ref.json', 16384))
+    response = {f'{origin}/git/ref/tags/{tag}': (source / 'ref.json', 16384)}
+    if ref.get('object', {}).get('type') == 'tag':
+        tagged = ref['object'].get('sha')
+        require(type(tagged) is str and re.fullmatch(r'[a-f0-9]{40}', tagged))
+        response[f'{origin}/git/tags/{tagged}'] = (source / 'tag.json', 16384)
+    return response
+
+
+def stable_readback_routes(directory):
+    source = private_directory(directory)
+    origin = f'https://api.github.com/repos/{REPO}'
+    release = json.loads(read(source / 'metadata.json', 512 * 1024))
+    run = json.loads(read(source / 'publisher.json', 512 * 1024))
+    commit = json.loads(read(source / 'commit.json', 65536))
+    tag, run_id, commit_sha, tree_sha = release.get('tag_name'), run.get('id'), commit.get('sha'), commit.get('tree', {}).get('sha')
+    require(tag == 'v0.9.1' and type(run_id) is int and run_id > 0
+            and all(type(sha) is str and re.fullmatch(r'[a-f0-9]{40}', sha) for sha in (commit_sha, tree_sha))
+            and run.get('head_sha') == commit_sha and run.get('conclusion') == 'success')
+    responses = {
+        f'{origin}/actions/runs/{run_id}': (source / 'publisher.json', 512 * 1024),
+        f'{origin}/releases/tags/{tag}': (source / 'metadata.json', 512 * 1024),
+        **tag_readback_routes(source, origin, tag),
+        f'{origin}/git/commits/{commit_sha}': (source / 'commit.json', 65536),
+        f'{origin}/git/trees/{tree_sha}?recursive=1': (source / 'tree.json', 4 * 1024 * 1024),
+    }
+    return responses
+
+
 def routes(directory, tags):
     directory = private_directory(directory)
     require(type(tags) is list and 1 <= len(tags) <= 2
@@ -63,7 +93,12 @@ def routes(directory, tags):
             values[f'{origin}/{CORE_MANIFEST}'] = None
         for file, limit in limits.items():
             values[f'{origin}/{file}'] = (release / file, limit)
-        values[f'https://api.github.com/repos/{REPO}/releases/tags/{tag}'] = (release / 'metadata.json', 65536)
+        api = f'https://api.github.com/repos/{REPO}'
+        values[f'{api}/releases/tags/{tag}'] = (release / 'metadata.json', 65536)
+        values.update(tag_readback_routes(release, api, tag))
+    stable = directory / 'stable-readback'
+    if os.path.lexists(stable):
+        values.update(stable_readback_routes(stable))
     return values
 
 
