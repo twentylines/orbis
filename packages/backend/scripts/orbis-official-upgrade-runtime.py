@@ -284,13 +284,17 @@ def isolate_dashboard():
         run(command + ['-C', 'PREROUTING', *rule], code='dashboard-isolation-unverified')
 
 
-def installer_signals(files):
+def installer_signals(files, tag):
     """Index public fatal messages from the verified publisher source closure."""
     signals = []
     for name, body in files.items():
         if not re.fullmatch(r'scripts/(?:install-orbis|orbis-[a-z0-9-]+)\.py', name):
             continue
+        filename = name.removeprefix('scripts/')
         for node in ast.walk(ast.parse(body)):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and 12 <= len(node.value) <= 512:
+                site = f'{filename}:{node.lineno}'
+                VERIFIED_REFUSAL_SITES.setdefault(node.value.encode(), set()).add((tag, site))
             if isinstance(node, ast.Raise):
                 error = node.exc
             elif (isinstance(node, ast.Return) and isinstance(node.value, ast.Call)
@@ -307,7 +311,7 @@ def installer_signals(files):
             if isinstance(text, ast.JoinedStr) and text.values:
                 text = text.values[0]
             if isinstance(text, ast.Constant) and isinstance(text.value, str) and 16 <= len(text.value) <= 4096:
-                signals.append((text.value.encode(), exact, f'{name.removeprefix("scripts/")}:{node.lineno}'))
+                signals.append((text.value.encode(), exact, f'{filename}:{node.lineno}'))
     return signals
 
 
@@ -378,10 +382,7 @@ def publisher(pin, reader, boot, launcher, token, *, staged_draft=False):
     path = WORK / (tag + '.py')
     with path.open('xb') as output:
         output.write(files['install-orbis.py'])
-    signals = installer_signals(closure)
-    for message, exact, site in signals:
-        if exact:
-            VERIFIED_REFUSAL_SITES.setdefault(message, set()).add((tag, site))
+    signals = installer_signals(closure, tag)
     return path, signals, {name: (len(body), sha(body)) for name, body in closure.items()}
 
 
@@ -707,6 +708,9 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
                         'host operation could not start': 'host-operation-unavailable',
                         'The Orbis host service returned an invalid response.': 'host-response-invalid',
                         'The Orbis host service is unavailable.': 'host-service-unavailable',
+                        'The host operation was rejected.': 'host-rejection-without-detail',
+                        'Orbis or its proxy has a stale Docker connection. Repair the Docker socket binding before installing a release.':
+                            'host-docker-socket-binding',
                         'another host update is in progress': 'host-update-active',
                         'current and target image digests are identical': 'already-installed',
                         'target manifest does not match the verified GitHub and GHCR release': 'manifest-mismatch',
@@ -2018,6 +2022,27 @@ def worker_failure_sites(supervision, operation):
     return sites[-20:]
 
 
+def legacy_overlay_preflight(service, saved):
+    """Read the exact installed preflight after a refusal, without reapplying."""
+    stage = 'installation'
+    try:
+        installed = service.HostService(ROOT, 'default', Path('/var/lib/orbis/snapshots'), STATE,
+                                        recover_interrupted_job=False)
+        runtime = installed.core_overlays().runtime
+        stage = 'docker-sockets'
+        runtime.live_docker_sockets(allow_stale_controller=True)
+        stage = 'controller-snapshot'
+        source = runtime.source_snapshot(policy='controller-overlay.v1')
+        if source['publication'] != saved['current']:
+            return {'stage': 'controller-publication', 'outcome': 'different'}
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        frames = traceback.extract_tb(error.__traceback__)
+        sites = [f'{path.name}:{frame.lineno}' for frame in frames if (path := Path(frame.filename)).parent == HOST
+                 and re.fullmatch(r'orbis-[a-z0-9-]+\.py', path.name)]
+        return {'stage': stage, 'outcome': 'refused', 'installedSites': sites[-6:]}
+    return {'stage': 'controller-snapshot', 'outcome': 'verified'}
+
+
 def failure_readback(environment, result):
     phase = result.get('phase')
     if phase not in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
@@ -2044,6 +2069,8 @@ def failure_readback(environment, result):
                     receipt = service.read_private(STATE / 'core-overlays' / reviewed / 'acceptance.json')
                     if receipt and receipt.get('phase') in ('allocating', 'abort-approved', 'aborted', 'accepted'):
                         result['updateOverlayAcceptance'] = receipt['phase']
+                    elif bridge and result.get('legacyStartTag') == STABLE[0] and job is None:
+                        result['legacyOverlayPreflight'] = legacy_overlay_preflight(service, saved)
             return
         state = job.get('state')
         if state in ('complete', 'running', 'interrupted', 'rolled-back', 'failed', 'recovering'):
