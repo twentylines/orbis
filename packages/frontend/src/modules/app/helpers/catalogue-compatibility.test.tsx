@@ -76,7 +76,7 @@ test('central-auth install forms render locked authentication and direct-port sw
     userSettings: { guestDashboard: false, localDomain: 'home.arpa', internalIp: '127.0.0.1', domain: 'example.test', maxBackups: 2 },
   });
   const i18n = createInstance();
-  void i18n.init({ lng: 'en', initImmediate: false, resources: { en: { translation: {} } } });
+  void i18n.init({ lng: 'en', initAsync: false, resources: { en: { translation: {} } } });
   const info = {
     id: 'central',
     urn: 'central:umbrel',

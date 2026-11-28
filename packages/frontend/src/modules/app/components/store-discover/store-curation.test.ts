@@ -33,7 +33,7 @@ test('mounted app forms give repeated field names distinct controls and matching
     userSettings: { guestDashboard: false, localDomain: 'home.arpa', internalIp: '127.0.0.1', domain: 'example.test', maxBackups: 2 },
   });
   const i18n = createInstance();
-  void i18n.init({ lng: 'en', initImmediate: false, resources: { en: { translation: {} } } });
+  void i18n.init({ lng: 'en', initAsync: false, resources: { en: { translation: {} } } });
   const forms = ['first', 'second'].map((id) =>
     createElement(InstallForm, {
       key: id,
@@ -69,7 +69,7 @@ describe('catalogue-first Store presentation', () => {
   test('catalogue rows retain their supplied order and exact app links', () => {
     const items = Array.from({ length: 12 }, (_, index) => app(`product-${index}`));
     const i18n = createInstance();
-    void i18n.init({ lng: 'en', initImmediate: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
+    void i18n.init({ lng: 'en', initAsync: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
     const html = renderToStaticMarkup(
       createElement(
         I18nextProvider,
@@ -96,7 +96,7 @@ describe('catalogue-first Store presentation', () => {
   test('product cards keep exact repository and preview history, real descriptions and availability without nested install buttons', () => {
     const item = app('jellyfin', 'community', { name: 'Jellyfin', short_desc: 'A personal media server.', available: false });
     const i18n = createInstance();
-    void i18n.init({ lng: 'en', initImmediate: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
+    void i18n.init({ lng: 'en', initAsync: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
     const html = renderToStaticMarkup(
       createElement(
         I18nextProvider,
@@ -127,7 +127,7 @@ describe('catalogue-first Store presentation', () => {
 describe('Store card installation controls', () => {
   const renderCard = (props: Partial<Parameters<typeof StoreTile>[0]>) => {
     const i18n = createInstance();
-    void i18n.init({ lng: 'en', initImmediate: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
+    void i18n.init({ lng: 'en', initAsync: false, resources: { en: { translation: { APP_CATEGORY_MEDIA: 'Media' } } } });
     return renderToStaticMarkup(
       createElement(
         I18nextProvider,

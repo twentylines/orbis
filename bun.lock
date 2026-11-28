@@ -47,7 +47,7 @@
         "dotenv": "17.2.3",
         "dotenv-cli": "^11.1.0",
         "drizzle-orm": "^0.45.4",
-        "i18next": "^25.10.10",
+        "i18next": "^26.3.4",
         "i18next-fs-backend": "^2.7.0",
         "image-dimensions": "2.6.0",
         "isomorphic-git": "^1.44.17",
@@ -164,7 +164,7 @@
         "clsx": "^2.1.1",
         "dompurify": "^3.4.18",
         "framer-motion": "^12.43.0",
-        "i18next": "^25.10.10",
+        "i18next": "^26.3.4",
         "i18next-browser-languagedetector": "^8.3.1",
         "i18next-http-backend": "^4.1.0",
         "image-dimensions": "2.6.0",
@@ -1891,7 +1891,7 @@
 
     "hyperdyperid": ["hyperdyperid@1.2.0", "", {}, "sha512-Y93lCzHYgGWdrJ66yIktxiaGULYc6oGiABxhcO5AufBeOyoIdZF7bIfLaOrbM0iGIOXQQgxxRrFEnb+Y6w1n4A=="],
 
-    "i18next": ["i18next@25.10.10", "", { "dependencies": { "@babel/runtime": "^7.29.2" }, "peerDependencies": { "typescript": "^5 || ^6" }, "optionalPeers": ["typescript"] }, "sha512-cqUW2Z3EkRx7NqSyywjkgCLK7KLCL6IFVFcONG7nVYIJ3ekZ1/N5jUsihHV6Bq37NfhgtczxJcxduELtjTwkuQ=="],
+    "i18next": ["i18next@26.3.4", "", {"peerDependencies": {"typescript": "^5 || ^6"}, "optionalPeers": ["typescript"]}, "sha512-pa7m0d7pBDqGHZxljT+WPFeyFgQ7P7SciPPo1tTqYuO0z4sqADYhwnBESmmGp/wEof1inwdls/k8ZgTg8rxFHA=="],
 
     "i18next-browser-languagedetector": ["i18next-browser-languagedetector@8.3.1", "", { "dependencies": { "@babel/runtime": "^7.29.2" } }, "sha512-W7dfKWlmaxuy5zsKsu8vKm7SQ0R6T1Tw7XRMKCh3bt98q9m5Q73GKF1PiqtvcwzC+AZvfUCugbfcIYQkDfHeAg=="],
 
