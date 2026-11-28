@@ -1,5 +1,6 @@
 """Exercise the installed CLI through a disposable, two-revision app store."""
 
+from base64 import b64encode
 import errno
 import json
 import os
@@ -37,16 +38,39 @@ RESET_REFUSALS = {
     b'Password reset cancelled.': 'cancelled',
     b'Could not complete the command.': 'unexpected-cli-error',
 }
+RESET_HTTP_OBSERVER = r"""
+import { subscribe } from 'node:diagnostics_channel';
+subscribe('http.client.request.start', ({ request }) => {
+  if (request.method !== 'POST' || request.path !== '/api/auth/reset-password') return;
+  request.prependOnceListener('response', ({ statusCode }) => {
+    if (Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599) {
+      process.stderr.write('\nfixture-reset-http=' + statusCode + '\n');
+    }
+  });
+  request.prependOnceListener('error', ({ code }) => {
+    const expected = ['ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'];
+    process.stderr.write('\nfixture-reset-transport=' + (expected.includes(code) ? code : 'other') + '\n');
+  });
+});
+"""
 
 
 def reset_refusal(runtime, received, exit_code):
     reason = next((kind for message, kind in RESET_REFUSALS.items() if message in received), 'unrecognized')
     evidence = {'resetCliRefusal': reason, 'resetCliExitCode': exit_code}
+    statuses = re.findall(rb'^fixture-reset-http=([1-5][0-9]{2})\r?$', received, re.MULTILINE)
+    if len(statuses) == 1:
+        evidence['resetHttpStatus'] = int(statuses[0])
+    transports = re.findall(rb'^fixture-reset-transport=(ABORT_ERR|ECONNREFUSED|ECONNRESET|ETIMEDOUT|other)\r?$', received, re.MULTILINE)
+    if len(transports) == 1:
+        evidence['resetTransport'] = transports[0].decode('ascii')
     try:
-        mode = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'stat', '-c', '%a', '/data/state'],
-                           code='fixture-reset-state-mode-unavailable')
-        if re.fullmatch(r'[0-7]{3,4}', mode):
-            evidence['resetStateDirectoryMode'] = mode
+        modes = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'stat', '-c', '%a', '/data/state',
+                                             '/data/state/password-change-request'],
+                            allowed=(0, 1), code='fixture-reset-state-mode-unavailable').splitlines()
+        if 1 <= len(modes) <= 2 and all(re.fullmatch(r'[0-7]{3,4}', mode) for mode in modes):
+            evidence['resetStateDirectoryMode'] = modes[0]
+            evidence['resetMarkerRetained'] = len(modes) == 2
     except (runtime.Refused, OSError, subprocess.SubprocessError):
         pass
     return runtime.Refused('fixture-reset-terminal-refused', **evidence)
@@ -76,7 +100,9 @@ def submit_operator_reset(runtime, password):
         settings = termios.tcgetattr(terminal)
         settings[3] &= ~termios.ECHO
         termios.tcsetattr(terminal, termios.TCSANOW, settings)
-        process = subprocess.Popen(runtime.DOCKER + ['exec', '-it', 'runtipi', 'orbis-cli', 'reset-password'],
+        observer = b64encode(RESET_HTTP_OBSERVER.encode()).decode('ascii')
+        options = 'NODE_OPTIONS=--import=data:text/javascript;base64,' + observer
+        process = subprocess.Popen(runtime.DOCKER + ['exec', '-it', '--env', options, 'runtipi', 'orbis-cli', 'reset-password'],
                                    env=runtime.ENV, cwd=runtime.WORK, stdin=terminal, stdout=terminal, stderr=terminal)
         os.close(terminal)
         terminal = None
