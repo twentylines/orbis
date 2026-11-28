@@ -1335,8 +1335,17 @@ def prepare_adopted_layout_fixture():
         'root': str(ROOT), 'dockerContext': 'default', 'journal': str(journal), 'executor': str(executor),
         'executorSha256': sha(executor.read_bytes())}))
     marker.chmod(0o600)
+    # The hosted image can inherit a writable group ACL under /opt. Match
+    # the protected system-generated cache observed on actual legacy hosts.
+    cache = HOST / '__pycache__'
+    cache.mkdir(mode=0o700)
+    acl = 'system.posix_acl_default'
+    if acl in os.listxattr(cache):
+        os.removexattr(cache, acl)
+    cache.chmod(0o755)
     compiled = Path(py_compile.compile(str(HOST / 'orbis-host-service.py'), doraise=True))
-    require(compiled.is_file() and compiled.parent == HOST / '__pycache__', 'legacy-helper-bytecode-unverified')
+    compiled.chmod(0o600)
+    require(compiled.is_file() and compiled.parent == cache, 'legacy-helper-bytecode-unverified')
     return marker, sha(marker.read_bytes()), layout.namespace(ROOT)
 
 
