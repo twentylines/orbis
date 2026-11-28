@@ -33,7 +33,8 @@ CASES = {
     "target-custody-recovery": PRE_EFFECT,
     "checkpoint-recovery": ("checkpoint-recovery-complete", "componentTerminalVerified", "originalReleaseVerified"),
     "core-commit-recovery": ("complete", "committedReconciliationVerified", "componentTerminalVerified"),
-    "installed-cli-update": ("complete", "installedAppUpdateVerified", "installedAppBackupVerified"),
+    "installed-cli-update": ("complete", "installedAppUpdateVerified", "installedAppBackupVerified",
+                             "installedOperatorResetVerified"),
     "updates-after-enrollment": ("complete", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
     "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "updatesPlanApplyVerified",
                                "stableBridgeVerified", "componentTerminalVerified"),
@@ -120,12 +121,19 @@ def rehearsal_receipt(result, environment):
         "target": {"tag": target_tag, "publisher": target_run, "digest": target_digest,
                    "assets": result["draftAssetDigests"][target_tag]},
     }
+    if case == "installed-cli-update":
+        approval["installedOperatorResetVerified"] = True
     return validate_receipt(approval, receipt_case)
 
 
 def validate_receipt(receipt, case):
+    keys = {"schema", "case", "commit", "bridge", "target"}
+    if case.removesuffix("-arm64") == "installed-cli-update":
+        keys.add("installedOperatorResetVerified")
+        need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
+             "The installed CLI receipt did not verify operator password reset.")
     need(
-        isinstance(receipt, dict) and set(receipt) == {"schema", "case", "commit", "bridge", "target"}
+        isinstance(receipt, dict) and set(receipt) == keys
         and receipt["schema"] == "orbis.ota-rehearsal.v1" and receipt["case"] == case
         and SHA.fullmatch(receipt["commit"]),
         "The rehearsal receipt has an invalid identity.",
@@ -193,6 +201,7 @@ def chosen_pair(case_runs, public_run, work):
         receipts.append(download_receipt(public_run, PUBLIC, work))
     for item in receipts:
         item.pop("case")
+        item.pop("installedOperatorResetVerified", None)
     pair = receipts[0]
     need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
     return pair

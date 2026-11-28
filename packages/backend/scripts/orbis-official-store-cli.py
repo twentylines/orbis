@@ -141,6 +141,7 @@ def verify_installed_operator_reset(runtime, credential, target):
         runtime.http('GET', route, cookie=new_session)
     finally:
         runtime.http('POST', '/api/auth/logout', cookie=new_session, expect=(204,))
+    return replacement
 
 
 STAGE_READBACK = r"""

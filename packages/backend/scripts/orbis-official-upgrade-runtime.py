@@ -1779,6 +1779,12 @@ def fixture(environment, result, resources):
             result['updatesApiVerified'] = True
     if committed_fault:
         require(result['targetProgress']['boundToTerminalOperation'], 'commit-progress-operation-refused')
+    store_cli = load('orbis-official-store-cli', Path(__file__).parent) if installed_cli == 'true' else None
+    if draft_case == 'installed-cli-update':
+        # Prove the installed credentials before seeding the separate Store fixture.
+        result['phase'] = 'installed-operator-reset'
+        credential = store_cli.verify_installed_operator_reset(sys.modules[__name__], credential, target)
+        result['installedOperatorResetVerified'] = True
     cookie = session('login', credential)
     try:
         build(cookie, target)
@@ -1797,22 +1803,17 @@ def fixture(environment, result, resources):
             result['phase'] = 'installed-app-cli'
             verify_installed_app_backup(cookie, identity, original)
             result['installedAppBackupVerified'] = True
-        if installed_cli == 'true':
+        if store_cli is not None:
             result['phase'] = 'installed-store-cli-update'
-            module = load('orbis-official-store-cli', Path(__file__).parent)
             # The preceding backup may restart the original app. The distinct
             # store update must preserve its post-backup runtime and OTA data.
             before_store_update = app_data(identity)
             require(before_store_update[:2] == original[:2], 'installed-cli-post-backup-markers-changed')
-            module.installed_cli_update(sys.modules[__name__], cookie, predecessor, target)
+            store_cli.installed_cli_update(sys.modules[__name__], cookie, predecessor, target)
             require(app_data(identity) == before_store_update, 'installed-cli-update-changed-ota-markers')
             result['installedAppUpdateVerified'] = True
     finally:
         http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
-    if draft_case == 'installed-cli-update':
-        result['phase'] = 'installed-operator-reset'
-        module.verify_installed_operator_reset(sys.modules[__name__], credential, target)
-        result['installedOperatorResetVerified'] = True
     result.update(phase='complete', source=predecessor[0], target=target[0], targetCommit=target[1], targetDigest=target[2],
                   runtipi=target[3], sentinel=sentinel_pin(target)['version'],
                   markerChecks=2, appAndProxyUninterrupted=True,

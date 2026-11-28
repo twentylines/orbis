@@ -68,6 +68,23 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(gate.Refused):
                 seal(case, {**terminal(case), field: bad})
 
+    def test_installed_cli_result_must_prove_operator_reset(self):
+        case = "installed-cli-update"
+        result = terminal(case)
+        result.pop("installedOperatorResetVerified")
+        with self.assertRaises(gate.Refused):
+            seal(case, result)
+        receipt = seal(case)
+        self.assertIs(receipt.pop("installedOperatorResetVerified"), True)
+        with self.assertRaises(gate.Refused):
+            gate.validate_receipt(receipt, case)
+
+    def test_reset_attestation_does_not_change_the_joint_release_identity(self):
+        with patch.object(gate, "download_receipt", side_effect=lambda _run, case, _work: seal(case)):
+            pair = gate.chosen_pair(RUNS, None, Path("."))
+        self.assertNotIn("installedOperatorResetVerified", pair)
+        self.assertEqual(pair["commit"], SOURCE)
+
     def test_public_result_must_prove_legacy_safe_discovery_of_the_qualified_manifest(self):
         for bad in ({"legacyQualifiedTargetHiddenVerified": False}, {"draftManifestAsset": "release-manifest.json"},
                     {"targetCommit": "f" * 40}, {"targetDigest": "sha256:" + "c" * 64},
