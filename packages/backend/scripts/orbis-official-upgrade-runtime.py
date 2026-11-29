@@ -1383,6 +1383,11 @@ def prepare_adopted_layout_fixture():
     # The adopted legacy layout uses a reviewed v4 reset mount. Preserve the
     # original fixture authority and recreate only its disposable controller.
     run(DOCKER + ['stop', '--time', '10', 'runtipi'], timeout=25, code='legacy-fixture-stop-refused')
+    # An adopted server can have a Compose override inside the live
+    # user-config bind, which is excluded from controller checkpoints.
+    override = ROOT / 'user-config' / 'tipi-compose.yml'
+    with override.open('x') as handle:
+        json.dump({'services': {}}, handle)
     archive = path.parent.with_name('.' + path.parent.name + '-fixture-v3')
     require(not os.path.lexists(archive), 'legacy-fixture-reset-history-exists')
     path.parent.rename(archive)
@@ -1429,7 +1434,7 @@ def prepare_adopted_layout_fixture():
     compiled = Path(py_compile.compile(str(HOST / 'orbis-host-service.py'), doraise=True))
     compiled.chmod(0o600)
     require(compiled.is_file() and compiled.parent == cache, 'legacy-helper-bytecode-unverified')
-    return marker, sha(marker.read_bytes()), layout.namespace(ROOT), (owner.pw_uid, owner.pw_gid)
+    return marker, sha(marker.read_bytes()), layout.namespace(ROOT), (owner.pw_uid, owner.pw_gid), sha(override.read_bytes())
 
 
 def adopt_fixture_proxy():
@@ -1518,11 +1523,13 @@ def adopt_fixture_proxy():
 
 
 def verify_adopted_layout_fixture(evidence, proxy_id=None):
-    marker, expected, namespace, owner = evidence
+    marker, expected, namespace, owner, override_digest = evidence
     details = ROOT.stat()
     require(sha(marker.read_bytes()) == expected and stat.S_IMODE(details.st_mode) == 0o775
             and (details.st_uid, details.st_gid) == owner and stat.S_IMODE((ROOT / 'VERSION').stat().st_mode) == 0o664,
             'legacy-layout-installation-changed')
+    require(sha((ROOT / 'user-config' / 'tipi-compose.yml').read_bytes()) == override_digest,
+            'legacy-layout-live-compose-override-changed')
     require(not (HOST / '__pycache__').exists(), 'legacy-helper-bytecode-still-in-runtime')
     selected = namespace / '.secrets'
     if proxy_id is not None:
@@ -1900,6 +1907,7 @@ def fixture(environment, result, resources):
         if adopted_layout:
             verify_adopted_layout_fixture(legacy_layout, proxy_id)
             result['adoptedLayoutUpgradeVerified'] = True
+            result['adoptedLiveOverrideVerified'] = True
         if proxy_id is not None:
             result['adoptedProxyUpgradeVerified'] = True
         result.update(coordinatedUpgradePassed=True, markerChecks=2, appAndProxyUninterrupted=True)

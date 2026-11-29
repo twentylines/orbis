@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       case_runs:
-        description: JSON object mapping each required rehearsal, including installer migration from 0.9.1 followed by Updates on both architectures, to its successful run ID
+        description: JSON object mapping each required rehearsal, including both architectures and a verified adopted proxy, to its successful run ID
         required: true
         type: string
       public_run:

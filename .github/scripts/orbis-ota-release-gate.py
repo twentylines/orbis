@@ -38,10 +38,10 @@ CASES = {
     "installed-cli-update": ("complete", "installedAppUpdateVerified", "installedAppBackupVerified",
                              "installedOperatorResetVerified"),
     "updates-after-enrollment": ("complete", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
-    "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "updatesPlanApplyVerified",
+    "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "adoptedLiveOverrideVerified", "updatesPlanApplyVerified",
                                "stableBridgeVerified", "componentTerminalVerified"),
     ADOPTED_PROXY: ("complete", "adoptedLayoutUpgradeVerified", "adoptedProxyUpgradeVerified",
-                    "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
+                    "adoptedLiveOverrideVerified", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
     LEGACY_CASES[0]: LEGACY_CHECKS,
     LEGACY_CASES[1]: (*LEGACY_CHECKS, "adoptedLayoutUpgradeVerified"),
     PUBLIC: ("complete", "legacyQualifiedTargetHiddenVerified", "stableBridgeVerified", "updatesPlanApplyVerified",
@@ -50,7 +50,7 @@ CASES = {
 
 # Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
 # The legacy direct cases remain available for diagnosis.
-REQUIRED_CASES = (CASES.keys() - {PUBLIC, ADOPTED_PROXY, *LEGACY_CASES}) | {
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, *LEGACY_CASES}) | {
     case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 

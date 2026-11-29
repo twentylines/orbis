@@ -449,6 +449,38 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual({name: (self.root / name).read_bytes() for name in originals}, originals)
 
     @unittest.skipUnless(shutil.which("docker"), "Docker Compose is unavailable")
+    def test_runtipi_configuration_checks_a_live_user_override_excluded_from_checkpoint(self):
+        override = self.root / "user-config" / "tipi-compose.yml"
+        override.parent.mkdir()
+        original = b'{"services": {}}\n'
+        override.write_bytes(original)
+        current, target, binding = self.runtipi_configuration_fixture()
+        compatibility = TX.APPS.HOST.PLAN.review_412(self.root, current, target)
+        copy = self.bundle / "resource-0000"
+        shutil.copytree(self.root, copy, ignore=shutil.ignore_patterns("user-config"))
+        storage = {"bundle": str(self.bundle), "resources": [
+            {"kind": "directory", "source": str(self.root), "excludedPaths": ["user-config"]},
+        ]}
+        backup = {"plan": storage}
+        record = {
+            "id": binding["operationId"], "review": {"storage": storage},
+            "backupFingerprint": TX.APPS.digest(backup),
+        }
+        args = (self.root, record, self.journal, current, target, binding, compatibility)
+        with mock.patch.object(TX.STORAGE, "verified_manifest", return_value=backup):
+            _, states, before, after, _ = TX._runtipi_configuration_record(*args)
+            self.assertEqual(states, dict.fromkeys(TX.RUNTIPI_CONFIGURATION_FILES, "source"))
+            self.assertEqual(before["user-config/tipi-compose.yml"], original)
+            self.assertNotIn("user-config/tipi-compose.yml", after)
+            override.write_bytes(original + b"\n")
+            with self.assertRaisesRegex(TX.TransactionError, "differs from the approved Runtipi review"):
+                TX._runtipi_configuration_record(*args)
+            override.write_bytes(original)
+            (copy / "VERSION").unlink()
+            with self.assertRaises(FileNotFoundError):
+                TX._runtipi_configuration_record(*args)
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose is unavailable")
     def test_runtipi_pair_refuses_unready_or_different_operation_and_changed_backup(self):
         current, target, binding = self.runtipi_configuration_fixture()
         record = self.prepare()

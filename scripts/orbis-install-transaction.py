@@ -340,11 +340,22 @@ def _runtipi_configuration_record(root, record, path, current, target, binding, 
                if resource["kind"] == "directory" and resource["source"] == str(root)]
     if len(indexes) != 1:
         raise TransactionError("The Runtipi configuration backup must contain the retained installation root")
-    copy = snapshot / f"resource-{indexes[0]:04d}"
-    before = {name: plan.read_review_file(copy / name) for name in retained}
+    index = indexes[0]
+    copy = snapshot / f"resource-{index:04d}"
+    files = {name: copy / name for name in retained}
+    user_override = "user-config/tipi-compose.yml"
+    # Controller checkpoints exclude live app configuration. The optional
+    # server override in that tree is reviewed but is never rewritten by
+    # this transaction. Verify its pinned digest from the retained live file.
+    if user_override in files and "user-config" in storage["resources"][index].get("excludedPaths", []):
+        override = root / user_override
+        if override.parent.is_symlink():
+            raise TransactionError("The retained user configuration directory must not be a symlink")
+        files[user_override] = override
+    before = {name: plan.read_review_file(file) for name, file in files.items()}
     sha = lambda body: hashlib.sha256(body).hexdigest()
     if {name: sha(body) for name, body in before.items()} != retained:
-        raise TransactionError("The backed-up configuration differs from the approved Runtipi review")
+        raise TransactionError("The retained configuration differs from the approved Runtipi review")
     after, _ = plan.configuration_412(current, target, before[".env"], before["VERSION"])
     override = plan.override_412(target)
     if ({name: sha(body) for name, body in after.items()} != compatibility.get("prospectiveFileSha256")

@@ -68,6 +68,18 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(gate.Refused):
                 seal(case, {**terminal(case), field: bad})
 
+    def test_adopted_proxy_requires_its_own_successful_rehearsal(self):
+        case = gate.ADOPTED_PROXY
+        self.assertIn(case, CASES)
+        runs = {rehearsal: run for rehearsal, run in RUNS.items() if rehearsal != case}
+        with patch.object(gate, "download_receipt") as download, self.assertRaises(gate.Refused):
+            gate.chosen_pair(runs, None, Path("."))
+        download.assert_not_called()
+        with self.assertRaises(gate.Refused):
+            seal(case, {**terminal(case), "adoptedProxyUpgradeVerified": False})
+        with self.assertRaises(gate.Refused):
+            seal(case, {**terminal(case), "adoptedLiveOverrideVerified": False})
+
     def test_installed_cli_result_must_prove_operator_reset(self):
         case = "installed-cli-update"
         result = terminal(case)
