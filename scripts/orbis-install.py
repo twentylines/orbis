@@ -496,6 +496,10 @@ def update_existing(root, reader, target, display, *, without_host_service=False
     if current["tag"] == target["tag"] and current["digest"] != target["digest"]:
         raise ValueError("The same release tag has a different digest; inspect its published identity before updating")
     cross_base = HOST.PLAN.is_runtipi_412_upgrade(current, target)
+    if not cross_base:
+        # A standalone Sentinel activation replaces the active rollback record.
+        # Check the existing operation before changing any component.
+        upgrade.job_identity()
     socket_path = upgrade.SETUP.SOCKET_FILE
     if cross_base:
         if without_host_service:
@@ -519,7 +523,9 @@ def update_existing(root, reader, target, display, *, without_host_service=False
         prepare_backup_tools(display)
     if not cross_base:
         prepared_sentinel = prepare_sentinel(display, state_dir)
-        activate_sentinel(display, prepared_sentinel)
+        with upgrade.HOST.host_lock(root):
+            upgrade.job_identity()
+            activate_sentinel(display, prepared_sentinel)
         with display.step("Updating account security" if without_host_service else "Updating the host service"):
             enable = load("orbis-host-service-enable.py", "orbis_guided_update_enable")
             custody = {"source_custody": source_custody} if source_custody is not None else {}

@@ -33,6 +33,7 @@ SCOPED_CHECK = ENABLE.require_scoped_cleanup
 MANIFEST = {"schema": "orbis.release.v1", "image": "ghcr.io/twentylines/orbis", "tag": "v1.0.1", "commit": "a" * 40, "digest": "sha256:" + "b" * 64, "runtipiCompatibility": "4.10.1", "installationProtocol": "orbis.installation-state.v1"}
 NIGHTLY_MANIFEST = {**MANIFEST, "tag": "v1.0.1-beta.1"}
 HEALTHY = {"state": "running", "health": "healthy", "image": MANIFEST["image"] + "@" + MANIFEST["digest"]}
+UNLOCKED_HOST = SimpleNamespace(host_lock=lambda _: contextlib.nullcontext())
 
 
 class DockerPrerequisiteTests(unittest.TestCase):
@@ -1137,7 +1138,7 @@ class ExplicitChannelTests(GuidedFixture):
     def test_stale_helper_capabilities_stop_before_channel_change_or_core_plan(self):
         current = {**MANIFEST, "tag": "v1.0.0", "digest": "sha256:" + "d" * 64}
         channel = {"channel": "stable", "revision": "initial"}
-        upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path("/unused/socket"), installed_credentials_only=lambda *_: False), upgrade=mock.Mock())
+        upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path("/unused/socket"), installed_credentials_only=lambda *_: False), upgrade=mock.Mock(), job_identity=lambda: None, HOST=UNLOCKED_HOST)
         enable = SimpleNamespace(enable=mock.Mock())
         display = SimpleNamespace(set_remaining_steps=lambda _: None, step=lambda *_: contextlib.nullcontext())
         for capabilities in (None, [], ["restart.v1"], "restart.v1 packages.refresh.v1 release-channels.v1"):
@@ -1166,7 +1167,7 @@ class ExplicitChannelTests(GuidedFixture):
                 channel = {'channel': 'stable', 'revision': 'initial'}
                 upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current,
                     read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path('/unused/socket'), installed_credentials_only=lambda *_: False),
-                    upgrade=mock.Mock())
+                    upgrade=mock.Mock(), job_identity=lambda: None, HOST=UNLOCKED_HOST)
                 enable = SimpleNamespace(enable=mock.Mock())
                 calls, steps = [], []
                 def request(_socket, route, data=None):
@@ -1204,7 +1205,8 @@ class ExplicitChannelTests(GuidedFixture):
         custody = "a" * 64
         operations = mock.Mock()
         upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel),
-            SETUP=SimpleNamespace(SOCKET_FILE=socket, installed_credentials_only=lambda *_: False), upgrade=operations.upgrade)
+            SETUP=SimpleNamespace(SOCKET_FILE=socket, installed_credentials_only=lambda *_: False), HOST=UNLOCKED_HOST,
+            upgrade=operations.upgrade, job_identity=operations.job_identity)
         enable = SimpleNamespace(enable=operations.enable)
         operations.prepare_sentinel.return_value = mock.sentinel.prepared
         operations.request.side_effect = [
@@ -1223,8 +1225,10 @@ class ExplicitChannelTests(GuidedFixture):
             result = GUIDE.update_existing(root, SimpleNamespace(context="test"), MANIFEST, display, source_custody=custody)
         self.assertEqual(result, {"result": "orbis-updated", "releaseTag": MANIFEST["tag"], "jobId": "bridge"})
         self.assertEqual(operations.mock_calls, [
+            mock.call.job_identity(),
             mock.call.verify(MANIFEST),
             mock.call.prepare_sentinel(display, None),
+            mock.call.job_identity(),
             mock.call.activate(display, mock.sentinel.prepared),
             mock.call.enable(root, "test", source, source_custody=custody),
             mock.call.upgrade(root, "test", source, str(root), source_custody=custody),
@@ -1233,6 +1237,22 @@ class ExplicitChannelTests(GuidedFixture):
             mock.call.request(socket, "/v1/apply", {"planId": "bridge"}),
             mock.call.request(socket, "/v1/status"),
         ])
+
+    def test_interrupted_update_blocks_same_release_reinstall_before_sentinel_activation(self):
+        upgrade = load("orbis-host-service-upgrade")
+        display = SimpleNamespace(set_remaining_steps=mock.Mock(), step=mock.Mock())
+        job = {"id": "interrupted-upgrade", "state": "interrupted"}
+        with mock.patch.object(GUIDE, "load", return_value=upgrade), \
+                mock.patch.object(upgrade.SERVICE, "installed_manifest", return_value=MANIFEST), \
+                mock.patch.object(upgrade.SERVICE, "read_channel", return_value={"channel": "stable"}), \
+                mock.patch.object(upgrade.SERVICE, "read_private", side_effect=lambda path: job if path.name == "job.json" else None), \
+                mock.patch.object(GUIDE, "prepare_sentinel") as prepare, \
+                mock.patch.object(GUIDE, "activate_sentinel") as activate:
+            with self.assertRaisesRegex(ValueError, "resolve the running or interrupted core update"):
+                GUIDE.update_existing(Path("/unused"), SimpleNamespace(context="test"), MANIFEST, display)
+        display.step.assert_not_called()
+        prepare.assert_not_called()
+        activate.assert_not_called()
 
     def test_412_installer_requires_the_coordinating_bridge_and_its_backup_receipt(self):
         target = {**MANIFEST, "runtipiCompatibility": "4.12.0"}
@@ -1306,7 +1326,7 @@ class ExplicitChannelTests(GuidedFixture):
     def test_nightly_policy_keeps_following_nightly_when_latest_artifact_is_stable(self):
         current = {**MANIFEST, "tag": "v1.0.0", "digest": "sha256:" + "d" * 64}
         channel = {"channel": "nightly", "revision": "initial"}
-        upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path("/unused/socket"), installed_credentials_only=lambda *_: False), upgrade=mock.Mock())
+        upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path("/unused/socket"), installed_credentials_only=lambda *_: False), upgrade=mock.Mock(), job_identity=lambda: None, HOST=UNLOCKED_HOST)
         enable = SimpleNamespace(enable=mock.Mock())
         identifier = "a-test-job"
         calls = []
