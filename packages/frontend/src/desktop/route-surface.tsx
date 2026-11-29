@@ -22,7 +22,8 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   const { preferences } = useDesktopPreferences();
   const desktop = useDesktopWindows();
   const routeSection = section.split('/')[1];
-  const fixedViewport = desktop && /^\/(?:apps|app-store|settings|tasks|monitor|updates)(?:\/|$)/.test(section);
+  const mainSection = /^\/(?:apps|app-store|settings|tasks|monitor|updates)(?:\/|$)/.test(section);
+  const fixedViewport = desktop && mainSection;
   const sizeKey = `${section}:${window.innerWidth}:${preferences.appearance.textScale}`;
   const reserve = useMemo(() => sizes.get(sizeKey) ?? Math.max(280, window.innerHeight - 210), [sizeKey]);
   useLayoutEffect(() => {
@@ -79,7 +80,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         deferred.current = false;
         return;
       }
-      if (view.dataset.sectionPhase === 'card') return;
+      if (mainSection || view.dataset.sectionPhase === 'card') return;
       const underway = reveal.current;
       if (underway && ['running', 'paused'].includes(underway.animation.playState)) {
         if (Math.abs(underway.target - height) > 1) {
@@ -126,7 +127,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
       reveal.current = null;
       delete view.dataset.cardRevealing;
     };
-  }, [fixedViewport, sizeKey]);
+  }, [fixedViewport, mainSection, sizeKey]);
   useLayoutEffect(
     () => () => {
       if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);

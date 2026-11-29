@@ -147,6 +147,8 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       sizes?.observe(element);
     };
     const registerTree = (element: Element) => {
+      // A terminal or embedded surface cannot contribute to dock scroll state.
+      if (element.closest('[data-dock-scroll-ignore]')) return;
       register(element);
       for (const child of element.querySelectorAll('*')) register(child);
     };

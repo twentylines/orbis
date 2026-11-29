@@ -56,9 +56,10 @@
     z-index: -1;
     inset: 0;
     pointer-events: none;
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    mask-image: linear-gradient(to bottom, transparent, black 20% 55%, transparent);
+    background: var(--desktop-header-edge-fill);
+    -webkit-backdrop-filter: var(--desktop-header-blur);
+    backdrop-filter: var(--desktop-header-blur);
+    mask-image: var(--desktop-header-mask);
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="tasks"] .task-centre-page [data-surface="page"] .task-centre-scroll {
     --task-centre-scroll-top: calc(var(--task-centre-page-top) + 12px);

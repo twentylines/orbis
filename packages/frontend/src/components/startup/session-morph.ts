@@ -289,7 +289,7 @@ export function beginSessionMorph(kind: 'signing-in' | 'logging-out'): SessionMo
   const position = sourceStyle.position;
   const restoreCard = prepareCard(card, from);
   if (position === 'static') source.style.position = 'relative';
-  source.style.zIndex = kind === 'signing-in' && card ? '99' : '101';
+  source.style.zIndex = '101';
   source.inert = true;
   current = model;
   document.documentElement.dataset.orbisSessionMorph = 'contracting';
@@ -344,8 +344,7 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
       .reverse()
       .map((step) => ({ ...step, offset: 1 - step.offset }));
     Object.assign(shell.style, to, { opacity: 0 });
-    shellMotion = animateShell(shell, steps, (offset) => Math.min(1, Math.max(0, (offset - 0.12) / 0.43)), timing);
-    model.animations.push(shellMotion);
+    // The original card paints the glass until the matching circle takes over in one frame.
     const origin = {
       left: model.from.left - Number.parseFloat(model.card.style.left || '0'),
       top: model.from.top - Number.parseFloat(model.card.style.top || '0'),

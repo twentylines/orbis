@@ -27,6 +27,16 @@
   gap: 10px;
   color: var(--desktop-ink);
 }
+.desktop-update-terminal > header .desktop-terminal-tools {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-inline-start: auto;
+  color: var(--desktop-muted);
+}
+.desktop-terminal-tools .btn {
+  --orbis-control-height: 44px;
+  gap: 8px;
+}
 .desktop-terminal-status {
   width: 7px;
   height: 7px;
@@ -53,8 +63,8 @@
   overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: inherit;
-  background: transparent;
+  color: var(--desktop-log-ink);
+  background: var(--desktop-log-background);
   font:
     0.8125rem / 1.7 ui-monospace,
     SFMono-Regular,

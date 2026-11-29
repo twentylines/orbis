@@ -1,4 +1,7 @@
 /* biome-ignore-all lint/a11y/noNoninteractiveTabindex: The named log scrolls independently and must support keyboard scrolling. */
+import { IconDownload } from '@tabler/icons-react';
+import { Button } from '@/components/ui/Button';
+import { downloadLog } from '@/components/logs-terminal/download-log';
 import { useLayoutEffect, useRef, useState } from 'react';
 import './update-terminal.css';
 
@@ -13,13 +16,19 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
     if (text && following && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
   }, [text, following]);
   return (
-    <section className="desktop-update-terminal" aria-label="System update output" data-state={state}>
+    <section className="desktop-update-terminal" aria-label="System update output" data-state={state} data-dock-scroll-ignore>
       <header>
         <div>
           <span className="desktop-terminal-status" aria-hidden="true" />
           <strong>{live ? 'Live output' : 'Update output'}</strong>
         </div>
-        <span>{output?.updatedAt ? new Date(output.updatedAt * 1000).toLocaleTimeString() : 'Waiting for APT'}</span>
+        <div className="desktop-terminal-tools">
+          <span>{output?.updatedAt ? new Date(output.updatedAt * 1000).toLocaleTimeString() : 'Waiting for APT'}</span>
+          <Button type="button" variant="outline" disabled={!text} onClick={() => downloadLog('orbis-system-update.log', text)}>
+            <IconDownload size={18} aria-hidden="true" />
+            Download logs
+          </Button>
+        </div>
       </header>
       <pre
         ref={terminal}

@@ -53,7 +53,10 @@ export const AuthLayout = ({
       animations.push(content.animate([{ transform: 'translateY(14px)' }, { transform: 'none' }], timing));
       // An opacity animation on the container makes it a backdrop root and
       // prevents the card from blurring the wallpaper behind the container.
-      for (const child of content.children) animations.push(child.animate([{ opacity: 0 }, { opacity: 1 }], timing));
+      for (const child of content.children) {
+        const parts = child.classList.contains('card') ? Array.from(child.children) : [child];
+        for (const part of parts) animations.push(part.animate([{ opacity: 0 }, { opacity: 1 }], timing));
+      }
       const start = document.timeline.currentTime;
       for (const animation of animations) {
         animation.id = 'orbis-auth-enter';

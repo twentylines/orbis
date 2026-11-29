@@ -212,6 +212,9 @@
 :root[data-orbis-header-glass="true"] .desktop-route-page {
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
+  --desktop-header-blur: blur(10px);
+  --desktop-header-edge-fill: linear-gradient(to bottom, var(--desktop-pane-surface), transparent 34%);
+  --desktop-header-mask: linear-gradient(to bottom, black 0% 44%, rgb(0 0 0 / 86%) 64%, rgb(0 0 0 / 36%) 86%, transparent);
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
   position: relative;
@@ -237,9 +240,10 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  mask-image: linear-gradient(to bottom, transparent, black 15%, rgb(0 0 0 / 80%) 60%, transparent);
+  background: var(--desktop-header-edge-fill);
+  -webkit-backdrop-filter: var(--desktop-header-blur);
+  backdrop-filter: var(--desktop-header-blur);
+  mask-image: var(--desktop-header-mask);
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {

@@ -1,7 +1,10 @@
+import { IconDownload } from '@tabler/icons-react';
+import { Button } from '@/components/ui/Button';
+import { downloadLog } from './download-log';
 import { useLocalStorage } from '@uidotdev/usehooks';
 import clsx from 'clsx';
 import DOMPurify from 'dompurify';
-import { useEffect, useId, useRef } from 'react';
+import { Fragment, memo, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import './logs-terminal.css';
@@ -9,13 +12,19 @@ import './logs-terminal.css';
 type Props = {
   logs: { id: number; text: string }[];
   maxLines: number;
+  filename?: string;
   onMaxLinesChange: (lines: number) => void;
 };
+
+const LogLine = memo(function LogLine({ text }: { text: string }) {
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: each line is sanitized before rendering
+  return <span dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(text) }} />;
+});
 
 export const LogsTerminal = (props: Props) => {
   const { t } = useTranslation();
 
-  const { logs, onMaxLinesChange, maxLines } = props;
+  const { logs, onMaxLinesChange, maxLines, filename = 'orbis-system.log' } = props;
   const id = useId();
   const [follow, setFollow] = useLocalStorage<boolean>('logs-follow', true);
   const [wrapLines, setWrapLines] = useLocalStorage<boolean>('logs-wraplines', false);
@@ -36,7 +45,7 @@ export const LogsTerminal = (props: Props) => {
   };
 
   return (
-    <div className="log-terminal-shell">
+    <div className="log-terminal-shell" data-dock-scroll-ignore>
       <div className="log-terminal-controls">
         <label className="form-check form-switch log-terminal-toggle" htmlFor={`${id}-follow`}>
           <input id={`${id}-follow`} className="form-check-input" type="checkbox" checked={follow} onChange={() => setFollow(!follow)} />
@@ -65,6 +74,16 @@ export const LogsTerminal = (props: Props) => {
             onChange={(e) => updateMaxLines(Number.parseInt(e.target.value, 10))}
           />
         </label>
+        <Button
+          type="button"
+          variant="outline"
+          className="log-terminal-download"
+          disabled={!logs.length}
+          onClick={() => downloadLog(filename, ref.current?.innerText ?? '')}
+        >
+          <IconDownload size={18} aria-hidden="true" />
+          Download logs
+        </Button>
       </div>
       <pre
         id="log-terminal"
@@ -77,9 +96,14 @@ export const LogsTerminal = (props: Props) => {
         aria-live="off"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: The log has its own scroll region and supports native keyboard scrolling.
         tabIndex={0}
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: safe to use because the content is sanitized
-        dangerouslySetInnerHTML={{ __html: logs.map((log) => DOMPurify.sanitize(log.text)).join('<br />') }}
-      />
+      >
+        {logs.map((log, index) => (
+          <Fragment key={log.id}>
+            {index > 0 ? <br /> : null}
+            <LogLine text={log.text} />
+          </Fragment>
+        ))}
+      </pre>
     </div>
   );
 };

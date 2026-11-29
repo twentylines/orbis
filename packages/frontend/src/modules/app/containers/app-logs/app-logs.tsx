@@ -46,7 +46,12 @@ export const AppLogs = ({ appUrn }: { appUrn: string }) => {
                   : 'Connecting to container logs…'}
           </output>
           {status === 'connected' && !logs.length ? <p className="app-panel-caption">Waiting for container output.</p> : null}
-          <LogsTerminal logs={logs} maxLines={maxLines.current} onMaxLinesChange={updateMaxLines} />
+          <LogsTerminal
+            logs={logs}
+            filename={`orbis-${appUrn.replace(/[^a-z0-9._-]+/gi, '-')}.log`}
+            maxLines={maxLines.current}
+            onMaxLinesChange={updateMaxLines}
+          />
         </div>
       </div>
     </Suspense>

@@ -135,6 +135,7 @@ export function AppWindow({
   const helpId = useId();
   const panel = useRef<HTMLDialogElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const layoutButton = useRef<HTMLButtonElement>(null);
   const helpButton = useRef<HTMLButtonElement>(null);
@@ -142,7 +143,7 @@ export function AppWindow({
   const settingsHeading = useRef<HTMLHeadingElement>(null);
   const placementFrom = useRef<DOMRect | null>(null);
   const flightAnimation = useRef<Animation | null>(null);
-  const departure = useRef<{ box: DOMRect; opacity: number } | null>(null);
+  const departure = useRef<{ box: DOMRect; opacity: { bar: number; body: number } } | null>(null);
   const [settings, setSettings] = useState(false);
   const [settingsSaveTarget, setSettingsSaveTarget] = useState<HTMLDivElement | null>(null);
   const [help, setHelp] = useState(false);
@@ -215,27 +216,17 @@ export function AppWindow({
       return;
     }
     const from = motion.current.origin;
-    const start = motion.current.automatic ? (from ? { box: from, opacity: motion.current.originOpacity ?? 1 } : null) : departure.current;
+    const start = motion.current.automatic ? from : departure.current?.box;
+    const automaticOpacity = motion.current.automatic ? (motion.current.originOpacity ?? 1) : 1;
     const box = element.getBoundingClientRect();
     const transformTo = (target: DOMRect) =>
       `translate(${target.x - box.x}px, ${target.y - box.y}px) scale(${target.width / box.width}, ${target.height / box.height})`;
     const frames =
       status === 'minimizing' && end
-        ? [{ transform: start ? transformTo(start.box) : 'none' }, { transform: transformTo(end) }]
+        ? [{ transform: start ? transformTo(start) : 'none' }, { transform: transformTo(end) }]
         : status === 'closing'
-          ? [
-              { transform: start ? transformTo(start.box) : 'none', opacity: start?.opacity ?? 1 },
-              { transform: 'translateY(12px) scale(.985)', opacity: 0 },
-            ]
-          : from
-            ? [
-                { transform: transformTo(from), opacity: motion.current.originOpacity ?? 0.35 },
-                { transform: 'none', opacity: 1 },
-              ]
-            : [
-                { transform: 'translateY(12px)', opacity: 0.75 },
-                { transform: 'none', opacity: 1 },
-              ];
+          ? [{ transform: start ? transformTo(start) : 'none' }, { transform: 'translateY(12px) scale(.985)' }]
+          : [{ transform: from ? transformTo(from) : 'translateY(12px)' }, { transform: 'none' }];
     const duration =
       status === 'closing'
         ? 240
@@ -251,26 +242,44 @@ export function AppWindow({
       fill: 'both' as const,
     };
     let animation = element.animate(frames, options);
+    // Keep the window itself fully opaque so the title bar can sample the wallpaper during motion.
     const fades: Animation[] = [];
-    if (status === 'minimizing') {
-      const crossfade = appMinimizeCrossfade(start?.opacity ?? 1);
+    const parts = [
+      { element: bar.current, opacity: departure.current?.opacity.bar ?? automaticOpacity },
+      { element: body.current, opacity: departure.current?.opacity.body ?? automaticOpacity },
+    ];
+    if (status === 'visible') {
+      if (body.current) {
+        fades.push(body.current.animate([{ opacity: from ? (motion.current.originOpacity ?? 0.35) : 0.75 }, { opacity: 1 }], options));
+      }
+    } else if (status === 'closing') {
+      for (const part of parts) {
+        if (part.element) fades.push(part.element.animate([{ opacity: part.opacity }, { opacity: 0 }], options));
+      }
+    } else if (status === 'minimizing') {
       const timing = { duration, easing: 'linear', fill: 'both' as const };
-      const windowFade = element.animate(crossfade.window, timing);
-      windowFade.id = 'orbis-app-minimize-fade';
-      fades.push(windowFade);
+      for (const part of parts) {
+        if (!part.element) continue;
+        const windowFade = part.element.animate(appMinimizeCrossfade(part.opacity).window, timing);
+        windowFade.id = 'orbis-app-minimize-fade';
+        fades.push(windowFade);
+      }
       const icon = motion.current.trayElement()?.querySelector<HTMLElement>('.app-logo');
       if (icon) {
-        const iconFade = icon.animate(crossfade.icon, timing);
+        const iconFade = icon.animate(appMinimizeCrossfade().icon, timing);
         iconFade.id = 'orbis-app-tray-reveal';
         fades.push(iconFade);
       }
-      const started = document.timeline.currentTime;
-      if (started !== null) for (const item of [animation, ...fades]) item.startTime = started;
     }
+    const started = document.timeline.currentTime;
+    if (started !== null) for (const item of [animation, ...fades]) item.startTime = started;
     const complete = () => {
       if (status === 'minimizing' && motion.current.status === 'minimizing') motion.current.onMinimized();
       else if (status === 'closing' && motion.current.status === 'closing') motion.current.onRemoved();
-      else animation.cancel();
+      else {
+        animation.cancel();
+        for (const fade of fades) fade.cancel();
+      }
     };
     const track = () => {
       flightAnimation.current = animation;
@@ -284,7 +293,6 @@ export function AppWindow({
       resizeFrame = requestAnimationFrame(() => {
         if (animation.playState !== 'running') return;
         const start = element.getBoundingClientRect();
-        const opacity = getComputedStyle(element).opacity;
         const base = motion.current.bounds;
         const end =
           status === 'minimizing'
@@ -294,13 +302,10 @@ export function AppWindow({
         const transform = (rect: DOMRect) =>
           `translate(${rect.x - base.x}px, ${rect.y - base.y}px) scale(${rect.width / base.width}, ${rect.height / base.height})`;
         animation.cancel();
-        animation = element.animate(
-          [
-            { transform: transform(start), ...(status === 'minimizing' ? {} : { opacity }) },
-            { transform: transform(end), ...(status === 'minimizing' ? {} : { opacity: status === 'closing' ? 0 : 1 }) },
-          ],
-          { ...options, duration: Math.max(80, deadline - performance.now()) },
-        );
+        animation = element.animate([{ transform: transform(start) }, { transform: transform(end) }], {
+          ...options,
+          duration: Math.max(80, deadline - performance.now()),
+        });
         track();
       });
     };
@@ -365,7 +370,13 @@ export function AppWindow({
   };
   const depart = (action: () => void) => {
     const element = panel.current;
-    departure.current = element ? { box: element.getBoundingClientRect(), opacity: Number(getComputedStyle(element).opacity) } : null;
+    departure.current =
+      element && bar.current && body.current
+        ? {
+            box: element.getBoundingClientRect(),
+            opacity: { bar: Number(getComputedStyle(bar.current).opacity), body: Number(getComputedStyle(body.current).opacity) },
+          }
+        : null;
     action();
   };
   const place = (next: AppWindowMode) => {
@@ -585,7 +596,7 @@ export function AppWindow({
             </Button>
           </div>
         </div>
-        <div className="app-launcher-body">
+        <div ref={body} className="app-launcher-body">
           <div className="app-window-document" inert={settings || geometry.gestureKind !== null || undefined} aria-hidden={settings || undefined}>
             {!active && !settings && !boundary && status === 'visible' ? (
               <button

@@ -49,10 +49,18 @@
   max-width: 100%;
 }
 
+.log-terminal-download {
+  flex: none;
+  --orbis-control-height: 44px;
+  margin-inline-start: auto;
+  gap: 8px;
+}
+
 .log-terminal {
   height: clamp(280px, 58dvh, 640px);
   min-width: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 16px;
   border: 1px solid var(--desktop-line);
   border-radius: 12px;

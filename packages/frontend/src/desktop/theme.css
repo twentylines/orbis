@@ -47,8 +47,8 @@
   --desktop-code-negative: color-mix(in srgb, var(--desktop-negative) 75%, var(--desktop-ink));
   --desktop-code-warning: color-mix(in srgb, var(--desktop-warning) 75%, var(--desktop-ink));
   --desktop-code-info: color-mix(in srgb, var(--desktop-info) 75%, var(--desktop-ink));
-  --desktop-log-background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-panel-dark));
-  --desktop-log-ink: var(--desktop-chrome-ink);
+  --desktop-log-background: color-mix(in srgb, #14171c 92%, var(--desktop-preset-tint));
+  --desktop-log-ink: #eef2f6;
   --desktop-chrome-rgb: var(--orbis-chrome-rgb, var(--desktop-base-chrome-rgb));
   --desktop-chrome-opaque: rgb(var(--desktop-chrome-rgb));
   --desktop-wallpaper-base: color-mix(in srgb, var(--desktop-preset-tint) 35%, var(--desktop-surface));
