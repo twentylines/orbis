@@ -976,6 +976,42 @@ class CliStorageTests(unittest.TestCase):
         self.assertFalse((namespace / '.secrets').exists())
         self.assertFalse((self.root / '.secrets').exists())
 
+    def test_shared_layout_with_adopted_proxy_uses_separate_protected_cli_storage(self):
+        namespace, layout = self.reviewed_group_writable_root()
+        adoption = C.D.load('orbis-proxy-adoption.py', 'adopted_proxy_cli_test')
+        identity = SimpleNamespace(adoption_selected=lambda root: True, adoption_module=lambda: adoption)
+        credential_root = namespace.with_name(namespace.name + '-cli-auth')
+        with mock.patch.object(C.D, 'load', return_value=identity), \
+                mock.patch.object(adoption.L, 'namespace', return_value=namespace):
+            upstream = str(adoption.execution_path(self.root))
+            self.record['body']['HostConfig']['Mounts'] = [
+                {'Type': 'bind', 'Source': upstream, 'Target': '/data/traefik', 'ReadOnly': True},
+            ]
+            self.updater.prepare_cli_storage(self.record)
+            self.updater.proxy_candidate_body(self.record['body'], transform=False)
+            self.assertEqual(self.record['cliStorage']['source'], str(credential_root / '.secrets'))
+            self.assertEqual(stat.S_IMODE(credential_root.stat().st_mode), 0o700)
+            self.assertFalse((namespace / '.secrets').exists())
+            illegal = copy.deepcopy(self.record['body'])
+            illegal['HostConfig']['Mounts'][1]['Source'] = str(namespace / '.secrets')
+            with self.assertRaisesRegex(ValueError, 'exposes protected enrollment or identity'):
+                self.updater.proxy_candidate_body(illegal, transform=False)
+
+            # Once the bridge creates a key, the next OTA must reuse that bind.
+            key = credential_root / '.secrets' / 'cli-secret'
+            key.write_bytes(os.urandom(32).hex().encode())
+            key.chmod(0o600)
+            observed = C.cli_mounts(self.record['body'])
+            self.updater.require_cli_storage(self.record, candidate={'Mounts': observed}, require_key=True)
+            next_record = copy.deepcopy(self.record)
+            next_record.pop('cliStorage')
+            next_record['source']['Mounts'] = observed
+            self.updater.prepare_cli_storage(next_record)
+            self.updater.proxy_candidate_body(next_record['body'], transform=False)
+            self.assertEqual(next_record['cliStorage'], self.record['cliStorage'])
+            self.assertEqual(next_record['body'], self.record['body'])
+            layout.read.assert_called_with(self.root, 'fixture-daemon', 'fixture-context')
+
     def test_adopted_group_writable_root_preserves_an_existing_legacy_key_for_review(self):
         namespace, _ = self.reviewed_group_writable_root()
         key = self.key()

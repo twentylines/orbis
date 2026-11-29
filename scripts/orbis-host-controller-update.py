@@ -1344,7 +1344,7 @@ class ControllerUpdate:
                 or not isinstance(security, list) or any(not isinstance(value, str) for value in security)
                 or any('rootless' in value or ('userns' in value and host.get('UsernsMode') != 'host') for value in security)):
             raise CapabilityError('The target CLI authentication requires a verified root-owned private bind')
-        storage_root = self.cli_storage_root(daemon.get('ID'))
+        storage_root = self.cli_storage_root(daemon.get('ID'), create=True)
         observed = require_cli_mounts(self.root, record['source'].get('Mounts'), required=False, storage_root=storage_root)
         intended = require_cli_mounts(self.root, cli_mounts(body), required=False, storage_root=storage_root)
         if observed != intended:
@@ -1358,11 +1358,10 @@ class ControllerUpdate:
         record['cliStorage'] = storage
         self.require_cli_storage(record)
 
-    def cli_storage_root(self, daemon_id):
+    def cli_storage_root(self, daemon_id, *, create=False):
         if not stat.S_IMODE(self.root.lstat().st_mode) & 0o022:
             return self.root
-        # A reviewed installation may be group-writable. Place a new CLI key
-        # in its existing protected namespace and keep the user directory mode.
+        # Keep the installation's shared directory mode and use protected storage.
         # A legacy key already serving this installation requires separate review.
         layout = self.host.AUTHORITY.LAYOUT
         if not isinstance(daemon_id, str) or not daemon_id or layout.read(self.root, daemon_id, self.context) is None:
@@ -1382,7 +1381,16 @@ class ControllerUpdate:
                     raise ValueError('Existing CLI authentication storage needs protected review')
             finally:
                 os.close(directory)
-        return layout.namespace(self.root)
+        namespace = layout.namespace(self.root)
+        identity = D.load('orbis-proxy-identity.py', 'orbis_controller_cli_proxy_identity')
+        if not identity.adoption_selected(self.root):
+            return namespace
+        # The adopted proxy requires isolation of the entire layout namespace.
+        # Store CLI credentials in an installation-specific protected sibling.
+        credentials = namespace.with_name(namespace.name + '-cli-auth')
+        with RESET._control_descriptor(credentials, create=create) as descriptor:
+            RESET._require_private(os.fstat(descriptor))
+        return credentials
 
     def require_cli_storage(self, record, *, candidate=None, require_key=False):
         storage = record.get('cliStorage')
