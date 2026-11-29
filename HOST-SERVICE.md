@@ -2,7 +2,7 @@
 
 The host service connects Orbis to its Linux host for system readings, reviewed Orbis updates, package updates and server restarts. It runs separately from the Orbis container and accepts fixed requests over a private Unix socket.
 
-**Orbis and the host service update separately.** A newer Orbis interface can connect to an older host service, but features added since that service was installed remain unavailable. Updates → System explains which capabilities need a host service upgrade.
+Orbis and the host service are separate components. A coordinated Orbis release can update Core, the host service and Sentinel in one reviewed operation. Updates → System reports installed versions and capabilities.
 
 ## Requirements
 
@@ -48,6 +48,14 @@ sudo python3 scripts/orbis-host-service-upgrade.py recover ROOT --docker-context
 ```
 
 Do not remove a maintenance record or transaction lock to force another update. Inspect a failed recovery locally before continuing.
+
+## Sentinel recovery
+
+Check **Settings → About → Recovery**, below **Reset Orbis**. The installed Sentinel collector reports system status and update progress. Recovery needs its own trusted HTTPS portal, an enrolled recovery operator and a confirmed emergency key. The About panel shows the state the host can verify and directs operators to the next step.
+
+**Open Sentinel** opens the configured portal. To use **Pause Orbis**, sign in to Orbis as an operator over trusted HTTPS and confirm the handoff. The server and application containers continue running while the Orbis controller is paused.
+
+If Orbis loses the confirmation response, use **Check status** to read that handoff or open the independent portal when Orbis is unavailable. Check the existing handoff before starting another.
 
 ## System updates and restarts
 

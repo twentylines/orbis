@@ -1,5 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { applyControllerHandoff, ControllerHandoffError, parseControllerHandoff, reviewControllerHandoff } from './controller-handoff';
+import {
+  applyControllerHandoff,
+  ControllerHandoffError,
+  parseControllerHandoff,
+  readControllerHandoffStatus,
+  reviewControllerHandoff,
+} from './controller-handoff';
 
 const portal = 'https://independent.example:8443/sentinel/recovery/';
 const now = 1800000000000;
@@ -108,6 +114,24 @@ test('a lost apply reply is never retried automatically', async () => {
   globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
   await expect(applyControllerHandoff(plan, new AbortController().signal)).rejects.toThrow('reply lost');
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('checking a lost reply only reads the exact reviewed operation and keeps the portal binding', async () => {
+  const signal = new AbortController().signal;
+  const fetch = respond({ ...plan, state: 'held', phase: 'held' });
+  expect(await readControllerHandoffStatus(plan, signal)).toMatchObject({ state: 'held', planId: plan.planId });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(`/api/system/sentinel/controller-handoff/${plan.planId}/status`, {
+    method: 'GET',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal: expect.any(AbortSignal),
+  });
+  respond({ ...plan, portalUrl: 'https://different.example/sentinel/recovery/' });
+  await expect(readControllerHandoffStatus(plan, signal)).rejects.toBeInstanceOf(ControllerHandoffError);
+  const untouched = respond(plan);
+  await expect(readControllerHandoffStatus({ ...plan, planId: '../other' }, signal)).rejects.toBeInstanceOf(ControllerHandoffError);
+  expect(untouched).not.toHaveBeenCalled();
 });
 
 test('oversized bodies are cancelled before JSON is accepted', async () => {

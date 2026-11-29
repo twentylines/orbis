@@ -72,7 +72,7 @@ test('Presence-scoped retention keeps the entire last open tree through parent r
 
 test('live dialog text does not interrupt resizing and later size changes still animate', () => {
   const descriptors = new Map(
-    ['getComputedStyle', 'ResizeObserver', 'MutationObserver', 'document', 'window'].map((name) => [
+    ['getComputedStyle', 'ResizeObserver', 'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'window'].map((name) => [
       name,
       Object.getOwnPropertyDescriptor(globalThis, name),
     ]),
@@ -81,6 +81,13 @@ test('live dialog text does not interrupt resizing and later size changes still 
   let reads = 0;
   let disconnected = false;
   let resized = () => {};
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  const paint = () => {
+    const queued = [...frames.values()];
+    frames.clear();
+    for (const callback of queued) callback(0);
+  };
   const mutations: (() => void)[] = [];
   const motions: { frames: Keyframe[]; timing: KeyframeAnimationOptions; playState: string; cancelled: boolean; cancel: () => void }[] = [];
   const content = {
@@ -108,6 +115,11 @@ test('live dialog text does not interrupt resizing and later size changes still 
       },
       document: { documentElement: { dataset: {} } },
       window: { matchMedia: () => ({ matches: false }) },
+      requestAnimationFrame: (callback: FrameRequestCallback) => {
+        frames.set(++frameId, callback);
+        return frameId;
+      },
+      cancelAnimationFrame: (id: number) => frames.delete(id),
       ResizeObserver: class {
         constructor(callback: () => void) {
           resized = callback;
@@ -128,6 +140,10 @@ test('live dialog text does not interrupt resizing and later size changes still 
     const dispose = observeDialogSize({ parentElement: content } as unknown as HTMLElement);
     height = 200;
     resized();
+    resized();
+    expect(motions).toHaveLength(0);
+    expect(frames.size).toBe(1);
+    paint();
     expect(motions).toHaveLength(1);
     const initialReads = reads;
     for (let update = 0; update < 26; update++) {
@@ -145,10 +161,15 @@ test('live dialog text does not interrupt resizing and later size changes still 
     if (!first) throw new Error('Dialog did not start resizing');
     first.playState = 'finished';
     resized();
+    paint();
     expect(motions).toHaveLength(2);
     expect(motions[1]?.frames).toEqual([{ height: '200px' }, { height: '300px' }]);
     expect(motions[1]?.timing).toEqual({ duration: 180, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+    if (motions[1]) motions[1].playState = 'finished';
+    resized();
+    expect(frames.size).toBe(1);
     dispose?.();
+    expect(frames.size).toBe(0);
     expect(disconnected).toBe(true);
     expect(motions[1]?.cancelled).toBe(true);
   } finally {

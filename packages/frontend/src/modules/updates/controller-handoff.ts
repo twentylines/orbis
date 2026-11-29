@@ -47,15 +47,16 @@ export function parseControllerHandoff(value: unknown, portalUrl: string, planId
   return item as ControllerHandoff;
 }
 
-async function request(action: 'plan' | 'apply', portalUrl: string, signal: AbortSignal, planId?: string) {
-  if (action === 'apply' && (!planId || !identifier.test(planId))) throw new ControllerHandoffError();
-  const response = await fetch(`/api/system/sentinel/controller-handoff/${action}`, {
-    method: 'POST',
+async function request(action: 'plan' | 'apply' | 'status', portalUrl: string, signal: AbortSignal, planId?: string) {
+  if (action !== 'plan' && (!planId || !identifier.test(planId))) throw new ControllerHandoffError();
+  const status = action === 'status';
+  const endpoint = status ? `${planId}/status` : action;
+  const response = await fetch(`/api/system/sentinel/controller-handoff/${endpoint}`, {
+    method: status ? 'GET' : 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(action === 'plan' ? {} : { planId }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    ...(status ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action === 'plan' ? {} : { planId }) }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(action === 'apply' ? 105_000 : 30_000)]),
   });
   if (!response.ok) throw new ControllerHandoffError(response.status);
   const reader = response.body?.getReader();
@@ -91,4 +92,8 @@ export async function reviewControllerHandoff(portalUrl: string, signal: AbortSi
 
 export function applyControllerHandoff(plan: ControllerHandoff, signal: AbortSignal) {
   return request('apply', plan.portalUrl, signal, plan.planId);
+}
+
+export function readControllerHandoffStatus(plan: ControllerHandoff, signal: AbortSignal) {
+  return request('status', plan.portalUrl, signal, plan.planId);
 }

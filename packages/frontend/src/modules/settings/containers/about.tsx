@@ -7,6 +7,7 @@ import { InstalledVersions } from '@/components/installed-versions/installed-ver
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
+import { hasHttpsConnection, secureAccessPath } from '@/desktop/secure-access';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { SystemResetPanel } from '@/modules/system-reset/system-reset';
@@ -33,13 +34,14 @@ const enrollmentGuidance: Record<Exclude<SentinelEnrollmentStage, 'activated'>, 
   'activation-pending': ['Activation is in progress.', 'Follow the host setup result before testing recovery sign-in.'],
 };
 
-function RecoveryAccess({ active, operator }: { active: boolean; operator: boolean }) {
+function RecoveryAccess({ active, operator, secureConnection }: { active: boolean; operator: boolean; secureConnection: boolean }) {
   const heading = useId();
   const recovery = useQuery(sentinelRecoveryAccessOptions(active));
   const access = recovery.isError ? undefined : recovery.data;
   const configured = access?.state === 'configured' ? access : undefined;
   const stage = operator ? configured?.enrollment : undefined;
   const enrollment = stage && stage !== 'activated' ? enrollmentGuidance[stage] : undefined;
+  const requiresHttps = !secureConnection && !!configured && (stage === 'key-prepared' || stage === 'activated');
   const recoveryLabel = recoveryAccessNeedsSignIn(recovery.error)
     ? 'Sign in again to check recovery access.'
     : recovery.isPending
@@ -68,7 +70,7 @@ function RecoveryAccess({ active, operator }: { active: boolean; operator: boole
                 Open Sentinel
               </a>
             </Button>
-            {stage === 'activated' && configured.unitState === 'active' ? (
+            {secureConnection && stage === 'activated' && configured.unitState === 'active' ? (
               <SentinelControllerHandoff key={configured.portalUrl} active={active} portalUrl={configured.portalUrl} />
             ) : null}
           </div>
@@ -85,7 +87,16 @@ function RecoveryAccess({ active, operator }: { active: boolean; operator: boole
           Open the portal to check sign-in availability.
         </p>
       ) : null}
-      {stage === 'key-prepared' ? <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} /> : null}
+      {access?.state === 'missing' && operator ? (
+        <p className="settings-recovery-guidance">Set up the independent Sentinel portal on the Orbis host, then return here to check access.</p>
+      ) : null}
+      {requiresHttps ? (
+        <div className="settings-recovery-guidance">
+          <p>Sign in to Orbis over HTTPS to {stage === 'key-prepared' ? 'save and confirm the emergency key' : 'pause Orbis for recovery'}.</p>
+          <a href={secureAccessPath}>Set up HTTPS</a>
+        </div>
+      ) : null}
+      {secureConnection && stage === 'key-prepared' ? <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} /> : null}
     </section>
   );
 }
@@ -108,7 +119,11 @@ function capacity(bytes: number | null | undefined) {
   return `${(bytes / 1024 ** (unit === 'TB' ? 4 : 3)).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
 }
 
-export function About() {
+export function About({
+  secureConnection = typeof window !== 'undefined' && hasHttpsConnection(window.location.protocol, window.isSecureContext),
+}: {
+  secureConnection?: boolean;
+} = {}) {
   const visible = useWindowVisible();
   const { version, user } = useAppContext();
   const build = useQuery({ ...installedOrbisBuildOptions(), ...entryOptions, enabled: visible });
@@ -216,7 +231,7 @@ export function About() {
         </Button>
       </footer>
       {user?.operator === true ? <SystemResetPanel /> : null}
-      <RecoveryAccess active={visible} operator={user?.operator === true} />
+      <RecoveryAccess active={visible} operator={user?.operator === true} secureConnection={secureConnection} />
     </div>
   );
 }

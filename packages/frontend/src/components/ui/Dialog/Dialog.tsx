@@ -78,6 +78,7 @@ export function observeDialogSize(anchor: HTMLElement | null) {
   if (!content || typeof ResizeObserver === 'undefined' || typeof content.animate !== 'function') return;
   let previousHeight = Number.parseFloat(getComputedStyle(content).height);
   let animation: Animation | undefined;
+  let frame: number | undefined;
   const resize = () => {
     if (animation?.playState === 'running') return;
     const style = getComputedStyle(content);
@@ -98,10 +99,18 @@ export function observeDialogSize(anchor: HTMLElement | null) {
       easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)',
     });
   };
-  const observer = new ResizeObserver(resize);
+  const observer = new ResizeObserver(() => {
+    if (frame !== undefined || animation?.playState === 'running') return;
+    // Starting a height animation during observer delivery can trigger a layout loop.
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      resize();
+    });
+  });
   observer.observe(content);
   return () => {
     observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
     animation?.cancel();
   };
 }

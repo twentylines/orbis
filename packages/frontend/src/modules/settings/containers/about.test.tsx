@@ -30,6 +30,7 @@ function render({
   access,
   accessError,
   visible = true,
+  secureConnection = true,
 }: {
   software?: { osName: string | null; osVersion: string | null; dockerVersion: string | null };
   status?: SentinelStatus;
@@ -38,6 +39,7 @@ function render({
   access?: SentinelRecoveryAccess;
   accessError?: Error;
   visible?: boolean;
+  secureConnection?: boolean;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
@@ -65,7 +67,7 @@ function render({
     <QueryClientProvider client={client}>
       <AppContextProvider>
         <WindowVisibilityContext.Provider value={visible}>
-          <About />
+          <About secureConnection={secureConnection} />
         </WindowVisibilityContext.Provider>
       </AppContextProvider>
     </QueryClientProvider>,
@@ -142,6 +144,27 @@ test('recovery entry is offered only to an active, activated operator and cannot
   expect(render({ operator: true, access: { ...access, unitState: 'inactive' } })).not.toContain('Pause Orbis');
   expect(render({ operator: true, access: { ...access, enrollment: 'operator-staged' } })).not.toContain('Pause Orbis');
   expect(render({ operator: true, access, visible: false })).toMatch(/<button[^>]*\sdisabled=""[^>]*><svg[\s\S]*?<\/svg>Pause Orbis<\/button>/);
+});
+
+test('an operator on HTTP can open Sentinel separately and sees how to sign in to Orbis over HTTPS', () => {
+  const access = { state: 'configured', portalUrl, unitState: 'active', enrollment: 'activated' } as const;
+  const browser = render({ operator: true, access, secureConnection: false });
+  expect(browser).toContain('Open Sentinel');
+  expect(browser).toContain('Sign in to Orbis over HTTPS to pause Orbis for recovery.');
+  expect(browser).toContain('secure_setup=1');
+  expect(browser).not.toContain('Pause Orbis');
+  const prepared = render({ operator: true, access: { ...access, enrollment: 'key-prepared' }, secureConnection: false });
+  expect(prepared).toContain('Sign in to Orbis over HTTPS to save and confirm the emergency key.');
+  expect(render({ access, secureConnection: false })).not.toContain('Set up HTTPS');
+});
+
+test('missing portal guides the operator without offering to start recovery', () => {
+  const access = { state: 'missing', portalUrl: null, unitState: null } as const;
+  const guidance = 'Set up the independent Sentinel portal on the Orbis host';
+  const markup = render({ operator: true, access });
+  expect(markup).toContain(guidance);
+  expect(markup).not.toContain('Pause Orbis');
+  expect(render({ access })).not.toContain(guidance);
 });
 
 test('About includes a separately reported OS version and identifies the Docker Desktop host', () => {

@@ -1,33 +1,58 @@
 import { IconShield } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
-import { applyControllerHandoff, ControllerHandoffError, type ControllerHandoff, reviewControllerHandoff } from '../controller-handoff';
+import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
+import {
+  applyControllerHandoff,
+  ControllerHandoffError,
+  type ControllerHandoff,
+  readControllerHandoffStatus,
+  reviewControllerHandoff,
+} from '../controller-handoff';
+
+const handoffStatusMessage: Record<ControllerHandoff['state'], string> = {
+  planned: 'The host still reports this review as planned.',
+  accepted: 'The host accepted the handoff.',
+  stopping: 'Orbis is pausing.',
+  held: 'Orbis is paused.',
+  'return-accepted': 'Sentinel accepted the return to Orbis.',
+  returning: 'Orbis is starting again.',
+  complete: 'The handoff completed.',
+  cancelled: 'The handoff was cancelled.',
+  attention: 'This handoff needs attention in Sentinel.',
+};
 
 export function SentinelControllerHandoff({ active, portalUrl }: { active: boolean; portalUrl: string }) {
   const [stage, setStage] = useState<'idle' | 'reviewing' | 'review' | 'entering' | 'uncertain'>('idle');
   const [plan, setPlan] = useState<ControllerHandoff | null>(null);
   const [message, setMessage] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [checking, setChecking] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const pending = stage === 'reviewing' || stage === 'entering';
 
+  const clear = useCallback(() => {
+    operation.current?.abort();
+    operation.current = null;
+    setStage((current) => (current === 'entering' || current === 'uncertain' ? 'uncertain' : 'idle'));
+    setMessage('');
+    setChecking(false);
+  }, []);
+
   useEffect(() => {
-    const clear = () => {
-      operation.current?.abort();
-      operation.current = null;
-      setPlan(null);
-      setStage((current) => (active && current === 'entering' ? 'uncertain' : 'idle'));
-      setMessage('');
-    };
-    clear();
+    if (!active) clear();
+  }, [active, clear]);
+
+  useEffect(() => {
     window.addEventListener('pagehide', clear);
     return () => {
       window.removeEventListener('pagehide', clear);
       operation.current?.abort();
       operation.current = null;
     };
-  }, [active]);
+  }, [clear]);
 
   const review = async () => {
     if (!active || operation.current) return;
@@ -61,8 +86,9 @@ export function SentinelControllerHandoff({ active, portalUrl }: { active: boole
     operation.current = controller;
     setStage('entering');
     setMessage('');
+    setStatusMessage('');
     try {
-      const accepted = await applyControllerHandoff(plan, controller.signal);
+      const accepted = await duringCoreUpdateRequest(() => applyControllerHandoff(plan, controller.signal));
       if (controller.signal.aborted) return;
       if (['accepted', 'stopping', 'held'].includes(accepted.state)) {
         window.location.assign(accepted.portalUrl);
@@ -73,6 +99,27 @@ export function SentinelControllerHandoff({ active, portalUrl }: { active: boole
       if (!controller.signal.aborted) setStage('uncertain');
     } finally {
       if (operation.current === controller) operation.current = null;
+    }
+  };
+
+  const checkStatus = async () => {
+    if (!active || operation.current || !plan || stage !== 'uncertain') return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setChecking(true);
+    try {
+      const current = await readControllerHandoffStatus(plan, controller.signal);
+      if (!controller.signal.aborted) setStatusMessage(handoffStatusMessage[current.state]);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const signIn = error instanceof ControllerHandoffError && (error.status === 401 || error.status === 403);
+        setStatusMessage(signIn ? 'Sign in again to check this handoff.' : 'Orbis could not verify the handoff. Check in Sentinel.');
+      }
+    } finally {
+      if (operation.current === controller) {
+        operation.current = null;
+        setChecking(false);
+      }
     }
   };
 
@@ -91,9 +138,10 @@ export function SentinelControllerHandoff({ active, portalUrl }: { active: boole
       </Button>
       {message ? <p role="alert">{message}</p> : null}
       <Dialog
-        open={stage === 'review' || stage === 'entering' || stage === 'uncertain'}
+        open={active && (stage === 'review' || stage === 'entering' || stage === 'uncertain')}
         onOpenChange={(open) => {
           if (!open && stage !== 'entering') {
+            if (checking) clear();
             setStage('idle');
             setPlan(null);
           }
@@ -103,16 +151,23 @@ export function SentinelControllerHandoff({ active, portalUrl }: { active: boole
           <DialogHeader>
             <DialogTitle>{stage === 'uncertain' ? 'Check recovery in Sentinel' : 'Pause Orbis for recovery?'}</DialogTitle>
             <DialogDescription>
-              {stage === 'uncertain'
-                ? 'The handoff may have started. Open Sentinel to check its status before trying again.'
-                : 'Orbis will pause while Sentinel keeps recovery available. Your apps and the server will stay running.'}
+              {stage === 'uncertain' ? (
+                <span aria-live="polite">{statusMessage || 'The handoff may have started. Check its status before trying again.'}</span>
+              ) : (
+                'Orbis will pause while Sentinel keeps recovery available. Your apps and the server will stay running.'
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             {stage === 'uncertain' ? (
-              <Button asChild intent="primary">
-                <a href={portalUrl}>Open Sentinel</a>
-              </Button>
+              <>
+                <Button type="button" variant="outline" disabled={!plan || checking} onClick={() => void checkStatus()}>
+                  {checking ? 'Checking status…' : 'Check status'}
+                </Button>
+                <Button asChild intent="primary">
+                  <a href={portalUrl}>Open Sentinel</a>
+                </Button>
+              </>
             ) : (
               <>
                 <Button
