@@ -70,6 +70,7 @@ class LegacyOwnershipTests(unittest.TestCase):
             STATE_NAME='.orbis-host-state.json', LOCK_DESCRIPTOR=ContextVar('legacy_review_lock', default=None),
             _require_no_capture_restore_fence=mock.Mock(), saved_state=lambda root: None,
             PLAN=SimpleNamespace(require_installation_protocol=P.require_installation_protocol,
+                                 LEGACY_BASE=P.LEGACY_BASE, RUNTIPI_412_BASE=P.RUNTIPI_412_BASE,
                                  plan=mock.Mock(return_value={'configuredImage': 'ghcr.io/runtipi/runtipi:v4.10.1'})))
         self.host.require_no_capture_fence = lambda root: F.require_clear(self.host, root)
         self.raw = {'Id': 'a' * 64, 'Image': 'sha256:' + 'b' * 64, 'Name': '/runtipi', 'RestartCount': 0,

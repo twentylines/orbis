@@ -27,6 +27,44 @@ MANIFEST = {'schema': 'orbis.release.v1', 'image': 'ghcr.io/twentylines/orbis', 
 
 
 class SentinelFlowTests(unittest.TestCase):
+    def test_incompatible_stock_replacement_stops_before_flows_that_prepare_installation(self):
+        cases = [
+            ('4.10.1', [], 'requires a same-base Orbis release'),
+            ('4.12.0', ['runtipi-version-requires-review'], 'different database migration history'),
+            ('4.12.0', ['runtipi-version-requires-review', 'compose-ownership-unverified'], 'ownership or layout'),
+            ('4.13.0', ['runtipi-version-requires-review'], 'needs a separate compatibility review'),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / 'stock'
+            manifest = root.parent / 'manifest.json'
+            manifest.write_text(json.dumps({**MANIFEST, 'runtipiCompatibility': '4.12.0'}))
+            for version, reasons, expected in cases:
+                for mode in ('keep', 'fresh'):
+                    with self.subTest(version=version, reasons=reasons, mode=mode), contextlib.ExitStack() as stack:
+                        state = root.parent / 'state'
+                        argv = ['installer', '--manifest', str(manifest), '--state-dir', str(state),
+                                '--root', str(root), '--yes', '--mode', mode]
+                        installation = {'product': 'runtipi', 'version': version, 'installRoot': str(root), 'reviewRequired': reasons}
+                        patches = [
+                            (sys, 'argv', argv), (GUIDE.BOOT, 'require_supported_host', mock.Mock()),
+                            (GUIDE.SENTINEL, 'require_host', mock.Mock()),
+                            (GUIDE, 'require_docker_prerequisites', mock.Mock()),
+                            (GUIDE.APPS, 'Docker', mock.Mock()),
+                            (GUIDE.APPS.DETECT, 'discover', mock.Mock(return_value={'installations': [installation]})),
+                            (GUIDE.REPLACE.UPDATE, 'verify_release', mock.Mock()),
+                            (GUIDE, 'prepare_sentinel', mock.Mock()),
+                            (GUIDE, 'load', mock.Mock()),
+                        ]
+                        for target, name, value in patches:
+                            stack.enter_context(mock.patch.object(target, name, value))
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                        with self.assertRaisesRegex(ValueError, expected):
+                            GUIDE.main()
+                        GUIDE.REPLACE.UPDATE.verify_release.assert_not_called()
+                        GUIDE.prepare_sentinel.assert_not_called()
+                        GUIDE.load.assert_not_called()
+                        self.assertFalse(state.exists())
+
     def fresh(self, *, fail=None, cancel=False, without_host_service=False):
         with tempfile.TemporaryDirectory() as folder:
             parent = Path(folder).resolve()

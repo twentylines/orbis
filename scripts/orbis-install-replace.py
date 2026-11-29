@@ -180,6 +180,18 @@ def semantic_review(value):
     return {key: TX.semantic_review(item) if key == "checkpoint" else item for key, item in value.items() if key != "reviewId"}
 
 
+def require_stock_replacement_base(installed_version, target):
+    if installed_version == HOST.PLAN.RUNTIPI_412_BASE:
+        raise ReplacementError("Stock Runtipi 4.12.0 has a different database migration history. Direct replacement requires a separate migration path.")
+    if installed_version != HOST.PLAN.LEGACY_BASE:
+        raise ReplacementError("The installed Runtipi version needs a separate compatibility review")
+    target_base = target["runtipiCompatibility"].removeprefix("v")
+    if installed_version != target_base:
+        raise ReplacementError(
+            f"This Orbis release targets Runtipi {target_base}. Replacing stock Runtipi {installed_version} requires a same-base Orbis release."
+        )
+
+
 def review(root, reader, target, bundle, journal, *, mode="keep", backup_scope="full", ownership=None):
     if mode not in {"keep", "fresh"}:
         raise ReplacementError("Choose Keep or Fresh replacement")
@@ -203,8 +215,7 @@ def review(root, reader, target, bundle, journal, *, mode="keep", backup_scope="
 
 def _review(root, reader, target, bundle, journal, *, mode, backup_scope):
     target = HOST.PLAN.require_installation_protocol(target)
-    if HOST.PLAN.read_version(root) != target["runtipiCompatibility"].removeprefix("v"):
-        raise ReplacementError("The installed Runtipi version needs a separate compatibility review")
+    require_stock_replacement_base(HOST.PLAN.read_version(root), target)
     if (root / "orbis-compose.yml").exists() or HOST.saved_state(root) is not None:
         raise ReplacementError("Use the Orbis updater for an already adopted installation")
     UPDATE.verify_release(target)

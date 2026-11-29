@@ -715,8 +715,12 @@ def main():
         if selected is not None and args.approved_reset_plan_sha256 is not None:
             raise ValueError('A reset storage approval applies only to a new installation')
         root = safe_root(Path(selected["installRoot"])) if selected and selected.get("installRoot") else supplied_root
-        if selected and (not root or selected["reviewRequired"]):
-            raise ValueError("The detected controller version, ownership or layout needs compatibility review before replacement")
+        if selected:
+            reasons = set(selected["reviewRequired"])
+            if selected["product"] == "runtipi" and root and reasons <= {"runtipi-version-requires-review"}:
+                REPLACE.require_stock_replacement_base(selected["version"], manifest)
+            if not root or reasons:
+                raise ValueError("The detected controller version, ownership or layout needs compatibility review before replacement")
         if selected and selected["product"] == "orbis":
             if args.mode:
                 raise ValueError("Orbis is already installed. Use Settings for resets or Updates for a core update")
