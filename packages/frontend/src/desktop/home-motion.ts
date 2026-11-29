@@ -66,11 +66,14 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       });
       for (const { tile, app, delay } of positions) {
         entered.add(tile);
+        // Opacity on a widget ancestor clips its children's backdrop sampling
+        // until the animation ends. Keep the glass at full opacity while moving.
+        const fade = app || tile.classList.contains('workspace-heading');
         const animation = tile.animate(
           opening
             ? [
-                { opacity: 0, transform: `translate3d(${app ? 18 : distance}px, 8px, 0) scale(.97)` },
-                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+                { ...(fade ? { opacity: 0 } : {}), transform: `translate3d(${app ? 18 : distance}px, 8px, 0) scale(.97)` },
+                { ...(fade ? { opacity: 1 } : {}), transform: 'translate3d(0, 0, 0) scale(1)' },
               ]
             : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
           {

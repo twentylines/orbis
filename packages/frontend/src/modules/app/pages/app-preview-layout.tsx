@@ -265,6 +265,34 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
     );
   }, [capture, selected, selection, split, suggestionKind]);
 
+  const previewClose =
+    split || editing || panelView ? (
+      <button
+        type="button"
+        className={`store-preview-close${!split && editing ? ' store-preview-back' : ''}`}
+        aria-label={panelView || editing ? 'Back to app details' : 'Close app preview'}
+        onClick={
+          panelView
+            ? closePanel
+            : detailsPath
+              ? () => {
+                  returningToDetails.current = true;
+                  void navigate(detailsPath, { replace: true, preventScrollReset: true, state: location.state });
+                }
+              : close
+        }
+      >
+        {!split && editing ? (
+          <>
+            <IconArrowLeft size={20} aria-hidden="true" />
+            <span>App details</span>
+          </>
+        ) : (
+          <IconX size={20} aria-hidden="true" />
+        )}
+      </button>
+    ) : null;
+
   return (
     <StorePreviewContext.Provider
       value={{
@@ -331,35 +359,11 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
           style={split && !selected && retained && paneBounds.current ? { position: 'absolute', ...paneBounds.current, zIndex: 2 } : undefined}
         >
           <div className="store-preview-surface" aria-hidden="true" />
+          {split && (selected || retained) ? <div className="store-preview-controls">{previewClose}</div> : null}
           {selected || (split && retained) ? (
             <div ref={content} className="store-preview-content">
               <PaneScrollProgress label="App preview scroll position" enabled={split && visible && Boolean(selected)} />
-              {split || editing || panelView ? (
-                <button
-                  type="button"
-                  className={`store-preview-close${!split && editing ? ' store-preview-back' : ''}`}
-                  aria-label={panelView || editing ? 'Back to app details' : 'Close app preview'}
-                  onClick={
-                    panelView
-                      ? closePanel
-                      : detailsPath
-                        ? () => {
-                            returningToDetails.current = true;
-                            void navigate(detailsPath, { replace: true, preventScrollReset: true, state: location.state });
-                          }
-                        : close
-                  }
-                >
-                  {!split && editing ? (
-                    <>
-                      <IconArrowLeft size={20} aria-hidden="true" />
-                      <span>App details</span>
-                    </>
-                  ) : (
-                    <IconX size={20} aria-hidden="true" />
-                  )}
-                </button>
-              ) : null}
+              {split ? null : previewClose}
               <QueryErrorResetBoundary>
                 {({ reset }) => (
                   <ErrorBoundary

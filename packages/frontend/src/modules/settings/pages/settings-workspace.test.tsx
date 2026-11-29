@@ -57,7 +57,7 @@ test('categories expose a shared Orbis picker and only the visited category cont
   expect(markup).not.toContain('More');
 });
 
-test('Time Machine retains one category heading and its own settings panel', () => {
+test('Time Machine has an accessible panel name without repeating the category heading', () => {
   const panels = Object.fromEntries(settingsSections.map(({ id }) => [id, <div key={id}>{id} content</div>])) as Record<
     SettingsSection,
     React.ReactNode
@@ -65,7 +65,8 @@ test('Time Machine retains one category heading and its own settings panel', () 
   const markup = renderToStaticMarkup(
     <SettingsWorkspace current="time-machine" access={{ operator: true }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
   );
-  expect(markup.match(/<h2>Time Machine<\/h2>/g)).toHaveLength(1);
+  expect(markup).toContain('aria-label="Time Machine"');
+  expect(markup).not.toContain('<h2>Time Machine</h2>');
   expect(markup).toContain('time-machine content');
   expect(markup).not.toContain('backups content');
 });
@@ -127,9 +128,8 @@ test('settings search renders as a header control with no preference Save button
   expect(search).toContain('data-focus-surface="parent"');
   expect(markup).not.toContain('class="settings-search settings-header-search"');
   expect(markup).not.toMatch(/>Save<\/button>/);
-  const sectionHeader = markup.match(/<header class="settings-content-heading">[\s\S]*?<\/header>/)?.[0] ?? '';
-  expect(sectionHeader).toContain('<h2>General</h2>');
-  expect(sectionHeader).toContain('settings-save-secondary-actions');
+  expect(markup).not.toContain('<h2>General</h2>');
+  expect(markup).not.toContain('settings-content-heading');
   expect(markup).not.toContain('<h1');
   expect(markup).not.toContain('settings-header-status');
 });

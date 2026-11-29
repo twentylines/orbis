@@ -2,7 +2,19 @@
   min-height: 44px;
 }
 
-.desktop-passkey-explanation {
-  margin: 8px 0 0;
+.desktop-passkey-sign-in[aria-disabled="true"]:not(:disabled) {
+  opacity: 0.65;
+  cursor: help;
+}
+.react-tooltip.desktop-passkey-tooltip {
+  z-index: 1200;
+  max-width: min(23rem, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.22);
+  font-size: 0.875rem;
   line-height: 1.5;
 }

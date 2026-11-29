@@ -120,10 +120,28 @@
   overflow: hidden;
   border-radius: 22px;
 }
+.store-split-desktop .store-app-preview:has(> .store-preview-controls) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+.store-preview-controls {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  padding: 20px 12px 0 0;
+}
+.store-preview-controls .store-preview-close {
+  position: static;
+  margin: 0;
+}
 .store-split-desktop .store-preview-surface {
   background: var(--desktop-content-fill);
 }
 .store-split-desktop .store-preview-content {
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -1,59 +1,70 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type Props = {
   fetchNextPage: () => void;
   hasNextPage: boolean;
   isFetching: boolean;
+  scope: string;
 };
 
-export const useInfiniteScroll = ({ fetchNextPage, hasNextPage, isFetching }: Props) => {
-  const observer = useRef<IntersectionObserver | undefined>(undefined);
-  const lastNode = useRef<HTMLDivElement | null>(null);
-  const lastElementRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      lastNode.current = node;
-      if (observer.current) observer.current.disconnect();
-      if (!node || isFetching || !hasNextPage || typeof IntersectionObserver === 'undefined') return;
-      let root: HTMLElement | null = node.parentElement;
-      while (root && !/^(auto|scroll|overlay)$/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
-      // Body overflow can propagate to the viewport; it is not a nested scroll pane.
-      if (root === document.body || root === document.documentElement) root = null;
-      const ahead = Math.round(Math.max(640, Math.min(1600, (root?.clientHeight || window.innerHeight) * 2)));
-      let requested = false;
-      observer.current = new IntersectionObserver(
-        (entries) => {
-          if (!requested && entries[0]?.isIntersecting) {
-            requested = true;
-            fetchNextPage();
-          }
-        },
-        { root, rootMargin: `0px 0px ${ahead}px 0px` },
-      );
-      observer.current.observe(node);
-    },
-    [fetchNextPage, hasNextPage, isFetching],
-  );
+function scrollingPane(node: HTMLElement) {
+  for (let parent = node.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+    if (parent.scrollHeight > parent.clientHeight + 1 && /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+}
+
+export function useInfiniteScroll({ fetchNextPage, hasNextPage, isFetching, scope }: Props) {
+  const [lastNode, lastElementRef] = useState<HTMLDivElement | null>(null);
+  const prefetchedScope = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!lastNode || !hasNextPage || isFetching) return;
     let frame = 0;
-    const resized = () => {
-      cancelAnimationFrame(frame);
+    let requested = false;
+    const scrollPositions = new WeakMap<EventTarget, number>();
+    const initialPane = scrollingPane(lastNode);
+    scrollPositions.set(initialPane ?? document, initialPane?.scrollTop ?? window.scrollY);
+
+    const check = (down: boolean) => {
+      if (requested || lastNode.getClientRects().length === 0) return;
+      const pane = scrollingPane(lastNode);
+      const height = pane?.clientHeight ?? window.innerHeight;
+      const bottom = Math.min(pane?.getBoundingClientRect().bottom ?? window.innerHeight, window.innerHeight);
+      const ahead = Math.max(640, Math.min(1600, height * 2));
+      if (!(down && prefetchedScope.current !== scope) && lastNode.getBoundingClientRect().top > bottom + ahead) return;
+      requested = true;
+      prefetchedScope.current = scope;
+      fetchNextPage();
+    };
+    let scrollingDown = false;
+    const schedule = (down = false) => {
+      scrollingDown ||= down;
+      if (frame) return;
       frame = requestAnimationFrame(() => {
-        if (lastNode.current) lastElementRef(lastNode.current);
+        frame = 0;
+        check(scrollingDown);
+        scrollingDown = false;
       });
     };
-    window.addEventListener('resize', resized);
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target !== document && !(target instanceof HTMLElement && target.contains(lastNode))) return;
+      const position = target instanceof HTMLElement ? target.scrollTop : window.scrollY;
+      const previous = scrollPositions.get(target) ?? 0;
+      scrollPositions.set(target, position);
+      if (position > previous) schedule(true);
+    };
+    const onResize = () => schedule();
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('resize', onResize);
+    schedule();
     return () => {
-      window.removeEventListener('resize', resized);
+      document.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frame);
     };
-  }, [lastElementRef]);
-
-  useEffect(() => {
-    return () => {
-      if (observer.current) observer.current.disconnect();
-    };
-  }, []);
+  }, [lastNode, fetchNextPage, hasNextPage, isFetching, scope]);
 
   return { lastElementRef };
-};
+}

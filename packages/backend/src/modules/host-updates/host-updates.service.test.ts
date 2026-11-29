@@ -187,6 +187,20 @@ describe('host update Unix socket transport', () => {
     await expect(service.apply(id, true)).rejects.toThrow('new update or downgrade review');
   });
 
+  it('keeps a single Apply request open while Host verifies its maintenance responder', async () => {
+    const plan = await service.plan('v0.1.0-beta.8');
+    const transport = vi.spyOn(http, 'request');
+    try {
+      await service.apply(plan.planId);
+      await expect(service.apply(plan.planId)).rejects.toThrow('new update or downgrade review');
+      const applyCalls = transport.mock.calls.filter(([options]) => typeof options === 'object' && 'path' in options && options.path === '/v1/apply');
+      expect(applyCalls).toHaveLength(1);
+      expect(applyCalls[0]?.[0]).toEqual(expect.objectContaining({ method: 'POST', timeout: 120_000 }));
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it('retains a no-backup plan only when its live-app and zero-snapshot claims agree', async () => {
     const candidate = new HostUpdatesService(channels as never, drives);
     vi.spyOn(candidate, 'status').mockResolvedValue({ available: true, capabilities: ['release-channels.v1'] });

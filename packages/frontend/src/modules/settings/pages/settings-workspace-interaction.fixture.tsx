@@ -88,7 +88,6 @@ let portal: PortalSnapshot | null = null;
 let selected: string | undefined;
 let workspace: ReactElement | null = null;
 let category: 'store' | 'updates' = 'store';
-let pending = false;
 let headerActionVisible = true;
 let headerAction: PortalSnapshot | null = null;
 let setHeaderTarget: ((target: HTMLElement | null) => void) | null = null;
@@ -106,7 +105,6 @@ function Probe() {
   headerAction = SettingsHeaderAction({ children: <button type="button">Refresh</button> }) as PortalSnapshot | null;
   workspace = SettingsWorkspace({
     current: category,
-    pending,
     access: { operator: true },
     onSection: () => undefined,
     onSetting: () => undefined,
@@ -164,19 +162,15 @@ try {
   expect(headerAction).toBeNull();
   headerActionMoves.push('removed');
   category = 'updates';
-  pending = true;
   await flush(render);
   let items = flatten(workspace);
-  expect(items.some((item) => item.type === 'output' && item.props.children === 'Loading Updates…')).toBe(true);
   expect(items.some((item) => item.type === SettingsPanel && item.props.label === 'Store' && item.props.active === false)).toBe(true);
   expect(items.some((item) => item.type === SettingsPanel && item.props.label === 'Updates' && item.props.active === true)).toBe(true);
   category = 'store';
   await flush(render);
   items = flatten(workspace);
   expect(items.some((item) => item.type === SettingsPanel && item.props.label === 'Store' && item.props.active === true)).toBe(true);
-  expect(items.some((item) => item.type === 'output' && item.props.children === 'Loading Updates…')).toBe(false);
   category = 'updates';
-  pending = false;
   await flush(render);
   items = flatten(workspace);
   expect(items.some((item) => item.type === SettingsPanel && item.props.label === 'Store' && item.props.active === false)).toBe(true);

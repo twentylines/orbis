@@ -48,14 +48,22 @@
 }
 .orbis-startup-session .orbis-session-galaxy {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  background: var(--orbis-loading-surface, var(--desktop-surface));
+  background: rgb(from var(--desktop-surface) r g b / var(--orbis-auth-opacity, 0.9));
+  backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
+  -webkit-backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
 }
 .orbis-startup-session[data-expanding-auth="true"] .orbis-startup-copy {
   opacity: 0;
   transition: opacity 180ms ease;
 }
-.orbis-startup.orbis-startup-session[data-revealing="true"] .orbis-startup-content {
+/* A fading ancestor would make its wallpaper unavailable to the glass below it. */
+.orbis-startup.orbis-startup-redesigned.orbis-startup-session[data-revealing="true"],
+.orbis-startup.orbis-startup-redesigned.orbis-startup-session[data-revealing="true"] .orbis-startup-content {
   animation: none;
+}
+.orbis-startup-session[data-revealing="true"] > .desktop-wallpaper-layer,
+.orbis-startup-session[data-revealing="true"] .orbis-startup-content > * {
+  animation: orbis-loading-reveal var(--orbis-startup-reveal-duration) cubic-bezier(0.22, 0.72, 0.18, 1) both;
 }
 @media (max-height: 360px) {
   .orbis-startup-session .orbis-startup-copy {

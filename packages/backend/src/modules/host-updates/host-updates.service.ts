@@ -71,6 +71,8 @@ import {
 const PLAN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?$/;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+// Apply acknowledges the job only after Host has verified its maintenance responder.
+const CORE_APPLY_TIMEOUT_MS = 120_000;
 const PACKAGE_PLAN_TTL_SECONDS = 15 * 60;
 
 export type HostDownloadProgress = {
@@ -305,18 +307,20 @@ export class HostUpdatesService {
                 ? 30_000
                 : endpoint === '/v1/plan'
                   ? 90_000
-                  : endpoint === '/v1/packages/plan' ||
-                      endpoint === '/v1/packages/apply' ||
-                      endpoint === '/v1/packages/refresh' ||
-                      endpoint.startsWith('/v1/drives/tools/')
-                    ? 60_000
-                    : endpoint.startsWith('/v1/packages/changelog')
-                      ? 25_000
-                      : endpoint === '/v1/drives/test'
-                        ? 35_000
-                        : endpoint === '/v1/packages'
-                          ? 30_000
-                          : 10_000,
+                  : endpoint === '/v1/apply'
+                    ? CORE_APPLY_TIMEOUT_MS
+                    : endpoint === '/v1/packages/plan' ||
+                        endpoint === '/v1/packages/apply' ||
+                        endpoint === '/v1/packages/refresh' ||
+                        endpoint.startsWith('/v1/drives/tools/')
+                      ? 60_000
+                      : endpoint.startsWith('/v1/packages/changelog')
+                        ? 25_000
+                        : endpoint === '/v1/drives/test'
+                          ? 35_000
+                          : endpoint === '/v1/packages'
+                            ? 30_000
+                            : 10_000,
           headers: payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
         },
         (res) => {

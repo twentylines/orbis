@@ -233,13 +233,13 @@
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
-  inset: 0 0 -1.25rem;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  mask-image: linear-gradient(to bottom, black 16%, rgb(0 0 0 / 94%) 43%, rgb(0 0 0 / 52%) 75%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 15%, rgb(0 0 0 / 80%) 60%, transparent);
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
@@ -271,8 +271,8 @@
     padding-block-start: calc(var(--desktop-route-header-space) + 20px);
     scroll-padding-block-start: calc(var(--desktop-route-header-space) + 20px);
   }
-  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-close {
-    top: var(--desktop-route-header-space);
+  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-controls {
+    padding-block-start: var(--desktop-route-header-space);
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
     margin-block-start: 0;

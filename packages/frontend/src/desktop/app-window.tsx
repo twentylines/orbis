@@ -387,6 +387,7 @@ export function AppWindow({
         inert={hidden || busy || undefined}
         className="orbis-app-launcher"
         data-app-window={request.urn}
+        data-dock-scroll-ignore
         data-mode={mode}
         data-active={active}
         data-gesturing={geometry.gestureKind || undefined}

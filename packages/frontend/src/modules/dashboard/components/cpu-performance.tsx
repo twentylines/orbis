@@ -58,7 +58,12 @@ export function CpuPerformance({
       <div className="desktop-telemetry-lead" data-high={highUsage(totalPercent)}>
         <strong>{percent(totalPercent)}</strong>
         <span>Total system CPU utilisation</span>
-        {reportedClock !== null ? <span>{reportedClock.toFixed(2)} GHz · Current clock</span> : null}
+        {reportedClock !== null ? (
+          <span className="monitor-cpu-clock">
+            <b>{reportedClock.toFixed(2)} GHz</b>
+            <span>Current clock</span>
+          </span>
+        ) : null}
         {logicalAvailable ? <span>{sample.cpu.perCorePercent.length} logical processors</span> : null}
       </div>
       {logicalAvailable ? null : (

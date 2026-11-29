@@ -1338,6 +1338,19 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
 .desktop-update-app > .desktop-update-action {
   flex: none;
 }
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action {
+  border-color: var(--desktop-action);
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action:is(:hover, :focus-visible) {
+  background: var(--desktop-action-hover);
+  color: var(--desktop-action-ink);
+}
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action:active {
+  background: var(--desktop-action-active);
+  color: var(--desktop-action-ink);
+}
 @container (max-width: 18rem) {
   .desktop-update-app {
     flex-wrap: wrap;

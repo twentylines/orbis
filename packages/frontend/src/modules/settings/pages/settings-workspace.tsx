@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   IconArchive,
@@ -191,14 +191,12 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
 
 export function SettingsWorkspace({
   current,
-  pending = false,
   access,
   onSection,
   onSetting,
   panels,
 }: {
   current: SettingsSection;
-  pending?: boolean;
   access: SettingsAccess;
   onSection: (section: SettingsSection) => void;
   onSetting: (entry: SettingEntry) => void;
@@ -206,27 +204,16 @@ export function SettingsWorkspace({
 }) {
   const active = current;
   const [visited, setVisited] = useState<ReadonlySet<SettingsSection>>(() => new Set([active]));
-  const heading = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = heading.current;
-    const content = element?.parentElement;
-    if (!element || !content) return;
-    const measure = () => content.style.setProperty('--settings-section-heading-space', `${element.getBoundingClientRect().height}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
   }, [active]);
   const sections = settingsSections.filter(
     (entry) => (entry.id !== 'https' || access.http === true) && (entry.id !== 'time-machine' || access.operator),
   );
-  const section = settingsSections.find((entry) => entry.id === active) ?? settingsSections[0];
   return (
     <div className="settings-workspace">
       <RouteHeaderToolbar>
+        <SettingsSaveActions />
         <SettingsSearch access={access} onSetting={onSetting} />
         <SecureConnectionIndicator compact />
       </RouteHeaderToolbar>
@@ -272,12 +259,6 @@ export function SettingsWorkspace({
           </Select>
         </div>
         <div className="settings-content">
-          <div ref={heading} className="settings-heading-container">
-            <header className="settings-content-heading">
-              <h2>{pending && active === 'updates' ? <output>Loading Updates…</output> : section.label}</h2>
-              <SettingsSaveActions />
-            </header>
-          </div>
           {settingsSections
             .filter((entry) => visited.has(entry.id) || entry.id === active)
             .map((entry) => (
