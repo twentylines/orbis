@@ -484,9 +484,9 @@ class ArtifactTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def cli(self, mode):
+    def cli(self, mode, *options):
         args = [mode, '--oci', str(self.oci), '--tag', TAG, '--commit', COMMIT, '--manifest', str(self.manifest),
-                '--installer', str(self.assets), '--notes', str(self.notes), '--report', str(self.report)]
+                '--installer', str(self.assets), '--notes', str(self.notes), '--report', str(self.report), *options]
         with contextlib.redirect_stdout(io.StringIO()) as output:
             result = SCAN.main(args)
         return result, json.loads(output.getvalue())
@@ -673,21 +673,68 @@ class ArtifactTests(unittest.TestCase):
             SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', True)
         self.assertEqual(api.call_args_list[-1], mock.call('git/refs', 'synthetic', {'ref': 'refs/tags/' + TAG, 'sha': COMMIT}))
 
-    def test_dispatch_refuses_advanced_main_other_branches_stable_or_replaced_tags(self):
+    def test_dispatch_refuses_advanced_main_other_branches_and_replaced_tags(self):
         main = {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': 'b' * 40}}
         with mock.patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': COMMIT}), \
                 mock.patch.object(SCAN, 'github_json', return_value=main) as api, self.assertRaisesRegex(SCAN.Rejected, 'main-advanced'):
             SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', True)
         self.assertEqual(api.call_count, 1)
-        for ref, tag in [('refs/heads/other', TAG), ('refs/heads/main', 'v1.0.0')]:
-            with mock.patch.dict(os.environ, {'GITHUB_REF': ref, 'GITHUB_SHA': COMMIT}), \
-                    mock.patch.object(SCAN, 'github_json') as api, self.assertRaisesRegex(SCAN.Rejected, 'nightly-dispatch'):
-                SCAN.ensure_release_tag(tag, COMMIT, 'synthetic', True)
-            api.assert_not_called()
+        with mock.patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/other', 'GITHUB_SHA': COMMIT}), \
+                mock.patch.object(SCAN, 'github_json') as api, self.assertRaisesRegex(SCAN.Rejected, 'release-dispatch'):
+            SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', True)
+        api.assert_not_called()
         wrong = {'ref': 'refs/tags/' + TAG, 'object': {'type': 'commit', 'sha': 'b' * 40}}
         with mock.patch.object(SCAN, 'github_json', return_value=wrong) as api, self.assertRaisesRegex(SCAN.Rejected, 'tag-mismatch'):
             SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', False)
         self.assertEqual(api.call_count, 1)
+
+    def test_stable_draft_dispatch_requires_the_canonical_qualified_workflow(self):
+        tag = 'v0.9.3'
+        env = {
+            'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': COMMIT, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'GITHUB_WORKFLOW_REF': SCAN.STABLE_DRAFT_WORKFLOW, 'RUNTIPI_COMPATIBILITY': '4.12.0',
+        }
+        main = {'ref': env['GITHUB_REF'], 'object': {'type': 'commit', 'sha': COMMIT}}
+        stable_ref = {'ref': 'refs/tags/' + tag, 'object': {'type': 'commit', 'sha': COMMIT}}
+        early = ['draft-scope', '--tag', tag, '--commit', COMMIT]
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(SCAN, 'github_json', side_effect=[main, None, stable_ref]) as api:
+            self.assertEqual(SCAN.main(early), 0)
+            SCAN.ensure_release_tag(tag, COMMIT, 'synthetic', True)
+        self.assertEqual(api.call_args_list, [
+            mock.call('git/ref/heads/main', 'synthetic'),
+            mock.call('git/ref/tags/' + tag, 'synthetic', missing=True),
+            mock.call('git/refs', 'synthetic', {'ref': 'refs/tags/' + tag, 'sha': COMMIT}),
+        ])
+        for field, bad in (
+            ('GITHUB_REF', 'refs/heads/other'), ('GITHUB_SHA', 'b' * 40),
+            ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_WORKFLOW_REF', ''),
+            ('RUNTIPI_COMPATIBILITY', '4.10.1'),
+        ):
+            with self.subTest(field=field), mock.patch.dict(os.environ, {**env, field: bad}), \
+                    contextlib.redirect_stdout(io.StringIO()), mock.patch.object(SCAN, 'github_json') as api:
+                self.assertEqual(SCAN.main(early), 1)
+                with self.assertRaises(SCAN.Rejected):
+                    SCAN.ensure_release_tag(tag, COMMIT, 'synthetic', True)
+                api.assert_not_called()
+
+    def test_stable_tag_creation_requires_a_scanned_qualified_image(self):
+        with mock.patch.dict(globals(), {'TAG': 'v0.9.3'}):
+            self.installer(self.image())
+            self.assertEqual(self.cli('scan')[0], 0)
+            with mock.patch.object(SCAN, 'publish_image') as publish:
+                code, result = self.cli('publish', '--create-tag')
+            self.assertEqual(code, 1)
+            self.assertIn('stable-draft-requires-qualified-runtime', result['error'])
+            publish.assert_not_called()
+
+    def test_qualified_stable_image_reaches_publication_after_the_scan(self):
+        with mock.patch.dict(globals(), {'TAG': 'v0.9.3'}):
+            self.installer(self.image(bases={'amd64': '4.12.0', 'arm64': '4.12.0'}), base='4.12.0')
+            self.assertEqual(self.cli('scan')[0], 0)
+            with mock.patch.object(SCAN, 'publish_image') as publish:
+                self.assertEqual(self.cli('publish', '--create-tag')[0], 0)
+            publish.assert_called_once()
 
     def test_tag_push_resolves_existing_annotated_tag_without_creating_or_replacing_it(self):
         tag = {'ref': 'refs/tags/' + TAG, 'object': {'type': 'tag', 'sha': 'b' * 40}}

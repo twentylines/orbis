@@ -48,6 +48,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify the draft publication scope before building
+        run: python3 scripts/release-artifact-privacy.py draft-scope --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+
       - name: Prepare private local release files
         run: |
           umask 077

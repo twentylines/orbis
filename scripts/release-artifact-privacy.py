@@ -27,6 +27,8 @@ CONFIG = 'application/vnd.oci.image.config.v1+json'
 LAYERS = {'application/vnd.oci.image.layer.v1.tar': False, 'application/vnd.oci.image.layer.v1.tar+gzip': True}
 ATTESTATION = 'application/vnd.in-toto+json'
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
+RELEASE_TAG = re.compile(r'v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?')
+STABLE_DRAFT_WORKFLOW = 'twentylines/orbis/.github/workflows/release.yml@refs/heads/main'
 PRIVATE_NAMES = {'agents.md', 'claude.md', 'handoff.md', 'acceptance.md', 'progress.md', '.netrc', '.npmrc'}
 PRIVATE_PARTS = {'.orbis-private', '.ssh', '.aws', '.gnupg', '.git'}
 RUNTIME_HIDDEN_DIRECTORIES = {'.bin', '.well-known'}
@@ -660,11 +662,22 @@ def github_json(path, token, body=None, missing=False):
         reject('git-reference-unverified')
 
 
+def require_draft_source(tag, commit):
+    if os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('GITHUB_SHA') != commit:
+        reject('release-dispatch-must-use-main')
+    if not RELEASE_TAG.fullmatch(tag):
+        reject('invalid-release-identity')
+    if '-' not in tag and (
+        os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+        or os.environ.get('GITHUB_WORKFLOW_REF') != STABLE_DRAFT_WORKFLOW
+        or os.environ.get('RUNTIPI_COMPATIBILITY') != '4.12.0'
+    ):
+        reject('stable-draft-requires-qualified-release-dispatch')
+
+
 def ensure_release_tag(tag, commit, token, create):
     if create:
-        if (os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('GITHUB_SHA') != commit or
-                not re.fullmatch(r'v\d+\.\d+\.\d+-(?:beta|rc)\.\d+', tag)):
-            reject('nightly-dispatch-must-use-main')
+        require_draft_source(tag, commit)
         main = github_json('git/ref/heads/main', token)
         target = main.get('object', {})
         if main.get('ref') != 'refs/heads/main' or target.get('type') != 'commit' or target.get('sha') != commit:
@@ -745,8 +758,8 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['identity', 'scan', 'verify', 'publish', 'publish-candidate'])
-    parser.add_argument('--oci', type=Path, required=True)
+    parser.add_argument('mode', choices=['draft-scope', 'identity', 'scan', 'verify', 'publish', 'publish-candidate'])
+    parser.add_argument('--oci', type=Path)
     parser.add_argument('--tag', required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--manifest', type=Path)
@@ -762,8 +775,14 @@ def main(argv=None):
     try:
         if args.mode == 'publish-candidate' and (args.create_tag or not re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', args.tag)):
             reject('invalid-candidate-publication')
-        if not re.fullmatch(r'v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?', args.tag) or not re.fullmatch(r'[a-f0-9]{40}', args.commit):
+        if not RELEASE_TAG.fullmatch(args.tag) or not re.fullmatch(r'[a-f0-9]{40}', args.commit):
             reject('invalid-release-identity')
+        if args.mode == 'draft-scope':
+            require_draft_source(args.tag, args.commit)
+            print(json.dumps({'mode': args.mode, 'tag': args.tag, 'commit': args.commit, 'passed': True}, sort_keys=True))
+            return 0
+        if args.oci is None:
+            reject('missing-image-archive')
         archive_sha = file_hash(args.oci)
         image = Image(args.oci)
         stage = 'image-identity'
@@ -793,6 +812,8 @@ def main(argv=None):
                 args.report.chmod(0o600)
             if args.mode == 'publish':
                 stage = 'image-publication'
+                if args.create_tag and '-' not in args.tag and image.runtipi_bases != {'4.12.0'}:
+                    reject('stable-draft-requires-qualified-runtime')
                 publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit, args.create_tag)
             elif args.mode == 'publish-candidate':
                 stage = 'image-publication'
