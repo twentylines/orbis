@@ -1379,15 +1379,26 @@ def prepare_adopted_layout_fixture():
     reset.require_runtime(ROOT, mounts, fresh)
     require(fresh['schema'] == reset.SCHEMA_V3 and not any(path.iterdir()), 'legacy-fixture-fresh-reset-in-use')
 
-    # The original fresh install has a private root and a v3 reset receipt.
-    # The adopted legacy layout uses a reviewed v4 reset mount. Preserve the
-    # original fixture authority and recreate only its disposable controller.
-    run(DOCKER + ['stop', '--time', '10', 'runtipi'], timeout=25, code='legacy-fixture-stop-refused')
-    # An adopted server can have a Compose override inside the live
-    # user-config bind, which is excluded from controller checkpoints.
+    # Register the live override with the installed Stable helper before
+    # adopting the layout. Creating it after enrollment would invalidate the
+    # source fingerprint before the upgrade could review the configuration.
+    evidence = fresh_journal_evidence(STABLE)
+    require(evidence is not None and evidence[0] == 'complete', 'legacy-fixture-source-custody-refused')
+    manifest_path = evidence[1] / 'release-manifest.json'
+    launcher = load('orbis-host-upgrade-launcher')
+    manifest = launcher.decoded(launcher.read_file(manifest_path, 16384))
+    require(tuple(manifest.get(field) for field in ('tag', 'commit', 'digest')) == STABLE[:3],
+            'legacy-fixture-source-manifest-refused')
     override = ROOT / 'user-config' / 'tipi-compose.yml'
     with override.open('x') as handle:
         json.dump({'services': {}}, handle)
+    run([sys.executable, '-I', '-B', str(HOST / 'orbis-host.py'), 'enroll', str(ROOT), str(manifest_path),
+         '--docker-context', 'default', '--confirm-root', str(ROOT)], timeout=35, code='legacy-fixture-override-enrollment-refused')
+    check_host(STABLE)
+
+    # The adopted legacy layout uses a reviewed v4 reset mount. Preserve the
+    # original fixture authority and recreate only its disposable controller.
+    run(DOCKER + ['stop', '--time', '10', 'runtipi'], timeout=25, code='legacy-fixture-stop-refused')
     archive = path.parent.with_name('.' + path.parent.name + '-fixture-v3')
     require(not os.path.lexists(archive), 'legacy-fixture-reset-history-exists')
     path.parent.rename(archive)
