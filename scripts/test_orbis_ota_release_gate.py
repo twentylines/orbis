@@ -20,12 +20,14 @@ RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
 
 def terminal(case, arch="amd64"):
     phase, *requirements = gate.CASES[case]
+    same_runtime = case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME_PUBLIC)
     return {
         "schema": "orbis.official-upgrade-runtime.v1", "passed": True, "phase": phase,
         "draftRehearsal": case, "rehearsalArchitecture": arch, "draftPublisherRuns": [20, 21], "markerChecks": 2,
+        "draftSourceCommit": "2" * 40, "source": ENV["DRAFT_BRIDGE_TAG"],
         "draftSourceDigest": "sha256:" + "a" * 64, "draftTargetDigest": "sha256:" + "b" * 64,
         "draftAssetDigests": {ENV[f"DRAFT_{role.upper()}_TAG"]: {
-            name: "sha256:" + "0" * 64 for name in gate.release_assets(role)
+            name: "sha256:" + "0" * 64 for name in gate.release_assets("target" if same_runtime else role)
         } for role in ("bridge", "target")},
         "legacyStartTag": gate.LEGACY_START[0], "legacyStartDigest": gate.LEGACY_START[1],
         "legacyBridgeProgress": {"boundToTerminalOperation": True, "boundSamples": 110,
@@ -47,7 +49,7 @@ def seal(case, data=None):
 
 class UpgradeReleaseGateTest(unittest.TestCase):
     def test_every_rehearsal_can_seal_its_report(self):
-        for case in CASES | {gate.PUBLIC, *gate.LEGACY_CASES}:
+        for case in CASES | gate.SAME_RUNTIME_REQUIRED | {gate.PUBLIC, gate.SAME_RUNTIME_PUBLIC, *gate.LEGACY_CASES}:
             with self.subTest(case=case):
                 approval = seal(case)
                 self.assertEqual(approval["case"], case)
@@ -239,6 +241,64 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                         "schema": "orbis.installer-qualified-approval.v1", "tag": pair["target"]["tag"],
                         "commit": SOURCE, "digest": pair["target"]["digest"],
                     })
+
+    def test_same_runtime_qualification_uses_one_exact_published_source_and_no_backup(self):
+        case = gate.SAME_RUNTIME
+        valid = terminal(case)
+        receipt = seal(case, valid)
+        self.assertEqual(receipt["sourceCommit"], "2" * 40)
+        self.assertEqual(receipt["bridge"]["assets"].keys(), receipt["target"]["assets"].keys())
+        for bad in (
+            {"source": "v0.9.0"},
+            {"draftSourceCommit": SOURCE},
+            {"draftSourceCommit": "not-a-commit"},
+            {"sameRuntimeVerified": False},
+            {"noSnapshotVerified": False},
+            {"appAndProxyUninterrupted": False},
+            {"targetProgress": {**valid["targetProgress"], "operations": ["operation-a", "operation-b"]}},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(gate.Refused):
+                seal(case, {**valid, **bad})
+        with self.assertRaises(gate.Refused):
+            seal(gate.SAME_RUNTIME_PUBLIC, {**terminal(gate.SAME_RUNTIME_PUBLIC), "updatesApiVerified": False})
+
+    def test_same_runtime_requires_both_architectures_and_the_correct_public_receipt(self):
+        runs = {case: run for run, case in enumerate(sorted(gate.SAME_RUNTIME_REQUIRED), 700)}
+        with patch.object(gate, "download_receipt", side_effect=lambda _run, case, _work: seal(case)) as download:
+            pair = gate.chosen_pair(runs, 900, Path("."))
+            self.assertEqual(download.call_args.args[:2], (900, gate.SAME_RUNTIME_PUBLIC))
+            self.assertEqual(pair["sourceCommit"], "2" * 40)
+        with patch.object(gate, "download_receipt") as download, self.assertRaises(gate.Refused):
+            gate.chosen_pair({gate.SAME_RUNTIME: 700}, None, Path("."))
+        download.assert_not_called()
+
+    def test_same_runtime_rollout_never_republishes_the_predecessor(self):
+        runs = {case: run for run, case in enumerate(sorted(gate.SAME_RUNTIME_REQUIRED), 700)}
+        pair = seal(gate.SAME_RUNTIME)
+        reader = Mock()
+        reader.PLAN.POLICY.version_order.return_value = -1
+        for public_run in (None, 900):
+            with self.subTest(public_run=public_run), tempfile.TemporaryDirectory() as tmp, \
+                 patch.dict(gate.os.environ, {"GITHUB_SHA": SOURCE, "GITHUB_REPOSITORY": gate.REPO,
+                                              "GITHUB_REF": "refs/heads/main"}), \
+                 patch.object(gate, "run", return_value=SOURCE.encode()) as command, \
+                 patch.object(gate, "gh", side_effect=[json.dumps({"object": {"sha": SOURCE}}), b""]) as gh, \
+                 patch.object(gate, "load_script", return_value=reader), \
+                 patch.object(gate, "chosen_pair", return_value=pair), \
+                 patch.object(gate, "release", side_effect=(False, public_run is None)) as release:
+                directory = Path(tmp)
+                approval = directory / "approval.json"
+                output = directory / "output"
+                gate.promote(runs, public_run, output, directory, approval)
+                command.assert_any_call("git", "merge-base", "--is-ancestor", "2" * 40, SOURCE)
+                self.assertEqual(release.call_args_list[0].args[:4], (pair["bridge"], "2" * 40, "4.12.0", False))
+                self.assertIn("public_case=" + gate.SAME_RUNTIME_PUBLIC, output.read_text())
+                if public_run is None:
+                    self.assertEqual(gh.call_args.args[:3], ("release", "edit", ENV["DRAFT_TARGET_TAG"]))
+                    self.assertFalse(approval.exists())
+                else:
+                    self.assertEqual(gh.call_count, 1)
+                    self.assertEqual(json.loads(approval.read_text())["tag"], ENV["DRAFT_TARGET_TAG"])
 
     def test_already_public_release_requires_an_exact_public_readback(self):
         identity = seal("adopted-layout-updates")["target"]

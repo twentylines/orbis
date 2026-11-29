@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       bridge_tag:
-        description: Draft tag for the 4.10.1 bridge
+        description: Draft tag of the 4.10.1 bridge or the released 4.12.0 predecessor
         required: true
         type: string
       bridge_run:
@@ -20,7 +20,7 @@ on:
         required: true
         type: string
       release_commit:
-        description: Exact source commit from both publishers when testing an earlier pair
+        description: Exact target source commit, required if it differs from the workflow source
         required: false
         type: string
       architecture:
@@ -46,6 +46,8 @@ on:
           - legacy-updates
           - legacy-adopted-layout-updates
           - public-discovery-after-enrollment
+          - same-runtime-updates
+          - public-same-runtime-updates
 
 permissions:
   actions: read

@@ -9,6 +9,7 @@ import subprocess
 
 INPUT = Path('/run/orbis-official-draft-input')
 REPO = 'twentylines/orbis'
+SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates')
 
 
 def selection(environment):
@@ -22,7 +23,8 @@ def selection(environment):
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
         raise ValueError('draft-selection-refused')
-    return commit, ((bridge_tag, '4.10.1', int(bridge_run)), (target_tag, '4.12.0', int(target_run)))
+    bridge_base = '4.12.0' if environment.get('DRAFT_UPGRADE_CASE') in SAME_RUNTIME_CASES else '4.10.1'
+    return commit, ((bridge_tag, bridge_base, int(bridge_run)), (target_tag, '4.12.0', int(target_run)))
 
 
 def acquire_tag_readback(runtime, reader, gh, root, tag, commit):
@@ -75,13 +77,15 @@ def acquire(runtime, environment):
             and environment.get('GH_TOKEN')
             and not os.path.lexists(runtime.WORK) and not os.path.lexists(runtime.HOST), 'draft-acquisition-scope-refused')
     commit, drafts = selection(environment)
+    checkout = Path(__file__).resolve().parents[3]
     if commit != environment['GITHUB_SHA']:
-        checkout = Path(__file__).resolve().parents[3]
         history = subprocess.run(['/usr/bin/git', '-c', f'safe.directory={checkout}', 'merge-base',
                                  '--is-ancestor', commit, environment['GITHUB_SHA']],
                                  cwd=checkout, check=False, capture_output=True, timeout=15)
         require(history.returncode == 0, 'draft-source-is-not-harness-ancestor')
-    public_target = environment.get('DRAFT_UPGRADE_CASE') == runtime.PUBLIC_DISCOVERY_CASE
+    case = environment.get('DRAFT_UPGRADE_CASE')
+    public_target = case in (runtime.PUBLIC_DISCOVERY_CASE, runtime.SAME_RUNTIME_PUBLIC)
+    same_runtime = case in SAME_RUNTIME_CASES
     reader = runtime.load('orbis-release-check')
     boot = runtime.load('install-orbis')
     launcher = runtime.load('orbis-host-upgrade-launcher')
@@ -97,12 +101,22 @@ def acquire(runtime, environment):
         acquire_stable_readback(runtime, reader, gh)
     pins = []
     for index, (tag, base, run) in enumerate(drafts):
-        is_draft = not (public_target and index == 1)
+        is_draft = not (public_target and index == 1 or same_runtime and index == 0)
         run_info = json.loads(gh('api', f'repos/{REPO}/actions/runs/{run}'))
+        selected_commit = run_info.get('head_sha') if same_runtime and index == 0 else commit
+        require(type(selected_commit) is str and re.fullmatch(r'[a-f0-9]{40}', selected_commit),
+                'draft-publisher-commit-refused')
+        if same_runtime and index == 0:
+            require(run_info.get('head_branch') == 'main' and run_info.get('head_repository', {}).get('full_name') == REPO,
+                    'released-source-publisher-refused')
+            history = subprocess.run(['/usr/bin/git', '-c', f'safe.directory={checkout}', 'merge-base',
+                                      '--is-ancestor', selected_commit, commit],
+                                     cwd=checkout, check=False, capture_output=True, timeout=15)
+            require(selected_commit != commit and history.returncode == 0, 'released-source-is-not-candidate-ancestor')
         require((run_info.get('head_sha'), run_info.get('conclusion'), run_info.get('event'),
                  run_info.get('path', '').partition('@')[0])
-                == (commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
-        require(reader.git_tag_commit(tag) == commit, 'draft-tag-commit-refused')
+                == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
+        require(reader.git_tag_commit(tag) == selected_commit, 'draft-tag-commit-refused')
         release = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,assets'))
         assets = release['assets']
         require((release['tagName'], release['isDraft'], release['isPrerelease']) == (tag, is_draft, True),
@@ -115,7 +129,7 @@ def acquire(runtime, environment):
                     and runtime.DIGEST.fullmatch(item['digest']), 'draft-asset-size-refused')
         directory = INPUT / tag
         directory.mkdir()
-        acquire_tag_readback(runtime, reader, gh, directory, tag, commit)
+        acquire_tag_readback(runtime, reader, gh, directory, tag, selected_commit)
         gh('release', 'download', tag, '--repo', REPO, '--dir', str(directory),
            *(argument for name in sorted(limits) for argument in ('--pattern', name)))
         files = {}
@@ -130,12 +144,12 @@ def acquire(runtime, environment):
         manifest = reader.PLAN.validate_manifest(json.loads(files['release-manifest.json']))
         require((manifest['image'], manifest['tag'], manifest['commit'], manifest['runtipiCompatibility'],
                  manifest['installationProtocol'])
-                == (runtime.IMAGE, tag, commit, base, 'orbis.installation-state.v1'), 'draft-core-identity-refused')
+                == (runtime.IMAGE, tag, selected_commit, base, 'orbis.installation-state.v1'), 'draft-core-identity-refused')
         identity = launcher.literal(files['install-orbis.py'], 'EXPECTED_RELEASE')
-        require(identity == {'tag': tag, 'commit': commit, 'manifestSha256': runtime.sha(files[boot.MANIFEST])},
+        require(identity == {'tag': tag, 'commit': selected_commit, 'manifestSha256': runtime.sha(files[boot.MANIFEST])},
                 'draft-installer-selection-refused')
         custody, closure = boot.verify_source_package(files[boot.MANIFEST], identity, files[boot.ARCHIVE])
-        launcher.authenticate_embedded_tree(custody[launcher.GIT_PROOF_FIELD], commit, closure)
+        launcher.authenticate_embedded_tree(custody[launcher.GIT_PROOF_FIELD], selected_commit, closure)
         require(custody['releaseManifestSha256'] == runtime.sha(files['release-manifest.json'])
                 and boot._render_installer('release', identity, closure['scripts/install-orbis.py']) == files['install-orbis.py'],
                 'draft-source-custody-refused')
@@ -152,7 +166,7 @@ def acquire(runtime, environment):
             'assets': [{'name': item['name'], 'size': item['size'], 'digest': item['digest'],
                 'browser_download_url': f'https://github.com/{REPO}/releases/download/{tag}/{item["name"]}'}
                 for item in assets]}))
-        pins.append((tag, commit, digest, base, run))
+        pins.append((tag, selected_commit, digest, base, run))
     # Keep the target off the replay map so the installed Core and Host must
     # resolve the real public release during the post-publication proof.
     (INPUT / 'tags.json').write_text(json.dumps([item[0] for item in (pins[:1] if public_target else pins)]))
@@ -164,8 +178,14 @@ def pins(transport):
     directory = transport.private_directory(INPUT)
     pins = json.loads(transport.read(directory / 'pins.json', 4096))
     transport.require(type(pins) is list and len(pins) == len(drafts))
-    for item, (tag, base, run) in zip(pins, drafts, strict=True):
-        transport.require(type(item) is list and len(item) == 5 and item[:2] == [tag, commit]
+    same_runtime = os.environ.get('DRAFT_UPGRADE_CASE') in SAME_RUNTIME_CASES
+    for index, (item, (tag, base, run)) in enumerate(zip(pins, drafts, strict=True)):
+        transport.require(type(item) is list and len(item) == 5 and item[0] == tag
                           and item[3:] == [base, run] and type(item[2]) is str
                           and re.fullmatch(r'sha256:[a-f0-9]{64}', item[2]))
+        source = item[1]
+        if same_runtime and index == 0:
+            transport.require(type(source) is str and re.fullmatch(r'[a-f0-9]{40}', source) and source != commit)
+        else:
+            transport.require(source == commit)
     return tuple(tuple(item) for item in pins)

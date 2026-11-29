@@ -75,6 +75,9 @@ ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'TMPDIR': s
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-custody-recovery': 'target-custody'}
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
+SAME_RUNTIME = 'same-runtime-updates'
+SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -118,7 +121,7 @@ def draft_pins():
     transport = load('orbis-official-draft-transport', directory)
     draft = load('orbis-official-draft-pair', directory)
     source, target = draft.pins(transport)
-    BRIDGES[source[1]] = source
+    BRIDGES[target[1]] = source
     return source, target
 
 
@@ -1627,18 +1630,22 @@ def fixture(environment, result, resources):
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
                            'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
-                           PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES),
+                           PUBLIC_DISCOVERY_CASE, *SAME_RUNTIME_CASES, *LEGACY_UPDATES_CASES),
             'draft-upgrade-case-refused')
     if draft_case:
         require(not environment.keys() & {'STABLE_BRIDGE', 'CHECKPOINT_RECOVERY', 'CORE_COMMIT_RECOVERY',
                                           'INSTALLED_CLI_UPDATE', 'PRE_EFFECT_RECOVERY', 'OTA_DELIVERY'},
                 'draft-upgrade-case-conflict')
-    public_discovery = draft_case == PUBLIC_DISCOVERY_CASE
+    public_discovery = draft_case in (PUBLIC_DISCOVERY_CASE, SAME_RUNTIME_PUBLIC)
+    same_runtime = draft_case in SAME_RUNTIME_CASES
     legacy_updates = draft_case in LEGACY_UPDATES_CASES
     adopted_layout = draft_case in (ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE, LEGACY_UPDATES_CASES[1])
     paired_updates = draft_case in DRAFT_STABLE_CASES
-    target = target_pin(environment)
-    predecessor = source_pin(target)
+    if draft_case:
+        predecessor, target = draft_pins()
+    else:
+        target = target_pin(environment)
+        predecessor = source_pin(target)
     mode = environment.get('STABLE_BRIDGE', 'false')
     require(mode in ('true', 'false'), 'stable-bridge-mode-refused')
     bridge = paired_updates or mode == 'true'
@@ -1674,7 +1681,7 @@ def fixture(environment, result, resources):
         draft = load('orbis-official-draft-pair', directory)
         result['phase'] = 'draft-fixture-transport'
         private_input = transport.private_directory(draft.INPUT)
-        if paired_updates:
+        if paired_updates or same_runtime:
             selected_assets = transport.routes(private_input, [predecessor[0], target[0]])
             origin = f'https://github.com/{REPO}/releases/download/{target[0]}'
             require(selected_assets[f'{origin}/{CORE_MANIFEST}'] is None
@@ -1690,6 +1697,7 @@ def fixture(environment, result, resources):
         result['draftRehearsal'] = draft_case
         result['rehearsalArchitecture'] = environment.get('DRAFT_ARCHITECTURE', 'amd64')
         result['draftPublisherRuns'] = [predecessor[4], target[4]]
+        result['draftSourceCommit'] = predecessor[1]
         result['draftSourceDigest'] = predecessor[2]
         result['draftTargetDigest'] = target[2]
         result['draftAssetDigests'] = {
@@ -1743,7 +1751,7 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
-    if public_discovery:
+    if draft_case == PUBLIC_DISCOVERY_CASE:
         result['phase'] = 'legacy-catalogue-readback'
         helper = load('orbis-official-in-app-ota', Path(__file__).parent)
         runtime = sys.modules[__name__]
@@ -1813,7 +1821,8 @@ def fixture(environment, result, resources):
         result['bridgeElapsedMs'] = round((time.monotonic() - bridge_started) * 1000)
     proxy = run(proxy_inspect)
     require(proxy.endswith(' true') and (legacy_proxy is None or proxy == legacy_proxy), 'source-ingress-refused')
-    result['snapshotEstimateBytes'] = checkpoint_limit()
+    if not same_runtime:
+        result['snapshotEstimateBytes'] = checkpoint_limit()
     result['phase'] = 'guided-target'
     fence('apply-intent', target)
     if pre_effect != 'none':
@@ -1866,12 +1875,12 @@ def fixture(environment, result, resources):
                 verify_committed_return(predecessor, target, result)
             else:
                 raise Refused('commit-interruption-expected-target-refusal-not-observed')
-        elif ota == 'in-app' or paired_updates:
+        elif ota == 'in-app' or paired_updates or same_runtime:
             helper = load('orbis-official-in-app-ota', Path(__file__).parent)
             runtime = sys.modules[__name__]
             cookie = session('login', credential)
             helper.select_nightly(runtime, cookie)
-            if paired_updates and not public_discovery:
+            if (paired_updates or same_runtime) and not public_discovery:
                 # The signed draft is replayed only for the privileged Host
                 # reader. The installed Core still sends its real API requests.
                 # Node catalogue discovery is covered by the public rehearsal.
@@ -1889,7 +1898,14 @@ def fixture(environment, result, resources):
     if bridge and not legacy_updates and ota_operation is None:
         require(executed_launcher(candidate, 'target', target) != bridge_receipt, 'launcher-receipt-replayed')
     target_host = check_host(target)
-    completed(target_host, predecessor, target, prior_operations, interrupted=committed_fault)
+    if same_runtime:
+        operation, update, snapshot = verified_operation(target_host, predecessor, target, 'none', prior_operations)
+        require(predecessor[3] == target[3] and (ROOT / 'VERSION').read_text().strip() == target[3]
+                and not os.path.lexists(snapshot), 'same-runtime-update-custody-refused')
+        quiescent(operation)
+        result.update(sameRuntimeVerified=True, noSnapshotVerified=True)
+    else:
+        completed(target_host, predecessor, target, prior_operations, interrupted=committed_fault)
     if committed_fault:
         require(target_host['job']['id'] == result['coreCommitInterruption']['operation'], 'commit-operation-changed')
     result['targetProgress']['boundToTerminalOperation'] = result['targetProgress']['operations'] == [target_host['job']['id']]
@@ -1944,7 +1960,7 @@ def fixture(environment, result, resources):
     result.update(phase='complete', source=predecessor[0], target=target[0], targetCommit=target[1], targetDigest=target[2],
                   runtipi=target[3], sentinel=sentinel_pin(target)['version'],
                   markerChecks=2, appAndProxyUninterrupted=True,
-                  componentTerminalVerified=True, automaticBackupVerified=True, loopbackVerified=True, passed=True)
+                  componentTerminalVerified=True, automaticBackupVerified=not same_runtime, loopbackVerified=True, passed=True)
 
 
 def timezone_permission_evidence(source):

@@ -21,6 +21,9 @@ RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 PUBLIC = "public-discovery-after-enrollment"
+SAME_RUNTIME = "same-runtime-updates"
+SAME_RUNTIME_PUBLIC = "public-same-runtime-updates"
+SAME_RUNTIME_REQUIRED = {SAME_RUNTIME, SAME_RUNTIME + "-arm64"}
 ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
@@ -30,7 +33,11 @@ KEEP_MIGRATION_CASES = ("updates-after-enrollment", "adopted-layout-updates")
 INSTALLER_ASSETS = {"install-orbis.py": 1024 * 1024, "orbis-installer-manifest.json": 65536,
                     "orbis-installer.tar.gz": 64 * 1024 * 1024}
 PRE_EFFECT = ("pre-effect-recovery-complete", "preEffectTerminalVerified", "componentEffectsAbsent")
+SAME_RUNTIME_CHECKS = ("complete", "sameRuntimeVerified", "noSnapshotVerified", "updatesPlanApplyVerified",
+                       "componentTerminalVerified", "appAndProxyUninterrupted")
 CASES = {
+    SAME_RUNTIME: SAME_RUNTIME_CHECKS,
+    SAME_RUNTIME_PUBLIC: (*SAME_RUNTIME_CHECKS, "updatesApiVerified"),
     "source-selection-recovery": PRE_EFFECT,
     "target-custody-recovery": PRE_EFFECT,
     "checkpoint-recovery": ("checkpoint-recovery-complete", "componentTerminalVerified", "originalReleaseVerified"),
@@ -50,7 +57,7 @@ CASES = {
 
 # Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
 # The legacy direct cases remain available for diagnosis.
-REQUIRED_CASES = (CASES.keys() - {PUBLIC, *LEGACY_CASES}) | {
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *LEGACY_CASES}) | {
     case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 
@@ -112,13 +119,13 @@ def rehearsal_receipt(result, environment):
             and bridge_progress["operations"] != progress["operations"],
             "Legacy Updates must finish two distinct operations from the released installation with continuous progress.",
         )
-    if case == PUBLIC:
+    if case in (PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
         need(
             result.get("runtipi") == "4.12.0"
             and result.get("draftManifestAsset") == "qualified-release-manifest.json"
             and (result.get("target"), result.get("targetCommit"), result.get("targetDigest"))
             == (target_tag, commit, target_digest),
-            "Public discovery evidence does not match the qualified release.",
+            "Installed discovery evidence does not match the qualified release.",
         )
     approval = {
         "schema": "orbis.ota-rehearsal.v1", "case": receipt_case, "commit": commit,
@@ -127,6 +134,10 @@ def rehearsal_receipt(result, environment):
         "target": {"tag": target_tag, "publisher": target_run, "digest": target_digest,
                    "assets": result["draftAssetDigests"][target_tag]},
     }
+    if case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
+        approval["sourceCommit"] = result["draftSourceCommit"]
+        need(progress.get("operations") and len(progress["operations"]) == 1 and result.get("source") == bridge_tag,
+             "The same-runtime update must start from the selected published source and finish one operation.")
     if case == "installed-cli-update":
         approval["installedOperatorResetVerified"] = True
     return validate_receipt(approval, receipt_case)
@@ -134,6 +145,9 @@ def rehearsal_receipt(result, environment):
 
 def validate_receipt(receipt, case):
     keys = {"schema", "case", "commit", "bridge", "target"}
+    same_runtime = case.removesuffix("-arm64") in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
+    if same_runtime:
+        keys.add("sourceCommit")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -144,6 +158,9 @@ def validate_receipt(receipt, case):
         and SHA.fullmatch(receipt["commit"]),
         "The rehearsal receipt has an invalid identity.",
     )
+    if same_runtime:
+        need(SHA.fullmatch(receipt["sourceCommit"]) and receipt["sourceCommit"] != receipt["commit"],
+             "A same-runtime update must start from a distinct published source.")
     for role in ("bridge", "target"):
         item = receipt[role]
         need(
@@ -153,7 +170,7 @@ def validate_receipt(receipt, case):
             "The rehearsal receipt has an invalid release identity.",
         )
         assets = item["assets"]
-        need(isinstance(assets, dict) and assets.keys() == release_assets(role).keys()
+        need(isinstance(assets, dict) and assets.keys() == release_assets("target" if same_runtime else role).keys()
              and all(DIGEST.fullmatch(digest) for digest in assets.values()),
              "The rehearsal did not verify all required release assets.")
     need(
@@ -194,8 +211,10 @@ def download_receipt(run_id, case, work):
 
 
 def chosen_pair(case_runs, public_run, work):
-    cases = REQUIRED_CASES
-    need(isinstance(case_runs, dict) and case_runs.keys() == cases, "Supply one passing run for each required rehearsal.")
+    need(isinstance(case_runs, dict) and case_runs.keys() in (REQUIRED_CASES, SAME_RUNTIME_REQUIRED),
+         "Supply one passing run for each required rehearsal.")
+    cases = case_runs.keys()
+    public_case = SAME_RUNTIME_PUBLIC if cases == SAME_RUNTIME_REQUIRED else PUBLIC
     runs = list(case_runs.values())
     need(
         all(type(value) is int and RUN.fullmatch(str(value)) for value in runs) and len(set(runs)) == len(cases),
@@ -204,7 +223,7 @@ def chosen_pair(case_runs, public_run, work):
     need(public_run is None or public_run not in runs, "The public rehearsal must be a separate run.")
     receipts = [download_receipt(case_runs[case], case, work) for case in sorted(cases)]
     if public_run is not None:
-        receipts.append(download_receipt(public_run, PUBLIC, work))
+        receipts.append(download_receipt(public_run, public_case, work))
     for item in receipts:
         item.pop("case")
         item.pop("installedOperatorResetVerified", None)
@@ -274,12 +293,20 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     # run lost the publication reply or stopped before dispatching the next job.
     # The companion release must still be in the visibility required by this phase.
     first_phase = public_run is None
-    bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge", reader)
+    same_runtime = case_runs.keys() == SAME_RUNTIME_REQUIRED
+    public_case = SAME_RUNTIME_PUBLIC if same_runtime else PUBLIC
+    if same_runtime:
+        source_commit = pair["sourceCommit"]
+        run("git", "merge-base", "--is-ancestor", source_commit, commit)
+        release(bridge, source_commit, "4.12.0", False, directory / "bridge", reader)
+        bridge_draft = False
+    else:
+        bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge", reader)
     target_draft = release(target, commit, "4.12.0", None if first_phase else False, directory / "target", reader)
     need(reader.PLAN.POLICY.version_order(bridge["tag"], target["tag"]) == -1, "The bridge must precede the target.")
     need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
          "Main changed while the OTA qualifications were being checked.")
-    identity, still_draft = (target, target_draft) if first_phase else (bridge, bridge_draft)
+    identity, still_draft = (target, target_draft) if first_phase or same_runtime else (bridge, bridge_draft)
     if still_draft:
         gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
     if not first_phase and installer_approval is not None:
@@ -288,7 +315,8 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
                        "commit": commit, "digest": target["digest"]}, stream)
     with output.open("a") as stream:
         stream.write(f"bridge_tag={bridge['tag']}\nbridge_run={bridge['publisher']}\n"
-                     f"target_tag={target['tag']}\ntarget_run={target['publisher']}\nrelease_commit={commit}\n")
+                     f"target_tag={target['tag']}\ntarget_run={target['publisher']}\nrelease_commit={commit}\n"
+                     f"public_case={public_case}\n")
 
 
 def main():

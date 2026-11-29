@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       case_runs:
-        description: JSON object mapping each required rehearsal, including both architectures and a verified adopted proxy, to its successful run ID
+        description: Map each case in the selected cross-runtime or same-runtime rehearsal set to its passing run ID
         required: true
         type: string
       public_run:
@@ -58,9 +58,10 @@ jobs:
           TARGET: ${{ steps.promotion.outputs.target_tag }}
           TARGET_RUN: ${{ steps.promotion.outputs.target_run }}
           RELEASE_COMMIT: ${{ steps.promotion.outputs.release_commit }}
+          PUBLIC_CASE: ${{ steps.promotion.outputs.public_case }}
         run: |
           gh workflow run draft-upgrade-runtime.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f rehearsal=public-discovery-after-enrollment -f release_commit="$RELEASE_COMMIT" \
+            -f rehearsal="$PUBLIC_CASE" -f release_commit="$RELEASE_COMMIT" \
             -f bridge_tag="$BRIDGE" -f bridge_run="$BRIDGE_RUN" -f target_tag="$TARGET" -f target_run="$TARGET_RUN"
 
       - name: Retain approval of the completed OTA rollout
