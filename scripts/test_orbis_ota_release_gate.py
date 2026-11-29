@@ -47,7 +47,7 @@ def seal(case, data=None):
 
 class UpgradeReleaseGateTest(unittest.TestCase):
     def test_every_rehearsal_can_seal_its_report(self):
-        for case in CASES | {gate.PUBLIC}:
+        for case in CASES | {gate.PUBLIC, *gate.LEGACY_CASES}:
             with self.subTest(case=case):
                 approval = seal(case)
                 self.assertEqual(approval["case"], case)
@@ -93,10 +93,10 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(gate.Refused):
                 seal(gate.PUBLIC, {**terminal(gate.PUBLIC), **bad})
 
-    def test_completed_cli_bootstrap_cannot_replace_updates_from_the_legacy_release(self):
+    def test_direct_legacy_rehearsals_keep_their_strict_evidence_requirements(self):
         for case in gate.LEGACY_CASES:
-            self.assertIn(case, CASES)
-            self.assertIn(case + "-arm64", CASES)
+            self.assertNotIn(case, CASES)
+            self.assertNotIn(case + "-arm64", CASES)
             for changed in (
                 {"legacyBridgeViaUpdatesVerified": False},
                 {"legacyStartTag": "v0.9.0"},
@@ -106,10 +106,25 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             ):
                 with self.subTest(case=case, changed=changed), self.assertRaises(gate.Refused):
                     seal(case, {**terminal(case), **changed})
-        enrolled_only = {case: run for case, run in RUNS.items() if not case.startswith("legacy-")}
-        with patch.object(gate, "download_receipt") as download, self.assertRaises(gate.Refused):
-            gate.chosen_pair(enrolled_only, None, Path("."))
-        download.assert_not_called()
+
+    def test_release_requires_installer_migration_and_updates_in_both_layouts_and_architectures(self):
+        migrations = {
+            "updates-after-enrollment", "updates-after-enrollment-arm64",
+            "adopted-layout-updates", "adopted-layout-updates-arm64",
+        }
+        self.assertTrue(migrations <= CASES)
+        for missing in migrations:
+            with self.subTest(missing=missing), patch.object(gate, "download_receipt") as download, \
+                    self.assertRaises(gate.Refused):
+                runs = {case: run for case, run in RUNS.items() if case != missing}
+                gate.chosen_pair({**runs, "legacy-updates": 1000}, None, Path("."))
+            download.assert_not_called()
+        for case in migrations:
+            base = case.removesuffix("-arm64")
+            arch = "arm64" if case.endswith("-arm64") else "amd64"
+            for field in ("stableBridgeVerified", "updatesPlanApplyVerified", "componentTerminalVerified"):
+                with self.subTest(case=case, missing=field), self.assertRaises(gate.Refused):
+                    seal(case, {**terminal(base, arch), field: False})
 
     def test_requires_distinct_run_for_every_case_before_accessing_github(self):
         with patch.object(gate, "download_receipt") as download:

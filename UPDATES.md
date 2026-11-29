@@ -16,7 +16,11 @@ curl -fsSL https://twentylines.github.io/orbis/install | sudo python3
 
 For an existing Orbis installation, this upgrades the host helper and updates Orbis automatically. It retains accounts, settings and apps. An already current release is reported as up to date; an older pinned installer cannot downgrade it. See [installation requirements](INSTALLATION.md) and [host service setup and recovery](HOST-SERVICE.md).
 
-Before the first approved Stable release, use the installer attached to the selected Nightly release to upgrade its host helper. The default endpoint keeps the last verified legacy installer until Stable is available; it does not silently enrol servers in Nightly.
+### Moving on from Orbis 0.9.1
+
+Moving from 0.9.1 to the coordinated updater requires a one-time installer upgrade. Follow the migration instructions for the published release and upgrade your existing installation to the same-base bridge using its official release installer. The bridge keeps your accounts, settings and apps, and upgrades Host and Sentinel. Once the bridge is healthy, open **Updates** to install the newer release.
+
+The default installer keeps serving the last verified Stable option until a replacement is available. If the migration is offered on Nightly, review and acknowledge that channel when you run the bridge installer.
 
 An interrupted update must be inspected or recovered before another update starts. A request timing out does not mean the update stopped; check the recorded job before trying again. Keep the server's private backup and recovery journals until the updated server is healthy. The upstream Runtipi installer and CLI update command do not apply the Orbis release protocol.
 

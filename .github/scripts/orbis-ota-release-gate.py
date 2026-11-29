@@ -25,6 +25,7 @@ LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12eda
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
 LEGACY_CHECKS = ("complete", "legacyBridgeViaUpdatesVerified", "stableBridgeVerified",
                  "updatesPlanApplyVerified", "componentTerminalVerified")
+KEEP_MIGRATION_CASES = ("updates-after-enrollment", "adopted-layout-updates")
 INSTALLER_ASSETS = {"install-orbis.py": 1024 * 1024, "orbis-installer-manifest.json": 65536,
                     "orbis-installer.tar.gz": 64 * 1024 * 1024}
 PRE_EFFECT = ("pre-effect-recovery-complete", "preEffectTerminalVerified", "componentEffectsAbsent")
@@ -44,8 +45,10 @@ CASES = {
              "updatesApiVerified", "componentTerminalVerified"),
 }
 
-REQUIRED_CASES = (CASES.keys() - {PUBLIC}) | {
-    case + "-arm64" for case in ("adopted-layout-updates", *LEGACY_CASES)
+# Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
+# The legacy direct cases remain available for diagnosis.
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, *LEGACY_CASES}) | {
+    case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 
 
