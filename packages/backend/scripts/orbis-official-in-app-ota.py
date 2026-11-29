@@ -39,7 +39,10 @@ def discovered_release(runtime, cookie):
 def verify_qualified_target_hidden(runtime, cookie, target):
     shown, tag = discovered_release(runtime, cookie)
     expected = f'https://github.com/twentylines/orbis/releases/download/{tag}/release-manifest.json'
-    runtime.require(tag != target[0] and shown.get('imageManifestUrl') == expected, 'legacy-ota-exposed-qualified-target')
+    # The released catalogue can show notes without an installable manifest.
+    runtime.require('imageManifestUrl' in shown and (
+        shown['imageManifestUrl'] is None or (tag != target[0] and shown['imageManifestUrl'] == expected)
+    ), 'legacy-ota-exposed-qualified-target')
 
 
 def review(runtime, cookie, source, target, *, supported=True, manifest_asset='release-manifest.json'):
