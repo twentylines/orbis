@@ -270,7 +270,8 @@ class CredentialRoleTests(unittest.TestCase):
             setup = SimpleNamespace(SOCKET_FILE=self.base / 's', installed_credentials_only=mock.Mock(return_value=True),
                                     authenticated_socket_status=mock.Mock(return_value={'credentialProtocol': protocol}))
             upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current,
-                read_channel=lambda *_: {'channel': 'stable', 'revision': 'initial'}), SETUP=setup, upgrade=mock.Mock())
+                read_channel=lambda *_: {'channel': 'stable', 'revision': 'initial'}), SETUP=setup, upgrade=mock.Mock(),
+            HOST=SimpleNamespace(host_lock=lambda _: contextlib.nullcontext()), job_identity=lambda: None)
             enable = SimpleNamespace(enable=mock.Mock())
             modules = {'orbis-host-service-upgrade.py': upgrade, 'orbis-host-service-enable.py': enable,
                        'install-orbis.py': SimpleNamespace(private_directory=lambda _: self.snapshots)}

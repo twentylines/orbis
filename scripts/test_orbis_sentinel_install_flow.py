@@ -131,7 +131,8 @@ class SentinelFlowTests(unittest.TestCase):
         events = []
         upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: MANIFEST,
             read_channel=lambda *_: {'channel': 'stable', 'revision': 'owned'}),
-            SETUP=SimpleNamespace(SOCKET_FILE=Path('/unused/host.sock'), installed_credentials_only=lambda *_: False), upgrade=lambda *_: events.append('upgrade-helper'))
+            SETUP=SimpleNamespace(SOCKET_FILE=Path('/unused/host.sock'), installed_credentials_only=lambda *_: False), upgrade=lambda *_: events.append('upgrade-helper'),
+            HOST=SimpleNamespace(host_lock=lambda _: contextlib.nullcontext()), job_identity=lambda: None)
         enable = SimpleNamespace(enable=lambda *_: events.append('enable-helper'))
         with mock.patch.object(GUIDE, 'load', side_effect=lambda name, _: upgrade if name == 'orbis-host-service-upgrade.py' else enable), \
                 mock.patch.object(GUIDE.REPLACE.UPDATE, 'verify_release'), mock.patch.object(GUIDE, 'prepare_backup_tools'), \

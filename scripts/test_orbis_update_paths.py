@@ -58,7 +58,8 @@ class InstallerUpdateTests(unittest.TestCase):
             installed_manifest=mock.Mock(return_value=CURRENT),
             read_channel=mock.Mock(side_effect=channel_reads),
         ), SETUP=SimpleNamespace(SOCKET_FILE=Path('/run/orbis/host.sock'),
-                                installed_credentials_only=mock.Mock(return_value=False)), upgrade=mock.Mock())
+                                installed_credentials_only=mock.Mock(return_value=False)), upgrade=mock.Mock(),
+            HOST=SimpleNamespace(host_lock=lambda _: contextlib.nullcontext()), job_identity=lambda: None)
         enable = SimpleNamespace(enable=mock.Mock())
         planned = {'planId': 'owned-plan', 'targetTag': target['tag'], 'targetDigest': target['digest']}
         accepted = {'jobId': 'owned-plan', 'state': 'running'}
