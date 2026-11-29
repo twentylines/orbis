@@ -17,7 +17,7 @@ from urllib.response import addinfourl
 WORK = Path('/opt/orbis-official-upgrade-fixture')
 REPO = 'twentylines/orbis'
 MODULE = 'orbis_official_draft_fixture_transport'
-TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+')
+TAG = re.compile(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?')
 ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 65536,
           'orbis-installer.tar.gz': 64 * 1024 * 1024, 'release-manifest.json': 16384}
 CORE_MANIFEST = 'release-manifest.json'

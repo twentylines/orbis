@@ -48,6 +48,7 @@ on:
           - public-discovery-after-enrollment
           - same-runtime-updates
           - public-same-runtime-updates
+          - stable-fresh-install
 
 permissions:
   actions: read

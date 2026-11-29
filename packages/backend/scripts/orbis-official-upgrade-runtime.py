@@ -77,7 +77,8 @@ DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-cus
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
+STABLE_FRESH = 'stable-fresh-install'
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -359,7 +360,7 @@ def publisher(pin, reader, boot, launcher, token, *, staged_draft=False):
     published = json.loads(fetch(f'{api}/releases/tags/{tag}', 512 * 1024))
     assets = published['assets']
     require(published.get('tag_name') == tag and published.get('draft') is False
-            and published.get('prerelease') is (pin != STABLE), 'official-assets-mismatch')
+            and published.get('prerelease') is ('-' in tag), 'official-assets-mismatch')
     limits = release_asset_limits(assets, base)
     files = {}
     for asset in assets:
@@ -641,11 +642,10 @@ def launch(release, operation, timeout, *, channel='nightly', installed_pin=SOUR
         code, evidence = installer_failure(log_path, signals)
         if operation == 'source' and evidence.get('installerStep') == 'start-core':
             try:
-                pin = STABLE if channel == 'stable' else installed_pin
-                evidence.update(fresh_startup_evidence(pin))
+                evidence.update(fresh_startup_evidence(installed_pin))
                 if any(site.startswith('orbis-host-retained-authority.py:')
                        for site in evidence.get('installerFailureSites', [])):
-                    evidence.update(proxy_startup_probe(pin, closure))
+                    evidence.update(proxy_startup_probe(installed_pin, closure))
             except Exception:
                 # This optional follow-up must not supersede the actual installer refusal.
                 evidence['startupDiagnostic'] = 'unavailable'
@@ -696,7 +696,9 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
               '/login': 'login-page', '/api/links': 'links', '/api/custom-apps': 'custom-app', '/api/tasks': 'tasks',
               '/api/system/core-update-progress': 'core-update-progress',
               '/api/host-updates/channel': 'update-channel', '/api/system/orbis-release-channels': 'update-channels',
-              '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply'}
+              '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply',
+              '/api/host-updates/channel/stable/plan': 'update-plan',
+              '/api/host-updates/channel/stable/apply': 'update-apply'}
     kind = routes.get(path, 'app-install' if path.startswith('/api/app-lifecycle/') else 'other')
     connection = HTTPConnection('127.0.0.1', PORT, timeout=timeout)
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{PORT}'}
@@ -1673,7 +1675,13 @@ def fixture(environment, result, resources):
         and (predecessor[0], target[0]) == ('v0.9.2-beta.10', 'v0.9.2-beta.11')
     )), 'ota-delivery-mode-refused')
     legacy_discovery = ota == 'legacy-discovery'
-    initial = STABLE if bridge or legacy_discovery else predecessor
+    stable_fresh = draft_case == STABLE_FRESH
+    stable_public = draft_case == SAME_RUNTIME_PUBLIC and '-' not in target[0]
+    return_to_stable = stable_public and '-' in predecessor[0]
+    if bridge or legacy_discovery:
+        initial = STABLE
+    else:
+        initial = target if stable_fresh else predecessor
     result['fixtureDefaultAclRemoved'], result['fixtureTimezoneProtected'] = preflight(environment)
     if draft_case:
         directory = Path(__file__).parent
@@ -1709,17 +1717,20 @@ def fixture(environment, result, resources):
     modules = [load(name) for name in ('orbis-release-check', 'install-orbis', 'orbis-host-upgrade-launcher')]
     source, candidate = [publisher(pin, *modules, environment.get('GITHUB_TOKEN'), staged_draft=bool(draft_case))
                          for pin in (predecessor, target)]
-    bootstrap = publisher(STABLE, *modules, environment.get('GITHUB_TOKEN')) if initial == STABLE else source
+    if initial == STABLE:
+        bootstrap = publisher(STABLE, *modules, environment.get('GITHUB_TOKEN'))
+    else:
+        bootstrap = candidate if stable_fresh else source
     result['phase'] = 'loopback-isolation'
     isolate_dashboard()
     result['phase'] = 'guided-source'
     if initial == STABLE:
         fence('stable-install-intent', STABLE)
-        launch(bootstrap, 'source', 600, channel='stable')
+        launch(bootstrap, 'source', 600, channel='stable', installed_pin=initial)
         result['phase'] = 'stable-install-readback'
         require(fresh_journal_phase(STABLE) == 'complete', 'stable-install-receipt-refused')
     else:
-        launch(bootstrap, 'source', 600, installed_pin=initial)
+        launch(bootstrap, 'source', 600, channel='nightly' if '-' in initial[0] else 'stable', installed_pin=initial)
     result['phase'] = 'source-host-readback'
     baseline = check_host(initial)
     require(baseline.get('job') is None, 'fresh-source-job-refused')
@@ -1751,6 +1762,20 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
+    if stable_fresh:
+        result['phase'] = 'stable-fresh-verification'
+        try:
+            helper = load('orbis-official-in-app-ota', Path(__file__).parent)
+            channel = helper.get(sys.modules[__name__], helper.CHANNEL, cookie)
+            require(channel.get('current') == 'stable', 'fresh-stable-channel-refused')
+            app_data(seed(cookie, initial))
+            verify_internal_network()
+        finally:
+            http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        result.update(phase='complete', passed=True, target=target[0], targetCommit=target[1], targetDigest=target[2],
+                      runtipi=target[3], sentinel=sentinel_pin(target)['version'], stableFreshInstallVerified=True,
+                      privateNetworkVerified=True)
+        return
     if draft_case == PUBLIC_DISCOVERY_CASE:
         result['phase'] = 'legacy-catalogue-readback'
         helper = load('orbis-official-in-app-ota', Path(__file__).parent)
@@ -1879,7 +1904,8 @@ def fixture(environment, result, resources):
             helper = load('orbis-official-in-app-ota', Path(__file__).parent)
             runtime = sys.modules[__name__]
             cookie = session('login', credential)
-            helper.select_nightly(runtime, cookie)
+            if not stable_public or return_to_stable:
+                helper.select_nightly(runtime, cookie)
             if (paired_updates or same_runtime) and not public_discovery:
                 # The signed draft is replayed only for the privileged Host
                 # reader. The installed Core still sends its real API requests.
@@ -1888,9 +1914,10 @@ def fixture(environment, result, resources):
             else:
                 result['phase'] = 'in-app-update-discovery'
                 expected_manifest = QUALIFIED_CORE_MANIFEST if public_discovery else CORE_MANIFEST
-                helper.review(runtime, cookie, predecessor, target, manifest_asset=expected_manifest)
+                helper.review(runtime, cookie, predecessor, target, manifest_asset=expected_manifest,
+                              channel='stable' if stable_public else 'nightly')
             result['phase'] = 'in-app-update-apply'
-            ota_operation = helper.accept(runtime, cookie, predecessor, target)
+            ota_operation = helper.accept(runtime, cookie, predecessor, target, return_to_stable=return_to_stable)
             helper.terminal(runtime, ota_operation, predecessor, target)
         else:
             launch(candidate, 'target', 1500)
@@ -1928,6 +1955,12 @@ def fixture(environment, result, resources):
     cookie = session('login', credential)
     try:
         build(cookie, target)
+        if stable_public:
+            channel = helper.get(runtime, helper.CHANNEL, cookie)
+            require(channel.get('current') == 'stable'
+                    and (not return_to_stable or channel.get('revision') == ota_operation),
+                    'stable-channel-terminal-state-refused')
+            result['stableChannelVerified'] = True
         require(app_data(identity) == original, 'fixture-continuity-refused')
         require(run(DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}',
                              'runtipi-reverse-proxy']) == proxy, 'proxy-continuity-refused')

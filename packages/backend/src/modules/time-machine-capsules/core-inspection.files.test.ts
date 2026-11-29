@@ -40,9 +40,9 @@ async function fixture() {
   await f.capsules.upload(imported.id, 1, download.stream, String(download.bytes), new AbortController().signal);
   const reviewed = await f.capsules.review(imported.id, 1, f.request, f.credentials, f.passphrase);
   reviewed.start();
-  await vi.waitFor(async () => expect((await f.capsules.list(1)).jobs.find((job) => job.id === imported.id)?.status).toBe('verified'), {
-    timeout: 15000,
-  });
+  // The verified status becomes visible before the service releases its active job.
+  await f.capsules['active']?.done;
+  expect((await f.capsules.list(1)).jobs.find((job) => job.id === imported.id)?.status).toBe('verified');
   const metadata = await f.store.metadata(f.point);
   if (metadata.version !== 3) throw new Error('Missing core metadata');
   enrollment.mockImplementation(async (options) =>

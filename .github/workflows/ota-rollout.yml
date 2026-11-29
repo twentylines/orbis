@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       case_runs:
-        description: Map each case in the selected cross-runtime or same-runtime rehearsal set to its passing run ID
+        description: Map each case in the selected release rehearsal set to its passing run ID
         required: true
         type: string
       public_run:
@@ -49,7 +49,7 @@ jobs:
           python3 -B .github/scripts/orbis-ota-release-gate.py promote --case-runs "$CASE_RUNS" "${public[@]}" \
             --output "$GITHUB_OUTPUT" --installer-approval .orbis-ota-approval/approval.json
 
-      - name: Start the installable Nightly catalogue rehearsal
+      - name: Start the public release discovery rehearsal
         if: inputs.public_run == ''
         env:
           GH_TOKEN: ${{ github.token }}

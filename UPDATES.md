@@ -18,7 +18,7 @@ For an existing Orbis installation, this upgrades the host helper and updates Or
 
 ### Moving on from Orbis 0.9.1
 
-Moving from 0.9.1 to the coordinated updater requires a one-time installer upgrade. Follow the migration instructions for the published release and upgrade your existing installation to the same-base bridge using its official release installer. The bridge keeps your accounts, settings and apps, and upgrades Host and Sentinel. Once the bridge is healthy, open **Updates** to install the newer release.
+Moving from 0.9.1 to the coordinated updater requires a one-time installer upgrade. Run the [official 0.9.2 beta 38 bridge installer](https://github.com/twentylines/orbis/releases/download/v0.9.2-beta.38/install-orbis.py) and select your existing installation. The bridge keeps your accounts, settings and apps, and upgrades Host and Sentinel. Once the bridge is healthy, select Nightly and use **Updates** to move onto 4.12. The **Review stable install** action becomes available for a compatible Stable release.
 
 The default installer keeps serving the last verified Stable option until a replacement is available. If the migration is offered on Nightly, review and acknowledge that channel when you run the bridge installer.
 

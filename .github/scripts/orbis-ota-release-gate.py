@@ -16,7 +16,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 REPO = "twentylines/orbis"
 REHEARSAL_WORKFLOW = ".github/workflows/draft-upgrade-runtime.yml"
 PUBLISH_WORKFLOW = ".github/workflows/release.yml"
-TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}-beta\.[0-9]{1,8}")
+TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?")
 RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
@@ -24,6 +24,8 @@ PUBLIC = "public-discovery-after-enrollment"
 SAME_RUNTIME = "same-runtime-updates"
 SAME_RUNTIME_PUBLIC = "public-same-runtime-updates"
 SAME_RUNTIME_REQUIRED = {SAME_RUNTIME, SAME_RUNTIME + "-arm64"}
+STABLE_FRESH = "stable-fresh-install"
+STABLE_REQUIRED = SAME_RUNTIME_REQUIRED | {STABLE_FRESH, STABLE_FRESH + "-arm64"}
 ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
@@ -36,6 +38,7 @@ PRE_EFFECT = ("pre-effect-recovery-complete", "preEffectTerminalVerified", "comp
 SAME_RUNTIME_CHECKS = ("complete", "sameRuntimeVerified", "noSnapshotVerified", "updatesPlanApplyVerified",
                        "componentTerminalVerified", "appAndProxyUninterrupted")
 CASES = {
+    STABLE_FRESH: ("complete", "stableFreshInstallVerified", "privateNetworkVerified"),
     SAME_RUNTIME: SAME_RUNTIME_CHECKS,
     SAME_RUNTIME_PUBLIC: (*SAME_RUNTIME_CHECKS, "updatesApiVerified"),
     "source-selection-recovery": PRE_EFFECT,
@@ -57,7 +60,7 @@ CASES = {
 
 # Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
 # The legacy direct cases remain available for diagnosis.
-REQUIRED_CASES = (CASES.keys() - {PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *LEGACY_CASES}) | {
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, *LEGACY_CASES}) | {
     case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 
@@ -95,18 +98,21 @@ def rehearsal_receipt(result, environment):
     bridge_tag, target_tag = (environment[f"DRAFT_{role}_TAG"] for role in ("BRIDGE", "TARGET"))
     commit = environment.get("DRAFT_RELEASE_COMMIT") or environment["GITHUB_SHA"]
     bridge_digest, target_digest = (result[f"draft{role}Digest"] for role in ("Source", "Target"))
-    progress = result["targetProgress"]
+    fresh = case == STABLE_FRESH
+    progress = result.get("targetProgress")
     need(
         result.get("schema") == "orbis.official-upgrade-runtime.v1"
         and result.get("passed") is True and result.get("phase") == phase
         and result.get("draftRehearsal") == case
         and result.get("draftPublisherRuns") == [bridge_run, target_run]
-        and result.get("markerChecks") == 2
         and all(result.get(field) is True for field in requirements)
-        and progress.get("boundToTerminalOperation") is True
-        and type(progress.get("boundSamples")) is int and progress["boundSamples"] > 0
-        and progress.get("missingSamplesBetweenBoundReads") == 0,
-        "Installed upgrade evidence is incomplete.",
+        and (progress is None if fresh else (
+            result.get("markerChecks") == 2 and isinstance(progress, dict)
+            and progress.get("boundToTerminalOperation") is True
+            and type(progress.get("boundSamples")) is int and progress["boundSamples"] > 0
+            and progress.get("missingSamplesBetweenBoundReads") == 0
+        )),
+        "Installed release evidence is incomplete.",
     )
     if case in LEGACY_CASES:
         bridge_progress = result.get("legacyBridgeProgress") or {}
@@ -119,7 +125,7 @@ def rehearsal_receipt(result, environment):
             and bridge_progress["operations"] != progress["operations"],
             "Legacy Updates must finish two distinct operations from the released installation with continuous progress.",
         )
-    if case in (PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
+    if case in (PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH):
         need(
             result.get("runtipi") == "4.12.0"
             and result.get("draftManifestAsset") == "qualified-release-manifest.json"
@@ -134,10 +140,14 @@ def rehearsal_receipt(result, environment):
         "target": {"tag": target_tag, "publisher": target_run, "digest": target_digest,
                    "assets": result["draftAssetDigests"][target_tag]},
     }
-    if case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
+    if case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH):
         approval["sourceCommit"] = result["draftSourceCommit"]
-        need(progress.get("operations") and len(progress["operations"]) == 1 and result.get("source") == bridge_tag,
-             "The same-runtime update must start from the selected published source and finish one operation.")
+        if not fresh:
+            need(progress.get("operations") and len(progress["operations"]) == 1 and result.get("source") == bridge_tag,
+                 "The same-runtime update must start from the selected published source and finish one operation.")
+    if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
+        need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
+        approval["stableChannelVerified"] = True
     if case == "installed-cli-update":
         approval["installedOperatorResetVerified"] = True
     return validate_receipt(approval, receipt_case)
@@ -145,7 +155,16 @@ def rehearsal_receipt(result, environment):
 
 def validate_receipt(receipt, case):
     keys = {"schema", "case", "commit", "bridge", "target"}
-    same_runtime = case.removesuffix("-arm64") in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
+    base_case = case.removesuffix("-arm64")
+    same_runtime = base_case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH)
+    stable = isinstance(receipt, dict) and isinstance(receipt.get("target"), dict) and (
+        isinstance(receipt["target"].get("tag"), str) and "-" not in receipt["target"]["tag"]
+    )
+    if base_case == SAME_RUNTIME_PUBLIC and stable:
+        keys.add("stableChannelVerified")
+        need(receipt.get("stableChannelVerified") is True, "The public receipt did not verify the Stable channel.")
+    need((not stable or same_runtime) and (base_case != STABLE_FRESH or stable),
+         "Stable qualification requires the Stable rehearsal set.")
     if same_runtime:
         keys.add("sourceCommit")
     if case.removesuffix("-arm64") == "installed-cli-update":
@@ -211,10 +230,10 @@ def download_receipt(run_id, case, work):
 
 
 def chosen_pair(case_runs, public_run, work):
-    need(isinstance(case_runs, dict) and case_runs.keys() in (REQUIRED_CASES, SAME_RUNTIME_REQUIRED),
+    need(isinstance(case_runs, dict) and case_runs.keys() in (REQUIRED_CASES, SAME_RUNTIME_REQUIRED, STABLE_REQUIRED),
          "Supply one passing run for each required rehearsal.")
     cases = case_runs.keys()
-    public_case = SAME_RUNTIME_PUBLIC if cases == SAME_RUNTIME_REQUIRED else PUBLIC
+    public_case = PUBLIC if cases == REQUIRED_CASES else SAME_RUNTIME_PUBLIC
     runs = list(case_runs.values())
     need(
         all(type(value) is int and RUN.fullmatch(str(value)) for value in runs) and len(set(runs)) == len(cases),
@@ -227,7 +246,10 @@ def chosen_pair(case_runs, public_run, work):
     for item in receipts:
         item.pop("case")
         item.pop("installedOperatorResetVerified", None)
+        item.pop("stableChannelVerified", None)
     pair = receipts[0]
+    need(("-" not in pair["target"]["tag"]) == (cases == STABLE_REQUIRED),
+         "Stable promotion requires fresh install and update evidence on both architectures.")
     need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
     return pair
 
@@ -250,7 +272,7 @@ def release(identity, commit, base, expected_draft, directory, reader):
     draft = metadata["isDraft"]
     need(
         metadata["tagName"] == tag
-        and metadata["isPrerelease"] is True
+        and metadata["isPrerelease"] is ("-" in tag)
         and type(draft) is bool and (expected_draft is None or draft is expected_draft)
         and len(metadata["assets"]) == len(limits) and assets.keys() == limits.keys()
         and all(type(entry["size"]) is int and 0 < entry["size"] <= limits[name]
@@ -293,7 +315,8 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     # run lost the publication reply or stopped before dispatching the next job.
     # The companion release must still be in the visibility required by this phase.
     first_phase = public_run is None
-    same_runtime = case_runs.keys() == SAME_RUNTIME_REQUIRED
+    same_runtime = case_runs.keys() in (SAME_RUNTIME_REQUIRED, STABLE_REQUIRED)
+    stable_target = "-" not in target["tag"]
     public_case = SAME_RUNTIME_PUBLIC if same_runtime else PUBLIC
     if same_runtime:
         source_commit = pair["sourceCommit"]
@@ -307,8 +330,16 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
          "Main changed while the OTA qualifications were being checked.")
     identity, still_draft = (target, target_draft) if first_phase or same_runtime else (bridge, bridge_draft)
+    if stable_target:
+        latest = json.loads(gh("api", f"repos/{REPO}/releases/latest"))["tag_name"]
+        need(TAG.fullmatch(latest) and "-" not in latest
+             and reader.PLAN.POLICY.version_order(latest, target["tag"]) in (-1, 0),
+             "A newer Stable release is already published.")
+        if not still_draft:
+            need(latest == target["tag"], "The verified target is no longer the public Stable release.")
     if still_draft:
-        gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
+        flags = ("--prerelease=false", "--latest=true") if stable_target else ("--prerelease", "--latest=false")
+        gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", *flags)
     if not first_phase and installer_approval is not None:
         with installer_approval.open("x") as stream:
             json.dump({"schema": "orbis.installer-qualified-approval.v1", "tag": target["tag"],

@@ -9,7 +9,8 @@ import subprocess
 
 INPUT = Path('/run/orbis-official-draft-input')
 REPO = 'twentylines/orbis'
-SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates')
+STABLE_FRESH = 'stable-fresh-install'
+SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH)
 
 
 def selection(environment):
@@ -17,13 +18,17 @@ def selection(environment):
     commit = environment.get('DRAFT_RELEASE_COMMIT') or harness
     bridge_tag, target_tag = (environment.get(f'DRAFT_{role}_TAG', '') for role in ('BRIDGE', 'TARGET'))
     bridge_run, target_run = (environment.get(f'DRAFT_{role}_RUN', '') for role in ('BRIDGE', 'TARGET'))
-    tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}-beta\.[0-9]{1,8}'
+    case = environment.get('DRAFT_UPGRADE_CASE')
+    same_runtime = case in SAME_RUNTIME_CASES
+    tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?'
     if not (re.fullmatch(r'[a-f0-9]{40}', harness) and re.fullmatch(r'[a-f0-9]{40}', commit)
             and bridge_tag != target_tag and bridge_run != target_run
+            and (same_runtime or all('-' in tag for tag in (bridge_tag, target_tag)))
+            and (case != STABLE_FRESH or '-' not in target_tag)
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
         raise ValueError('draft-selection-refused')
-    bridge_base = '4.12.0' if environment.get('DRAFT_UPGRADE_CASE') in SAME_RUNTIME_CASES else '4.10.1'
+    bridge_base = '4.12.0' if same_runtime else '4.10.1'
     return commit, ((bridge_tag, bridge_base, int(bridge_run)), (target_tag, '4.12.0', int(target_run)))
 
 
@@ -119,7 +124,7 @@ def acquire(runtime, environment):
         require(reader.git_tag_commit(tag) == selected_commit, 'draft-tag-commit-refused')
         release = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,assets'))
         assets = release['assets']
-        require((release['tagName'], release['isDraft'], release['isPrerelease']) == (tag, is_draft, True),
+        require((release['tagName'], release['isDraft'], release['isPrerelease']) == (tag, is_draft, '-' in tag),
                 'draft-asset-metadata-refused')
         limits = runtime.release_asset_limits(assets, base)
         require(is_draft or runtime.QUALIFIED_CORE_MANIFEST in limits, 'public-qualified-manifest-required')
@@ -162,7 +167,7 @@ def acquire(runtime, environment):
                 'draft-registry-index-refused')
         # The public API response is a deliberately synthetic fixture. The
         # registry, commit lookup, all asset bodies and installer stay authentic.
-        (directory / 'metadata.json').write_text(json.dumps({'tag_name': tag, 'draft': False, 'prerelease': True,
+        (directory / 'metadata.json').write_text(json.dumps({'tag_name': tag, 'draft': False, 'prerelease': '-' in tag,
             'assets': [{'name': item['name'], 'size': item['size'], 'digest': item['digest'],
                 'browser_download_url': f'https://github.com/{REPO}/releases/download/{tag}/{item["name"]}'}
                 for item in assets]}))

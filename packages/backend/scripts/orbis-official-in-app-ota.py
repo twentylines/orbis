@@ -29,8 +29,8 @@ def select_nightly(runtime, cookie):
     runtime.require(get(runtime, CHANNEL, cookie).get('current') == 'nightly', 'ota-channel-write-unverified')
 
 
-def discovered_release(runtime, cookie):
-    shown = get(runtime, RELEASE + '?channel=nightly', cookie)
+def discovered_release(runtime, cookie, channel='nightly'):
+    shown = get(runtime, RELEASE + '?channel=' + channel, cookie)
     tag = shown.get('tag') if isinstance(shown, dict) else None
     runtime.require(isinstance(tag, str) and TAG.fullmatch(tag), 'ota-no-published-target')
     return shown, tag
@@ -45,12 +45,12 @@ def verify_qualified_target_hidden(runtime, cookie, target):
     ), 'legacy-ota-exposed-qualified-target')
 
 
-def review(runtime, cookie, source, target, *, supported=True, manifest_asset='release-manifest.json'):
+def review(runtime, cookie, source, target, *, supported=True, manifest_asset='release-manifest.json', channel='nightly'):
     build = get(runtime, '/api/system/build', cookie)
     runtime.require(isinstance(build, dict) and build.get('version') == source[0]
                     and build.get('commit') == source[1] and build.get('imageDigest') == source[2]
                     and build.get('runtipiCompatibility') == source[3], 'ota-build-identity-invalid')
-    shown, tag = discovered_release(runtime, cookie)
+    shown, tag = discovered_release(runtime, cookie, channel)
     if tag != target[0]:
         raise runtime.Refused('ota-discovery-skipped-required-release', shownRelease=tag)
     expected_url = f'https://github.com/twentylines/orbis/releases/download/{tag}/{manifest_asset}'
@@ -62,8 +62,10 @@ def review(runtime, cookie, source, target, *, supported=True, manifest_asset='r
     runtime.require(response.get('hostUpdateSupported') is supported, 'ota-displayed-release-support-mismatch')
 
 
-def accept(runtime, cookie, source, target):
-    plan, _ = runtime.http('POST', HOST + '/plan', body={'tag': target[0]}, cookie=cookie, timeout=60)
+def accept(runtime, cookie, source, target, *, return_to_stable=False):
+    endpoint = HOST + ('/channel/stable' if return_to_stable else '')
+    review_body = {} if return_to_stable else {'tag': target[0]}
+    plan, _ = runtime.http('POST', endpoint + '/plan', body=review_body, cookie=cookie, timeout=60)
     valid_id = isinstance(plan, dict) and isinstance(plan.get('planId'), str)
     try:
         valid_id = valid_id and str(uuid.UUID(plan['planId'], version=4)) == plan['planId']
@@ -71,12 +73,15 @@ def accept(runtime, cookie, source, target):
         valid_id = False
     runtime.require(valid_id and (plan.get('currentTag'), plan.get('targetTag'), plan.get('targetDigest'))
                     == (source[0], target[0], target[2]), 'ota-plan-target-invalid')
+    if return_to_stable:
+        runtime.require(plan.get('returnToStable') is True and plan.get('operation') == 'update',
+                        'ota-stable-transition-invalid')
     if source[3] != target[3]:
         runtime.require(plan.get('backupPolicy') == 'automatic', 'ota-cross-base-checkpoint-missing')
     # A lost reply is never retried. The protected job must settle under this exact ID.
     started = time.monotonic()
     try:
-        accepted, _ = runtime.http('POST', HOST + '/apply', body={'planId': plan['planId']},
+        accepted, _ = runtime.http('POST', endpoint + '/apply', body={'planId': plan['planId']},
                                    cookie=cookie, timeout=135, expect=(202,))
     except runtime.Refused as error:
         error.evidence['reviewedPlanId'] = plan['planId']

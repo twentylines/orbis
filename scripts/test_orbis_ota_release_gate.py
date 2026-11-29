@@ -18,15 +18,15 @@ CASES = gate.REQUIRED_CASES
 RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
 
 
-def terminal(case, arch="amd64"):
+def terminal(case, arch="amd64", env=ENV):
     phase, *requirements = gate.CASES[case]
-    same_runtime = case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME_PUBLIC)
-    return {
+    same_runtime = case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME_PUBLIC, gate.STABLE_FRESH)
+    result = {
         "schema": "orbis.official-upgrade-runtime.v1", "passed": True, "phase": phase,
         "draftRehearsal": case, "rehearsalArchitecture": arch, "draftPublisherRuns": [20, 21], "markerChecks": 2,
-        "draftSourceCommit": "2" * 40, "source": ENV["DRAFT_BRIDGE_TAG"],
+        "draftSourceCommit": "2" * 40, "source": env["DRAFT_BRIDGE_TAG"],
         "draftSourceDigest": "sha256:" + "a" * 64, "draftTargetDigest": "sha256:" + "b" * 64,
-        "draftAssetDigests": {ENV[f"DRAFT_{role.upper()}_TAG"]: {
+        "draftAssetDigests": {env[f"DRAFT_{role.upper()}_TAG"]: {
             name: "sha256:" + "0" * 64 for name in gate.release_assets("target" if same_runtime else role)
         } for role in ("bridge", "target")},
         "legacyStartTag": gate.LEGACY_START[0], "legacyStartDigest": gate.LEGACY_START[1],
@@ -35,16 +35,22 @@ def terminal(case, arch="amd64"):
         "targetProgress": {"boundToTerminalOperation": True, "boundSamples": 120,
                            "missingSamplesBetweenBoundReads": 0, "operations": ["target-operation"]},
         "runtipi": "4.12.0", "draftManifestAsset": "qualified-release-manifest.json",
-        "target": ENV["DRAFT_TARGET_TAG"], "targetCommit": SOURCE, "targetDigest": "sha256:" + "b" * 64,
+        "target": env["DRAFT_TARGET_TAG"], "targetCommit": SOURCE, "targetDigest": "sha256:" + "b" * 64,
         **dict.fromkeys(requirements, True)
     }
+    if case == gate.STABLE_FRESH:
+        for field in ("source", "markerChecks", "targetProgress"):
+            result.pop(field)
+    if case == gate.SAME_RUNTIME_PUBLIC and "-" not in env["DRAFT_TARGET_TAG"]:
+        result["stableChannelVerified"] = True
+    return result
 
 
-def seal(case, data=None):
+def seal(case, data=None, env=ENV):
     base = case.removesuffix("-arm64")
     arch = "amd64" if base == case else "arm64"
-    return gate.rehearsal_receipt(data if data is not None else terminal(base, arch),
-                                  dict(ENV, DRAFT_UPGRADE_CASE=base, DRAFT_ARCHITECTURE=arch))
+    return gate.rehearsal_receipt(data if data is not None else terminal(base, arch, env),
+                                  dict(env, DRAFT_UPGRADE_CASE=base, DRAFT_ARCHITECTURE=arch))
 
 
 class UpgradeReleaseGateTest(unittest.TestCase):
@@ -271,6 +277,56 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         with patch.object(gate, "download_receipt") as download, self.assertRaises(gate.Refused):
             gate.chosen_pair({gate.SAME_RUNTIME: 700}, None, Path("."))
         download.assert_not_called()
+
+    def test_stable_qualification_requires_fresh_installs_and_public_channel_readback(self):
+        env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
+        runs = {case: run for run, case in enumerate(sorted(gate.STABLE_REQUIRED), 700)}
+        with patch.object(gate, "download_receipt", side_effect=lambda _run, case, _work: seal(case, env=env)):
+            pair = gate.chosen_pair(runs, 900, Path("."))
+            self.assertEqual(pair["target"]["tag"], "v0.9.3")
+            self.assertNotIn("stableChannelVerified", pair)
+            with self.assertRaisesRegex(gate.Refused, "requires fresh install"):
+                gate.chosen_pair({case: runs[case] for case in gate.SAME_RUNTIME_REQUIRED}, None, Path("."))
+        fresh = terminal(gate.STABLE_FRESH, env=env)
+        for bad in ({"stableFreshInstallVerified": False}, {"privateNetworkVerified": False},
+                    {"targetProgress": terminal(gate.SAME_RUNTIME)["targetProgress"]}):
+            with self.subTest(bad=bad), self.assertRaises(gate.Refused):
+                seal(gate.STABLE_FRESH, {**fresh, **bad}, env)
+        with self.assertRaises(gate.Refused):
+            seal(gate.STABLE_FRESH)
+        public = seal(gate.SAME_RUNTIME_PUBLIC, env=env)
+        self.assertIs(public.pop("stableChannelVerified"), True)
+        with self.assertRaises(gate.Refused):
+            gate.validate_receipt(public, gate.SAME_RUNTIME_PUBLIC)
+
+    def test_stable_promotion_sets_latest_and_rejects_an_older_candidate(self):
+        env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
+        pair = seal(gate.SAME_RUNTIME, env=env)
+        runs = dict.fromkeys(gate.STABLE_REQUIRED, 700)
+        reader = Mock()
+        for latest, order in (("v0.9.1", -1), ("v0.9.4", 1)):
+            reader.PLAN.POLICY.version_order.side_effect = [-1, order]
+            with (
+                self.subTest(latest=latest),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict(gate.os.environ, {"GITHUB_SHA": SOURCE, "GITHUB_REPOSITORY": gate.REPO,
+                                             "GITHUB_REF": "refs/heads/main"}),
+                patch.object(gate, "run", return_value=SOURCE.encode()),
+                patch.object(gate, "gh", side_effect=[json.dumps({"object": {"sha": SOURCE}}),
+                                                      json.dumps({"tag_name": latest}), b""]) as gh,
+                patch.object(gate, "load_script", return_value=reader),
+                patch.object(gate, "chosen_pair", return_value=pair),
+                patch.object(gate, "release", side_effect=(False, True)),
+            ):
+                directory = Path(tmp)
+                if order > 0:
+                    with self.assertRaisesRegex(gate.Refused, "newer Stable"):
+                        gate.promote(runs, None, directory / "output", directory)
+                    self.assertEqual(gh.call_count, 2)
+                else:
+                    gate.promote(runs, None, directory / "output", directory)
+                    self.assertEqual(gh.call_args.args,
+                        ("release", "edit", "v0.9.3", "--repo", gate.REPO, "--draft=false", "--prerelease=false", "--latest=true"))
 
     def test_same_runtime_rollout_never_republishes_the_predecessor(self):
         runs = {case: run for run, case in enumerate(sorted(gate.SAME_RUNTIME_REQUIRED), 700)}
