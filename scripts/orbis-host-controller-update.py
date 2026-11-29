@@ -1314,6 +1314,9 @@ class ControllerUpdate:
             raise CapabilityError('The target does not support preserving live network access during controller updates')
         if capability in (CLI_CAPABILITY, NETWORK_CAPABILITY):
             self.prepare_cli_storage(record)
+            # A rejected candidate must never become the durable intent that
+            # guards recovery of the still-running original controller.
+            self.proxy_candidate_body(record['body'], transform=False)
             self.save(record)
         self.runtime.change(['rm', probe['Id']])
         record.pop('probeId', None)

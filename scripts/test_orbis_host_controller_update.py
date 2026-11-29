@@ -536,6 +536,29 @@ class ControllerUpdateTests(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(body))
             return output.getvalue()
         original_record = copy.deepcopy(self.record)
+        rejected_storage = {
+            **original_record, 'checkpoint': checkpoint,
+            'probeId': probe['Id'], 'probeBody': {
+                'Image': self.updater.target['image'] + '@' + self.updater.target['digest'],
+                'Labels': {'io.orbis.controller-probe': original_record['nonce']},
+                'HostConfig': {'NetworkMode': 'none', 'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0}},
+            },
+        }
+        self.record = copy.deepcopy(rejected_storage)
+        self.runtime.bounded_output = mock.Mock(return_value=archive(C.CLI_CAPABILITY))
+        def prepare_conflicting_storage(record):
+            record['cliStorage'] = {'source': 'unapproved'}
+        def check_candidate(body, *, transform):
+            if cli.called:
+                raise ValueError('container exposes protected enrollment or identity')
+            return body
+        with mock.patch.object(self.updater, 'prepare_cli_storage', side_effect=prepare_conflicting_storage) as cli, \
+                mock.patch.object(self.updater, 'proxy_candidate_body', side_effect=check_candidate):
+            with self.assertRaisesRegex(ValueError, 'exposes protected enrollment'):
+                self.updater.prepare(checkpoint)
+        self.assertEqual(self.record, rejected_storage)
+        self.assertEqual(self.calls, [])
+
         cases = [(False, {**C.CAPABILITY, 'version': 2}, False),
                  (False, C.NO_BACKUP_CAPABILITY, False),
                  (True, C.NO_BACKUP_CAPABILITY, True),
