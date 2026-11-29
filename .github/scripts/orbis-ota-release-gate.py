@@ -21,6 +21,7 @@ RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 PUBLIC = "public-discovery-after-enrollment"
+ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
 LEGACY_CHECKS = ("complete", "legacyBridgeViaUpdatesVerified", "stableBridgeVerified",
@@ -39,6 +40,8 @@ CASES = {
     "updates-after-enrollment": ("complete", "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
     "adopted-layout-updates": ("complete", "adoptedLayoutUpgradeVerified", "updatesPlanApplyVerified",
                                "stableBridgeVerified", "componentTerminalVerified"),
+    ADOPTED_PROXY: ("complete", "adoptedLayoutUpgradeVerified", "adoptedProxyUpgradeVerified",
+                    "updatesPlanApplyVerified", "stableBridgeVerified", "componentTerminalVerified"),
     LEGACY_CASES[0]: LEGACY_CHECKS,
     LEGACY_CASES[1]: (*LEGACY_CHECKS, "adoptedLayoutUpgradeVerified"),
     PUBLIC: ("complete", "legacyQualifiedTargetHiddenVerified", "stableBridgeVerified", "updatesPlanApplyVerified",
@@ -47,7 +50,7 @@ CASES = {
 
 # Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
 # The legacy direct cases remain available for diagnosis.
-REQUIRED_CASES = (CASES.keys() - {PUBLIC, *LEGACY_CASES}) | {
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, ADOPTED_PROXY, *LEGACY_CASES}) | {
     case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 

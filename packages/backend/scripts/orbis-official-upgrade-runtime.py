@@ -76,8 +76,10 @@ DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-custody-recovery': 'target-custody'}
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
+ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
-DRAFT_STABLE_CASES = ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES)
+DRAFT_STABLE_CASES = ('updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
+                      PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES)
 
 
 class Refused(ValueError):
@@ -1430,7 +1432,77 @@ def prepare_adopted_layout_fixture():
     return marker, sha(marker.read_bytes()), layout.namespace(ROOT), (owner.pw_uid, owner.pw_gid)
 
 
-def verify_adopted_layout_fixture(evidence):
+def adopt_fixture_proxy():
+    """Exercise real proxy adoption on the disposable shared-root installation."""
+    adoption_module = load('orbis-proxy-adoption')
+    identity_module = load('orbis-proxy-identity')
+    config = ROOT / 'traefik'
+    shared = config / 'shared'
+    old_shared = identity_module.shared_path(ROOT)
+    old_receipt = identity_module.receipt_path(ROOT)
+    require(not os.path.lexists(shared) and old_shared.is_dir() and old_receipt.is_file(),
+            'fixture-legacy-proxy-precondition-refused')
+    archive = WORK / 'pre-adoption-proxy-identity'
+    archive.mkdir(mode=0o700)
+    run(DOCKER + ['stop', '--time', '10', 'runtipi-reverse-proxy'], timeout=25,
+        code='fixture-proxy-stop-refused')
+    shutil.copytree(old_shared, shared)
+    old_shared.rename(archive / 'shared')
+    old_receipt.rename(archive / 'receipt.json')
+
+    hostname = 'orbis-adoption-fixture.test'
+    cert = config / 'tls' / 'adoption-fixture-cert.pem'
+    key = config / 'tls' / 'adoption-fixture-key.pem'
+    run(['/usr/bin/openssl', 'req', '-x509', '-nodes', '-days', '2', '-newkey', 'rsa:2048',
+         '-subj', '/CN=' + hostname, '-addext', 'subjectAltName=DNS:' + hostname,
+         '-keyout', str(key), '-out', str(cert)], code='fixture-proxy-certificate-refused')
+    key.chmod(0o600)
+    (config / 'dynamic' / 'adoption-fixture.yaml').write_text(
+        'tls:\n  certificates:\n'
+        '    - certFile: /etc/traefik/tls/adoption-fixture-cert.pem\n'
+        '      keyFile: /etc/traefik/tls/adoption-fixture-key.pem\n')
+    overlay = WORK / 'legacy-proxy.compose.json'
+    router = 'traefik.http.routers.dashboard-local.'
+    overlay.write_text(json.dumps({'services': {
+        'runtipi': {'labels': {
+            router + 'rule': f'Host(`{hostname}`)',
+            router + 'entrypoints': 'websecure',
+            router + 'tls': 'true',
+            router + 'service': 'dashboard',
+            router + 'priority': '100',
+        }},
+        'runtipi-reverse-proxy': {'volumes': [
+            {'type': 'bind', 'source': str(config), 'target': '/etc/traefik', 'read_only': False},
+            {'type': 'bind', 'source': str(shared), 'target': '/shared', 'read_only': False},
+        ]},
+    }}))
+    run(DOCKER + adoption_module.HOST.compose_args(ROOT) + ['-f', str(overlay), 'up',
+        '--detach', '--no-deps', '--force-recreate', '--no-build', '--pull', 'never',
+        '--wait', '--wait-timeout', '180', 'runtipi', 'runtipi-reverse-proxy'],
+        timeout=210, code='fixture-legacy-proxy-recreate-refused')
+
+    with adoption_module.HOST.host_lock(ROOT):
+        adoption = adoption_module.Adoption(ROOT, 'default')
+        controller = adoption.runtime.inspect('runtipi')
+        for attempt in range(12):
+            try:
+                plan = adoption.review([controller['Id']])
+                break
+            except ValueError:
+                if attempt == 11:
+                    raise
+                time.sleep(2)
+        old_proxy_id = plan['proxy']['Id']
+        verified = adoption.resume(adoption.approve(plan, adoption_module.digest(plan)))
+        require(verified['proxyId'] != old_proxy_id
+                and adoption_module.verified_preserved_pair(
+                    ROOT, 'default', adoption.runtime.inspect('runtipi-reverse-proxy'), adoption.runtime)
+                == {'liveId': verified['proxyId'], 'retainedId': old_proxy_id},
+                'fixture-adopted-proxy-authority-refused')
+    return verified['proxyId']
+
+
+def verify_adopted_layout_fixture(evidence, proxy_id=None):
     marker, expected, namespace, owner = evidence
     details = ROOT.stat()
     require(sha(marker.read_bytes()) == expected and stat.S_IMODE(details.st_mode) == 0o775
@@ -1438,6 +1510,12 @@ def verify_adopted_layout_fixture(evidence):
             'legacy-layout-installation-changed')
     require(not (HOST / '__pycache__').exists(), 'legacy-helper-bytecode-still-in-runtime')
     selected = namespace / '.secrets'
+    if proxy_id is not None:
+        adoption_module = load('orbis-proxy-adoption')
+        proxy = adoption_module.Adoption(ROOT, 'default').runtime.inspect('runtipi-reverse-proxy')
+        require(proxy['Id'] == proxy_id and adoption_module.verified_authority(ROOT, 'default', proxy)['proxyId'] == proxy_id,
+                'fixture-adopted-proxy-identity-changed')
+        selected = namespace.with_name(namespace.name + '-cli-auth') / '.secrets'
     container = json.loads(run(DOCKER + ['inspect', '--format', '{{json .Mounts}}', 'runtipi']))
     require(sum(row.get('Destination') == '/data/.secrets' and row.get('Source') == str(selected)
                 and row.get('Type') == 'bind' and row.get('RW') is True for row in container) == 1,
@@ -1515,7 +1593,7 @@ def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
-                           'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE,
+                           'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
                            PUBLIC_DISCOVERY_CASE, *LEGACY_UPDATES_CASES),
             'draft-upgrade-case-refused')
     if draft_case:
@@ -1524,7 +1602,7 @@ def fixture(environment, result, resources):
                 'draft-upgrade-case-conflict')
     public_discovery = draft_case == PUBLIC_DISCOVERY_CASE
     legacy_updates = draft_case in LEGACY_UPDATES_CASES
-    adopted_layout = draft_case in (ADOPTED_LAYOUT_CASE, LEGACY_UPDATES_CASES[1])
+    adopted_layout = draft_case in (ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE, LEGACY_UPDATES_CASES[1])
     paired_updates = draft_case in DRAFT_STABLE_CASES
     target = target_pin(environment)
     predecessor = source_pin(target)
@@ -1656,9 +1734,13 @@ def fixture(environment, result, resources):
     identity = seed(cookie, initial)
     original = app_data(identity)
     http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+    proxy_id = None
     if adopted_layout:
         result['phase'] = 'legacy-layout-preparation'
         legacy_layout = prepare_adopted_layout_fixture()
+    if draft_case == ADOPTED_PROXY_CASE:
+        result['phase'] = 'proxy-adoption'
+        proxy_id = adopt_fixture_proxy()
     proxy_inspect = DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}',
                               'runtipi-reverse-proxy']
     legacy_proxy = run(proxy_inspect) if legacy_updates else None
@@ -1693,7 +1775,7 @@ def fixture(environment, result, resources):
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
         if adopted_layout:
-            verify_adopted_layout_fixture(legacy_layout)
+            verify_adopted_layout_fixture(legacy_layout, proxy_id)
         result['stableBridgeVerified'] = True
         result['bridgeElapsedMs'] = round((time.monotonic() - bridge_started) * 1000)
     proxy = run(proxy_inspect)
@@ -1801,8 +1883,10 @@ def fixture(environment, result, resources):
         require(run(DOCKER + ['inspect', '--format', '{{.Id}} {{.State.StartedAt}} {{.State.Running}}',
                              'runtipi-reverse-proxy']) == proxy, 'proxy-continuity-refused')
         if adopted_layout:
-            verify_adopted_layout_fixture(legacy_layout)
+            verify_adopted_layout_fixture(legacy_layout, proxy_id)
             result['adoptedLayoutUpgradeVerified'] = True
+        if proxy_id is not None:
+            result['adoptedProxyUpgradeVerified'] = True
         result.update(coordinatedUpgradePassed=True, markerChecks=2, appAndProxyUninterrupted=True)
         result['phase'] = 'installed-private-network'
         verify_internal_network()
