@@ -1435,20 +1435,35 @@ def prepare_adopted_layout_fixture():
 def adopt_fixture_proxy():
     """Exercise real proxy adoption on the disposable shared-root installation."""
     adoption_module = load('orbis-proxy-adoption')
-    identity_module = load('orbis-proxy-identity')
     config = ROOT / 'traefik'
     shared = config / 'shared'
-    old_shared = identity_module.shared_path(ROOT)
-    old_receipt = identity_module.receipt_path(ROOT)
-    require(not os.path.lexists(shared) and old_shared.is_dir() and old_receipt.is_file(),
-            'fixture-legacy-proxy-precondition-refused')
+    stock_shared = ROOT.parent / ('.' + ROOT.name + '.orbis-proxy-identity')
+    stock_receipt = stock_shared.with_suffix(stock_shared.suffix + '.json')
+    mounts = json.loads(run(DOCKER + ['inspect', '--format', '{{json .Mounts}}',
+                                      'runtipi-reverse-proxy']))
+    identity_mounts = [mount for mount in mounts if mount['Destination'] == '/shared']
+    require(len(identity_mounts) == 1 and identity_mounts[0]['Type'] == 'bind'
+            and identity_mounts[0]['RW'] is True
+            and identity_mounts[0]['Source'] in {str(shared), str(stock_shared)},
+            'fixture-legacy-proxy-identity-mount-refused')
+    live_shared = Path(identity_mounts[0]['Source'])
+    require(not live_shared.is_symlink() and live_shared.is_dir(),
+            'fixture-legacy-proxy-identity-directory-refused')
     archive = WORK / 'pre-adoption-proxy-identity'
     archive.mkdir(mode=0o700)
     run(DOCKER + ['stop', '--time', '10', 'runtipi-reverse-proxy'], timeout=25,
         code='fixture-proxy-stop-refused')
-    shutil.copytree(old_shared, shared)
-    old_shared.rename(archive / 'shared')
-    old_receipt.rename(archive / 'receipt.json')
+    if live_shared == stock_shared:
+        if os.path.lexists(shared):
+            require(not shared.is_symlink() and shared.is_dir() and not any(shared.iterdir()),
+                    'fixture-legacy-proxy-destination-occupied')
+            shared.rename(archive / 'unused-legacy-directory')
+        shutil.copytree(stock_shared, shared)
+        stock_shared.rename(archive / 'shared')
+    if os.path.lexists(stock_receipt):
+        require(not stock_receipt.is_symlink() and stock_receipt.is_file(),
+                'fixture-legacy-proxy-stock-receipt-refused')
+        stock_receipt.rename(archive / 'receipt.json')
 
     hostname = 'orbis-adoption-fixture.test'
     cert = config / 'tls' / 'adoption-fixture-cert.pem'
