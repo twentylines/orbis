@@ -10,7 +10,7 @@
   min-width: 0;
 }
 
-.log-terminal-toggle {
+.log-terminal-controls > .log-terminal-toggle.form-switch {
   display: flex;
   align-items: center;
   gap: 0.5em;
@@ -20,7 +20,7 @@
   padding: 0;
 }
 
-.log-terminal-toggle .form-check-input {
+.log-terminal-controls .log-terminal-toggle.form-switch .form-check-input {
   flex: none;
   float: none;
   margin: 0;
