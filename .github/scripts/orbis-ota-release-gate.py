@@ -36,6 +36,11 @@ STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
 STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
 STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
 STOCK_MIGRATION_RELEASE = "v0.9.5"
+# The reusable signed draft predates a correction to stock test registration.
+# Accept only the exact corrected fixture revision for this release source.
+STOCK_REHEARSAL_SOURCES = {
+    "cbc33b7c6e1b213a8ebb5ef35f513accb18b1929": "b0c77feac68f8e7fc211c470502910bf33ee9344",
+}
 ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
@@ -253,7 +258,8 @@ def download_receipt(run_id, case, work):
 
 def download_stock_receipt(run_id, case, work, pair):
     state = workflow(run_id, REHEARSAL_WORKFLOW)
-    need(state["head_sha"] == pair["commit"], "The stock rehearsal used different candidate source.")
+    expected = STOCK_REHEARSAL_SOURCES.get(pair["commit"], pair["commit"])
+    need(state["head_sha"] == expected, "The stock rehearsal used different candidate source.")
     receipt = receipt_artifact(run_id, state, work)
     base = case.removesuffix("-arm64")
     architecture = "amd64" if base == case else "arm64"

@@ -377,6 +377,27 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 gate.download_stock_receipt(801, task, Path("."), pair)
             artifact.assert_not_called()
 
+    def test_stock_registration_fix_requires_the_exact_reviewed_fixture(self):
+        candidate = "cbc33b7c6e1b213a8ebb5ef35f513accb18b1929"
+        fixture = "b0c77feac68f8e7fc211c470502910bf33ee9344"
+        pair = {"commit": candidate, "target": {"tag": "v0.9.5", "publisher": 40}}
+        receipt = {"schema": "orbis.stock-adoption-rehearsal.v1", "mode": "keep",
+                   "architecture": "amd64", "layout": "stock-private", "outcome": "orbis-installed",
+                   "upstream": {"tag": "v4.12.0", "imageIndex": "sha256:" + "9" * 64, "cliSha256": "8" * 64},
+                   "target": {"commit": candidate, **pair["target"]}}
+        case = "stock-412-keep"
+        with (
+            patch.object(gate, "workflow", return_value={"head_sha": fixture}) as workflow,
+            patch.object(gate, "receipt_artifact", return_value=receipt) as artifact,
+        ):
+            gate.download_stock_receipt(801, case, Path("."), pair)
+            artifact.reset_mock()
+            for received in (candidate, "9" * 40):
+                with self.subTest(received=received), self.assertRaisesRegex(gate.Refused, "different candidate source"):
+                    workflow.return_value = {"head_sha": received}
+                    gate.download_stock_receipt(801, case, Path("."), pair)
+            artifact.assert_not_called()
+
     def test_stable_promotion_sets_latest_and_rejects_an_older_candidate(self):
         env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
         pair = seal(gate.SAME_RUNTIME, env=env)
