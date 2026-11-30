@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 from urllib.request import urlopen
 
 
@@ -341,11 +342,59 @@ def replacement_failure(runtime, workdir, signals):
     return result
 
 
+
+def held_replacement_readback(runtime, workdir, target, inventory):
+    """Recheck the retained fixture's hold predicates with the released readers."""
+    if runtime.ROOT != Path('/opt/orbis-official-upgrade-fixture-stock-data/server'):
+        return {'phase': 'fixture-root-refused'}
+    directories = replacement_directories(workdir)
+    if len(directories) != 1:
+        return {'phase': 'replacement-directory-refused'}
+    directory, = directories
+    selected = directory.parent.parent
+    scripts = selected / 'scripts'
+    phase = 'source'
+    try:
+        launcher = runtime.load('orbis-host-upgrade-launcher')
+        core = launcher.decoded(launcher.read_file(selected / 'release-manifest.json', 16384))
+        if tuple(core[key] for key in ('tag', 'commit', 'digest')) != target[:3]:
+            return {'phase': 'released-manifest-refused'}
+        for name, (size, digest) in inventory.items():
+            content = launcher.read_file(selected / name, max(size, 1), private=False)
+            if (len(content), runtime.sha(content)) != (size, digest):
+                return {'phase': 'released-member-refused'}
+        record = launcher.decoded(launcher.read_file(directory / 'transaction.json', 8 * 1024 * 1024))
+        if record.get('stage') != 'held':
+            return {'phase': 'held-transaction-unavailable'}
+        replacement = runtime.load('orbis-install-replace', scripts)
+        reader = replacement.APPS.Docker('default')
+        phase = 'custody'
+        with replacement.HOST.credential_fence_lock(runtime.ROOT, reader.context) as guard:
+            reader.lock_fd = replacement.HOST.LOCK_DESCRIPTOR.get()
+            issuer = replacement.ownership_issuer(runtime.ROOT, reader, guard)
+            with issuer.transaction(guard, record, record['ownershipPermit']) as permit:
+                phase = 'cutover'
+                permit._cutover(record)
+                phase = 'staged'
+                permit._staged(record)
+                phase = 'hold'
+                permit._runtime().hold(record)
+        return {'phase': 'verified-after-failure'}
+    except Exception as error:
+        # Report only fixed stages and line numbers from verified archive code.
+        sites = []
+        for frame in traceback.extract_tb(error.__traceback__):
+            path = Path(frame.filename)
+            if path.parent == scripts and 'scripts/' + path.name in inventory:
+                sites.append(f'{path.name}:{frame.lineno}')
+        return {'phase': phase, 'sites': sites[-12:]}
+
+
 def guided_adoption(runtime, target, release, mode):
     workdir = runtime.WORK / 'stock-adoption'
     workdir.mkdir(mode=0o700)
     channel = 'nightly' if '-' in target[0] else 'stable'
-    launcher, signals, _ = release
+    launcher, signals, inventory = release
     nightly = ['--accept-nightly'] if channel == 'nightly' else []
     log_path = workdir / 'installer.log'
     progress = []
@@ -399,6 +448,8 @@ def guided_adoption(runtime, target, release, mode):
         if evidence.get('installerStep') == 'apply-replacement':
             evidence['installerReplacementEvidence'] = replacement_failure(runtime, workdir, signals)
             evidence['installerReplacementProgress'] = progress
+            if mode == 'fresh' and evidence['installerReplacementEvidence'].get('stage') == 'held':
+                evidence['installerHeldReadback'] = held_replacement_readback(runtime, workdir, target, inventory)
         raise runtime.Refused(code, installerExitCode=process.returncode, **evidence)
 
 
