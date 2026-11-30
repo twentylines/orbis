@@ -325,6 +325,58 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                           side_effect=lambda _run, case, _work: receipts.get(case) or seal(case, env=env)):
             self.assertNotIn(field, gate.chosen_pair(runs, None, Path(".")))
 
+    def test_095_requires_all_stock_cases_in_both_promotion_phases(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG=gate.STOCK_MIGRATION_RELEASE)
+        runs = {case: run for run, case in enumerate(sorted(gate.STABLE_STOCK_REQUIRED), 700)}
+        regular = {case: runs[case] for case in gate.STABLE_REQUIRED}
+        with (
+            patch.object(gate, "download_receipt", side_effect=lambda _run, case, _work: seal(case, env=env)),
+            patch.object(gate, "download_stock_receipt") as stock,
+        ):
+            for public_run in (None, 900):
+                with self.subTest(public_run=public_run):
+                    with self.assertRaisesRegex(gate.Refused, "native stock Keep, Fresh and rollback"):
+                        gate.chosen_pair(regular, public_run, Path("."))
+                    self.assertFalse(stock.called)
+                    pair = gate.chosen_pair(runs, public_run, Path("."))
+                    self.assertEqual({call.args[1] for call in stock.call_args_list}, gate.STOCK_REQUIRED)
+                    self.assertTrue(all(call.args[3] == pair for call in stock.call_args_list))
+                    stock.reset_mock()
+            for case in gate.STOCK_REQUIRED:
+                with self.subTest(missing=case), self.assertRaises(gate.Refused):
+                    gate.chosen_pair({key: run for key, run in runs.items() if key != case}, None, Path("."))
+            with self.assertRaisesRegex(gate.Refused, "distinct workflow run"):
+                gate.chosen_pair({**runs, "stock-412-keep": runs[gate.SAME_RUNTIME]}, None, Path("."))
+
+    def test_stock_receipt_binds_mode_architecture_outcome_and_release_bytes(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG=gate.STOCK_MIGRATION_RELEASE)
+        pair = seal(gate.SAME_RUNTIME, env=env)
+        target = {"commit": pair["commit"], **pair["target"]}
+        upstream = {"tag": "v4.12.0", "imageIndex": "sha256:" + "9" * 64, "cliSha256": "8" * 64}
+        receipt = {"schema": "orbis.stock-adoption-rehearsal.v1", "mode": "fresh",
+                   "architecture": "arm64", "layout": "shared-enrolled", "outcome": "original-restored",
+                   "interruptedIntentSha256": "7" * 64, "upstream": upstream, "target": target}
+        task = "stock-412-fresh-rollback-arm64"
+        with (
+            patch.object(gate, "workflow", return_value={"head_sha": pair["commit"]}) as workflow,
+            patch.object(gate, "receipt_artifact", return_value=receipt) as artifact,
+        ):
+            gate.download_stock_receipt(801, task, Path("."), pair)
+            workflow.assert_called_once_with(801, gate.REHEARSAL_WORKFLOW)
+            for change in ({"architecture": "amd64"}, {"mode": "keep"}, {"layout": "stock-private"},
+                           {"outcome": "orbis-installed"}, {"interruptedIntentSha256": ""},
+                           {"upstream": {**upstream, "tag": "v4.10.1"}},
+                           {"target": {**target, "publisher": 500}},
+                           {"target": {**target, "assets": {}}}):
+                with self.subTest(change=change), self.assertRaises(gate.Refused):
+                    artifact.return_value = {**receipt, **change}
+                    gate.download_stock_receipt(801, task, Path("."), pair)
+            artifact.reset_mock()
+            workflow.return_value = {"head_sha": "9" * 40}
+            with self.assertRaisesRegex(gate.Refused, "different candidate source"):
+                gate.download_stock_receipt(801, task, Path("."), pair)
+            artifact.assert_not_called()
+
     def test_stable_promotion_sets_latest_and_rejects_an_older_candidate(self):
         env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
         pair = seal(gate.SAME_RUNTIME, env=env)

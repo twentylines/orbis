@@ -19,6 +19,7 @@ PUBLISH_WORKFLOW = ".github/workflows/release.yml"
 TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?")
 RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
+SHA256 = re.compile(r"[a-f0-9]{64}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 PUBLIC = "public-discovery-after-enrollment"
 SAME_RUNTIME = "same-runtime-updates"
@@ -26,6 +27,15 @@ SAME_RUNTIME_PUBLIC = "public-same-runtime-updates"
 SAME_RUNTIME_REQUIRED = {SAME_RUNTIME, SAME_RUNTIME + "-arm64"}
 STABLE_FRESH = "stable-fresh-install"
 STABLE_REQUIRED = SAME_RUNTIME_REQUIRED | {STABLE_FRESH, STABLE_FRESH + "-arm64"}
+STOCK_MODES = {
+    "stock-412-keep": "keep",
+    "stock-412-fresh": "fresh",
+    "stock-412-fresh-rollback": "fresh",
+}
+STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
+STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
+STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
+STOCK_MIGRATION_RELEASE = "v0.9.5"
 ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
 LEGACY_CASES = ("legacy-updates", "legacy-adopted-layout-updates")
@@ -220,8 +230,7 @@ def workflow(run_id, path):
     return state
 
 
-def download_receipt(run_id, case, work):
-    state = workflow(run_id, REHEARSAL_WORKFLOW)
+def receipt_artifact(run_id, state, work):
     artifact_name = f"orbis-ota-rehearsal-{run_id}-{state['run_attempt']}"
     assets = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"))["artifacts"]
     found = [item for item in assets if item["name"] == artifact_name]
@@ -234,11 +243,48 @@ def download_receipt(run_id, case, work):
     gh("run", "download", str(run_id), "--repo", REPO, "--name", artifact_name, "--dir", str(directory))
     body = directory / "rehearsal.json"
     need(list(directory.iterdir()) == [body] and 0 < body.stat().st_size <= 4096, "Unexpected rehearsal artifact.")
-    return validate_receipt(json.loads(body.read_bytes()), case)
+    return json.loads(body.read_bytes())
+
+
+def download_receipt(run_id, case, work):
+    state = workflow(run_id, REHEARSAL_WORKFLOW)
+    return validate_receipt(receipt_artifact(run_id, state, work), case)
+
+
+def download_stock_receipt(run_id, case, work, pair):
+    state = workflow(run_id, REHEARSAL_WORKFLOW)
+    need(state["head_sha"] == pair["commit"], "The stock rehearsal used different candidate source.")
+    receipt = receipt_artifact(run_id, state, work)
+    base = case.removesuffix("-arm64")
+    architecture = "amd64" if base == case else "arm64"
+    mode = STOCK_MODES[base]
+    rollback = base == "stock-412-fresh-rollback"
+    keys = {"schema", "mode", "architecture", "layout", "outcome", "upstream", "target"}
+    if rollback:
+        keys.add("interruptedIntentSha256")
+    need(
+        isinstance(receipt, dict) and set(receipt) == keys
+        and receipt["schema"] == "orbis.stock-adoption-rehearsal.v1"
+        and (receipt["mode"], receipt["architecture"], receipt["layout"], receipt["outcome"])
+        == (mode, architecture, "stock-private" if mode == "keep" else "shared-enrolled",
+            "original-restored" if rollback else "orbis-installed")
+        and (not rollback or (isinstance(receipt["interruptedIntentSha256"], str)
+                              and SHA256.fullmatch(receipt["interruptedIntentSha256"])))
+        and receipt["target"] == {"commit": pair["commit"], **pair["target"]},
+        "The stock rehearsal did not verify the requested case and exact release.",
+    )
+    upstream = receipt["upstream"]
+    need(
+        isinstance(upstream, dict) and set(upstream) == {"tag", "imageIndex", "cliSha256"}
+        and upstream["tag"] == "v4.12.0"
+        and isinstance(upstream["imageIndex"], str) and DIGEST.fullmatch(upstream["imageIndex"])
+        and isinstance(upstream["cliSha256"], str) and SHA256.fullmatch(upstream["cliSha256"]),
+        "The stock rehearsal did not verify the upstream Runtipi release.",
+    )
 
 
 def chosen_pair(case_runs, public_run, work):
-    need(isinstance(case_runs, dict) and case_runs.keys() in (REQUIRED_CASES, SAME_RUNTIME_REQUIRED, STABLE_REQUIRED),
+    need(isinstance(case_runs, dict) and case_runs.keys() in (REQUIRED_CASES, SAME_RUNTIME_REQUIRED, *STABLE_CASE_SETS),
          "Supply one passing run for each required rehearsal.")
     cases = case_runs.keys()
     public_case = PUBLIC if cases == REQUIRED_CASES else SAME_RUNTIME_PUBLIC
@@ -248,7 +294,7 @@ def chosen_pair(case_runs, public_run, work):
         "Each required rehearsal must use a distinct workflow run.",
     )
     need(public_run is None or public_run not in runs, "The public rehearsal must be a separate run.")
-    receipts = [download_receipt(case_runs[case], case, work) for case in sorted(cases)]
+    receipts = [download_receipt(case_runs[case], case, work) for case in sorted(cases - STOCK_REQUIRED)]
     if public_run is not None:
         receipts.append(download_receipt(public_run, public_case, work))
     for item in receipts:
@@ -257,9 +303,15 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("stableChannelVerified", None)
         item.pop("frozenComposeOwnershipVerified", None)
     pair = receipts[0]
-    need(("-" not in pair["target"]["tag"]) == (cases == STABLE_REQUIRED),
+    need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")
     need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
+    need(
+        (pair["target"]["tag"] == STOCK_MIGRATION_RELEASE) == (cases == STABLE_STOCK_REQUIRED),
+        "Orbis 0.9.5 promotion requires native stock Keep, Fresh and rollback on both architectures.",
+    )
+    for case in sorted(cases & STOCK_REQUIRED):
+        download_stock_receipt(case_runs[case], case, work, pair)
     return pair
 
 
@@ -324,7 +376,7 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     # run lost the publication reply or stopped before dispatching the next job.
     # The companion release must still be in the visibility required by this phase.
     first_phase = public_run is None
-    same_runtime = case_runs.keys() in (SAME_RUNTIME_REQUIRED, STABLE_REQUIRED)
+    same_runtime = case_runs.keys() in (SAME_RUNTIME_REQUIRED, *STABLE_CASE_SETS)
     stable_target = "-" not in target["tag"]
     public_case = SAME_RUNTIME_PUBLIC if same_runtime else PUBLIC
     if same_runtime:
