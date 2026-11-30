@@ -177,6 +177,33 @@ class CutoverBirthTests(unittest.TestCase):
             self.assertEqual(guard.read()['operationId'], permit.reference['operationId'])
             self.assertFalse(M.L.B.pending_path(self.root).exists())
 
+    def test_stock_cli_readback_rejects_forward_drift_and_verifies_restored_key(self):
+        credential = self.root / 'fixture-cli-volume'
+        credential.mkdir(mode=0o700)
+        key = credential / 'cli-secret'
+        original = b'f' * 64
+        key.write_bytes(original)
+        key.chmod(0o600)
+        volume = {'Source': str(credential)}
+        prior = self.r.FRESH.cli_credential(volume)
+        runtime = M.ReplacementRuntime(
+            SimpleNamespace(host=self.r.HOST, validate_review=self.r.validate_review, reader=self.reader), self.r)
+        record = {'review': {'cliVolume': volume, 'fresh': {'cliCredential': prior}}}
+        rotated = self.r.FRESH.cli_credential(volume, replace_reviewed=prior)
+        reviewed = record['review']['fresh']
+        result = {'cliCredential': rotated}
+        self.assertEqual(runtime.verify_cli(record, result, reviewed), rotated)
+        with (mock.patch.object(self.r, 'role', return_value=self.f.raw['Id']),
+              mock.patch.object(self.r, 'cli_volume', return_value=volume)):
+            with self.assertRaises(ValueError):
+                runtime.restored_cli(record)
+            key.write_bytes(original)
+            runtime.restored_cli(record)
+        with self.assertRaises(ValueError):
+            runtime.verify_cli(record, result, reviewed)
+        with self.assertRaises(ValueError):
+            runtime.verify_cli(record, reviewed, reviewed)
+
     def test_cutover_rejects_running_writers_or_corrupt_backup_before_receipt(self):
         with self.prepared() as (guard, permit):
             self.raws['8' * 64]['State']['Status'] = 'running'

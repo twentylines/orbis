@@ -13,6 +13,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import stat
 from types import SimpleNamespace
 
 
@@ -68,7 +69,7 @@ def consumed_path(root, identifier, host=None):
 
 
 def phase_path(root, identifier, name, host=None):
-    if name not in ('cutover', 'hold', 'reset-intent', 'reset', 'birth', 'resume', 'forward', 'normal', 'complete', 'rollback', 'restored', 'rolled-back', 'abort', 'aborted'):
+    if name not in ('cutover', 'stock-mode-intent', 'stock-mode-prepared', 'hold', 'reset-intent', 'reset', 'birth', 'resume', 'forward', 'normal', 'complete', 'rollback', 'restored', 'rolled-back', 'abort', 'aborted'):
         fail()
     return claim_path(root, identifier, host).with_suffix('.' + name + '.json')
 
@@ -174,6 +175,43 @@ class ReplacementRuntime:
             main.verify(); pin.verify()
             return current
 
+    def cli_options(self, record):
+        volume = record['review'].get('cliVolume')
+        if volume is None:
+            return {}
+        reader = self.issuer.reader
+        if self.r.cli_volume(reader, self.r.original(record, reader)) != volume:
+            fail()
+        return {'cli_volume': volume}
+
+    def verify_cli(self, record, result, reviewed):
+        if 'cliVolume' not in record['review']:
+            if 'cliCredential' in result or 'cliCredential' in reviewed:
+                fail()
+            return None
+        old, new = reviewed.get('cliCredential'), result.get('cliCredential')
+        if (type(old) is not dict or type(new) is not dict
+                or not L.K.valid_hash(old.get('sha256')) or not L.K.valid_hash(new.get('sha256'))
+                or old['sha256'] == new['sha256']
+                or any(old.get(key) != new.get(key) for key in ('directory', 'mount'))
+                or self.r.FRESH.cli_credential(record['review']['cliVolume']) != new):
+            fail()
+        return new
+
+    def restored_cli(self, record):
+        volume = record['review'].get('cliVolume')
+        if volume is not None:
+            reader = self.issuer.reader
+            controller = self.r.inspect(reader, self.r.role(record['review'], 'controller'))
+            if self.r.cli_volume(reader, controller) != volume:
+                fail()
+            original = record['review']['fresh']['cliCredential']
+            actual = self.r.FRESH.cli_credential(volume)
+            if (actual['sha256'] != original['sha256']
+                    or actual['file'][2:5] != original['file'][2:5]
+                    or actual['directory'][2:5] != original['directory'][2:5]):
+                fail()
+
     def hold(self, record):
         self.staged(record)
         reader = self.issuer.reader
@@ -190,7 +228,9 @@ class ReplacementRuntime:
                 or status.get('transactionId') != record['id']):
             fail()
         fresh = self.r.FRESH.review(self.issuer.root, reader, self.r.original(record, reader),
-                                   self.r.role(record['review'], 'database'))
+                                   self.r.role(record['review'], 'database'), **self.cli_options(record))
+        if fresh.get('cliCredential') != record['review']['fresh'].get('cliCredential'):
+            fail()
         return {'id': raw['Id'], 'definitionSha256': self.r.candidate_definition(raw), 'statusSha256': L.K.digest(status),
                 'fresh': fresh}
 
@@ -211,10 +251,14 @@ class ReplacementRuntime:
                 or any(accounts[name] != reviewed['accounts'][name] or result.get(name) != accounts[name] for name in ('apps', 'stores'))
                 or result.get('accountsRemoved') != reviewed['accounts']['users'] or result.get('linksRemoved') != reviewed['accounts']['links']):
             fail()
+        credential = self.verify_cli(record, result, reviewed)
         with ExitStack() as resources:
-            pin = self.issuer.pin_data(root / '.env', resources)
-            return {'environment': file_reference(pin), 'authenticationSha256': result['authenticationSha256'],
-                    'accountsSha256': L.K.digest(accounts)}
+            pin = self.issuer.pin_data(root / '.env', resources, target=record['review']['target'])
+            snapshot = {'environment': file_reference(pin), 'authenticationSha256': result['authenticationSha256'],
+                        'accountsSha256': L.K.digest(accounts)}
+            if credential is not None:
+                snapshot['cliCredential'] = credential
+            return snapshot
 
     def reset(self, record, reviewed, before_rotation):
         self.staged(record)
@@ -223,7 +267,7 @@ class ReplacementRuntime:
         if self.r.FRESH.accounts(self.issuer.reader, self.r.role(record['review'], 'database')) != reviewed['accounts']:
             fail()
         result = self.r.FRESH.reset(self.issuer.root, self.issuer.reader, self.r.role(record['review'], 'database'),
-                                    reviewed, before_rotation=before_rotation)
+                                    reviewed, before_rotation=before_rotation, **self.cli_options(record))
         return result, self.reset_snapshot(record, result, reviewed)
 
     def controller(self, record, phase, payload_sha):
@@ -323,15 +367,12 @@ class Issuer:
         if self._custody() is None: return None
         return resources.enter_context(L.E.data_root(SimpleNamespace(HOST=self.host, root=self.root)))
 
-    def pin_data(self, path, resources, *, limit=1024 * 1024):
-        data = self._data(resources)
-        pin = (L.E.ObservedFile(self.root, data[0], data[2], path, limit=limit) if data
-               else L.C.PinnedFile(path, limit=limit))
-        resources.callback(pin.close)
-        return pin
+    def pin_data(self, path, resources, *, limit=1024 * 1024, target=None):
+        return L.pin_data(self.host, self.root, path, resources, limit=limit, data=self._data(resources),
+                          stock=target is not None and L.stock_412(target))
 
-    def storage(self, resources):
-        return L._storage(self.root, resources, data=self._data(resources))
+    def storage(self, resources, target):
+        return L._storage(self.root, resources, data=self._data(resources), host=self.host, stock=L.stock_412(target))
 
     def _guard(self, guard):
         if (os.geteuid() != OWNER or not isinstance(guard, self.host.CREDENTIAL_FENCE._Guard)
@@ -627,7 +668,7 @@ class Permit:
         identifier, root, host = value['operationId'], self.issuer.root, self.issuer.host
         records = (claim_path(root, identifier, host), consumed_path(root, identifier, host),
                    *(phase_path(root, identifier, name, host) for name in
-                     ('cutover', 'hold', 'reset-intent', 'reset', 'birth', 'resume', 'forward', 'normal',
+                     ('cutover', 'stock-mode-intent', 'stock-mode-prepared', 'hold', 'reset-intent', 'reset', 'birth', 'resume', 'forward', 'normal',
                       'complete', 'rollback', 'restored', 'rolled-back', 'abort', 'aborted')))
         return L.transition_vetoes(host, root, fresh_records=records)
 
@@ -655,7 +696,7 @@ class Permit:
             fail()
         with ExitStack() as resources:
             pins = []
-            if issuer.storage(resources) != plan['storage']:
+            if issuer.storage(resources, reviewed['target']) != plan['storage']:
                 fail()
             for name, expected in plan['files'].items():
                 path = root / name
@@ -663,13 +704,14 @@ class Permit:
                     if os.path.lexists(path):
                         fail()
                 else:
-                    pin = issuer.pin_data(path, resources)
+                    pin = issuer.pin_data(path, resources, target=reviewed['target'])
                     pins.append(pin)
                     if (hashlib.sha256(pin.body).hexdigest() != expected
                             or list(pin.identity) != plan['fileIdentities'][name]):
                         fail()
             if original_state == 'running':
-                if L._controller(root, reader) != plan['controller']:
+                base = reviewed['target']['runtipiCompatibility'].removeprefix('v')
+                if L._controller(root, reader, base=base) != plan['controller']:
                     fail()
             else:
                 raw = reader._object(['container', 'inspect', '--format', '{{json .}}', plan['controller']['id']])
@@ -723,6 +765,8 @@ class Permit:
             phase = L.C.json_body(pin.body)
             fields = {
                 'cutover': {'checkpoint', 'manifest', 'backupFingerprint'},
+                'stock-mode-intent': {'planSha256'},
+                'stock-mode-prepared': {'storage', 'fileIdentities'},
                 'hold': {'id', 'definitionSha256', 'statusSha256', 'fresh'},
                 'reset-intent': {'resetReviewSha256', 'environment', 'jwtHash'},
                 'reset': {'result', 'snapshot', 'resetReview'},
@@ -758,11 +802,71 @@ class Permit:
         return self._read_phase(name, previous)
 
     def record_cutover(self, record):
-        self._frame(record)
+        value = self._frame(record)
         self.check(record['review'], record['id'], original_state='stopped')
         data = self._runtime().checkpoint(record, verify_payload=True)
         self.check(record['review'], record['id'], original_state='stopped')
-        return self._publish_phase(record, 'cutover', hashlib.sha256(self._body).hexdigest(), data)[0]
+        _, cutover = self._publish_phase(record, 'cutover', hashlib.sha256(self._body).hexdigest(), data)
+        if 'stockPermissionPlan' in value['legacy']:
+            self._prepare_stock(record, value['legacy'], cutover)
+        return data
+
+    def _stock_data(self, resources):
+        data = self.issuer._data(resources)
+        if data is None: fail()
+        return L.StockData(data[0], data[2], self.issuer.host.CREDENTIAL_FENCE._mount)
+
+    def _stock_intent(self, plan):
+        _, cutover = self._read_phase('cutover', hashlib.sha256(self._body).hexdigest())
+        evidence, digest = self._read_phase('stock-mode-intent', cutover)
+        if evidence['planSha256'] != L.K.digest(plan): fail()
+        return digest
+
+    def _stock_prepared(self, plan):
+        if 'stockPermissionPlan' not in plan:
+            return plan
+        digest = self._stock_intent(plan['stockPermissionPlan'])
+        return self._read_phase('stock-mode-prepared', digest)[0]
+
+    def _prepare_stock(self, record, legacy, cutover):
+        plan = legacy['stockPermissionPlan']
+        self._checkpoint_covers_stock(record)
+        _, intent = self._publish_phase(record, 'stock-mode-intent', cutover, {'planSha256': L.K.digest(plan)})
+
+        def verify_intent(selected):
+            if self._cutover(record) != cutover or self._stock_intent(selected) != intent:
+                fail()
+            self._runtime().writers(record)
+
+        with ExitStack() as resources:
+            modes = self._stock_data(resources)
+            modes.move(plan, prepare=True, verify_intent=verify_intent)
+            target = record['review']['target']
+            storage = self.issuer.storage(resources, target)
+            identities = {}
+            pins = []
+            for name, digest in legacy['files'].items():
+                path = self.issuer.root / name
+                if digest is None:
+                    if os.path.lexists(path): fail()
+                    identities[name] = None
+                    continue
+                pin = self.issuer.pin_data(path, resources, target=target)
+                pins.append(pin)
+                if hashlib.sha256(pin.body).hexdigest() != digest: fail()
+                identities[name] = list(pin.identity)
+            modes.verify(plan, prepared=True)
+            for pin in pins: pin.verify()
+            verify_intent(plan)
+            self._publish_phase(record, 'stock-mode-prepared', intent, {'storage': storage, 'fileIdentities': identities})
+
+    def _checkpoint_covers_stock(self, record):
+        entries = record['review']['checkpoint']['storage']['resources']
+        roots = [item for item in entries if item['source'] == str(self.issuer.root)]
+        if len(roots) != 1 or roots[0]['kind'] != 'directory': fail()
+        if any(Path(name).is_relative_to(excluded) or Path(excluded).is_relative_to(name)
+               for excluded in roots[0].get('excludedPaths', []) for name in L.STOCK_MODES):
+            fail()
 
     def _cutover(self, record, *, environment=None, forward=False, retained=True):
         self._frame(record)
@@ -788,8 +892,9 @@ class Permit:
             allowed.add(root / self._runtime().r.HOST.STATE_NAME)
         if any(os.path.lexists(path) for path in self._transition_vetoes() if path not in allowed):
             fail()
+        prepared = self._stock_prepared(plan)
         with ExitStack() as resources:
-            if self.issuer.storage(resources) != plan['storage']:
+            if self.issuer.storage(resources, record['review']['target']) != prepared['storage']:
                 fail()
             pins = []
             for name, expected in plan['files'].items():
@@ -797,9 +902,10 @@ class Permit:
                 if expected is None:
                     if os.path.lexists(path): fail()
                     continue
-                pin = self.issuer.pin_data(path, resources); pins.append(pin)
+                pin = self.issuer.pin_data(path, resources, target=record['review']['target'])
+                pins.append(pin)
                 selected = environment if name == '.env' and environment is not None else {
-                    'path': str(path), 'sha256': expected, 'identity': plan['fileIdentities'][name]}
+                    'path': str(path), 'sha256': expected, 'identity': prepared['fileIdentities'][name]}
                 if file_reference(pin) != selected:
                     fail()
             if retained:
@@ -855,14 +961,15 @@ class Permit:
                     or fresh.accounts(self.issuer.reader, self._runtime().r.role(record['review'], 'database')) != reviewed['accounts']):
                 fail()
             with ExitStack() as resources:
-                pin = self.issuer.pin_data(temporary, resources)
+                pin = self.issuer.pin_data(temporary, resources, target=record['review']['target'])
                 text, _, match, original = fresh.environment(root)
                 body = pin.body.decode('utf-8')
                 prefix, suffix = text[:match.start()] + 'JWT_SECRET=', text[match.end():]
                 key = body[len(prefix):len(body) - len(suffix) if suffix else None]
+                mode = stat.S_IFMT(original.st_mode) | 0o600 if 'cliCredential' in reviewed else original.st_mode
                 if (not re.fullmatch('[a-f0-9]{128}', key) or body != prefix + key + suffix
                         or fresh.key_hash(key) != jwt_hash
-                        or [pin.identity[index] for index in (2, 3, 4)] != [original.st_uid, original.st_gid, original.st_mode]):
+                        or [pin.identity[index] for index in (2, 3, 4)] != [original.st_uid, original.st_gid, mode]):
                     fail()
                 # Rename changes ctime. Every other identity field and the
                 # full file digest must still match this prepared inode.
@@ -899,11 +1006,11 @@ class Permit:
         expected = intent['environment']
         fresh, root = self._runtime().r.FRESH, self.issuer.root
         with ExitStack() as resources:
-            pin = self.issuer.pin_data(root / '.env', resources)
+            pin = self.issuer.pin_data(root / '.env', resources, target=record['review']['target'])
             current = file_reference(pin)
             legacy = L.K.decoded(self._value)['legacy']
             original = {'path': str(root / '.env'), 'sha256': legacy['files']['.env'],
-                        'identity': legacy['fileIdentities']['.env']}
+                        'identity': self._stock_prepared(legacy)['fileIdentities']['.env']}
             if current != original:
                 stable = {**current, 'identity': current['identity'][:-1]}
                 if stable != expected or fresh.key_hash(fresh.secret(root)) != intent['jwtHash']: fail()
@@ -1007,6 +1114,9 @@ class Permit:
         intent, intent_sha = self._reset_plan(record)
         reset, reset_sha = self._read_phase('reset', intent_sha)
         if reset['resetReview'] != held['fresh'] or record.get('freshReset') != reset['result']:
+            fail()
+        cli = self._runtime().verify_cli(record, reset['result'], reset['resetReview'])
+        if cli != reset['snapshot'].get('cliCredential'):
             fail()
         environment = reset['snapshot']['environment']
         if ({**environment, 'identity': environment['identity'][:-1]} != intent['environment']
@@ -1143,6 +1253,8 @@ class Permit:
                 fail()
             roots = [item for item in storage['resources'] if item['source'] == str(self.issuer.root)]
             if len(roots) != 1 or roots[0]['kind'] != 'directory': fail()
+            if 'stockPermissionPlan' in self._frame(record)['legacy']:
+                self._checkpoint_covers_stock(record)
             protected = ('.env', 'docker-compose.yml', 'VERSION', 'state', 'cache')
             if any(Path(name).is_relative_to(excluded) or Path(excluded).is_relative_to(name)
                    for excluded in roots[0].get('excludedPaths', []) for name in protected):
@@ -1229,6 +1341,7 @@ class Permit:
         runtime.r.TX.RESTORE.writers(self.issuer.root, self.issuer.reader, manifest)
         for item, copied in zip(manifest['plan']['resources'], manifest['copies']):
             runtime.r.TX.RESTORE.verify_destination(Path(item['source']), item, copied)
+        runtime.restored_cli(record)
         with ExitStack() as resources:
             restored, pin = pinned_json(Path(tx['restoreJournal']), resources)
             if (restored.get('schema') != runtime.r.TX.RESTORE.SCHEMA or restored.get('stage') != 'complete'
@@ -1243,6 +1356,7 @@ class Permit:
         self._rollback_guard(record, intent)
         data, digest = self._read_phase('restored', previous)
         manifest, tx = self._rollback_manifest(record, intent)
+        self._runtime().restored_cli(record)
         with ExitStack() as resources:
             restored, pin = pinned_json(Path(data['restore']['path']), resources)
             if (file_reference(pin) != data['restore'] or restored.get('stage') != 'complete'
@@ -1272,7 +1386,8 @@ class Permit:
         expected = {item['id']: item for item in record['review']['checkpoint']['storage']['containerStates']}
         if runtime.r.TX.identities(self.issuer.root, reader, record['review']['checkpoint']) != expected:
             fail()
-        legacy = L._controller(self.issuer.root, reader)
+        base = record['review']['target']['runtipiCompatibility'].removeprefix('v')
+        legacy = L._controller(self.issuer.root, reader, base=base)
         original = L.K.decoded(self._value)['legacy']['controller']
         if any(legacy[key] != original[key] for key in ('id', 'imageId', 'configurationSha256')):
             fail()
@@ -1323,6 +1438,11 @@ class Permit:
             staged = os.path.lexists(self.issuer.root / 'orbis-compose.yml')
             if staged:
                 self._staged(record, environment=environment, birth=self._birth(record) if os.path.lexists(L.B.receipt_path(self.issuer.root, self.issuer.host)) else None)
+            elif os.path.lexists(phase_path(self.issuer.root, self.reference['operationId'], 'stock-mode-intent', self.issuer.host)):
+                plan = self._frame(record)['legacy']['stockPermissionPlan']
+                self._stock_intent(plan)
+                with ExitStack() as resources:
+                    self._stock_data(resources).verify(plan)
             else:
                 self.check(record['review'], record['id'], original_state='stopped')
             birth = None
@@ -1392,13 +1512,13 @@ class Permit:
                 or os.path.lexists(L.authorization_path(root, self.issuer.host, self.issuer.reader))):
             fail()
         with ExitStack() as resources:
-            if self.issuer.storage(resources) != value['legacy']['storage']: fail()
+            if self.issuer.storage(resources, record['review']['target']) != value['legacy']['storage']: fail()
             for name, expected in value['legacy']['files'].items():
                 path = root / name
                 if expected is None:
                     if os.path.lexists(path): fail()
                     continue
-                pin = self.issuer.pin_data(path, resources)
+                pin = self.issuer.pin_data(path, resources, target=record['review']['target'])
                 if (hashlib.sha256(pin.body).hexdigest() != expected
                         or list(pin.identity) != value['legacy']['fileIdentities'][name]):
                     fail()
@@ -1425,7 +1545,8 @@ class Permit:
         if (tx['id'] if tx else None) != intent['checkpointId'] or record.get('stage') != 'rolled-back': fail()
         expected = {item['id']: item for item in record['review']['checkpoint']['storage']['containerStates']}
         if runtime.r.TX.identities(self.issuer.root, reader, record['review']['checkpoint']) != expected: fail()
-        current = L._controller(self.issuer.root, reader)
+        base = record['review']['target']['runtipiCompatibility'].removeprefix('v')
+        current = L._controller(self.issuer.root, reader, base=base)
         original = L.K.decoded(self._value)['legacy']['controller']
         if any(current[key] != original[key] for key in ('id', 'imageId', 'configurationSha256')): fail()
         with ExitStack() as resources:

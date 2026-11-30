@@ -111,11 +111,11 @@ class ObservedFile:
             for name in self.path.relative_to(root).parts[:-1]:
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=current)
                 self.directories.append((current, name, child, C.seal(os.fstat(child))[:5])); current = child
-                if os.fstat(child).st_mode & 0o002: fail()
+                if not self._directory_mode(name, child): fail()
             self.name = self.path.name
             self.file = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=current)
             info = os.fstat(self.file)
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o002
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not self._file_mode(info)
                     or not 0 <= info.st_size <= limit): fail()
             self.identity = C.seal(info)
             self.body = os.read(self.file, limit + 1)
@@ -123,6 +123,12 @@ class ObservedFile:
             self.verify()
         except BaseException:
             self.close(); raise
+
+    def _directory_mode(self, name, descriptor):
+        return not os.fstat(descriptor).st_mode & 0o002
+
+    def _file_mode(self, info):
+        return not info.st_mode & 0o002
 
     def verify(self):
         self.verify_root()

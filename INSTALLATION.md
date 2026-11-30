@@ -10,7 +10,7 @@ After successful setup, the installer prints the address to open in your browser
 
 The channel-aware installer offers **Stable** or **Nightly** from verified published releases. If Stable is unavailable, it says so; selecting Nightly requires acknowledgement. No version number is needed. An existing Orbis installation retains its accounts, settings and apps and follows the channel you explicitly select. The installer rejects downgrades and requires the host service for Nightly or returning to Stable. It offers Keep or Fresh when the selected release supports replacing the detected stock Runtipi installation.
 
-Until the first channel-aware release is published, the default endpoint can remain on its last verified legacy installer. The source change alone does not update that endpoint. Individual releases also provide their exact `install-orbis.py`; unattended channel selection requires `--channel stable` or `--channel nightly`, with `--accept-nightly` for Nightly.
+Individual releases also provide their own `install-orbis.py`. For unattended channel selection, pass `--channel stable` or `--channel nightly`, with `--accept-nightly` for Nightly.
 
 ## Raspberry Pi and Linux prerequisites
 
@@ -57,7 +57,7 @@ The release installer has two replacement choices:
 
 Recognized Runtipi apps need their app/store identity, configuration, overrides and storage mappings to retain managed-app features. A container name or image alone is insufficient to reconstruct them. External app removal must identify the selected app's containers without removing Orbis infrastructure or implicitly deleting persistent data.
 
-Direct stock replacement supports Runtipi 4.10.1 with an Orbis release built for the same base. Orbis 0.9.3 targets 4.12.0. The upgrade from an existing Orbis installation uses its reviewed update path. A stock Runtipi 4.12.0 database has a different migration history and requires a separate migration path. See the upstream [CLI reference](https://runtipi.io/docs/reference/using-the-cli) and [breaking changes](https://runtipi.io/docs/reference/breaking-updates).
+Stock replacement requires a matching runtime and a release that supports replacing that stock version. For stock Runtipi 4.10.1, use a compatible Orbis release built on 4.10.1. For stock Runtipi 4.12.0, use a published Orbis release whose notes explicitly list stock 4.12.0 migration. Existing Orbis installations use the reviewed [Updates](UPDATES.md) path. See the upstream [CLI reference](https://runtipi.io/docs/reference/using-the-cli) and [breaking changes](https://runtipi.io/docs/reference/breaking-updates).
 
 The installer needs Docker control plus access to the installation, external data and backup destinations. A host bootstrapper can provide this without a generally privileged container. Docker control on a rootful daemon itself confers host administration privileges; mounting its socket read-only does not restrict Docker API methods. Never publish an unauthenticated Docker API for installation.
 
@@ -77,7 +77,7 @@ App ownership uses Compose working-directory and configuration-file paths mapped
 
 Apps launched by a separate maintenance tool can also be recognized when their Compose project and app URN agree, their persistent data bind belongs to the confirmed installation, and their local app registration contains valid metadata and Compose configuration. An installed alias may differ from its catalogue ID. Conflicting paths or missing registration still require review.
 
-- When an Orbis release targets the same 4.10.1 base, a discovered stock Runtipi CLI 4.10.1 installation offers **Keep** or **Fresh**, followed by the selected root, app-container count and private backup location. By default, app containers keep running. The backup covers controller configuration and control-service storage, excluding app data, media, backups, logs and shared app overrides in `user-config`. The installer leaves those overrides in place and checks the core Compose override for changes before cutover. Only the controller, database, queue and reverse proxy pause; app access through that proxy may be interrupted briefly. Native processes and remote clients writing to the backed-up configuration or control-service storage must be stopped.
+- For a supported stock installation, the installer offers **Keep** or **Fresh** and shows the selected root, app-container count and private backup location. **Keep** defaults to a controller backup and leaves app containers running. The controller backup excludes app data, media, backups, logs and shared app overrides in `user-config`. The controller, database, queue and reverse proxy pause, so access through the proxy may be interrupted briefly. **Fresh** on stock 4.12.0 defaults to a full stopped-state backup, which pauses managed apps. Stop native and remote processes that can write to the selected storage before the installer proceeds.
 - A new installation requires an empty directory and free dashboard ports. Existing ordinary Docker workloads are retained. If another service occupies a dashboard port, interactive setup asks for another port and lets you correct invalid answers; unattended setup reports the applicable `--http-port` or `--https-port` flag. Docker bindings and native IPv4/IPv6 listeners are checked before creating the installation. Setup creates private configuration, PostgreSQL 17, RabbitMQ 4 and Traefik 3.6 using pinned images. Database and queue ports remain private. Migration retains the original database and dependency configuration.
 - Successful setup enables the restricted systemd helper and a read-only host-socket mount. The helper provides browser-managed core and host operations. `--without-host-service` explicitly omits those host operations.
 - Interrupted initialization records its original source and journal. Rerunning the installer for that root offers recovery. Replacement recovery restores the original installation before activation or finishes the cutover after activation; new-server and helper setup recover forward without restoring over accepted app writes.
@@ -101,9 +101,9 @@ Managed containers left without a confirmed controller also require ownership re
 
 ## Replace Runtipi and keep data
 
-`scripts/orbis-install-replace.py` operates on a running Runtipi CLI 4.10.1 installation. Run it as root on the Linux Docker host, with Docker Engine API 1.44 or newer and the storage recovery tools described below. Download the published release's `release-manifest.json`, verify it with `orbis-release-check.py`, and pull the exact verified image digest before reviewing replacement. Tags alone are not accepted.
+`scripts/orbis-install-replace.py` operates on a running stock Runtipi installation supported by the selected Orbis release. Run it as root on the Linux Docker host, with Docker Engine API 1.44 or newer and the storage recovery tools described below. Download the published release's `release-manifest.json`, verify it with `orbis-release-check.py`, and pull the exact verified image digest before reviewing replacement. Tags alone are not accepted.
 
-The review verifies GitHub/GHCR release identity, the running controller and persistent Compose configuration. A temporary image probe reads the target's migration files without host mounts, network access or published ports. The installed PostgreSQL migration history must be an exact prefix of that image's history. Pending app operations, queued commands, unknown migration hashes and newer databases require review before downtime; no queue messages are purged.
+The review verifies GitHub/GHCR release identity, the running controller and persistent Compose configuration. A temporary image probe reads the target's migration files without host mounts, network access or published ports. The installed PostgreSQL migration history must match the reviewed upgrade path. For stock 4.12.0, the installer verifies the recognized stock ledger and converts it under the verified checkpoint. Pending app operations, queued commands, unknown migration hashes and newer databases require review before downtime.
 
 Choose a new private backup and journal outside every storage source:
 
@@ -138,7 +138,7 @@ The journal determines rollback or forward recovery. Completed and recovered jou
 
 ## Replace Runtipi and start fresh
 
-Use the same requirements, verified image, private backup and journal as Keep replacement. Add `--mode fresh` when reviewing and applying:
+Use the same verified image, private backup and journal as Keep replacement, and obtain independent Root authorization for the exact installation. Fresh on a shared stock 4.12.0 layout requires the full backup used by the following commands. Add `--mode fresh` when reviewing and applying.
 
 ```sh
 umask 077
@@ -150,7 +150,7 @@ python3 scripts/orbis-install-replace.py apply ROOT \
   --confirm-root ROOT --host-writers-stopped
 ```
 
-Fresh removes controller accounts, their saved dashboard links, workspace preferences and first-use completion markers. It rotates the signing key and clears cached sessions, forward-auth grants and two-factor challenges before account IDs can be reused. Create a new administrator after activation. App/store metadata, configuration, encryption seed, app data and storage mappings are retained, so recognized Runtipi apps keep their management features. Other Docker workloads remain available through Docker app discovery.
+Fresh removes controller accounts, their saved dashboard links, workspace preferences and first-use completion markers. It rotates the signing key and clears cached sessions, forward-auth grants and two-factor challenges before account IDs can be reused. It also rotates the stock 4.12.0 CLI key. Create a new administrator after activation. App/store metadata, configuration, encryption seed, app data and storage mappings are retained, so recognized Runtipi apps keep their management features. Other Docker workloads remain available through Docker app discovery.
 
 This mode currently requires the standard writable `state`, `cache` and `.env` bind mounts. Custom account relationships, unknown cache formats, literal Compose signing-key overrides and custom state layouts are refused before downtime. The same recovery command restores the original installation before public activation or finishes the recorded cutover afterward. Keep the private backup and journal.
 
@@ -216,7 +216,7 @@ python3 scripts/orbis-install-transaction.py recover ROOT \
 
 Recovery quiesces the reviewed writers again, restores a completed verified checkpoint when available, starts the original services and running apps, checks controller health, and restores their restart policies. Originally stopped or never-started apps remain so. An interrupted recovery can continue; a completed one cannot be replayed. Container replacement, definition changes, unreviewed policy changes, a different daemon or a damaged completed backup cause a refusal. Keep the private journal and backups when a command fails. An interrupted native copy retains the installation lock until it exits, so recovery cannot race it.
 
-An incomplete backup from a failed checkpoint is never used for restore. No replacement or reset has occurred at that stage, so recovery can restart the original services. This helper currently requires those original containers to remain present. Use the replacement executor above for a controller cutover; first-install bootstrap remains under development.
+An incomplete backup from a failed checkpoint is never used for restore. No replacement or reset has occurred at that stage, so recovery can restart the original services. This helper requires the original containers to remain present. Use the replacement executor above for a controller cutover or the release installer to initialize an empty server.
 
 ## Capture installation storage
 
@@ -267,11 +267,11 @@ After an interruption, inspect the private journal and confirm that writers are 
 
 The helper preserves file-mount inodes, restores directory contents and metadata, and checks the restored data before completing its journal. It neither starts containers nor replaces the controller. Hard links spanning separate resource roots are not reconstructed; the complete migration executor must handle that topology before using this helper for such installations.
 
-The enclosing installation executor handles database and queue shutdown, controller replacement, selective reset and stopped-writer rollback. The complete Keep/Fresh installer and its end-to-end recovery remain in development.
+The enclosing installation executor handles database and queue shutdown, controller replacement, selective reset and rollback while writers are stopped.
 
 ## Controller hold and resume modes
 
-`v0.1.0-beta.63` and later include the `orbis.installation-state.v1` controller protocol. The release manifest and image label declare this capability; an executor must verify it before relying on hold or resume mode. The complete replacement installer remains in development.
+`v0.1.0-beta.63` and later include the `orbis.installation-state.v1` controller protocol. The release manifest and image label declare this capability. An executor must verify it before relying on hold or resume mode.
 
 Set both `ORBIS_INSTALLER_TRANSACTION` to a UUID v4 and `ORBIS_INSTALLER_PHASE` to `hold` or `resume` in the container environment. Incomplete or invalid input prevents startup. These values are captured before loading saved environment files; a saved file cannot release a held process. Changing the phase requires recreating the controller. There is no HTTP operation to release it.
 

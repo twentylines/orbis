@@ -29,17 +29,16 @@ MANIFEST = {'schema': 'orbis.release.v1', 'image': 'ghcr.io/twentylines/orbis', 
 class SentinelFlowTests(unittest.TestCase):
     def test_incompatible_stock_replacement_stops_before_flows_that_prepare_installation(self):
         cases = [
-            ('4.10.1', [], 'requires a same-base Orbis release'),
-            ('4.12.0', ['runtipi-version-requires-review'], 'different database migration history'),
-            ('4.12.0', ['runtipi-version-requires-review', 'compose-ownership-unverified'], 'ownership or layout'),
-            ('4.13.0', ['runtipi-version-requires-review'], 'needs a separate compatibility review'),
+            ('4.10.1', [], 'requires a same-base Orbis release', ('keep', 'fresh')),
+            ('4.12.0', ['compose-ownership-unverified'], 'ownership or layout', ('keep', 'fresh')),
+            ('4.13.0', ['runtipi-version-requires-review'], 'needs a separate compatibility review', ('keep', 'fresh')),
         ]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve() / 'stock'
             manifest = root.parent / 'manifest.json'
             manifest.write_text(json.dumps({**MANIFEST, 'runtipiCompatibility': '4.12.0'}))
-            for version, reasons, expected in cases:
-                for mode in ('keep', 'fresh'):
+            for version, reasons, expected, modes in cases:
+                for mode in modes:
                     with self.subTest(version=version, reasons=reasons, mode=mode), contextlib.ExitStack() as stack:
                         state = root.parent / 'state'
                         argv = ['installer', '--manifest', str(manifest), '--state-dir', str(state),
@@ -65,12 +64,16 @@ class SentinelFlowTests(unittest.TestCase):
                         GUIDE.load.assert_not_called()
                         self.assertFalse(state.exists())
 
-    def fresh(self, *, fail=None, cancel=False, without_host_service=False):
+    def fresh(self, *, fail=None, cancel=False, without_host_service=False, stock_choice=None, unattended=False):
         with tempfile.TemporaryDirectory() as folder:
             parent = Path(folder).resolve()
             state = parent / 'state'; state.mkdir(mode=0o700)
             root = parent / 'server'
-            manifest = parent / 'manifest.json'; manifest.write_text(json.dumps(MANIFEST))
+            manifest = parent / 'manifest.json'
+            stock = stock_choice is not None
+            manifest.write_text(json.dumps({**MANIFEST, 'runtipiCompatibility': '4.12.0'} if stock else MANIFEST))
+            installations = ([{'product': 'runtipi', 'version': '4.12.0', 'installRoot': str(root), 'reviewRequired': []}]
+                             if stock else [])
             events = []
             def event(name, result=None):
                 def action(*_args, **_kwargs):
@@ -83,23 +86,38 @@ class SentinelFlowTests(unittest.TestCase):
                 confirm(root)
                 events.append('write-controller')
                 return {'result': 'orbis-installed'}
+            def replacement(_root, _reader, _manifest, _state, mode, confirm, _display, *, backup_scope):
+                confirm(root)
+                events.append((mode, backup_scope))
+                return {'result': 'orbis-installed'}
             new = SimpleNamespace(IMAGES={}, choose_ports=lambda *_: (80, 443), install=install)
             enable = SimpleNamespace(available=event('helper-preflight'), require_scoped_cleanup=event('image-scope'),
                 enable=lambda *_args, **kwargs: event('enable-credentials' if kwargs.get('credentials_only') else 'enable-helper')())
             private = SimpleNamespace(private_directory=lambda _: state)
             modules = {'orbis-install-new.py': new, 'orbis-host-service-enable.py': enable, 'install-orbis.py': private}
             terminal = mock.Mock()
-            terminal.ask.side_effect = event('confirm-user', 'cancel' if cancel else str(root))
+            def answer(question):
+                if question == 'Replacement choice [1]: ':
+                    events.append('stock-choice')
+                    return stock_choice
+                return event('confirm-user', 'cancel' if cancel else str(root))()
+            terminal.ask.side_effect = answer
             argv = ['installer', '--manifest', str(manifest), '--state-dir', str(state), '--root', str(root)]
             if without_host_service:
                 argv.append('--without-host-service')
+            if stock:
+                argv.append('--host-writers-stopped')
+            if unattended:
+                argv.extend(['--yes', '--mode', 'fresh'])
             with contextlib.ExitStack() as stack:
                 patches = [
                     (sys, 'argv', argv), (GUIDE.BOOT, 'require_supported_host', lambda: None),
                     (GUIDE.SENTINEL, 'require_host', event('host-preflight')),
                     (GUIDE, 'require_docker_prerequisites', event('docker-preflight')),
                     (GUIDE.APPS, 'Docker', mock.Mock()),
-                    (GUIDE.APPS.DETECT, 'discover', lambda *_args, **_kwargs: {'installations': [], 'unassignedManagedContainers': []}),
+                    (GUIDE.APPS.DETECT, 'discover', lambda *_args, **_kwargs:
+                        {'installations': installations, 'unassignedManagedContainers': []}),
+                    (GUIDE, 'replacement', replacement), (GUIDE, 'recover_pending', lambda *_args, **_kwargs: None),
                     (GUIDE.REPLACE.UPDATE, 'verify_release', event('verify-controller')),
                     (GUIDE, 'load', lambda name, _: modules[name]), (GUIDE, 'Terminal', lambda: terminal),
                     (GUIDE.BOOT, 'private_directory', lambda _: state),
@@ -122,8 +140,25 @@ class SentinelFlowTests(unittest.TestCase):
                 else:
                     self.assertEqual(GUIDE.main(), 0)
             self.assertFalse(root.exists(), 'The controlled flow must not write a real controller')
-            terminal.close.assert_called_once()
+            if unattended:
+                terminal.close.assert_not_called()
+            else:
+                terminal.close.assert_called_once()
             return events
+
+    def test_stock_412_guided_fresh_uses_full_backup_without_an_extra_flag(self):
+        events = self.fresh(stock_choice='2')
+        self.assertLess(events.index('stock-choice'), events.index('prepare-sentinel'))
+        self.assertLess(events.index('activate-sentinel'), events.index(('fresh', 'full')))
+
+    def test_stock_412_guided_default_keeps_apps_running(self):
+        events = self.fresh(stock_choice='')
+        self.assertLess(events.index('stock-choice'), events.index(('keep', 'controller')))
+
+    def test_stock_412_unattended_fresh_uses_the_same_default(self):
+        events = self.fresh(stock_choice='not asked', unattended=True)
+        self.assertIn(('fresh', 'full'), events)
+        self.assertNotIn('stock-choice', events)
 
     def test_fresh_flow_prepares_before_confirmation_and_activates_before_controller_data(self):
         events = self.fresh()

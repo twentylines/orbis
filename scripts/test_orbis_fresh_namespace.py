@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 import hashlib
 import os
 import json
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -267,6 +268,100 @@ class FreshNamespaceRollbackTests(unittest.TestCase):
             return chown(path, uid, gid, **kwargs)
         change = mock.patch.object(os, 'chown', side_effect=observed_chown)
         change.start(); self.addCleanup(change.stop)
+
+    def stock_data(self):
+        c = self.c
+        stock = 'ghcr.io/runtipi/runtipi:v4.12.0'
+        c.f.manifest['runtipiCompatibility'] = '4.12.0'
+        c.f.raw['Config']['Image'] = stock
+        c.host.PLAN.plan.return_value = {'configuredImage': stock}
+        (c.root / 'VERSION').write_text('v4.12.0\n')
+        (c.root / 'state/settings.json').write_text('{}')
+        (c.root / 'user-config/tipi-compose.yml').write_text('services: {}\n')
+        (c.root / 'user-config/tipi.env').touch()
+        (c.root / 'cache').chmod(0o755)
+        for name in ('state', 'cache', 'user-config'):
+            info = (c.root / name).stat()
+            c.observed_data_owners.discard((info.st_dev, info.st_ino))
+        originals = {}
+        for name, (kind, mode, _, _) in M.L.STOCK_MODES.items():
+            path = c.root / name
+            path.chmod(mode)
+            originals[name] = (mode, path.read_bytes() if kind == 'file' else None)
+        owner = mock.patch.object(M.L, 'OWNER', os.geteuid())
+        owner.start()
+        self.addCleanup(owner.stop)
+        return originals
+
+    def assert_stock_restored(self, original, guard):
+        c = self.c
+        self.assertIsNone(guard.read())
+        self.assertEqual(self.flow.copy_calls, 1)
+        self.assertEqual(c.f.raw['State']['Status'], 'running')
+        for name, (mode, body) in original.items():
+            path = c.root / name
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, name)
+            if body is not None:
+                self.assertEqual(path.read_bytes(), body, name)
+
+    def test_shared_stock_fresh_review_explains_insufficient_backup_before_any_cutover(self):
+        c = self.c
+        original = self.stock_data()
+        with c.b.guarded() as guard:
+            c.f.authorization_fixture()
+            with mock.patch.object(c.r, '_review') as storage_review:
+                with self.assertRaisesRegex(c.r.ReplacementError, 'full stopped-state backup'):
+                    c.r.review(c.root, c.reader, c.f.manifest, c.bundle, c.journal, mode='fresh',
+                               backup_scope='controller', ownership=guard)
+                storage_review.assert_not_called()
+            self.assertIsNone(guard.read())
+            self.assertFalse(c.journal.exists())
+            self.assertEqual(c.f.raw['State']['Status'], 'running')
+            self.assertEqual(stat.S_IMODE((c.root / '.env').stat().st_mode), original['.env'][0])
+
+    def test_shared_stock_modes_prepare_before_hold_and_restore_after_reset(self):
+        c = self.c
+        original = self.stock_data()
+        with self.flow.ready(reset=True, birth=True) as (guard, permit):
+            for name, (_, _, prepared, _) in M.L.STOCK_MODES.items():
+                self.assertEqual(stat.S_IMODE((c.root / name).stat().st_mode), prepared, name)
+            self.assertNotEqual((c.root / '.env').read_bytes(), original['.env'][1])
+            chosen = permit.reference['operationId']
+            for name in ('stock-mode-intent', 'stock-mode-prepared'):
+                self.assertTrue(M.phase_path(c.root, chosen, name, c.host).is_file())
+            result = permit.rollback(c.record)
+            self.assertEqual(result['controller']['id'], c.f.raw['Id'])
+            self.assert_stock_restored(original, guard)
+
+    def test_shared_stock_permission_interruption_preserves_the_durable_rollback(self):
+        c = self.c
+        original = self.stock_data()
+        with c.prepared() as (guard, permit):
+            chosen = permit.reference['operationId']
+            receipt = M.phase_path(c.root, chosen, 'stock-mode-intent', c.host)
+            selected = (c.root / '.env').stat()
+            chmod = os.fchmod
+
+            def interrupt(descriptor, mode):
+                info = os.fstat(descriptor)
+                if (info.st_dev, info.st_ino) == (selected.st_dev, selected.st_ino):
+                    self.assertTrue(receipt.is_file())
+                    chmod(descriptor, mode)
+                    raise RuntimeError('interrupted after the first permission change')
+                chmod(descriptor, mode)
+
+            with mock.patch.object(M.L.os, 'fchmod', side_effect=interrupt):
+                with self.assertRaisesRegex(RuntimeError, 'first permission change'):
+                    permit.record_cutover(c.record)
+            self.assertFalse(M.phase_path(c.root, chosen, 'stock-mode-prepared', c.host).exists())
+            self.assertEqual(stat.S_IMODE((c.root / '.env').stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE((c.root / 'state').stat().st_mode), 0o777)
+            self.assertIsNotNone(guard.read())
+            reference = permit.reference
+        with c.b.guarded() as guard, c.issuer.transaction(guard, c.record, reference) as permit:
+            result = permit.rollback(c.record)
+            self.assertEqual(result['controller']['id'], c.f.raw['Id'])
+            self.assert_stock_restored(original, guard)
 
     def test_rotated_data_restore_retires_namespace_birth_before_original_start_and_replays(self):
         c = self.c

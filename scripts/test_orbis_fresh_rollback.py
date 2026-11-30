@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
+import stat
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -123,6 +124,66 @@ class FreshRollbackTests(unittest.TestCase):
             self.assertEqual(result['result'], 'original-runtipi-recovered')
             self.assertTrue(M.L.B.retired_path(c.root).exists()); self.assertFalse(M.L.B.receipt_path(c.root).exists())
             self.assertEqual(self.copy_calls, 1); self.assertEqual(c.sql_calls, 1)
+
+    def test_root_isolated_stock_permissions_and_cli_key_are_restored_on_rollback(self):
+        c = self.c
+        stock_image = 'ghcr.io/runtipi/runtipi:v4.12.0'
+        c.f.manifest['runtipiCompatibility'] = '4.12.0'
+        c.f.raw['Config']['Image'] = stock_image
+        c.host.PLAN.plan.return_value = {'configuredImage': stock_image}
+        (c.root / 'VERSION').write_text('v4.12.0\n')
+        (c.root / 'VERSION').chmod(0o664)
+        (c.root / 'docker-compose.yml').chmod(0o664)
+        (c.root / 'state').chmod(0o777)
+        environment = c.root / '.env'
+        environment.chmod(0o664)
+        original = environment.read_bytes()
+        volume_path = c.private / 'auth-volume'
+        volume_path.mkdir(mode=0o700)
+        key = volume_path / 'cli-secret'
+        key.write_bytes(b'f' * 64)
+        key.chmod(0o600)
+        volume = {'Type': 'volume', 'Name': 'runtipi_auth_fixture', 'Source': str(volume_path),
+                  'Destination': '/data/.secrets', 'RW': True}
+        c.f.raw['Mounts'].append(volume)
+        inspect = c.reader._object.side_effect
+
+        def inspect_volume(args):
+            if args[:2] == ['volume', 'inspect'] and args[-1] == volume['Name']:
+                return {'name': volume['Name'], 'driver': 'local', 'mountpoint': str(volume_path)}
+            return inspect(args)
+
+        reviewed = c.reviewed
+        def review_stock():
+            value = reviewed()
+            value['database'].update(postgresMajor=14)
+            value.update(databaseConversion=c.r.STOCK_412, cliVolume=volume)
+            value['fresh']['cliCredential'] = c.r.FRESH.cli_credential(volume)
+            value['reviewId'] = c.r.APPS.digest({key: item for key, item in value.items() if key != 'reviewId'})
+            return value
+
+        stage = c.staged
+        def stage_stock():
+            stage()
+            c.raws['9' * 64]['Mounts'] = [volume]
+
+        with (mock.patch.object(c.reader._object, 'side_effect', inspect_volume),
+              mock.patch.object(c, 'reviewed', review_stock),
+              mock.patch.object(c, 'staged', stage_stock),
+              mock.patch.object(c.r.COMPAT, 'stock_412_conversion', return_value=[])):
+            with self.ready(reset=True, birth=True) as (guard, permit):
+                self.assertEqual(stat.S_IMODE(environment.stat().st_mode), 0o600)
+                self.assertNotEqual(key.read_bytes(), b'f' * 64)
+                with c.r.ownership_scope(permit, c.record):
+                    result = c.r.rollback(c.record, c.reader)
+                self.assertEqual(result['result'], 'original-runtipi-recovered')
+                self.assertIsNone(guard.read())
+                self.assertEqual(environment.read_bytes(), original)
+                self.assertEqual(stat.S_IMODE(environment.stat().st_mode), 0o664)
+                self.assertEqual(key.read_bytes(), b'f' * 64)
+                self.assertEqual(stat.S_IMODE(key.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE((c.root / 'state').stat().st_mode), 0o777)
+                self.assertEqual(c.sql_calls, 1)
 
     def test_pre_reset_rollback_returns_original_without_birth_or_reset(self):
         c = self.c

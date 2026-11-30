@@ -1,6 +1,8 @@
 import importlib.util
+import hashlib
 import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 
@@ -25,6 +27,26 @@ class Reader:
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_stock_conversion_requires_the_exact_two_histories(self):
+        migrations = Path(__file__).parent.parent / "packages/backend/src/core/database/drizzle"
+        entries = json.loads((migrations / "meta/_journal.json").read_text())["entries"]
+        destination = [
+            {"createdAt": entry["when"], "hash": hashlib.sha256((migrations / (entry["tag"] + ".sql")).read_bytes()).hexdigest()}
+            for entry in entries
+        ]
+        stock = destination[:32] + COMPAT.STOCK_412_TAIL
+        self.assertEqual(COMPAT.stock_412_conversion(stock, destination), destination[:35])
+        for source, target in [
+            (stock[:-1], destination),
+            ([{**stock[0], "hash": "a" * 64}, *stock[1:]], destination),
+            (stock, destination[:-1]),
+            (stock, [*destination[:34], {**destination[34], "hash": "a" * 64}]),
+        ]:
+            with self.assertRaisesRegex(COMPAT.CompatibilityError, "do not match"):
+                COMPAT.stock_412_conversion(source, target)
+        with self.assertRaisesRegex(COMPAT.CompatibilityError, "newer or different"):
+            COMPAT.require_compatible(stock, destination)
+
     def test_logging_defaults_are_bounded_and_contain_no_option_values(self):
         value = {"Type": "logging-plugin:1", "Config": {"token": "private-fixture-value", "endpoint": "private-fixture-endpoint"}}
         result = COMPAT.logging_defaults(value)

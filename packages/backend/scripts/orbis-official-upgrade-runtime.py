@@ -78,7 +78,8 @@ PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
 STABLE_FRESH = 'stable-fresh-install'
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH)
+STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -1768,6 +1769,10 @@ def fixture(environment, result, resources):
         bootstrap = candidate if stable_fresh else source
     result['phase'] = 'loopback-isolation'
     isolate_dashboard()
+    if draft_case in STOCK_ADOPTION_CASES:
+        stock = load('orbis-official-stock-adoption', Path(__file__).parent)
+        stock.run(sys.modules[__name__], environment, result, target, candidate)
+        return
     result['phase'] = 'guided-source'
     if initial == STABLE:
         fence('stable-install-intent', STABLE)

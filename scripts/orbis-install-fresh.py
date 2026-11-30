@@ -292,7 +292,97 @@ def authentication(root, *, clear=False, expected=None):
             os.close(fd)
 
 
-def review(root, reader, raw, database):
+def cli_credential(volume, *, replace_reviewed=None):
+    """Inspect or rotate the one CLI key in a reviewed local Docker volume."""
+    path = Path(volume["Source"])
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    name = "cli-secret"
+    temporary = None
+    created = None
+    try:
+        if not path.is_absolute() or path.resolve(strict=True) != path:
+            raise FreshError("The CLI credential volume path needs review")
+        directory_fd = os.open(path, flags)
+        try:
+            info = os.fstat(directory_fd)
+            identity, mount = _seal(info)[:5], _mount_id(directory_fd)
+            if stat.S_IMODE(info.st_mode) != 0o700:
+                raise FreshError("The CLI credential volume must use private permissions")
+
+            def snapshot(*, prepared=None):
+                named = os.open(path, flags)
+                try:
+                    if _seal(os.fstat(named))[:5] != identity or _mount_id(named) != mount:
+                        raise FreshError("The CLI credential volume changed during Fresh migration")
+                finally:
+                    os.close(named)
+                allowed = {name} if prepared is None else {name, prepared}
+                if set(os.listdir(directory_fd)) != allowed:
+                    raise FreshError("Unexpected CLI credential volume contents need review")
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory_fd)
+                with os.fdopen(fd, "rb") as stream:
+                    key_info = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(key_info.st_mode) or key_info.st_nlink != 1 or key_info.st_size != 64
+                            or stat.S_IMODE(key_info.st_mode) != 0o600 or key_info.st_uid != info.st_uid
+                            or _mount_id(stream.fileno()) != mount):
+                        raise FreshError("The CLI credential file needs a separate custody review")
+                    body = stream.read(65)
+                    key_seal = _seal(key_info)
+                    if (not re.fullmatch(rb"[a-f0-9]{64}", body) or _seal(os.fstat(stream.fileno())) != key_seal
+                            or _seal(os.stat(name, dir_fd=directory_fd, follow_symlinks=False)) != key_seal):
+                        raise FreshError("The CLI credential changed during Fresh migration")
+                    return {"directory": identity, "mount": mount, "file": key_seal,
+                            "sha256": hashlib.sha256(body).hexdigest()}
+
+            observed = snapshot()
+            if replace_reviewed is None:
+                return observed
+            if observed != replace_reviewed:
+                raise FreshError("The CLI credential changed since the protected Fresh review")
+            new_key = secrets.token_hex(32)
+            new_digest = key_hash(new_key)
+            if new_digest == observed["sha256"]:
+                raise FreshError("Fresh could not rotate the CLI credential")
+            prepared = ".orbis-fresh-cli-" + secrets.token_hex(16)
+            fd = os.open(prepared, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=directory_fd)
+            temporary = prepared
+            with os.fdopen(fd, "wb") as stream:
+                created = _seal(os.fstat(stream.fileno()))[:2]
+                if (os.geteuid(), os.getegid()) != tuple(observed["file"][2:4]):
+                    os.fchown(stream.fileno(), *observed["file"][2:4])
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(new_key.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+                prepared_identity = _seal(os.fstat(stream.fileno()))
+            if (snapshot(prepared=temporary) != observed
+                    or _seal(os.stat(temporary, dir_fd=directory_fd, follow_symlinks=False)) != prepared_identity):
+                raise FreshError("The CLI credential changed before rotation")
+            os.replace(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+            temporary = None
+            os.fsync(directory_fd)
+            rotated = snapshot()
+            if rotated["sha256"] != new_digest or rotated["file"][:-1] != prepared_identity[:-1]:
+                raise FreshError("Fresh could not verify the rotated CLI credential")
+            return rotated
+        finally:
+            try:
+                if temporary is not None and created is not None:
+                    try:
+                        current = os.stat(temporary, dir_fd=directory_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        if _seal(current)[:2] == created:
+                            os.unlink(temporary, dir_fd=directory_fd)
+            finally:
+                os.close(directory_fd)
+    except OSError:
+        raise FreshError("CLI credential rotation needs recovery; preserve the stopped installation") from None
+
+
+def review(root, reader, raw, database, *, cli_volume=None):
     mounts = {item["Destination"]: item for item in raw["Mounts"]}
     paths = {"state": root / "state", "cache": root / "cache", "environment": root / ".env"}
     for name, destination in (("state", "/data/state"), ("cache", "/cache"), ("environment", "/data/.env")):
@@ -311,10 +401,13 @@ def review(root, reader, raw, database):
     if values.get("JWT_SECRET") not in (None, key):
         raise FreshError("The running controller uses a different signing key from its environment file")
     compose_intent(root, reader)
-    return {"paths": paths, "accounts": accounts(reader, database), "jwtHash": key_hash(key), "authentication": auth}
+    result = {"paths": paths, "accounts": accounts(reader, database), "jwtHash": key_hash(key), "authentication": auth}
+    if cli_volume is not None:
+        result["cliCredential"] = cli_credential(cli_volume)
+    return result
 
 
-def rotate_secret(root, *, before_replace=None):
+def rotate_secret(root, *, before_replace=None, private=False):
     text, _, match, info = environment(root)
     key = secrets.token_hex(64)
     value = text[:match.start()] + "JWT_SECRET=" + key + text[match.end():]
@@ -330,6 +423,8 @@ def rotate_secret(root, *, before_replace=None):
         shutil.copystat(root / ".env", temporary, follow_symlinks=False)
         fd = os.open(temporary, os.O_RDONLY)
         try:
+            if private:
+                os.fchmod(fd, 0o600)
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -353,15 +448,21 @@ def rotate_secret(root, *, before_replace=None):
     return key_hash(key)
 
 
-def reset(root, reader, database, reviewed, *, before_rotation=None):
+def reset(root, reader, database, reviewed, *, before_rotation=None, cli_volume=None):
     if {name: directory(root / name) for name in ("state", "cache")} != reviewed["paths"]:
         raise FreshError("Controller state directories changed since review")
     preference_directories(root / "state")
     if 'authentication' not in reviewed or authentication(root) != reviewed['authentication']:
         raise FreshError("Authentication state changed since review; keep the installation stopped")
     before = accounts(reader, database)
+    if cli_volume is not None and (before_rotation is None or "cliCredential" not in reviewed
+                                   or cli_credential(cli_volume) != reviewed["cliCredential"]):
+        raise FreshError("The CLI credential needs a protected Fresh review before reset")
+    if cli_volume is None and "cliCredential" in reviewed:
+        raise FreshError("The reviewed CLI credential volume is missing")
     # Revoke all credential forms before account IDs can be reused.
-    rotated = rotate_secret(root, before_replace=before_rotation)
+    rotated = rotate_secret(root, before_replace=before_rotation, private=cli_volume is not None)
+    cli = cli_credential(cli_volume, replace_reviewed=reviewed["cliCredential"]) if cli_volume is not None else None
     cache(root / "cache/cache.sqlite", clear=True)
     cleared_auth = authentication(root, clear=True, expected=reviewed['authentication'])
     for name in ("desktop", "onboarding"):
@@ -387,4 +488,9 @@ def reset(root, reader, database, reviewed, *, before_rotation=None):
         raise FreshError("Fresh migration did not preserve the installed app metadata")
     if rotated == reviewed["jwtHash"]:
         raise FreshError("The controller signing key was not rotated")
-    return {"accountsRemoved": before["users"], "linksRemoved": before["links"], "jwtHash": rotated, "apps": after["apps"], "stores": after["stores"], "cacheRevoked": True, "passkeysRevoked": True, "reviewSha256": review_digest(reviewed), "authenticationSha256": review_digest(cleared_auth)}
+    result = {"accountsRemoved": before["users"], "linksRemoved": before["links"], "jwtHash": rotated, "apps": after["apps"], "stores": after["stores"], "cacheRevoked": True, "passkeysRevoked": True, "reviewSha256": review_digest(reviewed), "authenticationSha256": review_digest(cleared_auth)}
+    if cli is not None:
+        if cli_credential(cli_volume) != cli:
+            raise FreshError("The CLI credential changed during Fresh account reset")
+        result["cliCredential"] = cli
+    return result

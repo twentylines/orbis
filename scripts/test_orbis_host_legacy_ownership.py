@@ -100,6 +100,73 @@ class LegacyOwnershipTests(unittest.TestCase):
         finally:
             self.reader.lock_fd = None; self.host.LOCK_DESCRIPTOR.reset(token); os.close(fd)
 
+    def test_stock_412_root_review_requires_the_exact_matching_source_and_target(self):
+        image = 'ghcr.io/runtipi/runtipi:v4.12.0'
+        self.raw['Config']['Image'] = image
+        self.host.PLAN.plan.return_value = {'configuredImage': image}
+        (self.root / 'VERSION').write_text('v4.12.0\n')
+        target = {**self.manifest, 'runtipiCompatibility': '4.12.0'}
+        with self.locked():
+            reviewed = L.review(self.host, self.root, self.reader, target)
+            self.assertEqual(reviewed['controller']['id'], self.raw['Id'])
+            self.assertEqual(reviewed['target']['manifestSha256'], L.K.digest(target))
+            with self.assertRaises(ValueError):
+                L.review(self.host, self.root, self.reader, self.manifest)
+            self.host.PLAN.plan.return_value = {'configuredImage': 'ghcr.io/runtipi/runtipi:v4.10.1'}
+            with self.assertRaises(ValueError):
+                L.review(self.host, self.root, self.reader, target)
+
+    def test_root_isolated_stock_defaults_are_reviewed_without_chmod(self):
+        image = 'ghcr.io/runtipi/runtipi:v4.12.0'
+        self.raw['Config']['Image'] = image
+        self.host.PLAN.plan.return_value = {'configuredImage': image}
+        target = {**self.manifest, 'runtipiCompatibility': '4.12.0'}
+        (self.root / 'VERSION').write_text('v4.12.0\n')
+        override = self.root / 'user-config'
+        override.mkdir(exist_ok=True)
+        (override / 'tipi-compose.yml').write_text('services: {}\n')
+        observed = {'.env': 0o664, 'docker-compose.yml': 0o664, 'VERSION': 0o664,
+                    'state': 0o777, 'user-config': 0o777, 'user-config/tipi-compose.yml': 0o664}
+        for name, mode in observed.items():
+            (self.root / name).chmod(mode)
+        with self.locked():
+            review = L.review(self.host, self.root, self.reader, target)
+            self.assertEqual(review['controller']['id'], self.raw['Id'])
+            self.assertEqual(review['fileIdentities']['.env'][4] & 0o777, 0o664)
+            self.assertEqual(review['storage']['state'][4] & 0o777, 0o777)
+            self.assertEqual({name: stat.S_IMODE((self.root / name).stat().st_mode) for name in observed}, observed)
+            self.authorization_fixture(review)
+            with L.authorized(self.host, self.root, self.reader, target) as witness:
+                self.assertEqual(witness.verify()['planSha256'], L.K.digest(review))
+            (self.root / '.env').chmod(0o644)
+            with self.assertRaises(ValueError), L.authorized(self.host, self.root, self.reader, target):
+                self.fail('Mode drift must invalidate the prior Root approval')
+            (self.root / '.env').chmod(0o666)
+            with self.assertRaises(ValueError):
+                L.review(self.host, self.root, self.reader, target)
+
+    def test_stock_data_requires_a_root_only_ancestor_on_its_mount(self):
+        with contextlib.ExitStack() as opened:
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            opened.callback(os.close, fd)
+            original = self.host.CREDENTIAL_FENCE._directory
+
+            @contextmanager
+            def observed(path, *, protected):
+                if path == self.root:
+                    yield SimpleNamespace(fd=fd, descriptors=[fd], check=lambda: None)
+                else:
+                    with original(path, protected=protected) as directory:
+                        yield directory
+
+            with mock.patch.object(self.host.CREDENTIAL_FENCE, '_directory', side_effect=observed):
+                self.root.chmod(0o755)
+                with self.assertRaises(ValueError), L._stock_private_root(self.host, self.root):
+                    self.fail('A publicly traversable root cannot qualify stock defaults')
+                self.root.chmod(0o700)
+                with L._stock_private_root(self.host, self.root) as selected:
+                    self.assertEqual(selected.fd, fd)
+
     def authorization_fixture(self, plan=None):
         plan = plan or L.review(self.host, self.root, self.reader, self.manifest)
         path = L.authorization_path(self.root)

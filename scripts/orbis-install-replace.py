@@ -45,7 +45,9 @@ SCHEMA = "orbis.installation-replacement.v1"
 OWNERSHIP_PROTOCOL = 'orbis.fresh-ownership-entry.v1'
 INSTALLER_STORAGE_PROTOCOL = 'orbis.installer.storage.v1'
 TERMINAL = {"complete", "rolled-back"}
-PRECOMMIT = {"prepared", "checkpointing", "checkpointed", "retaining-original", "holding", "held", "resetting", "reset", "resuming", "resumed", "rolling-back"}
+PRECOMMIT = {"prepared", "checkpointing", "checkpointed", "converting-database", "database-converted", "retaining-original", "holding", "held",
+             "resetting", "reset", "resuming", "resumed", "rolling-back"}
+STOCK_412 = "runtipi-4.12.0"
 
 
 class ReplacementError(ValueError):
@@ -167,11 +169,23 @@ def validate_review(value):
         raise ReplacementError("The replacement review is invalid or was edited")
     TX.validate_review(value["checkpoint"])
     HOST.PLAN.require_installation_protocol(value["target"])
-    COMPAT.require_compatible(value["database"]["ledger"], value["image"]["ledger"])
     if value["mode"] not in {"keep", "fresh"} or value["root"] != value["checkpoint"]["root"] or value["dockerContext"] != value["checkpoint"]["dockerContext"]:
         raise ReplacementError("The replacement review has an unsupported mode or installation")
-    if value["mode"] == "fresh" and not isinstance(value.get("fresh"), dict):
-        raise ReplacementError("The Fresh account reset has not been reviewed")
+    conversion = value.get("databaseConversion")
+    if conversion is None:
+        COMPAT.require_compatible(value["database"]["ledger"], value["image"]["ledger"])
+    elif (conversion != STOCK_412 or value["target"]["runtipiCompatibility"] != HOST.PLAN.RUNTIPI_412_BASE
+            or value["database"]["postgresMajor"] != 14
+            or value["checkpoint"].get("backupPolicy") == "none"
+            or not isinstance(value.get("cliVolume"), dict)):
+        raise ReplacementError("Stock database conversion requires a compatible review and backup")
+    else:
+        COMPAT.stock_412_conversion(value["database"]["ledger"], value["image"]["ledger"])
+    if value["mode"] == "fresh":
+        if not isinstance(value.get("fresh"), dict):
+            raise ReplacementError("The Fresh account reset has not been reviewed")
+        if (conversion == STOCK_412) != isinstance(value["fresh"].get("cliCredential"), dict):
+            raise ReplacementError("Fresh CLI credential review does not match the stock runtime")
     if value["checkpoint"]["journal"] != str(checkpoint_path(value["journal"])):
         raise ReplacementError("The checkpoint and replacement journals do not match")
 
@@ -181,15 +195,22 @@ def semantic_review(value):
 
 
 def require_stock_replacement_base(installed_version, target):
-    if installed_version == HOST.PLAN.RUNTIPI_412_BASE:
-        raise ReplacementError("Stock Runtipi 4.12.0 has a different database migration history. Direct replacement requires a separate migration path.")
-    if installed_version != HOST.PLAN.LEGACY_BASE:
+    if installed_version not in {HOST.PLAN.LEGACY_BASE, HOST.PLAN.RUNTIPI_412_BASE}:
         raise ReplacementError("The installed Runtipi version needs a separate compatibility review")
     target_base = target["runtipiCompatibility"].removeprefix("v")
     if installed_version != target_base:
         raise ReplacementError(
             f"This Orbis release targets Runtipi {target_base}. Replacing stock Runtipi {installed_version} requires a same-base Orbis release."
         )
+
+def cli_volume(reader, raw):
+    mounts = APPS.DETECT.validate_mounts(raw.get("Mounts"))
+    selected = [mount for mount in mounts if mount["Destination"] == "/data/.secrets"]
+    if len(selected) != 1 or selected[0].get("Type") != "volume" or selected[0].get("RW") is not True:
+        raise ReplacementError("The stock CLI credential volume needs review before replacement")
+    mount = selected[0]
+    TX.STORAGE.mount_source(reader, mount)
+    return {key: mount[key] for key in ("Type", "Name", "Source", "Destination", "RW")}
 
 
 def review(root, reader, target, bundle, journal, *, mode="keep", backup_scope="full", ownership=None):
@@ -201,6 +222,8 @@ def review(root, reader, target, bundle, journal, *, mode="keep", backup_scope="
             raise ReplacementError('Recover the pending Root ownership transaction before another review')
         with OWNERSHIP.L.authorized(HOST, root, reader, target) as proof:
             decision = proof.verify()
+            if 'stockPermissionPlan' in proof.plan and backup_scope != 'full':
+                raise ReplacementError('Fresh needs a full stopped-state backup for this stock Runtipi layout. Choose the default backup or use --backup-scope full.')
             value = _review(root, reader, target, bundle, journal, mode=mode, backup_scope=backup_scope)
             value['freshOwnership'] = decision
             value['ownershipProtocol'] = OWNERSHIP_PROTOCOL
@@ -215,7 +238,8 @@ def review(root, reader, target, bundle, journal, *, mode="keep", backup_scope="
 
 def _review(root, reader, target, bundle, journal, *, mode, backup_scope):
     target = HOST.PLAN.require_installation_protocol(target)
-    require_stock_replacement_base(HOST.PLAN.read_version(root), target)
+    base = HOST.PLAN.read_version(root)
+    require_stock_replacement_base(base, target)
     if (root / "orbis-compose.yml").exists() or HOST.saved_state(root) is not None:
         raise ReplacementError("Use the Orbis updater for an already adopted installation")
     UPDATE.verify_release(target)
@@ -226,7 +250,7 @@ def _review(root, reader, target, bundle, journal, *, mode, backup_scope):
         raise ReplacementError("A replacement journal already exists; recover it instead")
     controller = next(key for key, item in checkpoint["roles"].items() if item == "controller")
     current = inspect(reader, controller)
-    if current["Config"]["Image"] != "ghcr.io/runtipi/runtipi:v4.10.1" or current["Name"] != "/runtipi" or current["HostConfig"].get("ContainerIDFile"):
+    if current["Config"]["Image"] != f"ghcr.io/runtipi/runtipi:v{base}" or current["Name"] != "/runtipi" or current["HostConfig"].get("ContainerIDFile"):
         raise ReplacementError("The original controller requires a separate configuration review")
     image = COMPAT.image_ledger(reader, target, logging_driver=current["HostConfig"]["LogConfig"]["Type"])
     # Validate persistent Compose intent as well as the actual running container.
@@ -239,11 +263,20 @@ def _review(root, reader, target, bundle, journal, *, mode, backup_scope):
         "files": files(root), "controllerName": current["Name"].removeprefix("/"),
         "controllerConfiguration": APPS.digest({key: current[key] for key in ("Config", "HostConfig")}),
     }
-    value["database"] = COMPAT.database(reader, role(value, "database"))
-    COMPAT.require_compatible(value["database"]["ledger"], image["ledger"])
+    database_id = role(value, "database")
+    value["database"] = COMPAT.database(reader, database_id)
+    if base == HOST.PLAN.RUNTIPI_412_BASE:
+        COMPAT.stock_412_conversion(value["database"]["ledger"], image["ledger"])
+        COMPAT.require_stock_412_settled(reader, database_id, value["database"])
+        value.update(databaseConversion=STOCK_412, cliVolume=cli_volume(reader, current))
+        if not any(item["source"] == value["cliVolume"]["Source"] for item in checkpoint["storage"]["resources"]):
+            raise ReplacementError("The CLI credential volume is missing from the replacement backup")
+    else:
+        COMPAT.require_compatible(value["database"]["ledger"], image["ledger"])
     COMPAT.idle_app_queue(reader, role(value, "queue"), stopped_controller=False)
     if mode == "fresh":
-        value["fresh"] = FRESH.review(root, reader, current, role(value, "database"))
+        options = {"cli_volume": value["cliVolume"]} if base == HOST.PLAN.RUNTIPI_412_BASE else {}
+        value["fresh"] = FRESH.review(root, reader, current, role(value, "database"), **options)
     value["reviewId"] = APPS.digest(value)
     validate_review(value)
     if files(root) != value["files"]:
@@ -436,6 +469,8 @@ def candidate(record, reader):
         or raw["Config"]["Image"] != target_image(value["target"]) or raw["Image"] != value["image"]["imageId"]
     ):
         raise ReplacementError("The replacement container differs from this transaction")
+    if value.get("databaseConversion") == STOCK_412 and cli_volume(reader, raw) != value["cliVolume"]:
+        raise ReplacementError("The replacement controller has a different CLI credential volume")
     known = record.get("candidate")
     if known and (known["id"] != raw["Id"] or known["definition"] != candidate_definition(raw)):
         raise ReplacementError("The replacement controller definition changed")
@@ -683,6 +718,28 @@ def apply(root, reader, value, *, host_writers_stopped, ownership=None):
     return _apply_record(record, reader)
 
 
+def convert_stock_database(record, reader, actual):
+    value = record["review"]
+    check_originals(record, reader)
+    if cli_volume(reader, original(record, reader)) != value["cliVolume"]:
+        raise ReplacementError("The stock CLI credential volume changed before cutover")
+    checkpoint = TX.read_record(Path(value["checkpoint"]["journal"]), Path(value["root"]), reader)
+    if (checkpoint["stage"] != "ready" or checkpoint["review"] != value["checkpoint"]
+            or not checkpoint.get("backupFingerprint") or actual != value["database"]):
+        raise ReplacementError("The stock database no longer matches its reviewed checkpoint")
+    database_id = role(value, "database")
+    sql = COMPAT.stock_412_sql(actual["ledger"], value["image"]["ledger"])
+    record["stage"] = "converting-database"
+    save(record)
+    reader.change(["exec", database_id, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "tipi", "-d", "tipi", "-Atqc", sql])
+    converted = COMPAT.database(reader, database_id)
+    COMPAT.require_compatible(converted["ledger"], value["image"]["ledger"])
+    if len(converted["ledger"]) != 35:
+        raise ReplacementError("The stock database conversion produced an unexpected migration history")
+    record["stage"] = "database-converted"
+    save(record)
+
+
 def _apply_record(record, reader, *, permit=None):
     value = record['review']
     root = Path(value['root'])
@@ -701,11 +758,15 @@ def _apply_record(record, reader, *, permit=None):
         start_originals(record, reader, {"database", "queue"})
         TX.require_healthy(reader, role(value, "database"), timeout=180)
         wait_broker(record, reader)
-        actual = COMPAT.database(reader, role(value, "database"))
-        COMPAT.require_compatible(actual["ledger"], value["image"]["ledger"])
+        database_id = role(value, "database")
+        actual = COMPAT.database(reader, database_id)
         COMPAT.idle_app_queue(reader, role(value, "queue"), stopped_controller=True)
         if files(root) != value["files"]:
             raise ReplacementError("Installation files changed before cutover")
+        if value.get("databaseConversion") == STOCK_412:
+            convert_stock_database(record, reader, actual)
+        else:
+            COMPAT.require_compatible(actual["ledger"], value["image"]["ledger"])
         record["stage"] = "retaining-original"
         save(record)
         reader.change(["rename", role(value, "controller"), record["retainedName"]])

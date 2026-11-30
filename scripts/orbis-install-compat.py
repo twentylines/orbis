@@ -39,6 +39,66 @@ SELECT jsonb_build_object(
 )
 """
 
+# Stock Runtipi 4.12.0, upstream 5c5c691af365b956348ff7a299c10ce291a2499a.
+# The shared prefix is a canonical JSON hash of the ordered time/hash pairs.
+STOCK_412_COMMON = "ed90c4f22eb28f9c594d4fa56f27eb7447dbd39962659f4a8657cf2a47cca5ae"
+STOCK_412_TAIL = [
+    {"createdAt": 1788381491829, "hash": "889279c587db4d7adf115759e55255d11f2f8d35b5e7ff2a9cd0a0b81193eaf9"},
+    {"createdAt": 1792435767818, "hash": "9f88caf8f83755f8140e127dc1baa8e122a980112e4de5243451f97e0ed52ca3"},
+]
+ORBIS_412_TAIL = [
+    {"createdAt": 1793548800000, "hash": "efa46bdf6a85f92702de0cff73cdfdfe38b0c305db2a0f27f2489a5439b34b27"},
+    {"createdAt": 1795203554058, "hash": "931cd10ce91be3582efccc9c17d34d9042db48db925b90b2e88b75496060602a"},
+    {"createdAt": 1795305600000, "hash": "838b363174dd85025ce1eff4d4a0c29aaa5cf68a9276b722ff8e8ca39153f3b8"},
+]
+STOCK_412_SETTLED = """
+SELECT
+    NOT EXISTS (SELECT FROM public.app_restore_journal)
+    AND NOT EXISTS (
+        SELECT FROM public.app
+        WHERE migration_recovery IS NOT NULL OR status IS NULL OR status::text NOT IN ('running', 'stopped', 'missing')
+    )
+    AND NOT EXISTS (
+        SELECT FROM public.app_migration m LEFT JOIN public.app a ON a.id = m.app_id
+        WHERE a.migrations_baselined IS DISTINCT FROM true
+           OR m.migration_id IS NULL
+           OR m.migration_id COLLATE "C" !~ '^[a-z0-9][a-z0-9_.-]{0,63}$'
+    )
+    AND NOT EXISTS (SELECT FROM public.app_migration GROUP BY app_id HAVING count(*) > 300)
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_class c
+        WHERE c.oid IN ('public.app'::regclass, 'public.app_migration'::regclass,
+                        'public.app_restore_journal'::regclass, 'drizzle.__drizzle_migrations'::regclass)
+          AND (c.relkind <> 'r' OR c.relhasrules OR c.relispartition OR c.relrowsecurity)
+    )
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_trigger
+        WHERE NOT tgisinternal AND tgrelid IN ('public.app'::regclass, 'public.app_migration'::regclass,
+            'public.app_restore_journal'::regclass, 'drizzle.__drizzle_migrations'::regclass)
+    )
+    AND NOT EXISTS (SELECT FROM pg_catalog.pg_event_trigger WHERE evtenabled <> 'D')
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_constraint
+        WHERE contype = 'f' AND confrelid = 'drizzle.__drizzle_migrations'::regclass
+    )
+    AND EXISTS (
+        SELECT FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'public.app_migration'::regclass AND attname = 'migration_id'
+          AND atttypid = 'varchar'::regtype AND atttypmod = -1 AND attnotnull AND NOT attisdropped
+    )
+    AND EXISTS (
+        SELECT FROM pg_catalog.pg_constraint
+        WHERE conrelid = 'public.app_migration'::regclass AND contype = 'p'
+          AND pg_catalog.pg_get_constraintdef(oid) = 'PRIMARY KEY (app_id, migration_id)'
+    )
+    AND EXISTS (
+        SELECT FROM pg_catalog.pg_constraint
+        WHERE conrelid = 'public.app_migration'::regclass AND confrelid = 'public.app'::regclass
+          AND contype = 'f' AND convalidated
+          AND pg_catalog.pg_get_constraintdef(oid) = 'FOREIGN KEY (app_id) REFERENCES public.app(id) ON DELETE CASCADE'
+    )
+"""
+
 
 def ledger(value) -> list[dict]:
     if not isinstance(value, list) or not 1 <= len(value) <= 4096:
@@ -61,6 +121,70 @@ def require_compatible(installed, target) -> None:
     actual, expected = ledger(installed), ledger(target)
     if len(actual) > len(expected) or actual != expected[:len(actual)]:
         raise CompatibilityError("The installed database has newer or different migrations than this Orbis release")
+
+
+def stock_412_conversion(installed, target) -> list[dict]:
+    source, destination = ledger(installed), ledger(target)
+    common = source[:32]
+    digest = hashlib.sha256(json.dumps(common, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if (digest != STOCK_412_COMMON or source[32:] != STOCK_412_TAIL
+            or destination[:35] != common + ORBIS_412_TAIL):
+        raise CompatibilityError("Stock Runtipi 4.12.0 database migrations do not match this Orbis conversion")
+    return destination[:35]
+
+
+def stock_412_sql(installed, target) -> str:
+    converted = stock_412_conversion(installed, target)
+    # Each value was restricted to integer timestamps and lowercase hex hashes by ledger().
+    source_json, target_json = (json.dumps(ledger(value), separators=(",", ":")) for value in (installed, converted))
+    original_versions = ", ".join(str(entry["createdAt"]) for entry in STOCK_412_TAIL)
+    new_rows = ", ".join(f"('{entry['hash']}', {entry['createdAt']})" for entry in converted[32:])
+    history = "(SELECT jsonb_agg(jsonb_build_object('createdAt',created_at,'hash',hash) ORDER BY id) FROM drizzle.__drizzle_migrations)"
+    return f"""
+BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
+LOCK TABLE public.app, public.app_migration, public.app_restore_journal, drizzle.__drizzle_migrations IN ACCESS EXCLUSIVE MODE;
+DO $orbis$
+DECLARE removed int;
+BEGIN
+    IF current_setting('server_version_num')::int / 10000 <> 14
+       OR {history} IS DISTINCT FROM '{source_json}'::jsonb
+       OR ({STOCK_412_SETTLED}) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'Stock database state changed or needs review';
+    END IF;
+    ALTER TABLE public.app_migration ALTER COLUMN migration_id TYPE varchar(128);
+    DROP TABLE public.app_restore_journal;
+    ALTER TABLE public.app DROP COLUMN migration_recovery;
+    CREATE TABLE public.orbis_reset_receipt (id varchar PRIMARY KEY NOT NULL, completed_at integer NOT NULL);
+    CREATE TABLE public.app_migration_commit (
+        request_id varchar(36) PRIMARY KEY NOT NULL, app_id integer NOT NULL,
+        stage_id varchar(36) NOT NULL, operation_sha256 varchar(64) NOT NULL, ledger_sha256 varchar(64) NOT NULL,
+        version integer NOT NULL, committed_at integer NOT NULL,
+        CONSTRAINT app_migration_commit_stage_id_unique UNIQUE(stage_id)
+    );
+    DELETE FROM drizzle.__drizzle_migrations WHERE created_at IN ({original_versions});
+    GET DIAGNOSTICS removed = ROW_COUNT;
+    IF removed <> 2 THEN
+        RAISE EXCEPTION 'Stock migration history changed';
+    END IF;
+    INSERT INTO drizzle.__drizzle_migrations(hash, created_at) VALUES {new_rows};
+    IF {history} IS DISTINCT FROM '{target_json}'::jsonb THEN
+        RAISE EXCEPTION 'Orbis migration history was not established';
+    END IF;
+END
+$orbis$;
+COMMIT;
+"""
+
+
+def require_stock_412_settled(reader, identifier, database) -> None:
+    if database["postgresMajor"] != 14 or reader._read([
+        "exec", identifier, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "tipi", "-d", "tipi",
+        "-Atqc", "SET search_path = pg_catalog; " + STOCK_412_SETTLED,
+    ]).strip() != "t":
+        raise CompatibilityError("Stock Runtipi database layout or pending app recovery needs review before replacement")
 
 
 def bounded_json(text: str):

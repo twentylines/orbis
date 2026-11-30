@@ -53,6 +53,177 @@ OPTIONAL_FILES = frozenset({'user-config/tipi-compose.yml', 'orbis-host-compose.
 _KEY = object()
 
 
+STOCK_PERMISSION_SCHEMA = 'orbis.stock-412-permission-intent.v1'
+STOCK_FILE_LIMIT = 1024 * 1024
+# Exact weak modes produced by the official 4.12 CLI on the data paths used
+# by the Fresh ownership witness. No application subtree is rewritten.
+STOCK_MODES = {
+    'state': ('directory', 0o777, 0o755, True),
+    'user-config': ('directory', 0o777, 0o755, False),
+    '.env': ('file', 0o664, 0o600, True),
+    'VERSION': ('file', 0o664, 0o644, True),
+    'docker-compose.yml': ('file', 0o664, 0o644, True),
+    'state/settings.json': ('file', 0o666, 0o644, False),
+    'user-config/tipi-compose.yml': ('file', 0o777, 0o644, False),
+    'user-config/tipi.env': ('file', 0o777, 0o600, False),
+}
+
+
+
+def _stock_source_mode(name, mode):
+    return name in STOCK_MODES and (mode == STOCK_MODES[name][1]
+                                    or name == 'user-config/tipi-compose.yml' and mode == 0o664)
+
+
+class StockPermissionError(ValueError):
+    pass
+
+
+def _stock_identity(info):
+    return [info.st_dev, info.st_ino, info.st_uid, info.st_gid]
+
+
+class StockData:
+    """Pin exactly the recognized stock entries within the same data mount."""
+
+    def __init__(self, root_fd, check_root, mount_id):
+        self.root_fd, self.check_root, self.mount_id = root_fd, check_root, mount_id
+        self.mount = mount_id(root_fd)
+        self.identity = _stock_identity(os.fstat(root_fd))
+
+    def _root(self):
+        self.check_root()
+        if _stock_identity(os.fstat(self.root_fd)) != self.identity or self.mount_id(self.root_fd) != self.mount:
+            raise StockPermissionError('The reviewed stock data root changed')
+
+    def _open(self, parent, name, kind, resources):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        if kind == 'directory':
+            flags |= os.O_DIRECTORY
+        descriptor = os.open(name, flags, dir_fd=parent)
+        resources.callback(os.close, descriptor)
+        info = os.fstat(descriptor)
+        expected_type = stat.S_ISDIR if kind == 'directory' else stat.S_ISREG
+        if (info.st_uid != OWNER or not expected_type(info.st_mode) or self.mount_id(descriptor) != self.mount
+                or kind == 'file' and (info.st_nlink != 1 or not 0 <= info.st_size <= STOCK_FILE_LIMIT)):
+            raise StockPermissionError('A stock permission target needs separate custody review')
+        return descriptor
+
+    def _observe(self, descriptor, kind):
+        before = os.fstat(descriptor)
+        result = {'kind': kind, 'identity': _stock_identity(before), 'mode': stat.S_IMODE(before.st_mode)}
+        if kind == 'file':
+            body = os.pread(descriptor, STOCK_FILE_LIMIT + 1, 0)
+            after = os.fstat(descriptor)
+            if (len(body) != before.st_size or len(body) > STOCK_FILE_LIMIT
+                    or _stock_identity(after) != _stock_identity(before)
+                    or (after.st_mode, after.st_nlink, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                    != (before.st_mode, before.st_nlink, before.st_size, before.st_mtime_ns, before.st_ctime_ns)):
+                raise StockPermissionError('A reviewed stock file changed during inspection')
+            result['sha256'] = hashlib.sha256(body).hexdigest()
+        return result
+
+    def _targets(self, resources):
+        self._root()
+        entries = {}
+        directories = {}
+        for relative, (kind, _, _, required) in STOCK_MODES.items():
+            path = Path(relative)
+            parent = self.root_fd if len(path.parts) == 1 else directories.get(path.parts[0])
+            if parent is None:
+                entries[relative] = None
+                continue
+            try:
+                descriptor = self._open(parent, path.name, kind, resources)
+            except FileNotFoundError:
+                if required:
+                    raise StockPermissionError('A required stock permission target is missing') from None
+                entries[relative] = None
+                continue
+            if kind == 'directory':
+                directories[relative] = descriptor
+            entries[relative] = (descriptor, self._observe(descriptor, kind))
+        self._root()
+        return entries
+
+    def review(self):
+        with ExitStack() as resources:
+            entries = self._targets(resources)
+            plan = {}
+            for name, entry in entries.items():
+                if entry is None:
+                    plan[name] = None
+                    continue
+                observed = entry[1]
+                _, _, prepared, _ = STOCK_MODES[name]
+                mode = observed['mode']
+                if _stock_source_mode(name, mode):
+                    plan[name] = {**observed, 'preparedMode': prepared}
+                elif not mode & 0o7022:
+                    plan[name] = {**observed, 'preparedMode': mode}
+                else:
+                    raise StockPermissionError('The installation has an unrecognized stock permission mode')
+            self._root()
+            return {'schema': STOCK_PERMISSION_SCHEMA, 'rootIdentity': self.identity[:], 'entries': plan}
+
+    def _check(self, plan, observed):
+        if (set(plan) != {'schema', 'rootIdentity', 'entries'} or plan['schema'] != STOCK_PERMISSION_SCHEMA
+                or plan['rootIdentity'] != self.identity or plan['entries'].keys() != STOCK_MODES.keys()):
+            raise StockPermissionError('The stock permission intent has an unexpected source identity')
+        for name, reviewed in plan['entries'].items():
+            entry = observed[name]
+            if reviewed is None:
+                if entry is not None:
+                    raise StockPermissionError('A stock permission target appeared after review')
+                continue
+            current = entry[1] if entry is not None else None
+            _, _, prepared, _ = STOCK_MODES[name]
+            old, new = reviewed['mode'], reviewed['preparedMode']
+            allowed = new == prepared if _stock_source_mode(name, old) else new == old and not old & 0o7022
+            if (not allowed or current is None or current['mode'] not in (old, new)
+                    or {key: value for key, value in current.items() if key != 'mode'}
+                    != {key: value for key, value in reviewed.items() if key not in {'mode', 'preparedMode'}}):
+                raise StockPermissionError('Stock permission custody changed since the protected intent')
+
+    def verify(self, plan, *, prepared=False):
+        with ExitStack() as resources:
+            current = self._targets(resources)
+            self._check(plan, current)
+            if prepared and any(current[name][1]['mode'] != item['preparedMode']
+                                for name, item in plan['entries'].items() if item is not None):
+                raise StockPermissionError('A prepared stock permission changed')
+
+    def move(self, plan, *, prepare, verify_intent):
+        if os.geteuid() != OWNER or type(prepare) is not bool:
+            raise StockPermissionError('Stock permission changes need the existing Root transaction')
+        verify_intent(plan)
+        with ExitStack() as resources:
+            observed = self._targets(resources)
+            self._check(plan, observed)
+            for name, reviewed in plan['entries'].items():
+                if reviewed is None:
+                    continue
+                destination = reviewed['preparedMode' if prepare else 'mode']
+                descriptor = observed[name][0]
+                if stat.S_IMODE(os.fstat(descriptor).st_mode) == destination:
+                    continue
+                verify_intent(plan)
+                with ExitStack() as readback:
+                    current = self._targets(readback)
+                    self._check(plan, current)
+                    if _stock_identity(os.fstat(descriptor)) != current[name][1]['identity']:
+                        raise StockPermissionError('A stock permission target was replaced')
+                    os.fchmod(descriptor, destination)
+                    os.fsync(descriptor)
+            verify_intent(plan)
+            with ExitStack() as readback:
+                final = self._targets(readback)
+                self._check(plan, final)
+                field = 'preparedMode' if prepare else 'mode'
+                if any(final[name][1]['mode'] != wanted[field] for name, wanted in plan['entries'].items() if wanted is not None):
+                    raise StockPermissionError('The stock permission transition could not be verified')
+
+
 def fail():
     raise ValueError('Legacy ownership requires an exact independent Root authorization; preserve deployment and recovery custody for review.') from None
 
@@ -136,7 +307,9 @@ def require_no_transition(host, root):
         fail()
 
 
-def _controller(root, reader, *, protected=()):
+def _controller(root, reader, *, protected=(), base='4.10.1'):
+    if base not in ('4.10.1', '4.12.0'):
+        fail()
     rows = reader.containers()
     if type(rows) is not list:
         fail()
@@ -150,7 +323,7 @@ def _controller(root, reader, *, protected=()):
     labels = config.get('Labels')
     if (value.get('Id') != selected[0]['id'] or value.get('Name') != '/runtipi'
             or not re.fullmatch(r'sha256:[a-f0-9]{64}', str(value.get('Image', '')))
-            or config.get('Image') != 'ghcr.io/runtipi/runtipi:v4.10.1'
+            or config.get('Image') != f'ghcr.io/runtipi/runtipi:v{base}'
             or type(labels) is not dict or labels.get('com.docker.compose.project') != 'runtipi'
             or labels.get('com.docker.compose.service') != 'runtipi'
             or labels.get('com.docker.compose.project.working_dir') != str(root)
@@ -181,15 +354,100 @@ def _controller(root, reader, *, protected=()):
             'epochSha256': K.digest({'pid': state['Pid'], 'startedAt': state['StartedAt'], 'restartCount': value['RestartCount']})}
 
 
-def _storage(root, resources, *, data=None):
+def stock_412(target):
+    return target.get('runtipiCompatibility') == '4.12.0'
+
+
+@contextmanager
+def _stock_private_root(host, root):
+    # Upstream gives these data files stock modes beneath an installation
+    # directory. Only a pinned private ancestor on the same mount prevents
+    # local traversal to the weaker entries. Control files still use PinnedFile.
+    with host.CREDENTIAL_FENCE._directory(root, protected=True) as directory:
+        mount = host.CREDENTIAL_FENCE._mount(directory.fd)
+        protected = any(
+            info.st_uid == OWNER and not info.st_mode & 0o077
+            and host.CREDENTIAL_FENCE._mount(fd) == mount
+            for fd in directory.descriptors for info in (os.fstat(fd),)
+        )
+        if not protected:
+            fail()
+        yield directory
+
+
+class _StockDataFile(E.ObservedFile):
+    def __init__(self, host, root, directory, path, *, limit):
+        self.mount_id = host.CREDENTIAL_FENCE._mount
+        self.mount = self.mount_id(directory.fd)
+        self.relative = str(path.relative_to(root))
+        super().__init__(root, directory.fd, directory.check, path, limit=limit)
+
+    def _directory_mode(self, name, descriptor):
+        info = os.fstat(descriptor)
+        return info.st_uid == OWNER and (not info.st_mode & 0o022
+                                         or name == 'user-config' and stat.S_IMODE(info.st_mode) == 0o777)
+
+    def _file_mode(self, info):
+        return info.st_uid == OWNER and (not info.st_mode & 0o022 or _stock_source_mode(self.relative, stat.S_IMODE(info.st_mode)))
+
+    def verify(self):
+        super().verify()
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        for parent, name, fd, _ in self.directories:
+            if self.mount_id(fd) != self.mount:
+                fail()
+            if parent is not None:
+                named = os.open(name, directory_flags, dir_fd=parent)
+                try:
+                    if self.mount_id(named) != self.mount:
+                        fail()
+                finally:
+                    os.close(named)
+        named = os.open(self.name, file_flags, dir_fd=self.directories[-1][2])
+        try:
+            if self.mount_id(self.file) != self.mount or self.mount_id(named) != self.mount:
+                fail()
+        finally:
+            os.close(named)
+
+
+def pin_data(host, root, path, resources, *, limit=1024 * 1024, data=None, stock=False):
+    name = str(path.relative_to(root))
+    compatibility_file = name in FILES and name != 'orbis-host-compose.yml'
+    if stock and compatibility_file:
+        weak_file = _stock_source_mode(name, stat.S_IMODE(path.lstat().st_mode))
+        stock_directory = name == 'user-config/tipi-compose.yml' and stat.S_IMODE(path.parent.lstat().st_mode) == 0o777
+        if weak_file or stock_directory:
+            directory = (SimpleNamespace(fd=data[0], check=data[2]) if data
+                         else resources.enter_context(_stock_private_root(host, root)))
+            pin = _StockDataFile(host, root, directory, path, limit=limit)
+            resources.callback(pin.close)
+            return pin
+    pin = E.ObservedFile(root, data[0], data[2], path, limit=limit) if data else C.PinnedFile(path, limit=limit)
+    resources.callback(pin.close)
+    return pin
+
+
+def _storage(root, resources, *, data=None, host=None, stock=False):
     result = {}
     for name in ('state', 'cache'):
         path = root / name
         if str(path) != os.path.realpath(path):
             fail()
-        descriptor = resources.enter_context(_directory(path, parent_fd=data[0] if data else None))
+        stock_state = stock and name == 'state' and stat.S_IMODE(path.lstat().st_mode) == 0o777
+        if stock_state and data is None:
+            directory = resources.enter_context(_stock_private_root(host, root))
+            parent = directory.fd
+        else:
+            parent = data[0] if data else None
+        descriptor = resources.enter_context(_directory(path, parent_fd=parent))
         info = os.fstat(descriptor)
-        if not stat.S_ISDIR(info.st_mode) or info.st_mode & (0o002 if data else 0o022):
+        if stock_state:
+            mount = host.CREDENTIAL_FENCE._mount
+            if info.st_uid != OWNER or stat.S_IMODE(info.st_mode) != 0o777 or mount(descriptor) != mount(parent):
+                fail()
+        elif info.st_mode & (0o002 if data else 0o022):
             fail()
         result[name] = list(C.seal(info)[:5])
     if data:
@@ -221,6 +479,7 @@ def review(host, root, reader, manifest):
     root = Path(root)
     require_lock(host, root, reader)
     manifest = copy.deepcopy(host.PLAN.require_installation_protocol(manifest))
+    base = manifest['runtipiCompatibility'].removeprefix('v')
     context = reader.context
     if type(context) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', context):
         fail()
@@ -247,8 +506,11 @@ def review(host, root, reader, manifest):
                 'namespaceIdentity': list(C.seal(os.fstat(directory.fd))[:5])}
             data = resources.enter_context(E.data_root(SimpleNamespace(HOST=host, root=root)))
             protected = (namespace,)
-        controller = _controller(root, reader, protected=protected)
-        storage = _storage(root, resources, data=data)
+        controller = _controller(root, reader, protected=protected, base=base)
+        stock = stock_412(manifest)
+        storage = _storage(root, resources, data=data, host=host, stock=stock)
+        modes = StockData(data[0], data[2], host.CREDENTIAL_FENCE._mount) if stock and data else None
+        permission_plan = modes.review() if modes is not None else None
         pins, files, identities = [], {}, {}
         for name in FILES:
             path = root / name
@@ -256,16 +518,18 @@ def review(host, root, reader, manifest):
                 files[name] = None
                 identities[name] = None
                 continue
-            pin = (E.ObservedFile(root, data[0], data[2], path, limit=1024 * 1024) if data
-                   else C.PinnedFile(path, limit=1024 * 1024))
-            resources.callback(pin.close)
+            pin = pin_data(host, root, path, resources, data=data, stock=stock)
             pins.append(pin)
             files[name] = hashlib.sha256(pin.body).hexdigest()
             identities[name] = list(pin.identity)
-            if name == 'VERSION' and pin.body.strip() != b'4.10.1':
-                fail()
+            if name == 'VERSION':
+                observed = pin.body.strip()
+                if base == '4.12.0':
+                    observed = observed.removeprefix(b'v')
+                if observed != base.encode():
+                    fail()
         configured = host.PLAN.plan(root, manifest)
-        if configured.get('configuredImage') != 'ghcr.io/runtipi/runtipi:v4.10.1':
+        if configured.get('configuredImage') != f'ghcr.io/runtipi/runtipi:v{base}':
             fail()
         value = {'schema': SCHEMA, 'policy': POLICY, 'root': str(root), 'context': context,
                  'rootIdentity': identity, 'daemonSha256': hashlib.sha256(daemon.encode()).hexdigest(),
@@ -274,11 +538,15 @@ def review(host, root, reader, manifest):
                  'target': {**{key: manifest[key] for key in ('tag', 'commit', 'digest')}, 'manifestSha256': K.digest(manifest)}}
         if custody is not None:
             value.update(custody=custody, dataAncestry=data[1])
+        if permission_plan is not None and any(item and item['mode'] != item['preparedMode']
+                                               for item in permission_plan['entries'].values()):
+            value['stockPermissionPlan'] = permission_plan
         require_lock(host, root, reader)
         require_no_transition(host, root)
         if (reader.context != context or reader.daemon() != daemon or B.root_identity(root) != identity
-                or _controller(root, reader, protected=protected) != controller
+                or _controller(root, reader, protected=protected, base=base) != controller
                 or _adopted(host, root, reader) != adopted
+                or modes is not None and modes.review() != permission_plan
                 or any(files[name] is None and os.path.lexists(root / name) for name in FILES)):
             fail()
         for pin in pins:

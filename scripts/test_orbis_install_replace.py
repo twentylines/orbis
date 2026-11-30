@@ -3,6 +3,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -35,6 +36,68 @@ class Reader:
 
 
 class ReplacementTests(unittest.TestCase):
+    def test_stock_conversion_runs_only_after_checkpoint_and_rolls_back_on_uncertain_execution(self):
+        volume = {"Name": "fixture-volume"}
+        source = {"ledger": [{"createdAt": 1, "hash": "a" * 64}], "postgresMajor": 14, "pendingApps": 0}
+        target = [{"createdAt": n, "hash": "b" * 64} for n in range(1, 36)]
+        converted = {**source, "ledger": target}
+        for fault in (None, "checkpoint drift", "lost SQL reply"):
+            with self.subTest(fault=fault), ExitStack() as stack:
+                reader = mock.Mock()
+                value = {
+                    "root": "/install", "mode": "keep", "target": TARGET, "files": {},
+                    "checkpoint": {"journal": "/vault/checkpoint", "roles": {OLD: "controller", NEW: "database", OLD_IMAGE: "queue"}},
+                    "database": source, "image": {"ledger": target}, "cliVolume": volume, "databaseConversion": REPLACE.STOCK_412,
+                }
+                record = {"review": value, "stage": "prepared", "retainedName": "retained"}
+                events = []
+
+                def change(command):
+                    events.append(command[0])
+                    if command[0] == "exec" and fault == "lost SQL reply":
+                        raise OSError("Docker reply lost")
+
+                reader.change.side_effect = change
+                patches = [
+                    (REPLACE, "save", mock.Mock(side_effect=lambda item: events.append(item["stage"]))),
+                    (REPLACE.TX, "checkpoint", mock.Mock(side_effect=lambda *a, **kw: events.append("checkpoint"))),
+                    (REPLACE.TX, "read_record", mock.Mock(return_value={
+                        "stage": "ready", "review": value["checkpoint"], "backupFingerprint": None if fault == "checkpoint drift" else "sealed",
+                    })),
+                    (REPLACE.TX, "require_healthy", mock.Mock()),
+                    (REPLACE, "start_originals", mock.Mock()),
+                    (REPLACE, "wait_broker", mock.Mock()),
+                    (REPLACE, "check_originals", mock.Mock()),
+                    (REPLACE, "original", mock.Mock(return_value=self.raw)),
+                    (REPLACE, "cli_volume", mock.Mock(return_value=volume)),
+                    (REPLACE, "files", mock.Mock(return_value={})),
+                    (REPLACE.COMPAT, "database", mock.Mock(side_effect=[source, converted])),
+                    (REPLACE.COMPAT, "idle_app_queue", mock.Mock()),
+                    (REPLACE.COMPAT, "stock_412_sql", mock.Mock(return_value="fixture SQL")),
+                    (REPLACE.HOST.STAGE, "stage", mock.Mock(side_effect=lambda *a: events.append("stage-image"))),
+                    (REPLACE, "create_candidate", mock.Mock()),
+                    (REPLACE, "remove_candidate", mock.Mock()),
+                    (REPLACE, "finish", mock.Mock(return_value="finished")),
+                    (REPLACE, "rollback", mock.Mock(side_effect=lambda *a: events.append("rollback"))),
+                ]
+                for owner, name, value_to_patch in patches:
+                    stack.enter_context(mock.patch.object(owner, name, value_to_patch))
+                if fault:
+                    with self.assertRaisesRegex(REPLACE.ReplacementError, "original Runtipi installation was recovered"):
+                        REPLACE._apply_record(record, reader)
+                    self.assertEqual(events[-1], "rollback")
+                    self.assertNotIn("stage-image", events)
+                    self.assertEqual(events.count("exec"), int(fault == "lost SQL reply"))
+                else:
+                    self.assertEqual(REPLACE._apply_record(record, reader), "finished")
+                    self.assertLess(events.index("checkpoint"), events.index("converting-database"))
+                    self.assertLess(events.index("converting-database"), events.index("exec"))
+                    self.assertLess(events.index("exec"), events.index("database-converted"))
+                    self.assertLess(events.index("database-converted"), events.index("stage-image"))
+                    reader.change.assert_any_call([
+                        "exec", NEW, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "tipi", "-d", "tipi", "-Atqc", "fixture SQL",
+                    ])
+
     def test_review_seals_optional_host_override_and_rejects_symlinks(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -93,6 +156,18 @@ class ReplacementTests(unittest.TestCase):
         self.assertNotIn("ORBIS_INSTALLER_PHASE", environment)
         self.assertNotIn("ORBIS_INSTALLER_TRANSACTION", environment)
         self.assertEqual(body["HostConfig"]["PortBindings"], self.raw["HostConfig"]["PortBindings"])
+
+    def test_stock_candidate_must_retain_the_reviewed_cli_volume(self):
+        mount = {"Type": "volume", "Name": "fixture-cli", "Source": "/var/fixture-cli",
+                 "Destination": "/data/.secrets", "RW": True}
+        self.record["review"].update(databaseConversion=REPLACE.STOCK_412, cliVolume=mount)
+        self.create("normal")
+        self.created["Mounts"] = [dict(mount)]
+        with mock.patch.object(REPLACE.TX.STORAGE, "mount_source"):
+            self.assertEqual(REPLACE.candidate(self.record, self.reader)["Id"], NEW)
+            self.created["Mounts"][0]["Name"] = "unexpected-volume"
+            with self.assertRaisesRegex(REPLACE.ReplacementError, "different CLI credential volume"):
+                REPLACE.candidate(self.record, self.reader)
 
     def test_target_defaults_replace_old_image_defaults_and_user_overrides_survive(self):
         body = self.create("hold")

@@ -640,7 +640,8 @@ def main():
     parser.add_argument("--docker-context", default="default")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--mode", choices=("keep", "fresh"))
-    parser.add_argument("--backup-scope", choices=("controller", "full"), default="controller", help="back up control services while apps run (default), or pause apps for a full backup")
+    parser.add_argument("--backup-scope", choices=("controller", "full"),
+                        help="back up control services while apps run, or pause apps for a full backup (default for Runtipi 4.12 Fresh)")
     parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--accept-nightly", action="store_true", help="acknowledge Nightly risks and follow Nightly updates")
@@ -740,13 +741,15 @@ def main():
         if selected and mode is None:
             if args.yes:
                 raise ValueError("Unattended Runtipi replacement requires --mode keep or --mode fresh")
-            print(f"\nDetected Runtipi {selected['version']} at {root}\n  1. Keep accounts, settings and apps\n  2. Start fresh with new accounts; retain apps and data")
+            print(f"\nDetected Runtipi {selected['version']} at {root}\n  1. Keep accounts, settings and apps\n  2. Start fresh with new accounts and keep apps and data")
             while True:
                 answer = ask("Replacement choice [1]: ").strip()
                 if answer in {"", "1", "2"}:
                     break
                 print("Enter 1 to keep the existing accounts, settings and apps, or 2 to start fresh.", file=sys.stderr)
             mode = "fresh" if answer == "2" else "keep"
+        stock_fresh = selected and mode == "fresh" and selected["version"] == HOST.PLAN.RUNTIPI_412_BASE
+        backup_scope = args.backup_scope or ("full" if stock_fresh else "controller")
         if not selected and mode is not None:
             raise ValueError("No Runtipi installation matches the requested replacement mode")
         new = None if selected else load("orbis-install-new.py", "orbis_guided_new")
@@ -773,7 +776,7 @@ def main():
 
         def confirm(chosen):
             if selected and not args.host_writers_stopped:
-                target = "the controller's database, state or .env" if args.backup_scope == "controller" else "this app storage"
+                target = "the controller's database, state or .env" if backup_scope == "controller" else "the installation and app storage"
                 if args.yes or ask(f"Have native host processes and remote clients writing to {target} been stopped? [y/N]: ").strip().lower() != "y":
                     raise ValueError("Stop native and remote storage writers before replacing the installation")
             if not args.yes and ask(f"Type {chosen} to confirm installation: ").strip() != str(chosen):
@@ -784,7 +787,7 @@ def main():
 
         if selected:
             prepare_backup_tools(display)
-            result = replacement(root, reader, manifest, state, mode, confirm, display, backup_scope=args.backup_scope, **custody_options)
+            result = replacement(root, reader, manifest, state, mode, confirm, display, backup_scope=backup_scope, **custody_options)
         else:
             result = new.install(root, reader, manifest, state, args, confirm, display=display, ask=None if args.yes else ask)
         saved_channel = CHANNELS.read_channel(root)

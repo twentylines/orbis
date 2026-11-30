@@ -190,6 +190,12 @@ class InstallationDiscoveryTests(unittest.TestCase):
         report = DETECT.discover(Reader([container(image="ghcr.io/runtipi/runtipi:v5.0.0")], version="5.0.0"))
         self.assertIn("runtipi-version-requires-review", report["installations"][0]["reviewRequired"])
 
+    def test_stock_412_is_detected_for_keep(self):
+        report = DETECT.discover(Reader([container(image="ghcr.io/runtipi/runtipi:v4.12.0")], version="4.12.0"))
+        installation = report["installations"][0]
+        self.assertEqual(installation["reviewRequired"], [])
+        self.assertEqual([choice["mode"] for choice in installation["choices"]], ["keep"])
+
     def test_stopped_stock_and_missing_image_version_label_use_the_image_tag(self):
         report = DETECT.discover(Reader([container(state="exited")], version=None))
         self.assertEqual(report["installations"][0]["version"], "4.10.1")

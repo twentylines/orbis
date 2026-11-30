@@ -10,7 +10,8 @@ import subprocess
 INPUT = Path('/run/orbis-official-draft-input')
 REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
-SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH)
+STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
+SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH, *STOCK_ADOPTION_CASES)
 
 
 def selection(environment):

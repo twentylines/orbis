@@ -475,18 +475,20 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
             reasons.append("compose-working-directory-unverified")
         if root_status != "confirmed-by-mounts":
             reasons.append("installation-root-unverified")
-        if brand == "runtipi" and version != "4.10.1":
+        if brand == "runtipi" and version not in {"4.10.1", "4.12.0"}:
             reasons.append("runtipi-version-requires-review")
+        choices = []
+        if brand == "runtipi":
+            choices.append({"mode": "keep", "label": "Replace Runtipi and keep data"})
+            if version != "4.12.0":
+                choices.append({"mode": "fresh", "label": "Replace Runtipi and start fresh"})
         fingerprint = hashlib.sha256(json.dumps({"daemon": daemon, "container": row["id"], "image": core["imageId"], "root": root, "storage": storage}, sort_keys=True).encode()).hexdigest()
         installations.append({
             "id": fingerprint, "product": brand or "unrecognized", "version": version,
             "container": {"id": row["id"], "name": row["name"], "state": row["state"]},
             "installRoot": root, "rootStatus": root_status, "storage": storage,
             "reviewRequired": reasons, "ownedCoreContainers": sorted(owned), "apps": [],
-            "choices": [
-                {"mode": "keep", "label": "Replace Runtipi and keep data"},
-                {"mode": "fresh", "label": "Replace Runtipi and start fresh"},
-            ] if brand == "runtipi" else [],
+            "choices": choices,
         })
     unassigned = []
     host_files_inspected = False

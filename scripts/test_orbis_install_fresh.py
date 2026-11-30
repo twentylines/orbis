@@ -45,9 +45,9 @@ class FreshTests(unittest.TestCase):
         self.raw = {"Mounts": [{"Destination": destination, "Type": "bind", "Source": str(self.root / source), "RW": True} for destination, source in (
             ("/data/.env", ".env"), ("/data/state", "state"), ("/cache", "cache"))], "Config": {"Env": ["JWT_SECRET=original-controller-secret"]}}
 
-    def plan(self):
+    def plan(self, **options):
         with mock.patch.object(FRESH, "compose_intent"):
-            return FRESH.review(self.root, self.reader, self.raw, "database")
+            return FRESH.review(self.root, self.reader, self.raw, "database", **options)
 
     def cache_count(self):
         with closing(sqlite3.connect(self.db)) as db:
@@ -192,6 +192,81 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(result['reviewSha256'], FRESH.review_digest(plan))
         self.assertEqual(result['authenticationSha256'], FRESH.review_digest(FRESH.authentication(self.root)))
         self.assertNotIn(FRESH.secret(self.root), json.dumps(result))
+
+    def stock_cli(self):
+        directory = self.root / 'stock-cli'
+        directory.mkdir(mode=0o700)
+        key = directory / 'cli-secret'
+        key.write_text('f' * 64)
+        key.chmod(0o600)
+        return key, {'Source': str(directory)}
+
+    def test_stock_cli_rotation_runs_after_durable_intent_and_before_account_reset(self):
+        key, volume = self.stock_cli()
+        plan = self.plan(cli_volume=volume)
+        prior = plan['cliCredential']
+        original = key.read_bytes()
+        environment = self.root / '.env'
+        environment.chmod(0o664)
+        steps = []
+
+        def prepare(path, _digest):
+            self.assertEqual(FRESH.cli_credential(volume), prior)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(environment.stat().st_mode & 0o777, 0o664)
+            steps.append('intent')
+
+        def reset_rows(*_args, **_kwargs):
+            self.assertEqual(steps, ['intent'])
+            self.assertNotEqual(key.read_bytes(), original)
+            steps.append('reset')
+            return SimpleNamespace(returncode=0)
+
+        self.reader._read.side_effect = [json.dumps(accounts()), json.dumps(accounts(0, 0))]
+        with mock.patch.object(FRESH.subprocess, 'run', side_effect=reset_rows):
+            result = FRESH.reset(self.root, self.reader, 'database', plan, before_rotation=prepare, cli_volume=volume)
+        self.assertEqual(steps, ['intent', 'reset'])
+        self.assertEqual(environment.stat().st_mode & 0o777, 0o600)
+        current = FRESH.cli_credential(volume)
+        self.assertEqual(current, result['cliCredential'])
+        self.assertEqual(current['directory'], prior['directory'])
+        self.assertEqual(current['file'][2:5], prior['file'][2:5])
+        self.assertNotIn(original.decode(), json.dumps(plan))
+        self.assertNotIn(key.read_text(), json.dumps(result))
+
+    def test_stock_cli_needs_intent_and_the_exact_review_before_any_write(self):
+        key, volume = self.stock_cli()
+        plan = self.plan(cli_volume=volume)
+        with mock.patch.object(FRESH.subprocess, 'run') as sql:
+            with self.assertRaisesRegex(FRESH.FreshError, 'protected Fresh review'):
+                FRESH.reset(self.root, self.reader, 'database', plan, cli_volume=volume)
+            key.write_text('e' * 64)
+            before = mock.Mock()
+            with self.assertRaisesRegex(FRESH.FreshError, 'protected Fresh review'):
+                FRESH.reset(self.root, self.reader, 'database', plan, before_rotation=before, cli_volume=volume)
+            before.assert_not_called()
+            sql.assert_not_called()
+        self.assertEqual(key.read_text(), 'e' * 64)
+        self.assertEqual((self.root / '.env').read_text(), self.environment)
+
+    def test_stock_cli_conflicting_temporary_name_keeps_both_original_files(self):
+        key, volume = self.stock_cli()
+        current = FRESH.cli_credential(volume)
+        original = key.read_bytes()
+        name = 'a' * 32
+        contested = key.parent / ('.orbis-fresh-cli-' + name)
+
+        def generate(length):
+            if length == 16:
+                contested.write_bytes(b'independent file')
+                return name
+            return 'e' * (2 * length)
+
+        with mock.patch.object(FRESH.secrets, 'token_hex', side_effect=generate):
+            with self.assertRaises(FRESH.FreshError):
+                FRESH.cli_credential(volume, replace_reviewed=current)
+        self.assertEqual(key.read_bytes(), original)
+        self.assertEqual(contested.read_bytes(), b'independent file')
 
     def test_passkey_review_is_read_only_contains_only_digests_and_binds_round_trip(self):
         file = self.passkeys()
