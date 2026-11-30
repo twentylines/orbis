@@ -231,7 +231,7 @@ test('real source waits for the prepared shell, contracts on one clock, and canc
   }
 });
 
-test('sign-in glass has a round base before the animation applies and after its effect is removed', async () => {
+test('sign-in dots form over the original glass before the circular shell takes over', async () => {
   const h = harness();
   h.holdAnimations();
   try {
@@ -243,11 +243,14 @@ test('sign-in glass has a round base before the animation applies and after its 
       height: '176px',
       borderRadius: '88px',
       opacity: 0,
-      backdropFilter: 'blur(28px)',
+      backdropFilter: 'none',
+      background: 'transparent',
     });
+    expect((h.shell.calls[0]?.frames[1]?.opacity as number) > 0).toBe(true);
+    expect(h.source.style.zIndex).toBe('99');
     for (const animation of model.animations) animation.finish();
     await model.finished;
-    expect(h.shell.style).toMatchObject({ width: '176px', height: '176px', borderRadius: '88px', opacity: 1 });
+    expect(h.shell.style).toMatchObject({ width: '176px', height: '176px', borderRadius: '88px', opacity: 1, backdropFilter: 'blur(28px)' });
   } finally {
     h.restore();
   }
@@ -460,7 +463,7 @@ test('the exit handshake remains pending until the actual card and its contents 
     });
     contractSessionMorph(model, h.shell as unknown as HTMLElement, false);
     h.shell.calls[0]?.animation.finish();
-    expect(h.shell.style).toHaveProperty('backdropFilter', 'blur(28px)');
+    expect(h.shell.style).toHaveProperty('backdropFilter', 'none');
     expect(h.source.style.opacity).toBe('');
     await Promise.resolve();
     expect(navigated).toBe(false);
@@ -473,6 +476,7 @@ test('the exit handshake remains pending until the actual card and its contents 
     await Promise.resolve();
     expect(navigated).toBe(true);
     expect(model.contracted).toBe(true);
+    expect(h.shell.style).toHaveProperty('backdropFilter', 'blur(28px)');
   } finally {
     h.restore();
   }

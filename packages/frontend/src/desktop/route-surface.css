@@ -213,16 +213,7 @@
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
   --desktop-header-blur: blur(10px);
-  /* Sample above the visible edge so the blur reaches the top evenly. */
-  --desktop-header-sample-top: 12px;
-  --desktop-header-mask: linear-gradient(
-    to bottom,
-    transparent 0 var(--desktop-header-sample-top),
-    black var(--desktop-header-sample-top) calc(44% + var(--desktop-header-sample-top) * 0.56),
-    rgb(0 0 0 / 86%) calc(64% + var(--desktop-header-sample-top) * 0.36),
-    rgb(0 0 0 / 36%) calc(86% + var(--desktop-header-sample-top) * 0.14),
-    transparent
-  );
+  --desktop-header-mask: linear-gradient(to bottom, black 0% 44%, rgb(0 0 0 / 86%) 64%, rgb(0 0 0 / 36%) 86%, transparent);
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
   position: relative;
@@ -240,17 +231,26 @@
   background: transparent;
   border-color: transparent;
 }
-/* Fade the sampled backdrop across the full width of the heading. */
+/* Keep the blur inside the pane so it cannot pick up the wallpaper above it. */
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
-  inset: calc(-1 * var(--desktop-header-sample-top)) 0 0;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
   -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
   mask-image: var(--desktop-header-mask);
+}
+@supports (mask-composite: intersect) {
+  :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
+    /* The rounded pane exposes the wallpaper at its two upper corners. */
+    mask-image:
+      var(--desktop-header-mask), radial-gradient(circle at top left, transparent 22px, black 40px),
+      radial-gradient(circle at top right, transparent 22px, black 40px);
+    mask-composite: intersect;
+  }
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {

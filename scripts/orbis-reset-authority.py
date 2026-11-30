@@ -709,8 +709,11 @@ def require_docker_isolation(root, reader, binding, controller_id=None):
     before = identifiers()
     if controller_id is not None and controller_id not in before:
         raise ResetAuthorityError("The reset storage controller is missing")
-    for identifier in sorted(before):
-        current = reader.core(identifier)
+    ordered = sorted(before)
+    inspect_many = getattr(reader, "inspect_apps", None)
+    inventory = inspect_many(ordered) if callable(inspect_many) else None
+    for identifier in ordered:
+        current = reader.core(identifier) if inventory is None else inventory[identifier]
         if not isinstance(current, dict) or current.get("id") != identifier:
             raise ResetAuthorityError("Reset storage container identity changed")
         if identifier == controller_id:

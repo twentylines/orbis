@@ -240,8 +240,8 @@ def summarize_mounts(mounts: object, working: str | None) -> tuple[str | None, s
     return root, status, storage_mounts(mounts, root)
 
 
-def inspect_container(reader: DockerReader, row: dict) -> dict:
-    core = reader.core(row["id"])
+def inspect_container(reader: DockerReader, row: dict, inventory: dict | None = None) -> dict:
+    core = reader.core(row["id"]) if inventory is None else inventory[row["id"]]
     if core.get("id") != row["id"] or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(core.get("imageId"))):
         raise InspectionError("A container changed during discovery; inspect again")
     return core
@@ -496,9 +496,11 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
     # Core services can carry runtipi.managed too. They have already been
     # classified by project, service and installation root, not by their name.
     core_ids = {identifier for item in installations for identifier in item["ownedCoreContainers"]}
-    for row in rows:
-        if row["id"] in controllers | core_ids or row["managed"].lower() != "true":
-            continue
+    excluded = controllers | core_ids
+    app_rows = [row for row in rows if row["id"] not in excluded and row["managed"].lower() == "true"]
+    inspect_many = getattr(reader, "inspect_apps", None)
+    inventory = inspect_many([row["id"] for row in app_rows]) if installations and app_rows and callable(inspect_many) else None
+    for row in app_rows:
         owners = [item for item in installations if app_directories(row, item)]
         candidates = len(owners)
         core = None
@@ -525,7 +527,7 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
                 for item in installations
             )
             if not path_claims:
-                core = inspect_container(reader, row)
+                core = inspect_container(reader, row, inventory)
                 matched = app_data_owners(row, installations, validate_mounts(core.get("mounts")))
                 if matched:
                     candidates = len(matched)
@@ -550,7 +552,7 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
             unassigned.append(summary)
             continue
         owner = owners[0]
-        core = core or inspect_container(reader, row)
+        core = core or inspect_container(reader, row, inventory)
         if ownership_evidence:
             summary["ownershipEvidence"] = ownership_evidence
         summary["storage"] = storage_mounts(validate_mounts(core.get("mounts")), owner["installRoot"], app=True)

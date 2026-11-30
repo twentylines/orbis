@@ -413,11 +413,12 @@ class InstallationStorageTests(unittest.TestCase):
         with mock.patch.object(self.docker, "inspect_apps", side_effect=inspect_many, create=True):
             batched = self.review()
             self.assertEqual(batched, baseline)
-            self.assertEqual(len(batches), 1)
-            self.assertIn(foreign["id"], batches[0])
+            self.assertEqual(len(batches), 3)
+            self.assertIn(foreign["id"], batches[1])
+            self.assertEqual(batches[0], batches[2])
             foreign["mounts"][0]["RW"] = False
             self.assertEqual(self.review()["conflictingWriters"], [])
-            self.assertEqual(len(batches), 2)
+            self.assertEqual(batches[:3], batches[3:])
         self.assertEqual(len(baseline["conflictingWriters"]), 1)
 
     def test_foreign_writable_mount_blocks_but_readonly_or_quiet_container_does_not(self):

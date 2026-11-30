@@ -536,7 +536,10 @@ class ExternalAuthorityTests(unittest.TestCase):
         reader.containers.return_value = [{'id': controller}, {'id': other, 'state': 'exited'}]
         other_mount = {'Type': 'bind', 'Source': str(self.path.parent), 'Destination': '/host', 'RW': False}
         reader.core.side_effect = lambda identifier: {'id': identifier, 'mounts': [runtime] if identifier == controller else [other_mount]}
+        reader.inspect_apps.side_effect = lambda ids: {identifier: reader.core.side_effect(identifier) for identifier in ids}
         RESET.require_docker_isolation(self.root, reader, binding, controller)
+        reader.inspect_apps.assert_called_once_with([controller, other])
+        reader.core.assert_not_called()
         for source in (self.path, self.path.parent, self.path.parent.parent, self.path.parent / 'enrollment.json'):
             with self.subTest(source=source):
                 other_mount.update(Source=str(source), RW=True)
@@ -547,7 +550,7 @@ class ExternalAuthorityTests(unittest.TestCase):
         binding = self.prepare()
         controller, other = 'a' * 64, 'b' * 64
         runtime = {'Type': 'bind', 'Source': str(self.path), 'Destination': RESET.TARGET, 'RW': True, 'Propagation': 'rprivate'}
-        reader = mock.Mock()
+        reader = mock.Mock(spec=['daemon', 'containers', 'core'])
         reader.daemon.return_value = 'selected-daemon'
         reader.containers.return_value = []
         with self.assertRaises(RESET.ResetAuthorityError):

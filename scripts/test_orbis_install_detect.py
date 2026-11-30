@@ -363,6 +363,25 @@ class InstallationDiscoveryTests(unittest.TestCase):
         self.assertEqual(report["unassignedManagedContainers"], [])
         self.assertFalse(report["hostFilesInspected"])
 
+    def test_batched_discovery_keeps_ownership_and_checks_the_fresh_inventory(self):
+        apps = [container(number, name=f"tool-{number}", image="example/tool:1",
+                          project=f"tool-{number}_local", service="web", root=f"/data/apps/local/tool-{number}")
+                for number in range(2, 42)]
+        for index, row in enumerate(apps, start=2):
+            row.update(managed="true", appUrn=f"tool-{index}:local")
+        controller = container()
+        rows = [controller, *apps]
+        direct = Reader(rows)
+        expected = DETECT.discover(direct)
+        reader = Reader(rows)
+        raw = Reader(rows)
+        reader.inspect_apps = mock.Mock(side_effect=lambda ids: {identifier: raw.core(identifier) for identifier in ids})
+        self.assertEqual(DETECT.discover(reader), expected)
+        reader.inspect_apps.assert_called_once_with([row["id"] for row in apps])
+        self.assertEqual(reader.inspected, [controller["id"]])
+        self.assertEqual(reader.container_reads, 2)
+        self.assertEqual(reader.daemon_reads, 2)
+
     def test_managed_core_sidecars_are_core_services_even_with_custom_container_names(self):
         rows = [container()]
         for number, service in enumerate(sorted(DETECT.CORE_SERVICES - {"runtipi"}), 2):

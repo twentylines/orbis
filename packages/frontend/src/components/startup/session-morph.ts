@@ -289,7 +289,7 @@ export function beginSessionMorph(kind: 'signing-in' | 'logging-out'): SessionMo
   const position = sourceStyle.position;
   const restoreCard = prepareCard(card, from);
   if (position === 'static') source.style.position = 'relative';
-  source.style.zIndex = '101';
+  source.style.zIndex = card ? '99' : '101';
   source.inert = true;
   current = model;
   document.documentElement.dataset.orbisSessionMorph = 'contracting';
@@ -323,9 +323,12 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
   placeStatus(shell, model.orb);
   const to = frame(model.orb, model.orb.width / 2);
   const timing = { duration: reduced ? 0 : sessionMorphDuration, easing, fill: 'both' as const };
-  if (model.glass) Object.assign(shell.style, model.glass, { boxShadow: 'none', boxSizing: 'border-box' });
+  const paintGlass = () => {
+    if (model.glass) Object.assign(shell.style, model.glass, { boxShadow: 'none', boxSizing: 'border-box' });
+  };
   let shellMotion: Animation | undefined;
   model.settleSurface = () => {
+    paintGlass();
     Object.assign(shell.style, frame(model.orb, model.orb.width / 2), { clipPath: 'none' });
     shellMotion?.cancel();
   };
@@ -335,6 +338,8 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
     (model.card && typeof model.card.animate !== 'function') ||
     reduced
   ) {
+    if (model.card) model.source.style.zIndex = '101';
+    paintGlass();
     Object.assign(shell.style, to);
     model.finishContraction();
     return;
@@ -343,8 +348,17 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
     const steps = sessionExpansionSteps(model.orb, model.from, model.radius)
       .reverse()
       .map((step) => ({ ...step, offset: 1 - step.offset }));
-    Object.assign(shell.style, to, { opacity: 0 });
-    // The original card paints the glass until the matching circle takes over in one frame.
+    Object.assign(shell.style, to, {
+      opacity: 0,
+      background: 'transparent',
+      borderColor: 'transparent',
+      backdropFilter: 'none',
+      webkitBackdropFilter: 'none',
+      boxSizing: 'border-box',
+    });
+    // The real card keeps painting the glass while the dots form above it.
+    shellMotion = animateShell(shell, steps, (offset) => Math.min(1, offset * 2.5), timing);
+    model.animations.push(shellMotion);
     const origin = {
       left: model.from.left - Number.parseFloat(model.card.style.left || '0'),
       top: model.from.top - Number.parseFloat(model.card.style.top || '0'),
@@ -361,6 +375,7 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
     );
     model.animations.push(...fadeCardContent(model.card, false, timing));
   } else {
+    paintGlass();
     Object.assign(shell.style, to);
     shellMotion = shell.animate(
       [

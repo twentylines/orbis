@@ -13,7 +13,7 @@
   background: transparent;
   border: 0;
   border-radius: 22px;
-  box-shadow: 0 28px 80px rgba(4, 15, 15, 0.3);
+  box-shadow: none;
   overflow: hidden;
   transform-origin: top left;
   container-type: inline-size;
