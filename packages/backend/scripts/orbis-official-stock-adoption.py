@@ -343,8 +343,11 @@ def run(runtime, environment, result, target, release):
     runtime.require(cli_before[0] == cli_after[0] and cli_before[1]['directory'] == cli_after[1]['directory'],
                     'stock-target-cli-volume-replaced')
     if mode == 'keep':
-        runtime.require(cli_before == cli_after and link_access(runtime, cookie=runtime.session('login', old))[1] == original_links,
-                        'stock-keep-account-or-key-changed')
+        runtime.require(cli_before == cli_after, 'stock-keep-cli-key-changed')
+        status, returned = link_access(runtime, cookie=runtime.session('login', old))
+        # Orbis adds API capability metadata alongside the saved links.
+        runtime.require(status == 200 and returned['links'] == original_links['links'],
+                        'stock-keep-account-links-changed')
     else:
         runtime.require(runtime.ROOT.stat().st_uid == user.pw_uid
                         and stat.S_IMODE((runtime.ROOT / '.env').stat().st_mode) == 0o600
