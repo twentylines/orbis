@@ -69,22 +69,31 @@ def seal(info):
 
 
 class PinnedFile:
-    def __init__(self, path, *, limit, private=False):
+    def __init__(self, path, *, limit, private=False, same_directory_as=None):
         self.path, self.fds, self.file = Path(path), [], None
+        self.directory_owner = same_directory_as
         try:
             if (not self.path.is_absolute() or str(self.path) != os.path.realpath(self.path)
                     or '\0' in str(self.path)):
                 raise fail()
-            current = Path('/')
-            for part in ('', *self.path.parent.parts[1:]):
-                if part:
-                    current /= part
-                fd = os.open(current, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-                info = os.fstat(fd)
-                self.fds.append((current, fd, seal(info)[:5]))
-                if info.st_uid not in {0, OWNER} or info.st_mode & 0o022:
+            if same_directory_as is not None:
+                if (type(same_directory_as) is not PinnedFile or same_directory_as.directory_owner is not None
+                        or same_directory_as.path.parent != self.path.parent):
                     raise fail()
-            self.file = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                same_directory_as.verify()
+                self.fds = same_directory_as.fds[:]
+            else:
+                current = Path('/')
+                for part in ('', *self.path.parent.parts[1:]):
+                    if part:
+                        current /= part
+                    fd = os.open(current, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                    info = os.fstat(fd)
+                    self.fds.append((current, fd, seal(info)[:5]))
+                    if info.st_uid not in {0, OWNER} or info.st_mode & 0o022:
+                        raise fail()
+            self.file = os.open(self.path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                                dir_fd=self.fds[-1][1])
             info = os.fstat(self.file)
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1
                     or (stat.S_IMODE(info.st_mode) != 0o600 if private else info.st_mode & 0o022)
@@ -100,7 +109,8 @@ class PinnedFile:
             raise
 
     def verify(self):
-        if self.file is None or os.path.realpath(self.path) != str(self.path):
+        if (self.file is None or (self.directory_owner is not None and self.directory_owner.file is None)
+                or os.path.realpath(self.path) != str(self.path)):
             raise fail()
         for path, fd, identity in self.fds:
             if any(seal(info)[:5] != identity for info in (os.fstat(fd), os.lstat(path))):
@@ -112,8 +122,9 @@ class PinnedFile:
         if self.file is not None:
             os.close(self.file)
             self.file = None
-        for _, fd, _ in reversed(self.fds):
-            os.close(fd)
+        if self.directory_owner is None:
+            for _, fd, _ in reversed(self.fds):
+                os.close(fd)
         self.fds.clear()
 
 

@@ -456,7 +456,7 @@ def installer_failure(path, signals=()):
                 number = re.match(rb'\[Errno ([0-9]{1,3})\] ', message)
                 if number:
                     category = errno.errorcode.get(int(number[1]))
-                    if category in ('EACCES', 'EPERM', 'ENOENT', 'EIO', 'ENOSPC', 'EROFS', 'ELOOP', 'EBUSY'):
+                    if category in ('EACCES', 'EPERM', 'ENOENT', 'EIO', 'ENOSPC', 'EROFS', 'ELOOP', 'EBUSY', 'EMFILE', 'ENFILE'):
                         evidence['installerErrno'] = category
                 reason = re.split(rb'\. (?:Nothing was replaced|The original Runtipi installation was recovered|Preserve )',
                                   message, maxsplit=1)[0] if evidence.get('installerStep') == 'apply-replacement' else message

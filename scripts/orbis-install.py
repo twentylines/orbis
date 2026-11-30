@@ -341,10 +341,15 @@ def verified_fresh_executor(executor, marker, scope):
         if hashlib.sha256(core.body).hexdigest() != selection['coreSha256'] or json.loads(core.body) != scope.get('target'):
             raise ValueError('Fresh target differs from the original installer selection')
         pins = []
+        directories = {}
         executor_body = None
         for name, identity in selection['inventory'].items():
-            pin = REPLACE.OWNERSHIP.L.C.PinnedFile(executor.parent.parent / name, limit=1024 * 1024)
+            source = executor.parent.parent / name
+            pin = REPLACE.OWNERSHIP.L.C.PinnedFile(
+                source, limit=1024 * 1024, same_directory_as=directories.get(source.parent)
+            )
             opened.callback(pin.close); pins.append(pin)
+            directories.setdefault(source.parent, pin)
             if {'size': len(pin.body), 'sha256': hashlib.sha256(pin.body).hexdigest()} != identity:
                 raise ValueError('Fresh executor dependency differs from its verified package')
             if pin.path == executor:

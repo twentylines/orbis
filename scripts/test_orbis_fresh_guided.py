@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
 import unittest
 from unittest import mock
 
@@ -111,6 +112,19 @@ class FreshGuidedTests(unittest.TestCase):
         dependency.write_bytes(dependency.read_bytes() + b'\n# changed fixture\n')
         with self.assertRaisesRegex(ValueError, 'dependency'), self.guide.verified_fresh_executor(script, marker, scope): pass
         self.assertEqual(self.dispatches, 0)
+
+    def test_verified_bundle_fits_a_1024_descriptor_limit(self):
+        script = self.extraction / 'scripts/orbis-install-replace.py'
+        marker = {'sourceCustodySha256': self.custody, 'executorSha256': hashlib.sha256(script.read_bytes()).hexdigest()}
+        scope = {'ownershipProtocol': self.c.r.OWNERSHIP_PROTOCOL, 'target': self.c.f.manifest}
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        limit = 1024 if soft == resource.RLIM_INFINITY else min(1024, soft)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+        try:
+            with self.guide.verified_fresh_executor(script, marker, scope):
+                pass
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
     def test_custody_verification_retains_original_inode_until_command_returns(self):
         script = self.extraction / 'scripts/orbis-install-replace.py'

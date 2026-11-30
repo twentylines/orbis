@@ -35,7 +35,7 @@ STOCK_MODES = {
 STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
 STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
 STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
-STOCK_MIGRATION_RELEASES = {"v0.9.5", "v0.9.6"}
+STOCK_MIGRATION_RELEASES = {"v0.9.5", "v0.9.6", "v0.9.7"}
 # The reusable signed draft predates a correction to stock test registration.
 # Accept only the exact corrected fixture revision for this release source.
 STOCK_REHEARSAL_SOURCES = {
