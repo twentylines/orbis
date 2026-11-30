@@ -347,6 +347,48 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             R.read_progress(self.service, self.job)
 
+    def test_identical_progress_skips_sync_and_still_checks_operation_identity(self):
+        progress = R.Progress(self.launcher, self.service, self.boot, OBSERVER)
+        path = self.directory / 'component-progress.json'
+        endpoint = mock.Mock()
+        progress.browser = endpoint
+        with mock.patch.object(SERVICE, 'write_private', wraps=SERVICE.write_private) as writer:
+            progress.publish('installing')
+            first = path.read_bytes()
+            for _ in range(10):
+                progress.publish('installing')
+            self.assertEqual(writer.call_count, 1)
+            self.assertEqual(endpoint.publish.call_count, 11)
+            self.assertEqual(path.read_bytes(), first)
+
+            path.write_bytes(b'{')
+            progress.publish('installing')
+            self.assertEqual(writer.call_count, 2)
+            self.assertEqual(path.read_bytes(), first)
+
+            download = {'schema': 'orbis.download-progress.v1', 'phase': 'downloading', 'currentBytes': 1,
+                        'totalBytes': 10, 'totalKnown': True, 'alreadyCached': False, 'layersComplete': 0,
+                        'layersTotal': 1, 'updatedAt': 1}
+            progress.publish('downloading', download=download)
+            progress.publish('downloading', download=download)
+            self.assertEqual(writer.call_count, 3)
+            progress.publish('downloading', download={**download, 'currentBytes': 2, 'updatedAt': 2})
+            self.assertEqual(writer.call_count, 4)
+            self.assertEqual(R.read_progress(self.service, self.job)['job']['download']['currentBytes'], 2)
+
+            progress.publish('restarting')
+            self.assertEqual(writer.call_count, 5)
+            self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'restarting')
+
+            writer.reset_mock()
+            endpoint.reset_mock()
+            changed = {**self.job, 'worker': {**self.job['worker'], 'requestSha256': '0' * 64}}
+            self.job_file.write_text(json.dumps(changed))
+            with self.assertRaises(ValueError):
+                progress.publish('restarting')
+            writer.assert_not_called()
+            endpoint.publish.assert_not_called()
+
     def test_progress_retries_a_real_protected_read_after_atomic_journal_replacement(self):
         observed = threading.Event()
         saved = {'stage': 'downloading', 'targetDigest': self.target['digest']}

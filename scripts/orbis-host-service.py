@@ -2534,10 +2534,20 @@ class HostService:
         # The launcher's writer namespace guard pins ancestor/leaf identity
         # while permitting this atomic child replacement. The read-only
         # retained-authority directory seal deliberately rejects such writes.
-        with component_launcher().directory(directory):
-            write_private(directory / 'component-progress.json', {
-                'schema': 'orbis.component-upgrade-progress.v1',
-                'requestSha256': bootstrap.request_sha, 'progress': progress})
+        launcher = component_launcher()
+        path = directory / 'component-progress.json'
+        record = {'schema': 'orbis.component-upgrade-progress.v1',
+                  'requestSha256': bootstrap.request_sha, 'progress': progress}
+        expected = (json.dumps(record, separators=(',', ':')) + '\n').encode('utf-8')
+        with launcher.directory(directory) as folder:
+            try:
+                with launcher.protected_file(folder, path.name, len(expected)) as body:
+                    unchanged = body == expected
+            except (OSError, ValueError):
+                unchanged = False
+            # An unchanged protected record already represents this sample.
+            if not unchanged:
+                write_private(path, record)
 
     def publish_component_outcome(self, bootstrap, original, final):
         with self.lock:
