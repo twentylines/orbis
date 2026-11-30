@@ -87,20 +87,32 @@ def stock_start(runtime, arch):
     pinned = f'{STOCK}@{INDEX}'
     runtime.run(runtime.DOCKER + ['pull', pinned], timeout=300, code='stock-oci-pull-refused')
     inspection = ['image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}']
-    runtime.require(runtime.run(runtime.DOCKER + inspection + [pinned]) == f'{expected_image} linux/{arch}',
+    accepted_image_ids = {expected_image, INDEX}
+    runtime.require(runtime.run(runtime.DOCKER + inspection + [pinned]) in {
+        f'{image_id} linux/{arch}' for image_id in accepted_image_ids
+    },
                     'stock-oci-identity-refused')
     runtime.run(runtime.DOCKER + ['tag', pinned, f'{STOCK}:{TAG}'], code='stock-oci-tag-refused')
     runtime.run(compose + ['pull', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'],
                 timeout=300, code='stock-control-image-pull-refused')
     runtime.run(compose + ['up', '--detach', '--pull', 'never', '--no-build'], timeout=170, code='stock-start-refused')
+    stock_image = runtime.load('orbis-install-fresh').stock_controller_image
     deadline = time.monotonic() + 110
     while time.monotonic() < deadline:
         try:
             context, _ = runtime.http('GET', '/api/user-context')
             identity = runtime.run(runtime.DOCKER + ['inspect', '--format',
                 '{{.Config.Image}} {{.Image}} {{.State.Health.Status}}', 'runtipi'])
-            if context.get('isConfigured') is False and identity == f'{STOCK}:{TAG} {expected_image} healthy':
-                return
+            if context.get('isConfigured') is False:
+                if identity == f'{STOCK}:{TAG} {expected_image} healthy':
+                    return
+                if identity == f'{STOCK}:{TAG} {INDEX} healthy':
+                    # A containerd store reports the index ID. Inspect the selected
+                    # platform descriptor without recording the full environment.
+                    descriptor = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format',
+                        '{{json .ImageManifestDescriptor}}', 'runtipi']))
+                    if stock_image({'Image': INDEX, 'ImageManifestDescriptor': descriptor}) and descriptor['platform']['architecture'] == arch:
+                        return
         except (OSError, HTTPException, runtime.Refused):
             pass
         time.sleep(1)
@@ -613,7 +625,8 @@ def run(runtime, environment, result, target, release):
                     'stock-target-cli-volume-replaced')
     if mode == 'keep':
         runtime.require(cli_before == cli_after, 'stock-keep-cli-key-changed')
-        status, returned = link_access(runtime, cookie=runtime.session('login', old))
+        target_cookie = runtime.session('login', old)
+        status, returned = link_access(runtime, cookie=target_cookie)
         # Orbis adds API capability metadata alongside the saved links.
         runtime.require(status == 200 and returned['links'] == original_links['links'],
                         'stock-keep-account-links-changed')
@@ -634,10 +647,11 @@ def run(runtime, environment, result, target, release):
                         and cli_after[1]['sha256'] != cli_before[1]['sha256'], 'stock-fresh-revocation-refused')
         runtime.http('POST', '/api/auth/login', body=old, expect=(401,))
         new = {'username': 'new-stock-' + secrets.token_hex(8), 'password': secrets.token_urlsafe(32)}
-        runtime.session('register', new)
+        target_cookie = runtime.session('register', new)
         runtime.require(link_access(runtime, token=cli_token(cli_before[2]))[0] == 401, 'stock-fresh-retired-cli-key-accepted')
         runtime.require(query(runtime, 'SELECT id FROM public."user";') == '1'
                         and query(runtime, 'SELECT count(*) FROM public.link;') == '0', 'stock-fresh-account-state-refused')
+    runtime.build(target_cookie, target)
     runtime.require(link_access(runtime, token=cli_token(cli_after[2]))[0] == 200, 'stock-target-cli-access-refused')
     result.update(phase='complete', passed=True, stockAdoptionMode=mode, stockTargetVerified=True,
                   stockAppPreserved=True, stockCliContinuityVerified=True, stockOutcome='orbis-installed', target=target[0],

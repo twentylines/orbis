@@ -2,7 +2,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { Test } from '@nestjs/testing';
 import { type INestApplication, type NestMiddleware, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthGuard } from '../../auth/auth.guard';
 import { SystemController } from '../system.controller';
@@ -306,14 +306,23 @@ describe('SystemController certificate security', () => {
     expect(sensors.read).toHaveBeenCalledWith();
   });
 
-  it('requires authentication for build metadata and reports the installed version', async () => {
-    const denied = await request(app.getHttpServer()).get('/system/build');
-    expect(denied.status).toBe(401);
+  it.each([
+    ['v4.12.0', '4.12.0'],
+    ['4.12.0', '4.12.0'],
+    [undefined, null],
+  ])('requires authentication for build metadata and reports compatibility for %s', async (installed, compatibility) => {
+    vi.stubEnv('TIPI_VERSION', installed);
+    try {
+      const denied = await request(app.getHttpServer()).get('/system/build');
+      expect(denied.status).toBe(401);
 
-    const allowed = await request(app.getHttpServer()).get('/system/build').set('Authorization', 'Bearer cli-token');
-    expect(allowed.status).toBe(200);
-    expect(allowed.body.version).toBe(process.env.ORBIS_VERSION || 'development');
-    expect(allowed.body.runtipiCompatibility).toBe(process.env.TIPI_VERSION || null);
+      const allowed = await request(app.getHttpServer()).get('/system/build').set('Authorization', 'Bearer cli-token');
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.version).toBe(process.env.ORBIS_VERSION || 'development');
+      expect(allowed.body.runtipiCompatibility).toBe(compatibility);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('authenticates installed host software reads and returns only the fixed projection', async () => {

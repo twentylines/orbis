@@ -123,7 +123,7 @@ export class SystemController {
       version: process.env.ORBIS_VERSION || 'development',
       commit: process.env.ORBIS_COMMIT || null,
       imageDigest: process.env.ORBIS_IMAGE_DIGEST || null,
-      runtipiCompatibility: process.env.TIPI_VERSION || null,
+      runtipiCompatibility: process.env.TIPI_VERSION?.replace(/^v(?=\d)/, '') || null,
     };
   }
 
