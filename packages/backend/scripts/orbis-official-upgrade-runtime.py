@@ -2425,8 +2425,18 @@ def main():
         classes = (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError,
                    subprocess.SubprocessError)
         result['failureKind'] = next((kind.__name__ for kind in classes if isinstance(error, kind)), 'other')
-        result['fixtureFailureLine'] = next((frame.lineno for frame in reversed(traceback.extract_tb(error.__traceback__))
+        frames = traceback.extract_tb(error.__traceback__)
+        result['fixtureFailureLine'] = next((frame.lineno for frame in reversed(frames)
                                              if Path(frame.filename) == Path(__file__)), None)
+        if os.environ.get('DRAFT_UPGRADE_CASE') in STOCK_ADOPTION_CASES:
+            sources = {Path(__file__).with_name('orbis-official-stock-adoption.py'),
+                       Path(__file__).with_name('orbis-official-stock-rollback.py'),
+                       *(SCRIPTS / name for name in ('orbis-install-replace.py', 'orbis-install-fresh.py',
+                                                    'orbis-install-storage.py', 'orbis-install-detect.py'))}
+            location = next((frame for frame in reversed(frames) if Path(frame.filename) in sources), None)
+            if location is not None:
+                result['stockFailureFile'] = Path(location.filename).name
+                result['stockFailureLine'] = location.lineno
     if not result['passed']:
         failure_readback(os.environ, result)
     print(json.dumps(result, sort_keys=True))

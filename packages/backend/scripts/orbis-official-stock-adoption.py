@@ -289,12 +289,17 @@ def run(runtime, environment, result, target, release):
     runtime.require(query(runtime, LEDGER) == '34', 'stock-source-ledger-size-refused')
     # Stock Runtipi validates the first operator name as an email address.
     old = {'username': f'stock-{secrets.token_hex(8)}@example.com', 'password': secrets.token_urlsafe(32)}
+    result['phase'] = 'stock-source-register'
     old_cookie = runtime.session('register', old)
     marker = secrets.token_hex(16)
+    result['phase'] = 'stock-source-seed'
     seed(runtime, target, old_cookie, marker)
+    result['phase'] = 'stock-source-app-readback'
     original_app = app_data(runtime, marker)
+    result['phase'] = 'stock-source-cli-readback'
     cli_before = credential(runtime)
     runtime.require(link_access(runtime, token=cli_token(cli_before[2]))[0] == 200, 'stock-cli-source-access-refused')
+    result['phase'] = 'stock-source-link-readback'
     _, original_links = link_access(runtime, cookie=old_cookie)
     runtime.require(len(original_links['links']) == 1, 'stock-source-linked-record-refused')
     result.update(stockRelease=TAG, stockImageIndex=INDEX, stockCliArchiveSha256=SOURCES[arch][1],
