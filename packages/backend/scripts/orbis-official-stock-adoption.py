@@ -260,6 +260,43 @@ def authorize_fresh_fixture(runtime, manifest, user):
             runtime.require(authorized.verify()['planSha256'] == body['planSha256'], 'stock-fresh-fixture-authorization-refused')
 
 
+def replacement_failure(runtime, workdir, signals):
+    directories = list((workdir / 'custody').glob('*/transactions/replacement-*'))
+    if len(directories) != 1:
+        return {}
+    directory, = directories
+    child = directory / 'apply-0.stderr.json'
+    result = {'childStarted': child.is_file()}
+    if result['childStarted']:
+        _, evidence = runtime.installer_failure(child, signals)
+        if evidence.get('installerFailureSites'):
+            result['childSites'] = evidence['installerFailureSites']
+    journal = directory / 'transaction.json'
+    if journal.is_file() and journal.stat().st_size <= 8 * 1024 * 1024:
+        try:
+            record = json.loads(journal.read_bytes())
+        except (OSError, UnicodeError, ValueError):
+            return {**result, 'stage': 'unreadable'}
+        if not isinstance(record, dict):
+            return {**result, 'stage': 'unclassified'}
+        result['stage'] = record.get('stage') if record.get('stage') in {
+            'reviewed', 'checkpointing', 'checkpointed', 'retaining-original', 'holding', 'held',
+            'resetting', 'reset', 'resuming', 'resumed', 'committing', 'complete', 'rolled-back',
+        } else 'unclassified'
+        permit = record.get('ownershipPermit')
+        operation = permit.get('operationId') if isinstance(permit, dict) else None
+        if isinstance(operation, str) and re.fullmatch(r'[a-f0-9]{64}', operation):
+            root = runtime.ROOT
+            namespace = Path('/var/lib/orbis/state/installations') / hashlib.sha256(os.fsencode(str(root))).hexdigest()
+            binding = hashlib.sha256(json.dumps({'root': str(root)}, separators=(',', ':')).encode()).hexdigest()
+            prefix = f'.orbis-fresh-ownership-{binding}-{operation}'
+            phases = ('cutover', 'stock-mode-intent', 'stock-mode-prepared', 'hold', 'reset-intent', 'reset',
+                      'birth', 'resume', 'forward', 'normal', 'complete', 'rollback', 'restored', 'rolled-back',
+                      'abort', 'aborted')
+            result['phases'] = [phase for phase in phases if (namespace / f'{prefix}.{phase}.json').is_file()]
+    return result
+
+
 def guided_adoption(runtime, target, release, mode):
     workdir = runtime.WORK / 'stock-adoption'
     workdir.mkdir(mode=0o700)
@@ -302,6 +339,8 @@ def guided_adoption(runtime, target, release, mode):
                         phase = None
                     if phase in ('prepared', 'complete', 'rolled-back', 'recovery-required'):
                         evidence['installerSentinelPhase'] = phase
+        if evidence.get('installerStep') == 'apply-replacement':
+            evidence['installerReplacementEvidence'] = replacement_failure(runtime, workdir, signals)
         raise runtime.Refused(code, installerExitCode=completed.returncode, **evidence)
 
 
