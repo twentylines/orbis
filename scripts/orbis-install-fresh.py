@@ -7,6 +7,7 @@ written to the replacement journal.
 """
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -24,6 +25,13 @@ from pathlib import Path
 
 class FreshError(ValueError):
     pass
+
+
+# Config digests from the official stock 4.12.0 OCI index (amd64 and arm64).
+STOCK_412_IMAGES = frozenset({
+    "sha256:eafec50a372815ca84d5a501bf479f8a458c00c1bd277ff5536fa6cbcf6810e0",
+    "sha256:0b39afdb7a6f9939c52afc20d89fa8919015411d83121e0f1aafedb656a001c6",
+})
 
 
 def key_hash(key):
@@ -382,6 +390,32 @@ def cli_credential(volume, *, replace_reviewed=None):
         raise FreshError("CLI credential rotation needs recovery; preserve the stopped installation") from None
 
 
+def stock_generated_key(root, raw, key):
+    """Check the mounted key generated after an official stock first boot."""
+    if raw.get("Image") not in STOCK_412_IMAGES or not re.fullmatch(r"[a-f0-9]{64}", key):
+        return False
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        directory_fd = os.open(root / "state", flags | os.O_DIRECTORY)
+        try:
+            fd = os.open("seed", flags | os.O_NONBLOCK, dir_fd=directory_fd)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != 64
+                        or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                    return False
+                seed = stream.read(65)
+                if (not re.fullmatch(rb"[a-f0-9]{64}", seed)
+                        or _seal(info) != _seal(os.fstat(stream.fileno()))
+                        or _seal(info) != _seal(os.stat("seed", dir_fd=directory_fd, follow_symlinks=False))):
+                    return False
+                return hmac.compare_digest(hmac.digest(seed, b"jwt_secret", "sha256").hex(), key)
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        return False
+
+
 def review(root, reader, raw, database, *, cli_volume=None):
     mounts = {item["Destination"]: item for item in raw["Mounts"]}
     paths = {"state": root / "state", "cache": root / "cache", "environment": root / ".env"}
@@ -397,8 +431,10 @@ def review(root, reader, raw, database, *, cli_volume=None):
     auth = authentication(root)
     cache(root / "cache/cache.sqlite")
     _, key, _, _ = environment(root)
-    values = dict(item.split("=", 1) for item in raw["Config"].get("Env", []) if "=" in item)
-    if values.get("JWT_SECRET") not in (None, key):
+    signing_keys = [item.partition("=")[2] for item in raw["Config"].get("Env", []) if item.startswith("JWT_SECRET=")]
+    if signing_keys and signing_keys != [key] and not (
+        signing_keys == [""] and cli_volume is not None and stock_generated_key(root, raw, key)
+    ):
         raise FreshError("The running controller uses a different signing key from its environment file")
     compose_intent(root, reader)
     result = {"paths": paths, "accounts": accounts(reader, database), "jwtHash": key_hash(key), "authentication": auth}

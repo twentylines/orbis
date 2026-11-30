@@ -325,8 +325,14 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                           side_effect=lambda _run, case, _work: receipts.get(case) or seal(case, env=env)):
             self.assertNotIn(field, gate.chosen_pair(runs, None, Path(".")))
 
-    def test_095_requires_all_stock_cases_in_both_promotion_phases(self):
-        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG=gate.STOCK_MIGRATION_RELEASE)
+    def test_stock_releases_require_all_stock_cases_in_both_promotion_phases(self):
+        self.assertEqual(gate.STOCK_MIGRATION_RELEASES, {"v0.9.5", "v0.9.6"})
+        for tag in sorted(gate.STOCK_MIGRATION_RELEASES):
+            with self.subTest(tag=tag):
+                self.assert_stock_promotion_cases(tag)
+
+    def assert_stock_promotion_cases(self, tag):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG=tag)
         runs = {case: run for run, case in enumerate(sorted(gate.STABLE_STOCK_REQUIRED), 700)}
         regular = {case: runs[case] for case in gate.STABLE_REQUIRED}
         with (
@@ -349,7 +355,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 gate.chosen_pair({**runs, "stock-412-keep": runs[gate.SAME_RUNTIME]}, None, Path("."))
 
     def test_stock_receipt_binds_mode_architecture_outcome_and_release_bytes(self):
-        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG=gate.STOCK_MIGRATION_RELEASE)
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.4", DRAFT_TARGET_TAG="v0.9.6")
         pair = seal(gate.SAME_RUNTIME, env=env)
         target = {"commit": pair["commit"], **pair["target"]}
         upstream = {"tag": "v4.12.0", "imageIndex": "sha256:" + "9" * 64, "cliSha256": "8" * 64}

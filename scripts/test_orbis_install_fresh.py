@@ -1,3 +1,4 @@
+import hmac
 import importlib.util
 import json
 import os
@@ -67,6 +68,54 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(self.cache_count(), 7)
         self.assertNotIn("original-controller-secret", json.dumps(value))
         self.assertNotIn("credential-fixture", json.dumps(value))
+
+    def test_stock_first_boot_accepts_only_its_verified_persisted_key(self):
+        seed = b"0123456789abcdef" * 4
+        key = hmac.digest(seed, b"jwt_secret", "sha256").hex()
+        seed_file = self.root / "state/seed"
+        seed_file.write_bytes(seed)
+        seed_file.chmod(0o600)
+        environment = f"JWT_SECRET={key}\n"
+        (self.root / ".env").write_text(environment)
+        self.raw["Config"]["Env"] = ["JWT_SECRET="]
+        with mock.patch.object(FRESH, "cli_credential", return_value={"fixture": True}):
+            for image in FRESH.STOCK_412_IMAGES:
+                with self.subTest(image=image):
+                    self.raw["Image"] = image
+                    reviewed = self.plan(cli_volume={"Source": "fixture"})
+                    self.assertEqual(reviewed["jwtHash"], FRESH.key_hash(key))
+                    self.assertNotIn(key, json.dumps(reviewed))
+            with self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
+                self.plan()
+        self.assertEqual((self.root / ".env").read_text(), environment)
+        self.assertEqual(seed_file.read_bytes(), seed)
+        self.assertEqual(self.cache_count(), 7)
+
+    def test_stock_first_boot_refuses_unknown_images_seed_changes_and_overrides(self):
+        seed = b"0123456789abcdef" * 4
+        key = hmac.digest(seed, b"jwt_secret", "sha256").hex()
+        seed_file = self.root / "state/seed"
+        seed_file.write_bytes(seed)
+        seed_file.chmod(0o600)
+        (self.root / ".env").write_text(f"JWT_SECRET={key}\n")
+        volume = {"Source": "fixture"}
+        stock_image = sorted(FRESH.STOCK_412_IMAGES)[0]
+        for image, env in (
+            ("sha256:" + "a" * 64, ["JWT_SECRET="]),
+            (stock_image, ["JWT_SECRET=custom"]),
+            (stock_image, ["JWT_SECRET=", f"JWT_SECRET={key}"]),
+        ):
+            with self.subTest(image=image, variable_count=len(env)), self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
+                self.raw["Image"] = image
+                self.raw["Config"]["Env"] = env
+                self.plan(cli_volume=volume)
+        self.raw["Image"] = stock_image
+        self.raw["Config"]["Env"] = ["JWT_SECRET="]
+        for content, permissions in ((b"1" * 64, 0o600), (seed, 0o644)):
+            with self.subTest(permissions=permissions), self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
+                seed_file.write_bytes(content)
+                seed_file.chmod(permissions)
+                self.plan(cli_volume=volume)
 
     def test_cache_revokes_every_credential_form_including_unprefixed_totp(self):
         FRESH.cache(self.db, clear=True)

@@ -35,7 +35,7 @@ STOCK_MODES = {
 STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
 STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
 STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
-STOCK_MIGRATION_RELEASE = "v0.9.5"
+STOCK_MIGRATION_RELEASES = {"v0.9.5", "v0.9.6"}
 # The reusable signed draft predates a correction to stock test registration.
 # Accept only the exact corrected fixture revision for this release source.
 STOCK_REHEARSAL_SOURCES = {
@@ -313,8 +313,8 @@ def chosen_pair(case_runs, public_run, work):
          "Stable promotion requires fresh install and update evidence on both architectures.")
     need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
     need(
-        (pair["target"]["tag"] == STOCK_MIGRATION_RELEASE) == (cases == STABLE_STOCK_REQUIRED),
-        "Orbis 0.9.5 promotion requires native stock Keep, Fresh and rollback on both architectures.",
+        (pair["target"]["tag"] in STOCK_MIGRATION_RELEASES) == (cases == STABLE_STOCK_REQUIRED),
+        "Stock migration promotion requires native stock Keep, Fresh and rollback on both architectures.",
     )
     for case in sorted(cases & STOCK_REQUIRED):
         download_stock_receipt(case_runs[case], case, work, pair)
