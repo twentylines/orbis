@@ -260,8 +260,45 @@ def authorize_fresh_fixture(runtime, manifest, user):
             runtime.require(authorized.verify()['planSha256'] == body['planSha256'], 'stock-fresh-fixture-authorization-refused')
 
 
+REPLACEMENT_STAGES = {
+    'reviewed', 'checkpointing', 'checkpointed', 'converting-database', 'database-converted',
+    'retaining-original', 'holding', 'held', 'resetting', 'reset', 'resuming', 'resumed',
+    'committing', 'complete', 'rolling-back', 'rolled-back',
+}
+
+
+def replacement_directories(workdir):
+    return list((workdir / 'custody').glob('*/transactions/replacement-*'))
+
+
+def capture_replacement_progress(workdir, progress):
+    directories = replacement_directories(workdir)
+    if len(directories) != 1:
+        return
+    journal = directories[0] / 'transaction.json'
+    try:
+        if journal.stat().st_size > 8 * 1024 * 1024:
+            return
+        record = json.loads(journal.read_bytes())
+    except (OSError, UnicodeError, ValueError):
+        return
+    stage = record.get('stage') if isinstance(record, dict) else None
+    if not isinstance(stage, str) or stage not in REPLACEMENT_STAGES:
+        return
+    observation = {'stage': stage}
+    phase, candidate = record.get('candidatePhase'), record.get('candidate')
+    if phase in ('hold', 'resume', 'normal'):
+        observation['candidatePhase'] = phase
+    if isinstance(candidate, dict):
+        observation['candidate'] = 'validated' if candidate.get('validated') is True else 'created'
+    elif isinstance(record.get('createdId'), str):
+        observation['candidate'] = 'created'
+    if len(progress) < 48 and (not progress or observation != progress[-1]):
+        progress.append(observation)
+
+
 def replacement_failure(runtime, workdir, signals):
-    directories = list((workdir / 'custody').glob('*/transactions/replacement-*'))
+    directories = replacement_directories(workdir)
     if len(directories) != 1:
         return {}
     directory, = directories
@@ -279,10 +316,7 @@ def replacement_failure(runtime, workdir, signals):
             return {**result, 'stage': 'unreadable'}
         if not isinstance(record, dict):
             return {**result, 'stage': 'unclassified'}
-        result['stage'] = record.get('stage') if record.get('stage') in {
-            'reviewed', 'checkpointing', 'checkpointed', 'retaining-original', 'holding', 'held',
-            'resetting', 'reset', 'resuming', 'resumed', 'committing', 'complete', 'rolled-back',
-        } else 'unclassified'
+        result['stage'] = record.get('stage') if record.get('stage') in REPLACEMENT_STAGES else 'unclassified'
         permit = record.get('ownershipPermit')
         operation = permit.get('operationId') if isinstance(permit, dict) else None
         if isinstance(operation, str) and re.fullmatch(r'[a-f0-9]{64}', operation):
@@ -294,6 +328,16 @@ def replacement_failure(runtime, workdir, signals):
                       'birth', 'resume', 'forward', 'normal', 'complete', 'rollback', 'restored', 'rolled-back',
                       'abort', 'aborted')
             result['phases'] = [phase for phase in phases if (namespace / f'{prefix}.{phase}.json').is_file()]
+            rollback = namespace / f'{prefix}.rollback.json'
+            try:
+                if rollback.stat().st_size <= 65536:
+                    data = json.loads(rollback.read_bytes())
+                    if data.get('operationId') == operation and data.get('name') == 'rollback':
+                        staged = data['data'].get('staged')
+                        if type(staged) is bool:
+                            result['stagedBeforeRollback'] = staged
+            except (OSError, UnicodeError, ValueError, AttributeError, KeyError):
+                pass
     return result
 
 
@@ -304,14 +348,27 @@ def guided_adoption(runtime, target, release, mode):
     launcher, signals, _ = release
     nightly = ['--accept-nightly'] if channel == 'nightly' else []
     log_path = workdir / 'installer.log'
-    with log_path.open('xb') as log:
-        completed = subprocess.run([sys.executable, '-I', '-B', str(launcher), '--work-dir', str(workdir / 'custody'),
-                                    '--root', str(runtime.ROOT), '--docker-context', 'default', '--channel', channel,
-                                    '--mode', mode,
-                                    '--yes', '--host-writers-stopped', '--no-animation', '--no-color', *nightly],
-                                   env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                   check=False, timeout=900)
-    if completed.returncode:
+    progress = []
+    command = [sys.executable, '-I', '-B', str(launcher), '--work-dir', str(workdir / 'custody'),
+               '--root', str(runtime.ROOT), '--docker-context', 'default', '--channel', channel,
+               '--mode', mode, '--yes', '--host-writers-stopped', '--no-animation', '--no-color', *nightly]
+    with log_path.open('xb') as log, subprocess.Popen(
+        command, env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+    ) as process:
+        deadline = time.monotonic() + 900
+        try:
+            while process.poll() is None:
+                capture_replacement_progress(workdir, progress)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, 900)
+                time.sleep(min(remaining, 0.2))
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        capture_replacement_progress(workdir, progress)
+    if process.returncode:
         code, evidence = runtime.installer_failure(log_path, signals)
         if evidence.get('installerStep') == 'enable-sentinel':
             directories = list((workdir / 'custody').glob('*/transactions/sentinel-install-*'))
@@ -341,7 +398,8 @@ def guided_adoption(runtime, target, release, mode):
                         evidence['installerSentinelPhase'] = phase
         if evidence.get('installerStep') == 'apply-replacement':
             evidence['installerReplacementEvidence'] = replacement_failure(runtime, workdir, signals)
-        raise runtime.Refused(code, installerExitCode=completed.returncode, **evidence)
+            evidence['installerReplacementProgress'] = progress
+        raise runtime.Refused(code, installerExitCode=process.returncode, **evidence)
 
 
 def run(runtime, environment, result, target, release):
