@@ -645,7 +645,10 @@ def run(runtime, environment, result, target, release):
         context, _ = runtime.http('GET', '/api/user-context')
         runtime.require(context.get('isConfigured') is False and link_access(runtime, cookie=old_cookie)[0] == 401
                         and cli_after[1]['sha256'] != cli_before[1]['sha256'], 'stock-fresh-revocation-refused')
-        runtime.http('POST', '/api/auth/login', body=old, expect=(401,))
+        rejection, cookies = runtime.http('POST', '/api/auth/login', body=old, expect=(400,))
+        runtime.require(isinstance(rejection, dict)
+                        and rejection.get('message') == 'AUTH_ERROR_INVALID_CREDENTIALS'
+                        and not cookies, 'stock-fresh-retired-password-not-rejected')
         new = {'username': 'new-stock-' + secrets.token_hex(8), 'password': secrets.token_urlsafe(32)}
         target_cookie = runtime.session('register', new)
         runtime.require(link_access(runtime, token=cli_token(cli_before[2]))[0] == 401, 'stock-fresh-retired-cli-key-accepted')
