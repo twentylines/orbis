@@ -770,6 +770,9 @@ class HostEnableTests(unittest.TestCase):
         return self.status
 
     def docker(self, context, arguments, root):
+        if arguments[0] == "inspect":
+            self.assertIn(ENABLE.READ_ONLY_CONFIG + "=true", arguments[-2])
+            return subprocess.CompletedProcess([], 0, stdout="")
         self.events.append("recreated")
         self.assertGreaterEqual(self.events.count("authenticated"), 2)
         self.assertLess(self.events.index("started"), self.events.index("authenticated"))
@@ -790,6 +793,17 @@ class HostEnableTests(unittest.TestCase):
         self.assertFalse((self.root / "orbis-host-compose.yml").exists())
         self.assertEqual(ENABLE.HOST.saved_state(self.root), self.before)
         self.assertNotIn("recreated", self.events)
+
+    def interrupt_recreation(self, *, read_only_config=False):
+        def inspect_then_interrupt(context, arguments, root):
+            if arguments[0] == "inspect":
+                self.assertIn(ENABLE.READ_ONLY_CONFIG + "=true", arguments[-2])
+                return subprocess.CompletedProcess([], 0, stdout="yes\n" if read_only_config else "")
+            raise Interrupted()
+
+        with mock.patch.object(ENABLE.HOST, "docker", side_effect=inspect_then_interrupt), self.assertRaises(Interrupted):
+            self.run_enable()
+        self.assertEqual(self.record()["stage"], "restarting-controller")
 
     def test_listener_is_authenticated_before_override_and_controller_recreation(self):
         original = self.authenticated
@@ -902,6 +916,17 @@ class HostEnableTests(unittest.TestCase):
         self.assertEqual(ENABLE.HOST.saved_state(self.root), self.record()["after"])
         self.assertEqual(self.app.read_bytes(), b"accepted app data")
 
+    def test_stock_fresh_read_only_startup_survives_host_attachment_and_resume(self):
+        self.interrupt_recreation(read_only_config=True)
+        self.assertIs(self.record()["readOnlyConfig"], True)
+        override = self.root / "orbis-host-compose.yml"
+        environment = json.loads(override.read_text())["services"]["runtipi"]["environment"]
+        self.assertEqual(environment[ENABLE.READ_ONLY_CONFIG], "true")
+        self.assertEqual(self.record()["after"]["files"][override.name], ENABLE.HOST.file_digest(override))
+        self.run_enable()
+        self.assertEqual(self.record()["stage"], "complete")
+        self.assertEqual(self.record()["before"]["files"][".env"], ENABLE.HOST.file_digest(self.root / ".env"))
+
     def test_healthy_existing_v1_helper_reuses_without_journal_or_unit_migration(self):
         path = ENABLE.journal_path(self.root, "test"); path.parent.mkdir(mode=0o700)
         old = {"schema": "orbis.host-enable.v1", "stage": "complete", "root": str(self.root), "dockerContext": "test", "sources": {"old": "source"}}
@@ -913,9 +938,7 @@ class HostEnableTests(unittest.TestCase):
         self.assertNotIn("recreated", self.events)
 
     def test_interrupted_recreation_can_recover_owned_stopped_controller(self):
-        with mock.patch.object(ENABLE.HOST, "docker", side_effect=Interrupted), self.assertRaises(Interrupted):
-            self.run_enable()
-        self.assertEqual(self.record()["stage"], "restarting-controller")
+        self.interrupt_recreation()
         stopped = {**HEALTHY, "state": "exited", "health": "none"}
         self.status = {**self.status, "coreHealth": "none"}
         def recreate(context, arguments, root):
@@ -928,16 +951,14 @@ class HostEnableTests(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), b"accepted app data")
 
     def test_resume_never_recreates_absent_or_foreign_controller(self):
-        with mock.patch.object(ENABLE.HOST, "docker", side_effect=Interrupted), self.assertRaises(Interrupted):
-            self.run_enable()
+        self.interrupt_recreation()
         for core in ({"state": "absent"}, {**HEALTHY, "image": "foreign@sha256:unknown"}):
             with self.subTest(core=core), mock.patch.object(ENABLE.HOST, "current_core", return_value=core), mock.patch.object(ENABLE.HOST, "docker") as docker, self.assertRaisesRegex(ValueError, "healthy at its published image"):
                 self.run_enable()
             docker.assert_not_called()
 
     def test_post_transition_enrollment_rewind_is_not_adopted(self):
-        with mock.patch.object(ENABLE.HOST, "docker", side_effect=Interrupted), self.assertRaises(Interrupted):
-            self.run_enable()
+        self.interrupt_recreation()
         ENABLE.HOST.write_state(self.root, self.before)
         with mock.patch.object(ENABLE.HOST, "docker") as docker, self.assertRaisesRegex(ValueError, "journal-bound"):
             self.run_enable()
@@ -945,8 +966,7 @@ class HostEnableTests(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), b"accepted app data")
 
     def test_recovery_stage_survives_another_listener_interruption(self):
-        with mock.patch.object(ENABLE.HOST, "docker", side_effect=Interrupted), self.assertRaises(Interrupted):
-            self.run_enable()
+        self.interrupt_recreation()
         stopped = {**HEALTHY, "state": "exited", "health": "none"}
         with mock.patch.object(ENABLE.HOST, "current_core", return_value=stopped), mock.patch.object(ENABLE, "_require_listener", side_effect=[None, Interrupted]), self.assertRaises(Interrupted):
             self.run_enable()

@@ -24,6 +24,7 @@ SPEC.loader.exec_module(APPS)
 SCHEMA = "orbis.host-enable.v2"
 STATE_DIR = Path("/var/lib/orbis/state")
 STAGES = {"prepared", "service-starting", "attaching", "mount-prepared", "restarting-controller", "verifying", "complete"}
+READ_ONLY_CONFIG = "ORBIS_INSTALLER_READ_ONLY_CONFIG"
 
 
 def read_record(path):
@@ -39,8 +40,22 @@ def read_record(path):
     return value
 
 
-def content():
-    return json.dumps({"services": {"runtipi": {"environment": {"ORBIS_HOST_SOCKET": str(SETUP.SOCKET_FILE)}, "volumes": [{"type": "bind", "source": str(SETUP.SOCKET_FILE.parent), "target": "/run/orbis", "read_only": True, "bind": {"create_host_path": True}}]}}}, indent=2) + "\n"
+def content(*, read_only_config=False):
+    environment = {"ORBIS_HOST_SOCKET": str(SETUP.SOCKET_FILE)}
+    if read_only_config:
+        environment[READ_ONLY_CONFIG] = "true"
+    return json.dumps({"services": {"runtipi": {"environment": environment, "volumes": [{"type": "bind", "source": str(SETUP.SOCKET_FILE.parent), "target": "/run/orbis", "read_only": True, "bind": {"create_host_path": True}}]}}}, indent=2) + "\n"
+
+
+def controller_read_only_config(root, context):
+    # Stock Fresh starts with the reviewed environment in memory. Carry only
+    # this startup flag into Compose without returning any controller secrets.
+    template = '{{range .Config.Env}}{{if eq . "' + READ_ONLY_CONFIG + '=true"}}yes{{end}}{{end}}'
+    result = HOST.docker(context, ["inspect", "--type", "container", "--format", template, "runtipi"], root)
+    observed = result.stdout.strip()
+    if result.returncode or observed not in ("", "yes"):
+        raise ValueError("The controller startup configuration could not be verified")
+    return observed == "yes"
 
 
 def journal_path(root, context):
@@ -155,11 +170,11 @@ def _require_listener(root, context, manifest, *, recovering=False, credentials_
         time.sleep(0.4)
 
 
-def _write_override(root, override):
+def _write_override(root, override, body):
     descriptor, name = tempfile.mkstemp(prefix=".orbis-host-compose-", dir=root)
     temporary = Path(name)
     with os.fdopen(descriptor, "w") as file:
-        file.write(content())
+        file.write(body)
         file.flush()
         os.fsync(file.fileno())
     if override.exists() or override.is_symlink():
@@ -204,6 +219,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
                     or record.get("sourceCustodyDirectory") != custody_directory
                     or type(record.get('credentialsOnly', False)) is not bool
                     or record.get('credentialsOnly', False) != credentials_only
+                    or type(record.get('readOnlyConfig', False)) is not bool
                     or record.get("stage") not in STAGES):
                 raise ValueError("Resume host setup using its original verified installer sources; incompatible journals require independent review")
         _require_no_operation(root)
@@ -217,9 +233,13 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
                 raise ValueError("Review the existing host service override before enabling it")
             if any(target.exists() or target.is_symlink() for target in (SETUP.INSTALL_DIR, SETUP.ENV_FILE, SETUP.UNIT_FILE)):
                 raise ValueError("An existing host service must be repaired or upgraded separately")
-            after = {**before, "files": {**before["files"], "orbis-host-compose.yml": hashlib.sha256(content().encode()).hexdigest()}}
+            read_only_config = controller_read_only_config(root, context)
+            body = content(read_only_config=read_only_config)
+            after = {**before, "files": {**before["files"], "orbis-host-compose.yml": hashlib.sha256(body.encode()).hexdigest()}}
             record = {"schema": SCHEMA, "root": str(root), "dockerContext": context, "manifest": manifest,
                       "before": before, "after": after, "sources": hashes, "stage": "prepared"}
+            if read_only_config:
+                record['readOnlyConfig'] = True
             if credentials_only:
                 record['credentialsOnly'] = True
             if source_custody is not None:
@@ -235,14 +255,15 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
             raise ValueError("The installed host service needs diagnosis; a completed setup cannot be replayed")
         recovering = record["stage"] in {"restarting-controller", "verifying"}
         manifest, before = record["manifest"], record["before"]
-        after = {**before, "files": {**before["files"], "orbis-host-compose.yml": hashlib.sha256(content().encode()).hexdigest()}}
+        body = content(read_only_config=record.get('readOnlyConfig', False))
+        after = {**before, "files": {**before["files"], "orbis-host-compose.yml": hashlib.sha256(body.encode()).hexdigest()}}
         if record.get("after") != after or "orbis-host-compose.yml" in before["files"]:
             raise ValueError("The host setup fingerprint transition is invalid")
         for name, expected in before["files"].items():
             if HOST.file_digest(root / name) != expected:
                 raise ValueError("Installation configuration changed during host setup; preserve its journal")
         attached = override.exists() or override.is_symlink()
-        if attached and (override.is_symlink() or not override.is_file() or override.read_text() != content()):
+        if attached and (override.is_symlink() or not override.is_file() or override.read_text() != body):
             raise ValueError("The host socket override changed during setup")
         saved = HOST.saved_state(root)
         if record["stage"] in {"prepared", "service-starting"}:
@@ -253,7 +274,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
             raise ValueError("The journal-bound host setup enrollment changed")
         if record["stage"] not in {"prepared", "service-starting"}:
             if not attached:
-                _write_override(root, override)
+                _write_override(root, override, body)
             if HOST.installation_fingerprint(root, manifest, context) != after:
                 raise ValueError("The generated host setup fingerprint changed")
             if saved == before:
@@ -287,7 +308,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
         if original:
             record["stage"] = "attaching"
             APPS.write_journal(path, record)
-            _write_override(root, override)
+            _write_override(root, override, body)
             if HOST.installation_fingerprint(root, manifest, context) != after:
                 raise ValueError("The generated host setup fingerprint changed")
             HOST.require_current_state(root, before)
