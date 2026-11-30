@@ -54,9 +54,8 @@
     content: "";
     position: absolute;
     z-index: -1;
-    inset: 0;
+    inset: calc(-1 * var(--desktop-header-sample-top)) 0 0;
     pointer-events: none;
-    background: var(--desktop-header-edge-fill);
     -webkit-backdrop-filter: var(--desktop-header-blur);
     backdrop-filter: var(--desktop-header-blur);
     mask-image: var(--desktop-header-mask);

@@ -213,8 +213,16 @@
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
   --desktop-header-blur: blur(10px);
-  --desktop-header-edge-fill: linear-gradient(to bottom, var(--desktop-pane-surface), transparent 34%);
-  --desktop-header-mask: linear-gradient(to bottom, black 0% 44%, rgb(0 0 0 / 86%) 64%, rgb(0 0 0 / 36%) 86%, transparent);
+  /* Sample above the visible edge so the blur reaches the top evenly. */
+  --desktop-header-sample-top: 12px;
+  --desktop-header-mask: linear-gradient(
+    to bottom,
+    transparent 0 var(--desktop-header-sample-top),
+    black var(--desktop-header-sample-top) calc(44% + var(--desktop-header-sample-top) * 0.56),
+    rgb(0 0 0 / 86%) calc(64% + var(--desktop-header-sample-top) * 0.36),
+    rgb(0 0 0 / 36%) calc(86% + var(--desktop-header-sample-top) * 0.14),
+    transparent
+  );
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
   position: relative;
@@ -236,11 +244,10 @@
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: calc(-1 * var(--desktop-header-sample-top)) 0 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: var(--desktop-header-edge-fill);
   -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
   mask-image: var(--desktop-header-mask);
