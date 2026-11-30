@@ -287,7 +287,8 @@ def run(runtime, environment, result, target, release):
     user = shared_fixture_root(runtime, environment) if mode == 'fresh' else None
     stock_start(runtime, arch)
     runtime.require(query(runtime, LEDGER) == '34', 'stock-source-ledger-size-refused')
-    old = {'username': 'stock-' + secrets.token_hex(8), 'password': secrets.token_urlsafe(32)}
+    # Stock Runtipi validates the first operator name as an email address.
+    old = {'username': f'stock-{secrets.token_hex(8)}@example.com', 'password': secrets.token_urlsafe(32)}
     old_cookie = runtime.session('register', old)
     marker = secrets.token_hex(16)
     seed(runtime, target, old_cookie, marker)
