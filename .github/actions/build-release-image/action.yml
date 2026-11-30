@@ -1,0 +1,51 @@
+name: Build release image
+description: Build both platform images and keep the OCI archive local for inspection.
+
+inputs:
+  output-directory:
+    description: Workspace directory for the OCI base and final archive.
+    required: true
+  tag:
+    description: Release identity recorded in the archive.
+    required: true
+  runtipi-compatibility:
+    description: Runtime version used by the image.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-qemu-action@v4
+    - uses: docker/setup-buildx-action@v4
+
+    # Normalize the runtime base while retaining the file timestamps the frontend serves.
+    - name: Build a reproducible runtime base
+      id: runtime
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        platforms: linux/amd64,linux/arm64
+        target: runner_base
+        push: false
+        provenance: false
+        outputs: type=oci,dest=${{ inputs.output-directory }}/runtime-base,tar=false,compression=gzip,rewrite-timestamp=true
+        build-args: SOURCE_DATE_EPOCH=0
+
+    - name: Build both platforms into a local OCI archive
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        platforms: linux/amd64,linux/arm64
+        push: false
+        outputs: type=oci,dest=${{ inputs.output-directory }}/image.oci.tar,compression=gzip
+        build-contexts: runner_base=oci-layout://${{ inputs.output-directory }}/runtime-base@${{ steps.runtime.outputs.digest }}
+        tags: ghcr.io/${{ github.repository }}:${{ inputs.tag }}
+        build-args: |
+          TIPI_VERSION=${{ inputs.runtipi-compatibility }}
+          LOCAL=true
+          ORBIS_VERSION=${{ inputs.tag }}
+          ORBIS_COMMIT=${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ inputs.tag }}

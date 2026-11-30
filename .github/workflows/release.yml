@@ -71,9 +71,6 @@ jobs:
             git tag "$RELEASE_TAG" "$GITHUB_SHA"
           fi
 
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-
       - name: Carry the source-bound critical fix marker
         id: watermark
         env:
@@ -83,38 +80,12 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: python3 scripts/orbis-release-watermark.py --tag "$RELEASE_TAG" --channel "$RELEASE_CHANNEL" --priority "$RELEASE_PRIORITY" --commit "$RELEASE_SHA" --notes "releases/${RELEASE_TAG}.md" --notes-output release-notes.md --github-output "$GITHUB_OUTPUT"
 
-      # Keep installed runtime layers reusable while preserving the timestamps of served frontend files.
-      - name: Build a reproducible runtime base
-        id: runtime
-        uses: docker/build-push-action@v7
+      - name: Build the release archive
+        uses: ./.github/actions/build-release-image
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          target: runner_base
-          push: false
-          provenance: false
-          outputs: type=oci,dest=${{ env.RELEASE_DIR }}/runtime-base,tar=false,compression=gzip,rewrite-timestamp=true
-          build-args: SOURCE_DATE_EPOCH=0
-
-      - name: Build both platforms into a local OCI archive
-        id: image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: false
-          outputs: type=oci,dest=${{ env.RELEASE_DIR }}/image.oci.tar,compression=gzip
-          build-contexts: runner_base=oci-layout://${{ env.RELEASE_DIR }}/runtime-base@${{ steps.runtime.outputs.digest }}
-          tags: ghcr.io/${{ github.repository }}:${{ env.RELEASE_TAG }}
-          build-args: |
-            TIPI_VERSION=${{ env.RUNTIPI_COMPATIBILITY }}
-            LOCAL=true
-            ORBIS_VERSION=${{ env.RELEASE_TAG }}
-            ORBIS_COMMIT=${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
+          output-directory: ${{ env.RELEASE_DIR }}
+          tag: ${{ env.RELEASE_TAG }}
+          runtipi-compatibility: ${{ env.RUNTIPI_COMPATIBILITY }}
 
       - name: Read the local multi-platform image identity
         id: identity

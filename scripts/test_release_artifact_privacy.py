@@ -747,9 +747,8 @@ class ArtifactTests(unittest.TestCase):
 
     def test_workflow_builds_and_inspects_before_any_publication(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
-        self.assertIn('push: false', workflow)
+        self.assertIn('uses: ./.github/actions/build-release-image', workflow)
         self.assertNotIn('push: true', workflow)
-        self.assertIn('outputs: type=oci,', workflow)
         self.assertLess(workflow.index('privacy.py scan '), workflow.index('privacy.py publish '))
         self.assertLess(workflow.index('privacy.py publish '), workflow.index('gh release create'))
         self.assertLess(workflow.index('privacy.py verify '), workflow.index('gh release create'))
@@ -757,18 +756,31 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('RELEASE_TAG: ${{ inputs.tag || github.ref_name }}', workflow)
         self.assertIn('DOCKER_BUILD_RECORD_UPLOAD: \'false\'', workflow)
 
-    def test_only_the_local_runtime_base_normalizes_timestamps(self):
+    def test_shared_image_build_normalizes_only_the_local_runtime_base(self):
         project = Path(__file__).resolve().parent.parent
-        for name in ('release', 'candidate'):
-            with self.subTest(workflow=name):
-                workflow = (project / f'.github/workflows/{name}.yml').read_text()
-                base, final = workflow.split('      - name: Build both platforms into a local OCI archive\n', 1)
-                self.assertIn('target: runner_base', base)
-                self.assertIn('build-args: SOURCE_DATE_EPOCH=0', base)
-                self.assertIn('runtime-base,tar=false,compression=gzip,rewrite-timestamp=true', base)
-                self.assertIn('runner_base=oci-layout://${{ env.RELEASE_DIR }}/runtime-base@${{ steps.runtime.outputs.digest }}', final)
-                self.assertNotIn('rewrite-timestamp', final)
-                self.assertNotIn('SOURCE_DATE_EPOCH', final)
+        action = (project / '.github/actions/build-release-image/action.yml').read_text()
+        base, final = action.split('    - name: Build both platforms into a local OCI archive\n', 1)
+        self.assertIn('target: runner_base', base)
+        self.assertIn('build-args: SOURCE_DATE_EPOCH=0', base)
+        self.assertIn('runtime-base,tar=false,compression=gzip,rewrite-timestamp=true', base)
+        self.assertIn('runner_base=oci-layout://${{ inputs.output-directory }}/runtime-base@${{ steps.runtime.outputs.digest }}', final)
+        self.assertIn('outputs: type=oci,', final)
+        self.assertNotIn('rewrite-timestamp', final)
+        self.assertNotIn('SOURCE_DATE_EPOCH', final)
+        for stage in (base, final):
+            self.assertIn('push: false', stage)
+            self.assertNotIn('push: true', stage)
+        self.assertNotIn('upload-artifact', action)
+
+    def test_image_check_completes_inspection_without_publication(self):
+        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release-image-check.yml').read_text()
+        self.assertIn('permissions:\n  contents: read', workflow)
+        self.assertIn('DOCKER_BUILD_RECORD_UPLOAD: \'false\'', workflow)
+        self.assertIn('uses: ./.github/actions/build-release-image', workflow)
+        self.assertLess(workflow.index('privacy.py identity '), workflow.index('orbis-installer-bundle.py '))
+        self.assertLess(workflow.index('orbis-installer-bundle.py '), workflow.index('privacy.py scan '))
+        for forbidden in ('write:', ': write', 'push: true', 'upload-artifact', 'privacy.py publish', 'login-action', 'gh release', 'git tag'):
+            self.assertNotIn(forbidden, workflow)
 
     def test_publishing_workflows_default_to_the_adopted_runtime(self):
         project = Path(__file__).resolve().parent.parent
@@ -815,7 +827,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertNotIn(forbidden, workflow)
         self.assertLess(workflow.index('privacy.py scan '), workflow.index('uses: docker/login-action'))
         self.assertLess(workflow.index('privacy.py scan '), workflow.index('privacy.py publish-candidate '))
-        self.assertIn('outputs: type=oci,', workflow)
+        self.assertIn('uses: ./.github/actions/build-release-image', workflow)
         self.assertIn('DOCKER_BUILD_RECORD_UPLOAD: \'false\'', workflow)
 
     def test_coordinated_drafts_upload_only_the_qualified_manifest_name(self):

@@ -1,0 +1,76 @@
+name: Release image check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/actions/build-release-image/action.yml
+      - .github/workflows/candidate.yml
+      - .github/workflows/release-image-check.yml
+      - .github/workflows/release.yml
+      - Dockerfile
+      - .dockerignore
+      - bun.lock
+      - package.json
+      - packages/*/package.json
+      - scripts/orbis-installer-bundle.py
+      - scripts/release-artifact-privacy.py
+      - scripts/release-manifest.jq
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  inspect-image:
+    if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_DIR: ${{ github.workspace }}/.orbis-release-image-check
+      TMPDIR: ${{ github.workspace }}/.orbis-release-image-check/tmp
+      DOCKER_CONFIG: ${{ github.workspace }}/.orbis-release-image-check/docker
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      DOCKER_BUILD_SUMMARY: 'false'
+      RELEASE_TAG: v0.0.0-rc.1
+      RUNTIPI_COMPATIBILITY: '4.12.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Prepare local output
+        run: |
+          umask 077
+          mkdir -p "$RELEASE_DIR" "$TMPDIR" "$DOCKER_CONFIG"
+
+      - name: Build the release archive
+        uses: ./.github/actions/build-release-image
+        with:
+          output-directory: ${{ env.RELEASE_DIR }}
+          tag: ${{ env.RELEASE_TAG }}
+          runtipi-compatibility: ${{ env.RUNTIPI_COMPATIBILITY }}
+
+      - name: Inspect the release image and source-bound installer
+        run: |
+          umask 077
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          digest=$(python3 scripts/release-artifact-privacy.py identity --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" | jq -er '.imageDigest')
+          fingerprint=$(python3 scripts/orbis-migration-fingerprint.py)
+          jq -n \
+            --arg schema orbis.release.v1 \
+            --arg image "$image" \
+            --arg tag "$RELEASE_TAG" \
+            --arg commit "$GITHUB_SHA" \
+            --arg digest "$digest" \
+            --arg runtipiCompatibility "$RUNTIPI_COMPATIBILITY" \
+            --arg migrationFingerprint "$fingerprint" \
+            -f scripts/release-manifest.jq > "$RELEASE_DIR/release-manifest.json"
+          printf 'Orbis release image check.\n\nImage: %s@%s\n' "$image" "$digest" > "$RELEASE_DIR/release-notes.md"
+          python3 scripts/orbis-installer-bundle.py "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/installer-assets"
+          python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --manifest "$RELEASE_DIR/release-manifest.json" --installer "$RELEASE_DIR/installer-assets" --notes "$RELEASE_DIR/release-notes.md" --report "$RELEASE_DIR/privacy-receipt.json"
