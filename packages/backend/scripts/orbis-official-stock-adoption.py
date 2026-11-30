@@ -156,12 +156,12 @@ def app_data(runtime, marker):
                                              f'label=com.docker.compose.project={PROJECT}'])
     runtime.require(re.fullmatch(r'[a-f0-9]{64}', identity), 'stock-fixture-app-identity-refused')
     started = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.State.StartedAt}}', identity])
+    # psql -c returns the last command's result. Leave the read as one SELECT.
     state = json.loads(query(runtime, f"""
-      BEGIN READ ONLY;
       SELECT json_build_array(a.id,a.status,a.migrations_baselined,a.config,s.url,m.migration_id)
       FROM public.app a JOIN public.app_store s ON s.slug=a.app_store_slug
       JOIN public.app_migration m ON m.app_id=a.id
-      WHERE s.slug='{STORE}' AND a.app_name='{APP}'; ROLLBACK;
+      WHERE s.slug='{STORE}' AND a.app_name='{APP}';
     """))
     runtime.require(len(state) == 6 and state[1:3] == ['running', True] and state[-1] == '2026-baseline',
                     'stock-fixture-app-metadata-refused')
