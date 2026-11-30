@@ -319,6 +319,19 @@ class FreshNamespaceRollbackTests(unittest.TestCase):
             self.assertEqual(c.f.raw['State']['Status'], 'running')
             self.assertEqual(stat.S_IMODE((c.root / '.env').stat().st_mode), original['.env'][0])
 
+    def test_shared_stock_cutover_authorizes_originals_with_the_prepared_settings(self):
+        c = self.c
+        self.stock_data()
+        with c.prepared() as (_, permit):
+            permit.record_cutover(c.record)
+            self.assertFalse((c.root / 'orbis-compose.yml').exists())
+            permit.authorize_originals(c.record)
+
+            # Even other stock-approved modes cannot replace the prepared set.
+            (c.root / 'state').chmod(0o777)
+            with self.assertRaises(ValueError):
+                permit.authorize_originals(c.record)
+
     def test_shared_stock_modes_prepare_before_hold_and_restore_after_reset(self):
         c = self.c
         original = self.stock_data()

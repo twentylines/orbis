@@ -672,7 +672,7 @@ class Permit:
                       'complete', 'rollback', 'restored', 'rolled-back', 'abort', 'aborted')))
         return L.transition_vetoes(host, root, fresh_records=records)
 
-    def check(self, reviewed, transaction, *, original_state):
+    def check(self, reviewed, transaction, *, original_state, stock_prepared=False):
         if not self.live or self._terminal_read or original_state not in ('running', 'stopped'):
             fail()
         issuer = self.issuer
@@ -689,6 +689,9 @@ class Permit:
             fail()
         self.guard.check(value['operationId'], value['admissionBinding'])
         plan, root, reader = value['legacy'], issuer.root, issuer.reader
+        if stock_prepared and (original_state != 'stopped' or 'stockPermissionPlan' not in plan):
+            fail()
+        prepared = self._stock_prepared(plan) if stock_prepared else plan
         daemon = reader.daemon()
         if (L.B.root_identity(root) != plan['rootIdentity'] or type(daemon) is not str
                 or hashlib.sha256(daemon.encode()).hexdigest() != plan['daemonSha256']
@@ -696,8 +699,10 @@ class Permit:
             fail()
         with ExitStack() as resources:
             pins = []
-            if issuer.storage(resources, reviewed['target']) != plan['storage']:
+            if issuer.storage(resources, reviewed['target']) != prepared['storage']:
                 fail()
+            if stock_prepared:
+                self._stock_data(resources).verify(plan['stockPermissionPlan'], prepared=True)
             for name, expected in plan['files'].items():
                 path = root / name
                 if expected is None:
@@ -707,7 +712,7 @@ class Permit:
                     pin = issuer.pin_data(path, resources, target=reviewed['target'])
                     pins.append(pin)
                     if (hashlib.sha256(pin.body).hexdigest() != expected
-                            or list(pin.identity) != plan['fileIdentities'][name]):
+                            or list(pin.identity) != prepared['fileIdentities'][name]):
                         fail()
             if original_state == 'running':
                 base = reviewed['target']['runtipiCompatibility'].removeprefix('v')
@@ -1185,7 +1190,11 @@ class Permit:
         if os.path.lexists(root / 'orbis-compose.yml'):
             self._staged(record, environment=environment, birth=birth)
         else:
-            self.check(record['review'], record['id'], original_state='stopped')
+            # Cutover seals the tightened stock modes before restarting the
+            # original database and broker. Keep checking the original content.
+            legacy = L.K.decoded(self._value)['legacy']
+            self.check(record['review'], record['id'], original_state='stopped',
+                       stock_prepared='stockPermissionPlan' in legacy)
 
     def record_forward(self, record):
         """Irreversibly record forward recovery before app ports can open."""
