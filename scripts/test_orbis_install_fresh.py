@@ -93,6 +93,42 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(seed_file.read_bytes(), seed)
         self.assertEqual(self.cache_count(), 7)
 
+    def test_stock_oci_index_requires_the_container_platform_manifest(self):
+        seed = b"0123456789abcdef" * 4
+        key = hmac.digest(seed, b"jwt_secret", "sha256").hex()
+        (self.root / "state/seed").write_bytes(seed)
+        (self.root / "state/seed").chmod(0o600)
+        (self.root / ".env").write_text(f"JWT_SECRET={key}\n")
+        self.raw["Config"]["Env"] = ["JWT_SECRET="]
+        self.raw["Image"] = FRESH.STOCK_412_INDEX
+        volume = {"Source": "fixture"}
+        with mock.patch.object(FRESH, "cli_credential", return_value={"fixture": True}):
+            for architecture, digest in FRESH.STOCK_412_MANIFESTS.items():
+                with self.subTest(architecture=architecture):
+                    self.raw["ImageManifestDescriptor"] = {
+                        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                        "digest": digest,
+                        "platform": {"os": "linux", "architecture": architecture},
+                    }
+                    self.assertEqual(self.plan(cli_volume=volume)["jwtHash"], FRESH.key_hash(key))
+        valid = self.raw["ImageManifestDescriptor"]
+        for descriptor in (
+            None,
+            {**valid, "mediaType": "application/vnd.oci.image.index.v1+json"},
+            {**valid, "digest": FRESH.STOCK_412_INDEX},
+            {**valid, "platform": {"os": "linux", "architecture": "amd64"}},
+            {**valid, "platform": {"os": "windows", "architecture": "arm64"}},
+            {**valid, "platform": {"os": "linux", "architecture": ["arm64"]}},
+            {**valid, "platform": None},
+        ):
+            self.raw["ImageManifestDescriptor"] = descriptor
+            with self.subTest(descriptor=descriptor), self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
+                self.plan(cli_volume=volume)
+        self.raw["ImageManifestDescriptor"] = valid
+        self.raw["Image"] = "sha256:" + "a" * 64
+        with self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
+            self.plan(cli_volume=volume)
+
     def test_stock_first_boot_refuses_unknown_images_seed_changes_and_overrides(self):
         seed = b"0123456789abcdef" * 4
         key = hmac.digest(seed, b"jwt_secret", "sha256").hex()

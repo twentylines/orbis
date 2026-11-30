@@ -32,6 +32,11 @@ STOCK_412_IMAGES = frozenset({
     "sha256:eafec50a372815ca84d5a501bf479f8a458c00c1bd277ff5536fa6cbcf6810e0",
     "sha256:0b39afdb7a6f9939c52afc20d89fa8919015411d83121e0f1aafedb656a001c6",
 })
+STOCK_412_INDEX = "sha256:24ec6bbe57f9da03765c6db5bcf7b3914719dba5ec81670ade73d4ae880e5d13"
+STOCK_412_MANIFESTS = {
+    "amd64": "sha256:b091414c899a18f470fbc64b62e086e2f3a1a7bcb6913df7c607f6cd7e60dcbf",
+    "arm64": "sha256:d08eeb69709a5a7c5d1f6d31b98d9b0dba3d59eb18bba4664eafcd8ea89ba62b",
+}
 
 
 def key_hash(key):
@@ -405,9 +410,28 @@ def cli_credential(volume, *, replace_reviewed=None):
         raise FreshError("CLI credential rotation needs recovery; preserve the stopped installation") from None
 
 
+def stock_controller_image(raw):
+    image = raw.get("Image")
+    if image in STOCK_412_IMAGES:
+        return True
+    # Docker's containerd store can report an OCI index as the image ID.
+    # Bind that ID to the actual platform manifest selected for the container.
+    descriptor = raw.get("ImageManifestDescriptor")
+    if (image != STOCK_412_INDEX or not isinstance(descriptor, dict)
+            or descriptor.get("mediaType") != "application/vnd.oci.image.manifest.v1+json"):
+        return False
+    platform = descriptor.get("platform")
+    if not isinstance(platform, dict) or platform.get("os") != "linux":
+        return False
+    architecture = platform.get("architecture")
+    return isinstance(architecture, str) and architecture in STOCK_412_MANIFESTS and (
+        descriptor.get("digest") == STOCK_412_MANIFESTS[architecture]
+    )
+
+
 def stock_generated_key(root, raw, key):
     """Check the mounted key generated after an official stock first boot."""
-    if raw.get("Image") not in STOCK_412_IMAGES or not re.fullmatch(r"[a-f0-9]{64}", key):
+    if not stock_controller_image(raw) or not re.fullmatch(r"[a-f0-9]{64}", key):
         return False
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
