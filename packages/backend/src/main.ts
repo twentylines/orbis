@@ -36,6 +36,7 @@ import {
 } from './modules/system-backups/backup-restore-diagnostics';
 
 const verifierDiagnostics = new VerifierStartupDiagnostics();
+const installerReadOnlyConfig = process.env.ORBIS_INSTALLER_READ_ONLY_CONFIG === 'true';
 
 async function setupSwagger(app: INestApplication) {
   if (process.env.NODE_ENV === 'production') {
@@ -88,7 +89,9 @@ async function bootstrap() {
   else
     await prepareSettingsRestoreEnvironment(DATA_DIR, () =>
       verifierDiagnostics.run('env', () =>
-        generateSystemEnvFile({ readOnly: restoreMode === 'verify' || retainedBootstrapStartup() || retainedSettledStartup() }),
+        generateSystemEnvFile({
+          readOnly: installerReadOnlyConfig || restoreMode === 'verify' || retainedBootstrapStartup() || retainedSettledStartup(),
+        }),
       ),
     );
 

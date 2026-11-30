@@ -14,6 +14,9 @@ import { validationDiagnostic } from './validation-diagnostics';
 const OLD_DEFAULT_REPO_URL = 'https://github.com/meienberger/runtipi-appstore';
 export const DEFAULT_REPO_URL = 'https://github.com/runtipi/runtipi-appstore';
 
+let startupEnvironmentPrepared = false;
+export const hasPreparedStartupEnvironment = () => startupEnvironmentPrepared;
+
 type PostgresConnectionField = 'POSTGRES_HOST' | 'POSTGRES_DBNAME' | 'POSTGRES_USERNAME' | 'POSTGRES_PORT';
 const postgresConnectionValue = (field: PostgresConnectionField, existing: string | undefined, fallback: string, fileValue?: string): string => {
   const invalid = () => new Error(`Invalid ${field} configuration.`);
@@ -196,5 +199,6 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
     dotenv.config({ path: envFilePath, override: true, quiet: true });
   }
 
+  startupEnvironmentPrepared = true;
   return envMap;
 };

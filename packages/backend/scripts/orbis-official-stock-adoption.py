@@ -530,6 +530,8 @@ def run(runtime, environment, result, target, release):
                       target=target[0], targetCommit=target[1], targetDigest=target[2], runtipi=target[3])
         return
     result['phase'] = 'stock-guided-adoption'
+    if mode == 'fresh':
+        environment_before = (runtime.ROOT / '.env').read_bytes()
     guided_adoption(runtime, target, release, mode)
     result['phase'] = 'stock-target-readback'
     runtime.check_host(target)
@@ -552,6 +554,12 @@ def run(runtime, environment, result, target, release):
                         and stat.S_IMODE((runtime.ROOT / '.env').stat().st_mode) == 0o600
                         and stat.S_IMODE((runtime.ROOT / 'state').stat().st_mode) == 0o755,
                         'stock-target-shared-permissions-refused')
+        after = (runtime.ROOT / '.env').read_bytes()
+        jwt = rb'(?m)^[ 	]*(?:export[ 	]+)?JWT_SECRET[ 	]*=[^\r\n]*'
+        runtime.require(after != environment_before and len(re.findall(jwt, after)) == 1
+                        and len(re.findall(jwt, environment_before)) == 1
+                        and re.sub(jwt, b'', after) == re.sub(jwt, b'', environment_before),
+                        'stock-target-environment-custody-refused')
         result['stockSharedLayoutVerified'] = True
         context, _ = runtime.http('GET', '/api/user-context')
         runtime.require(context.get('isConfigured') is False and link_access(runtime, cookie=old_cookie)[0] == 401

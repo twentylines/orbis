@@ -157,6 +157,18 @@ class ReplacementTests(unittest.TestCase):
         self.assertNotIn("ORBIS_INSTALLER_TRANSACTION", environment)
         self.assertEqual(body["HostConfig"]["PortBindings"], self.raw["HostConfig"]["PortBindings"])
 
+    def test_stock_fresh_preserves_the_reviewed_configuration_through_normal_activation(self):
+        for mode, conversion, read_only in (
+            ('fresh', REPLACE.STOCK_412, 'true'), ('keep', REPLACE.STOCK_412, None), ('fresh', None, None),
+        ):
+            self.record['review'].update(mode=mode, databaseConversion=conversion)
+            for phase in ('hold', 'resume', 'normal'):
+                with self.subTest(mode=mode, conversion=conversion, phase=phase):
+                    body = REPLACE._controller_payload(self.record, self.reader, phase)
+                    environment = dict(item.split('=', 1) for item in body['Env'])
+                    self.assertEqual(environment.get('ORBIS_INSTALLER_READ_ONLY_CONFIG'), read_only)
+                    self.assertEqual(environment.get('ORBIS_INSTALLER_PHASE'), phase if phase != 'normal' else None)
+
     def test_stock_candidate_must_retain_the_reviewed_cli_volume(self):
         mount = {"Type": "volume", "Name": "fixture-cli", "Source": "/var/fixture-cli",
                  "Destination": "/data/.secrets", "RW": True}

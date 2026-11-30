@@ -367,6 +367,10 @@ def _controller_payload(record, reader, phase):
         if FRESH.key_hash(key) != record["freshReset"]["jwtHash"]:
             raise ReplacementError("The Fresh signing key changed after its reset")
         environment["JWT_SECRET"] = key
+    if value.get("mode") == "fresh" and value.get("databaseConversion") == STOCK_412:
+        # Fresh ownership pins the environment through healthy normal activation.
+        # The replacement still derives its live settings from the captured files.
+        environment["ORBIS_INSTALLER_READ_ONLY_CONFIG"] = "true"
     if phase != "normal":
         environment.update(ORBIS_INSTALLER_PHASE=phase, ORBIS_INSTALLER_TRANSACTION=record["id"])
     body["Env"] = [key + "=" + item for key, item in sorted(environment.items())]

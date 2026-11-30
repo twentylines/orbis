@@ -3,6 +3,8 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DATA_DIR } from '@/common/constants';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { EnvUtils } from '@/modules/env/env.utils';
 import { generateSystemEnvFile } from '../env-helpers';
 
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
@@ -307,6 +309,31 @@ it('computes read-only defaults without creating or modifying configuration file
   expect(keys.every((key) => process.env[key] === defaults[key])).toBe(true);
   expect(await snapshotConfigurationFiles()).toEqual(before);
   expect(mutations.every((mutation) => mutation.mock.calls.length === 0)).toBe(true);
+});
+
+it('uses prepared read-only settings when the configuration service starts', async () => {
+  await fixture(
+    {
+      DOMAIN: 'file.invalid',
+      JWT_SECRET: 'disposable-fixture-jwt',
+      TIPI_VERSION: '4.12.0',
+      RABBITMQ_HOST: 'fixture-queue',
+      RABBITMQ_USERNAME: 'fixture',
+      RABBITMQ_PASSWORD: 'disposable-fixture-queue-password',
+    },
+    { domain: 'settings.invalid' },
+  );
+  await fs.promises.writeFile(seedFile, 'restored-seed');
+  const before = await snapshotConfigurationFiles();
+  vi.mocked(dotenv.config).mockImplementationOnce(() => {
+    process.env.DOMAIN = 'file.invalid';
+    return { parsed: { DOMAIN: 'file.invalid' } };
+  });
+
+  await generateSystemEnvFile({ readOnly: true });
+  expect(new ConfigurationService(new EnvUtils()).get('userSettings').domain).toBe('settings.invalid');
+  expect(dotenv.config).not.toHaveBeenCalled();
+  expect(await snapshotConfigurationFiles()).toEqual(before);
 });
 
 it('makes the normalized restored database connection available in process env without rewriting quoted values', async () => {

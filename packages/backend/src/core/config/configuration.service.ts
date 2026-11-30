@@ -10,6 +10,7 @@ import { type } from 'arktype';
 import dotenv from 'dotenv';
 import validator from 'validator';
 import { validationDiagnostic } from '@/common/helpers/validation-diagnostics';
+import { hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
 import { readCliSecret } from '@/common/helpers/permissions-helpers';
 import { LOG_LEVEL_ENUM, type LogLevel, LoggerService } from '../logger/logger.service';
 
@@ -91,7 +92,8 @@ export class ConfigurationService {
 
   // Lowest level, cannot use any other service or module to avoid circular dependencies
   constructor(private readonly envUtils: EnvUtils) {
-    dotenv.config({ path: this.envPath, override: true, quiet: true });
+    // Bootstrap already applied the effective settings, including read-only starts.
+    if (!hasPreparedStartupEnvironment()) dotenv.config({ path: this.envPath, override: true, quiet: true });
     this.logger = new LoggerService('backend', path.join(DATA_DIR, 'logs'), process.env.LOG_LEVEL as LogLevel);
     this.config = this.configure();
   }
