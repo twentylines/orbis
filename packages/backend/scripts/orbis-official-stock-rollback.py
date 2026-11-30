@@ -139,10 +139,19 @@ def exercise(runtime, target, release):
     journal, review, marker = (workdir / name for name in ('transaction.json', 'review.json', 'interrupt.json'))
     command = [sys.executable, '-I', '-B', str(executor)]
     scope = [str(runtime.ROOT), '--docker-context', 'default', '--journal', str(journal)]
-    checked = runtime.run([*command, 'review', *scope, '--mode', 'fresh', '--backup-scope', 'full',
-                           '--manifest', str(extracted / 'release-manifest.json'), '--backup', str(workdir / 'backup')],
-                          timeout=240, code='stock-rollback-review-refused')
-    private_output(review, (checked + '\n').encode())
+    review_log = workdir / 'review.stderr'
+    with review_log.open('xb') as log:
+        checked = subprocess.run(
+            [*command, 'review', *scope, '--mode', 'fresh', '--backup-scope', 'full',
+             '--manifest', str(extracted / 'release-manifest.json'), '--backup', str(workdir / 'backup')],
+            env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=log, check=False, timeout=240,
+        )
+    if checked.returncode:
+        _, evidence = runtime.installer_failure(review_log, release[1])
+        raise runtime.Refused('stock-rollback-review-refused', installerExitCode=checked.returncode, **evidence)
+    runtime.require(len(checked.stdout) <= 2 * 1024 * 1024, 'stock-rollback-review-too-large')
+    private_output(review, checked.stdout)
     with (workdir / 'interrupted.log').open('xb') as log:
         stopped = subprocess.run(
             [sys.executable, '-I', '-B', str(Path(__file__)), 'interrupt', str(executor), str(runtime.ROOT),

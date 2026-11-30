@@ -439,6 +439,15 @@ def installer_failure(path, signals=()):
             b'The supported local package boundary ': 'guided-docker-platform-refused',
         })
     for line in reversed(tail):
+        if line.startswith(b'{"schema": "orbis.installation-replacement.v1"'):
+            try:
+                detail = json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+            if (detail.get('result') != 'replacement-failed'
+                    or not isinstance(detail.get('message'), str)):
+                continue
+            line = b'Orbis installation stopped: ' + detail['message'].encode('utf-8', 'replace')
         for prefix in (b'Orbis installer could not start: ', b'Orbis installation stopped: '):
             if line.startswith(prefix):
                 message = line[len(prefix):]
