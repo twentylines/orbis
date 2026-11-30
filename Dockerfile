@@ -40,8 +40,11 @@ FROM ${ALPINE_IMAGE} AS runner_base
 
 COPY --from=node_base /usr/local/bin/node /usr/local/bin/node
 COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
+# apk.log records build-time package installation and includes the wall clock.
 RUN apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ && \
-    node /usr/local/lib/orbis/verify-node-security.cjs
+    node /usr/local/lib/orbis/verify-node-security.cjs && \
+    rm -f /var/log/apk.log
+COPY --from=builder_base /deps/docker-binary /usr/local/bin/docker-compose
 
 # ---- BUILDER ----
 FROM builder_base AS builder
@@ -87,7 +90,6 @@ COPY --from=builder /app/runtime-node-modules ./node_modules
 COPY --from=builder /app/packages/backend/scripts/verify-node-security.cjs ./verify-node-security.cjs
 COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cjs ./verify-runtime-dependencies.cjs
 RUN node ./verify-runtime-dependencies.cjs
-COPY --from=builder_base /deps/docker-binary /usr/local/bin/docker-compose
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/packages/backend/dist ./
 RUN test -s /app/sentinel-recovery-source.mjs && test -s /app/sentinel-recovery-auth.mjs

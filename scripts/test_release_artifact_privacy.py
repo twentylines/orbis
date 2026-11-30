@@ -757,6 +757,27 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('RELEASE_TAG: ${{ inputs.tag || github.ref_name }}', workflow)
         self.assertIn('DOCKER_BUILD_RECORD_UPLOAD: \'false\'', workflow)
 
+    def test_only_the_local_runtime_base_normalizes_timestamps(self):
+        project = Path(__file__).resolve().parent.parent
+        for name in ('release', 'candidate'):
+            with self.subTest(workflow=name):
+                workflow = (project / f'.github/workflows/{name}.yml').read_text()
+                base, final = workflow.split('      - name: Build both platforms into a local OCI archive\n', 1)
+                self.assertIn('target: runner_base', base)
+                self.assertIn('build-args: SOURCE_DATE_EPOCH=0', base)
+                self.assertIn('runtime-base,tar=false,compression=gzip,rewrite-timestamp=true', base)
+                self.assertIn('runner_base=oci-layout://${{ env.RELEASE_DIR }}/runtime-base@${{ steps.runtime.outputs.digest }}', final)
+                self.assertNotIn('rewrite-timestamp', final)
+                self.assertNotIn('SOURCE_DATE_EPOCH', final)
+
+    def test_publishing_workflows_default_to_the_adopted_runtime(self):
+        project = Path(__file__).resolve().parent.parent
+        for name in ('release', 'candidate'):
+            with self.subTest(workflow=name):
+                workflow = (project / f'.github/workflows/{name}.yml').read_text()
+                self.assertRegex(workflow, r'runtipi_412:\n +description: [^\n]*\n +type: boolean\n +default: true')
+                self.assertIn("inputs.runtipi_412 && '4.12.0' || '4.10.1'", workflow)
+
     def test_release_flags_keep_unqualified_updates_out_of_public_discovery(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
         triggers = workflow.split("\npermissions:", 1)[0]
