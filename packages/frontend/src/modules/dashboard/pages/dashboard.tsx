@@ -256,8 +256,8 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
               <ApplicationEditing
                 workspace={workspace}
                 apps={installed}
-                appsReady={apps.isSuccess}
-                appsFailed={apps.isError}
+                appsReady={apps.data !== undefined}
+                appsFailed={apps.isLoadingError}
                 search={appSearch}
                 setSearch={setAppSearch}
                 chooserOpen={appChooserOpen}
@@ -267,7 +267,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             ) : null}
           </div>
         </div>
-        {apps.isError ? (
+        {apps.isLoadingError ? (
           <div className="workspace-message" role="alert">
             Applications could not be loaded.{' '}
             <button type="button" onClick={() => apps.refetch()}>
