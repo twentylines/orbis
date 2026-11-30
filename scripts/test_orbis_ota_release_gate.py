@@ -326,8 +326,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             self.assertNotIn(field, gate.chosen_pair(runs, None, Path(".")))
 
     def test_stock_releases_require_all_stock_cases_in_both_promotion_phases(self):
-        self.assertEqual(gate.STOCK_MIGRATION_RELEASES, {"v0.9.5", "v0.9.6", "v0.9.7", "v0.9.8", "v0.9.9", "v0.9.10"})
-        for tag in sorted(gate.STOCK_MIGRATION_RELEASES):
+        for tag in ("v0.9.5", "v0.9.10", "v0.9.11", "v0.10.0", "v1.0.0"):
             with self.subTest(tag=tag):
                 self.assert_stock_promotion_cases(tag)
 

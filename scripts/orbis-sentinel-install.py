@@ -25,7 +25,7 @@ PYTHON = Path('/usr/bin/python3')
 INSTALLED_ROOT = Path('/opt/orbis-sentinel')
 INSTALLED_STATE = Path('/var/lib/orbis-sentinel')
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
-TOOLKIT_COMMIT = '090d1ae1b880490c2e61bfff32e025a79f43ecce'
+TOOLKIT_COMMIT = '3149cf10713fb567fffa6b05a2c20e17efc2e4c0'
 TOOLKIT = {
     'activate_release.py': (74801, 'd14e979d3fa7ead73ca836472e72d58c1cda573b38a1e371ff69fb5b781d4772'),
     'verify_release.py': (14462, '9461fb041d055bbae13cc3ce48f3daf09ff8835ceedb8a77c4bf15c237137629'),
@@ -34,7 +34,7 @@ TOOLKIT = {
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
 # The coordinated updater reads this identity without importing the target script.
-RELEASE = {'version': '0.1.0-dev.26', 'sha256': 'e8e3fc3e1c86378d3a190b8a90f88cfb32cd5dd87c010cd745f4be983fe64f91', 'sourceCommit': '090d1ae1b880490c2e61bfff32e025a79f43ecce'}
+RELEASE = {'version': '0.1.0-dev.27', 'sha256': 'c4e242be43d7adffb311191950aa6a565ffcc183791e52fcad354264c8e8c0a8', 'sourceCommit': '3149cf10713fb567fffa6b05a2c20e17efc2e4c0'}
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
 _RETENTIONS = weakref.WeakKeyDictionary()

@@ -35,7 +35,9 @@ STOCK_MODES = {
 STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
 STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
 STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
-STOCK_MIGRATION_RELEASES = {"v0.9.5", "v0.9.6", "v0.9.7", "v0.9.8", "v0.9.9", "v0.9.10"}
+# Stock migration was introduced after 0.9.4. Later Stable releases
+# must keep proving that path without maintaining an allowlist of tags.
+STOCK_MIGRATION_MINIMUM = (0, 9, 5)
 # The reusable signed draft predates a correction to stock test registration.
 # Accept only the exact corrected fixture revision for this release source.
 STOCK_REHEARSAL_SOURCES = {
@@ -312,8 +314,13 @@ def chosen_pair(case_runs, public_run, work):
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")
     need(all(item == pair for item in receipts), "Rehearsal receipts refer to different release pairs.")
+    target_tag = pair["target"]["tag"]
+    stock_required = (
+        "-" not in target_tag
+        and tuple(int(part) for part in target_tag[1:].split(".")) >= STOCK_MIGRATION_MINIMUM
+    )
     need(
-        (pair["target"]["tag"] in STOCK_MIGRATION_RELEASES) == (cases == STABLE_STOCK_REQUIRED),
+        stock_required == (cases == STABLE_STOCK_REQUIRED),
         "Stock migration promotion requires native stock Keep, Fresh and rollback on both architectures.",
     )
     for case in sorted(cases & STOCK_REQUIRED):
