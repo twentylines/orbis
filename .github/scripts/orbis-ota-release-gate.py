@@ -145,6 +145,10 @@ def rehearsal_receipt(result, environment):
         if not fresh:
             need(progress.get("operations") and len(progress["operations"]) == 1 and result.get("source") == bridge_tag,
                  "The same-runtime update must start from the selected published source and finish one operation.")
+    if fresh and target_tag == "v0.9.4":
+        need(result.get("frozenComposeOwnershipVerified") is True,
+             "Orbis 0.9.4 must verify frozen Compose ownership on the installed host.")
+        approval["frozenComposeOwnershipVerified"] = True
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
@@ -167,6 +171,10 @@ def validate_receipt(receipt, case):
          "Stable qualification requires the Stable rehearsal set.")
     if same_runtime:
         keys.add("sourceCommit")
+    if base_case == STABLE_FRESH and stable and receipt["target"]["tag"] == "v0.9.4":
+        keys.add("frozenComposeOwnershipVerified")
+        need(receipt.get("frozenComposeOwnershipVerified") is True,
+             "The receipt did not verify frozen Compose ownership on the installed host.")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -247,6 +255,7 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("case")
         item.pop("installedOperatorResetVerified", None)
         item.pop("stableChannelVerified", None)
+        item.pop("frozenComposeOwnershipVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases == STABLE_REQUIRED),
          "Stable promotion requires fresh install and update evidence on both architectures.")

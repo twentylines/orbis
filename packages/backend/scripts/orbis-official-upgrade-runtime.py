@@ -983,6 +983,51 @@ def app_data(identity):
     return (sha(body), sha(json.dumps(result, sort_keys=True).encode()), identifier, started)
 
 
+
+def verify_frozen_compose_ownership(identity, pin):
+    """Exercise installed Host discovery after Docker receives Compose on fd 3."""
+    marker, name, _ = identity
+    require(re.fullmatch(r'[a-f0-9]{24}', marker) and name == 'orbis-ota-fixture-' + marker[:8],
+            'frozen-compose-fixture-identity-refused')
+    before = app_data(identity)
+    urn = name + ':_user'
+    project = urn.replace(':', '_')
+    directory = ROOT / 'apps' / '_user' / name
+    require(directory.is_dir() and directory.resolve(strict=True) == directory, 'frozen-compose-directory-refused')
+    # This disposable container uses the existing app registration and data.
+    # Force its activation through the same descriptor label as app updates.
+    frozen = {'services': {'web': {
+        'image': f'{IMAGE}@{pin[2]}', 'entrypoint': ['node', '-e'], 'command': ['setInterval(()=>{},1000)'],
+        'network_mode': 'none', 'restart': 'no', 'healthcheck': {'disable': True},
+        'volumes': [str(ROOT / 'app-data' / '_user' / name / 'data') + ':/ota-data'],
+        'labels': {'runtipi.managed': 'true', 'runtipi.appurn': urn, 'io.orbis.ota-fixture': marker},
+    }}}
+    plan = WORK / 'frozen-compose-ownership.json'
+    with plan.open('x') as stream:
+        json.dump(frozen, stream)
+    plugins = json.loads(run(DOCKER + ['info', '--format', '{{json .ClientInfo.Plugins}}']))
+    compose = [Path(plugin['Path']) for plugin in plugins if plugin.get('Name') == 'compose']
+    require(len(compose) == 1 and compose[0].is_absolute() and compose[0].is_file(),
+            'frozen-compose-binary-refused')
+    run(['/bin/sh', '-c', 'exec 3<"$1"; shift; exec "$@"', 'orbis-frozen-compose-fixture', str(plan),
+         str(compose[0]), '--project-name', project, '--project-directory', str(directory),
+         '--file', '/proc/self/fd/3', 'up', '-d', '--force-recreate', '--pull', 'never'],
+        timeout=90, code='frozen-compose-activation-refused')
+    after = app_data(identity)
+    require(after[:2] == before[:2] and after[2] != before[2], 'frozen-compose-fixture-data-refused')
+    fields = '{{json (index .Config.Labels "com.docker.compose.project.config_files")}}'
+    require(json.loads(run(DOCKER + ['inspect', '--format', fields, after[2]])) == '/proc/self/fd/3',
+            'frozen-compose-label-refused')
+    apps = load('orbis-install-apps', HOST)
+    report, installation = apps.selected_installation(apps.Docker('default'), ROOT)
+    owned = [app for app in installation['apps'] if app['container']['id'] == after[2]]
+    require(not report['unassignedManagedContainers'] and len(owned) == 1
+            and owned[0].get('ownershipEvidence') == 'registered-app-and-frozen-compose',
+            'frozen-compose-host-ownership-refused')
+    update_plan = apps.plan(ROOT, apps.Docker('default'))
+    require(any(app['id'] == after[2] for app in update_plan['apps']), 'frozen-compose-host-plan-refused')
+
+
 def check_host(pin):
     # Older installed helpers omit the setup module from their runtime closure.
     # The release-neutral socket reader verifies the actual systemd listener.
@@ -1768,7 +1813,12 @@ def fixture(environment, result, resources):
             helper = load('orbis-official-in-app-ota', Path(__file__).parent)
             channel = helper.get(sys.modules[__name__], helper.CHANNEL, cookie)
             require(channel.get('current') == 'stable', 'fresh-stable-channel-refused')
-            app_data(seed(cookie, initial))
+            fresh_identity = seed(cookie, initial)
+            app_data(fresh_identity)
+            if target[0] == 'v0.9.4':
+                result['phase'] = 'stable-fresh-frozen-compose-ownership'
+                verify_frozen_compose_ownership(fresh_identity, target)
+                result['frozenComposeOwnershipVerified'] = True
             verify_internal_network()
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))

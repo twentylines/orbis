@@ -299,6 +299,32 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         with self.assertRaises(gate.Refused):
             gate.validate_receipt(public, gate.SAME_RUNTIME_PUBLIC)
 
+    def test_094_fresh_receipts_require_real_frozen_compose_ownership(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.3", DRAFT_TARGET_TAG="v0.9.4")
+        field = "frozenComposeOwnershipVerified"
+        receipts = {}
+        for arch in ("amd64", "arm64"):
+            case = gate.STABLE_FRESH if arch == "amd64" else gate.STABLE_FRESH + "-arm64"
+            result = terminal(gate.STABLE_FRESH, arch, env)
+            with self.subTest(arch=arch):
+                with self.assertRaisesRegex(gate.Refused, "frozen Compose ownership"):
+                    seal(case, result, env)
+                receipt = seal(case, {**result, field: True}, env)
+                self.assertIs(receipt[field], True)
+                for invalid in (None, False, 1):
+                    changed = dict(receipt)
+                    if invalid is None:
+                        changed.pop(field)
+                    else:
+                        changed[field] = invalid
+                    with self.assertRaisesRegex(gate.Refused, "frozen Compose ownership"):
+                        gate.validate_receipt(changed, case)
+                receipts[case] = receipt
+        runs = {case: run for run, case in enumerate(sorted(gate.STABLE_REQUIRED), 700)}
+        with patch.object(gate, "download_receipt",
+                          side_effect=lambda _run, case, _work: receipts.get(case) or seal(case, env=env)):
+            self.assertNotIn(field, gate.chosen_pair(runs, None, Path(".")))
+
     def test_stable_promotion_sets_latest_and_rejects_an_older_candidate(self):
         env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
         pair = seal(gate.SAME_RUNTIME, env=env)
