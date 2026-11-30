@@ -390,6 +390,68 @@ def held_replacement_readback(runtime, workdir, target, inventory):
         return {'phase': phase, 'sites': sites[-12:]}
 
 
+def stock_hold_trace(runtime, workdir, target, mode):
+    """Observe the first error in the held draft on its disposable runner."""
+    if (mode != 'fresh' or target[:2] != ('v0.9.9', 'b8a6558101f0dc6363ef974bbe8304f1ad781ba8')
+            or os.environ.get('GITHUB_SHA') == target[1]
+            or runtime.ROOT != Path('/opt/orbis-official-upgrade-fixture-stock-data/server')):
+        return None
+    directory = workdir / 'trace'
+    directory.mkdir(mode=0o700)
+    write_file(directory / 'sitecustomize.py', b"""import json
+import os
+from pathlib import Path
+import sys
+
+script = Path(sys.argv[0])
+workspace = Path(__file__).parent.parent
+if (os.geteuid() == 0 and script.is_absolute() and script.name == 'orbis-install-replace.py'
+        and script.is_relative_to(workspace / 'custody')
+        and sys.argv[1:3] == ['apply', '/opt/orbis-official-upgrade-fixture-stock-data/server']):
+    def failure(frame, event, arg):
+        if event == 'exception':
+            stack = []
+            trace = arg[2]
+            while trace:
+                path = Path(trace.tb_frame.f_code.co_filename)
+                if path.parent == script.parent:
+                    stack.append(['scripts/' + path.name, trace.tb_lineno])
+                trace = trace.tb_next
+            output = Path(__file__).with_name('observed.json')
+            try:
+                fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                return failure
+            with os.fdopen(fd, 'w') as stream:
+                json.dump(stack[-12:], stream)
+        return failure
+
+    def call(frame, event, arg):
+        if (event == 'call' and frame.f_code.co_name == '_apply_record'
+                and frame.f_code.co_filename == str(script)):
+            frame.f_trace_lines = False
+            return failure
+        return None
+
+    sys.settrace(call)
+""")
+    return directory
+
+
+def stock_hold_sites(directory, inventory):
+    observed = directory / 'observed.json'
+    if not observed.is_file() or observed.stat().st_size > 4096:
+        return []
+    try:
+        sites = json.loads(observed.read_bytes())
+        if not isinstance(sites, list) or len(sites) > 12:
+            return []
+        return [f'{name.removeprefix("scripts/")}:{line}' for name, line in sites
+                if name in inventory and type(line) is int and 0 < line < 50000]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 def guided_adoption(runtime, target, release, mode):
     workdir = runtime.WORK / 'stock-adoption'
     workdir.mkdir(mode=0o700)
@@ -398,11 +460,13 @@ def guided_adoption(runtime, target, release, mode):
     nightly = ['--accept-nightly'] if channel == 'nightly' else []
     log_path = workdir / 'installer.log'
     progress = []
+    trace = stock_hold_trace(runtime, workdir, target, mode)
+    child_env = runtime.ENV if trace is None else {**runtime.ENV, 'PYTHONPATH': str(trace), 'PYTHONDONTWRITEBYTECODE': '1'}
     command = [sys.executable, '-I', '-B', str(launcher), '--work-dir', str(workdir / 'custody'),
                '--root', str(runtime.ROOT), '--docker-context', 'default', '--channel', channel,
                '--mode', mode, '--yes', '--host-writers-stopped', '--no-animation', '--no-color', *nightly]
     with log_path.open('xb') as log, subprocess.Popen(
-        command, env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+        command, env=child_env, cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
     ) as process:
         deadline = time.monotonic() + 900
         try:
@@ -450,7 +514,11 @@ def guided_adoption(runtime, target, release, mode):
             evidence['installerReplacementProgress'] = progress
             if mode == 'fresh' and evidence['installerReplacementEvidence'].get('stage') == 'held':
                 evidence['installerHeldReadback'] = held_replacement_readback(runtime, workdir, target, inventory)
+        if trace is not None:
+            evidence['installerOriginalFailureSites'] = stock_hold_sites(trace, inventory)
         raise runtime.Refused(code, installerExitCode=process.returncode, **evidence)
+    if trace is not None:
+        raise runtime.Refused('stock-fresh-tracing-completed-without-failure')
 
 
 def run(runtime, environment, result, target, release):
