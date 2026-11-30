@@ -413,6 +413,8 @@ def installer_failure(path, signals=()):
         b'Downloading the verified Orbis image': 'pull-core',
         b'Preparing Sentinel': 'prepare-sentinel',
         b'Enabling Sentinel': 'enable-sentinel',
+        b'Reviewing app ownership and backup storage': 'review-replacement',
+        b'Backing up storage and replacing the controller': 'apply-replacement',
         b'Downloading postgres': 'pull-postgres',
         b'Downloading rabbitmq': 'pull-rabbitmq',
         b'Downloading traefik': 'pull-proxy',
@@ -456,8 +458,10 @@ def installer_failure(path, signals=()):
                     category = errno.errorcode.get(int(number[1]))
                     if category in ('EACCES', 'EPERM', 'ENOENT', 'EIO', 'ENOSPC', 'EROFS', 'ELOOP', 'EBUSY'):
                         evidence['installerErrno'] = category
+                reason = re.split(rb'\. (?:Nothing was replaced|The original Runtipi installation was recovered|Preserve )',
+                                  message, maxsplit=1)[0] if evidence.get('installerStep') == 'apply-replacement' else message
                 matches = [(exact, len(text), site) for text, exact, site in signals
-                           if (message == text if exact else message.startswith(text))]
+                           if (reason == text if exact else reason.startswith(text))]
                 if matches:
                     specificity = max((exact, length) for exact, length, _ in matches)
                     evidence['installerFailureSites'] = sorted({site for exact, length, site in matches

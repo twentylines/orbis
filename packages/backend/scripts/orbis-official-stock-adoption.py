@@ -276,6 +276,32 @@ def guided_adoption(runtime, target, release, mode):
                                    check=False, timeout=900)
     if completed.returncode:
         code, evidence = runtime.installer_failure(log_path, signals)
+        if evidence.get('installerStep') == 'enable-sentinel':
+            directories = list((workdir / 'custody').glob('*/transactions/sentinel-install-*'))
+            if len(directories) == 1:
+                directory = directories[0]
+                activation = directory / 'activate-sentinel.stdout'
+                error = directory / 'activate-sentinel.stderr'
+                outcome = 'unrecorded'
+                if activation.is_file() and error.is_file():
+                    if activation.stat().st_size <= 65536:
+                        try:
+                            status = json.loads(activation.read_bytes())
+                        except (UnicodeError, ValueError):
+                            status = None
+                        if isinstance(status, dict) and status.get('activated') is True:
+                            outcome = 'activated'
+                    if outcome != 'activated' and error.stat().st_size:
+                        outcome = 'failed'
+                evidence['installerSentinelOutcome'] = outcome
+                journal = Path('/var/lib/orbis-sentinel/activation.json')
+                if journal.is_file() and journal.stat().st_size <= 65536:
+                    try:
+                        phase = json.loads(journal.read_bytes()).get('phase')
+                    except (AttributeError, UnicodeError, ValueError):
+                        phase = None
+                    if phase in ('prepared', 'complete', 'rolled-back', 'recovery-required'):
+                        evidence['installerSentinelPhase'] = phase
         raise runtime.Refused(code, installerExitCode=completed.returncode, **evidence)
 
 
@@ -321,11 +347,20 @@ def run(runtime, environment, result, target, release):
         actual_app = app_data(runtime, marker)
         _, returned_links = link_access(runtime, cookie=runtime.session('login', old))
         restored = rollback.data_snapshot(runtime.ROOT)
+        original_volume, original_cli, original_key = cli_before
+        restored_volume, restored_cli, restored_key = credential(runtime)
         checks = {
             'databaseLedger': query(runtime, LEDGER) == '34',
             'appIdentity': actual_app[0] == original_app[0],
             'appMetadata': actual_app[2] == original_app[2],
-            'cliCredential': credential(runtime) == cli_before,
+            # Rollback restores authenticated contents and permissions. Copying
+            # the protected snapshot may give its files new inodes/timestamps.
+            'cliCredential': (
+                restored_volume == original_volume and restored_key == original_key
+                and restored_cli['sha256'] == original_cli['sha256']
+                and restored_cli['file'][2:5] == original_cli['file'][2:5]
+                and restored_cli['directory'][2:5] == original_cli['directory'][2:5]
+            ),
             'accountLinks': returned_links == original_links,
             'cliAccess': link_access(runtime, token=cli_token(cli_before[2]))[0] == 200,
         }
