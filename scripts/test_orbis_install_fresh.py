@@ -203,6 +203,15 @@ class FreshTests(unittest.TestCase):
             ({"env_file": [{"path": str(self.root / ".env")}]}, True),
             ({"environment": {"JWT_SECRET": "${JWT_SECRET}"}}, True),
             ({"environment": {"JWT_SECRET": "literal-old-key"}}, False),
+            ({"environment": {"JWT_SECRET": None}, "env_file": [str(self.root / ".env")]}, False),
+            ({"environment": ["ORBIS_VERSION=v0.9.9", "TIPI_VERSION=4.12.0"], "env_file": [str(self.root / ".env")]}, True),
+            ({"environment": None, "env_file": [str(self.root / ".env")]}, True),
+            ({"environment": ["JWT_SECRET=${JWT_SECRET}"]}, True),
+            ({"environment": ["JWT_SECRET=literal-old-key"], "env_file": [str(self.root / ".env")]}, False),
+            ({"environment": ["JWT_SECRET"], "env_file": [str(self.root / ".env")]}, False),
+            ({"environment": ["JWT_SECRET=literal-old-key", "JWT_SECRET=$JWT_SECRET"]}, False),
+            ({"environment": ["JWT_SECRET=$JWT_SECRET", {}]}, False),
+            ({"environment": "JWT_SECRET=$JWT_SECRET"}, False),
             ({"env_file": [{"path": str(self.root / "another.env")}]}, False),
         ]:
             result = SimpleNamespace(returncode=0, stdout=json.dumps({"services": {"runtipi": config}}))

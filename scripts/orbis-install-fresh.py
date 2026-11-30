@@ -122,9 +122,24 @@ def compose_intent(root, reader):
     if result.returncode or len(result.stdout) > 8 * 1024 * 1024:
         raise FreshError("Docker Compose could not review the signing-key source")
     core = json.loads(result.stdout).get("services", {}).get("runtipi", {})
-    override = core.get("environment", {}).get("JWT_SECRET")
-    if override is not None:
-        if override not in ("${JWT_SECRET}", "$JWT_SECRET"):
+    environment = core.get("environment")
+    if isinstance(environment, list):
+        # Some Compose releases keep sequence form when interpolation is disabled.
+        normalized = {}
+        for entry in environment:
+            if not isinstance(entry, str):
+                raise FreshError("Docker Compose returned an invalid controller environment")
+            key, separator, value = entry.partition("=")
+            if not key or key in normalized:
+                raise FreshError("Docker Compose returned an ambiguous controller environment")
+            normalized[key] = value if separator else None
+        environment = normalized
+    if environment is None:
+        environment = {}
+    if not isinstance(environment, dict):
+        raise FreshError("Docker Compose returned an invalid controller environment")
+    if "JWT_SECRET" in environment:
+        if environment["JWT_SECRET"] not in ("${JWT_SECRET}", "$JWT_SECRET"):
             raise FreshError("A custom signing-key override prevents Fresh migration")
     else:
         files = core.get("env_file", [])
