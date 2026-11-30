@@ -315,16 +315,32 @@ def run(runtime, environment, result, target, release):
         result['phase'] = 'stock-permission-interruption'
         rollback = runtime.load('orbis-official-stock-rollback', Path(__file__).parent)
         original = rollback.data_snapshot(runtime.ROOT)
+        original_environment = (runtime.ROOT / '.env').read_bytes().splitlines()
         evidence = rollback.exercise(runtime, target, release)
         result['phase'] = 'stock-rollback-readback'
         actual_app = app_data(runtime, marker)
         _, returned_links = link_access(runtime, cookie=runtime.session('login', old))
-        runtime.require(rollback.data_snapshot(runtime.ROOT) == original
-                        and query(runtime, LEDGER) == '34'
-                        and actual_app[0] == original_app[0] and actual_app[2] == original_app[2]
-                        and credential(runtime) == cli_before and returned_links == original_links
-                        and link_access(runtime, token=cli_token(cli_before[2]))[0] == 200,
-                        'stock-original-state-after-rollback-refused')
+        restored = rollback.data_snapshot(runtime.ROOT)
+        checks = {
+            'databaseLedger': query(runtime, LEDGER) == '34',
+            'appIdentity': actual_app[0] == original_app[0],
+            'appMetadata': actual_app[2] == original_app[2],
+            'cliCredential': credential(runtime) == cli_before,
+            'accountLinks': returned_links == original_links,
+            'cliAccess': link_access(runtime, token=cli_token(cli_before[2]))[0] == 200,
+        }
+        if restored != original or not all(checks.values()):
+            result['stockRollbackDifferences'] = {
+                'files': [name for name in original['files'] if original['files'][name] != restored['files'][name]],
+                'modes': [name for name in original['modes'] if original['modes'][name] != restored['modes'][name]],
+                'owner': restored['owner'] != original['owner'],
+                'failedChecks': [name for name, passed in checks.items() if not passed],
+                'environmentLineOrderOnly': (
+                    original['files']['.env'] != restored['files']['.env']
+                    and sorted(original_environment) == sorted((runtime.ROOT / '.env').read_bytes().splitlines())
+                ),
+            }
+            raise runtime.Refused('stock-original-state-after-rollback-refused')
         result.update(phase='complete', passed=True, stockAdoptionMode=mode, stockAppPreserved=True,
                       stockSharedLayoutVerified=True, stockCliContinuityVerified=True,
                       stockRollbackIntentSha256=evidence['intentSha256'], stockOutcome='original-restored',
