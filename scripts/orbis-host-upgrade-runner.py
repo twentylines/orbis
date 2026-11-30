@@ -720,8 +720,8 @@ def run(launcher, service, job, admission):
         if job.get('retainedSource') is not None:
             require(helper.HOST.retained_descriptor(service.root, service.context, job['current']) == job['retainedSource'])
         # Cache all Core image layers before stopping or replacing any actor.
-        update.pull_verified_image(service.context, job['target'], service.root,
-                                   lambda value: progress.publish('downloading', download=value))
+        prepared_image_id = update.pull_verified_image(
+            service.context, job['target'], service.root, lambda value: progress.publish('downloading', download=value))
         check()
         require(sentinel.observe_installation(prepared, lease=lease) == original_collector)
         require(host_observation(helper, service.root, service.context, original_copy,
@@ -787,7 +787,7 @@ def run(launcher, service, job, admission):
             journal.append('core-intent', binding)
             progress.publish('installing')
             options = {'expected_backup_policy': job['backupPolicy'], 'controller_state_dir': service.state_dir,
-                       'lock_fds': locks}
+                       'lock_fds': locks, 'prepared_image_id': prepared_image_id}
             if job.get('retainedSource') is not None:
                 options['expected_source'] = job['retainedSource']
             if (migration := runtipi_binding(plan, job)) is not None:

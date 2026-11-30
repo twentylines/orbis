@@ -209,6 +209,7 @@ class RunnerTests(unittest.TestCase):
     def pull(self, context, target, root, publish):
         self.assertEqual(target, self.target)
         self.events.append('pull')
+        return 'sha256:' + 'e' * 64
 
     def observe_collector(self, prepared, *, lease):
         self.assertIs(prepared, self.prepared)
@@ -252,6 +253,7 @@ class RunnerTests(unittest.TestCase):
     def apply_core(self, root, current, target, context, snapshot, **options):
         self.assertIn('progress', self.held)
         self.assertEqual(options['lock_fds'], self.locks)
+        self.assertEqual(options['prepared_image_id'], 'sha256:' + 'e' * 64)
         self.events.append('core')
         self.core = self.target
         return {'result': 'healthy', 'releaseTag': target['tag']}

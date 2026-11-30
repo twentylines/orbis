@@ -66,6 +66,9 @@ class FakeDocker:
             return subprocess.CompletedProcess(arguments, 0, value + "\n", "")
         if arguments[0] == "pull":
             return subprocess.CompletedProcess(arguments, 0, "pulled\n", "")
+        if arguments[:2] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(arguments, 0,
+                json.dumps({"Id": "sha256:" + "e" * 64, "RepoDigests": [TARGET_IMAGE]}), "")
         if arguments[0] == "stop":
             self.states[arguments[1]] = "exited"
             return subprocess.CompletedProcess(arguments, 0, "stopped\n", "")
@@ -136,7 +139,8 @@ class OrbisHostUpdateTests(unittest.TestCase):
                 mock.patch.object(UPDATE.CONTROLLER, 'ControllerUpdate', return_value=runtime), \
                 mock.patch.object(UPDATE, 'controller_tools', return_value=(tools, reader)), \
                 mock.patch.object(UPDATE.HOST, 'docker', side_effect=fake):
-            result = UPDATE.apply_update(self.root, CURRENT, TARGET, 'test-daemon', self.snapshot)
+            result = UPDATE.apply_update(self.root, CURRENT, TARGET, 'test-daemon', self.snapshot,
+                                         prepared_image_id="sha256:" + "e" * 64)
         self.assertEqual(result['result'], 'healthy')
         runtime.prepare.assert_called_once_with(checkpoint)
         runtime.start_target.assert_called_once()
@@ -145,10 +149,24 @@ class OrbisHostUpdateTests(unittest.TestCase):
         tools.checkpoint.assert_called_once()
         self.assertEqual(checkpoint_stages, ['stopping', 'snapshotting', 'snapshot-ready'])
         self.assertFalse(any(call[0] in {'compose', 'stop'} for call in fake.calls))
+        self.assertEqual([call[-1] for call in fake.calls if call[:2] == ['image', 'inspect']], [TARGET_IMAGE])
+        self.assertFalse(any(call[0] == 'pull' for call in fake.calls))
         saved = json.loads(UPDATE.journal_path(self.snapshot).read_text())
         self.assertEqual(saved['backupScope'], UPDATE.CONTROLLER.SCOPE)
         self.assertEqual(saved['stage'], 'complete')
         self.assertEqual(saved['progressPhase'], 'verifying')
+        self.assertTrue(saved['download']['alreadyCached'])
+        self.assertEqual(saved['download']['totalBytes'], 0)
+
+    def test_prepared_image_requires_the_verified_id_and_repository_digest(self):
+        prepared = "sha256:" + "e" * 64
+        for output in ('', '{"Id":"unverified","RepoDigests":[]}',
+                       json.dumps({"Id": prepared, "RepoDigests": [CURRENT_IMAGE]}),
+                       json.dumps({"Id": "sha256:" + "f" * 64, "RepoDigests": [TARGET_IMAGE]})):
+            with self.subTest(output=output), mock.patch.object(UPDATE, 'docker_checked', return_value=output):
+                self.assertFalse(UPDATE.prepared_image_matches('test-daemon', TARGET, self.root, prepared))
+        with mock.patch.object(UPDATE, 'docker_checked', side_effect=RuntimeError('image not found')):
+            self.assertFalse(UPDATE.prepared_image_matches('test-daemon', TARGET, self.root, prepared))
 
     def test_no_backup_update_never_captures_or_automatically_restores_storage(self):
         for failed in (False, True):

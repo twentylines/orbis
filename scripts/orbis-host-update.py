@@ -214,6 +214,14 @@ class DownloadConnection(http.client.HTTPConnection):
                         continue
 
 
+def verified_image_id(image, reference):
+    if (not isinstance(image, dict) or not isinstance(image.get("RepoDigests"), list)
+            or reference not in image["RepoDigests"]
+            or not isinstance(image.get("Id"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["Id"])):
+        raise ValueError("The downloaded Orbis image does not match the verified reference")
+    return image["Id"]
+
+
 def pull_verified_image(context, target, root, publish, *, cancelled=None):
     """Read the Engine JSON stream without buffering the image pull's output."""
     try:
@@ -303,12 +311,9 @@ def pull_verified_image(context, target, root, publish, *, cancelled=None):
                     raise ValueError("Docker image inspection exceeds its size limit")
             if response.length not in {None, 0}:
                 raise RuntimeError("Docker image inspection ended before the HTTP response was complete")
-            image = json.loads(metadata)
-            if (not isinstance(image, dict) or not isinstance(image.get("RepoDigests"), list)
-                    or reference not in image["RepoDigests"]
-                    or not isinstance(image.get("Id"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["Id"])):
-                raise ValueError("The downloaded Orbis image does not match the verified reference")
+            image_id = verified_image_id(json.loads(metadata), reference)
             tracker.finish()
+            return image_id
         finally:
             finished.set()
             connection.close_transport()
@@ -830,7 +835,20 @@ def rollback(root: Path, current: dict[str, str], context: str, snapshot: Path, 
     write_journal(snapshot, record)
 
 
-def apply_update(root: Path, current: dict[str, str], target: dict[str, str], context: str, snapshot: Path, *, expected_source=None, expected_backup_policy=None, runtipi_binding=None, controller_state_dir=Path("/var/lib/orbis/state"), lock_fds=None) -> dict[str, object]:
+def prepared_image_matches(context, target, root, prepared_image_id):
+    if prepared_image_id is None:
+        return False
+    reference = f"{target['image']}@{target['digest']}"
+    try:
+        output = docker_checked(context, ["image", "inspect", "--format",
+            '{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}}}', reference], root,
+            "The prepared Orbis image is no longer available")
+        return verified_image_id(json.loads(output), reference) == prepared_image_id
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
+def apply_update(root: Path, current: dict[str, str], target: dict[str, str], context: str, snapshot: Path, *, expected_source=None, expected_backup_policy=None, runtipi_binding=None, controller_state_dir=Path("/var/lib/orbis/state"), lock_fds=None, prepared_image_id=None) -> dict[str, object]:
     lock_options = {} if lock_fds is None else {'inherited': lock_fds}
     with HOST.host_lock(root, **lock_options) as lock_fd:
         planned = update_plan(root, current, target, context, snapshot)
@@ -872,7 +890,13 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
             def publish_download(progress):
                 record["download"] = progress
                 write_journal(snapshot, record)
-            pull_verified_image(context, target, root, publish_download)
+            if prepared_image_matches(context, target, root, prepared_image_id):
+                cached = DownloadProgress(publish_download)
+                cached.succeeded = True
+                cached.up_to_date = True
+                cached.finish()
+            else:
+                pull_verified_image(context, target, root, publish_download)
             record["stage"] = "pulled"
             write_journal(snapshot, record)
             if record.get("backupScope") == CONTROLLER.SCOPE:
