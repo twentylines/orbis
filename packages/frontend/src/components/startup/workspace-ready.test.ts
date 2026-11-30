@@ -42,6 +42,7 @@ function harness(guest = false) {
   return {
     state,
     changed: () => changed(),
+    imageError: () => surface.dispatchEvent(new Event('error')),
     releaseFonts: () => releaseFonts(),
     start: (timeout = 1000) =>
       waitForWorkspaceReady(
@@ -260,6 +261,51 @@ test('offscreen app icons do not hold a usable workspace behind the loader', asy
     h.releaseFonts();
     await Bun.sleep(0);
     expect(h.state).toMatchObject({ ready: 1, slow: 0 });
+  } finally {
+    stop();
+    h.restore();
+  }
+});
+
+test('prioritises visible lazy icons before widgets are ready and leaves offscreen icons lazy', async () => {
+  const h = harness();
+  const visible = { loading: 'lazy', complete: false, src: '/visible.png', getBoundingClientRect: () => ({ top: 120, bottom: 168 }) };
+  const offscreen = { ...visible, src: '/offscreen.png', getBoundingClientRect: () => ({ top: 850, bottom: 898 }) };
+  h.state.images = [visible, offscreen] as HTMLImageElement[];
+  const stop = h.start();
+  try {
+    expect(visible.loading).toBe('eager');
+    expect(offscreen.loading).toBe('lazy');
+    h.releaseFonts();
+    await Bun.sleep(0);
+    expect(h.state.ready).toBe(0);
+  } finally {
+    stop();
+    h.restore();
+  }
+});
+
+test('a failed primary logo gives its fallback time to replace it before reveal', async () => {
+  const h = harness();
+  h.state.dataReady = true;
+  const logo = { loading: 'eager', complete: false, naturalWidth: 0, src: '/primary.png', decode: () => Promise.resolve() };
+  h.state.images = [logo] as HTMLImageElement[];
+  const stop = h.start();
+  try {
+    h.releaseFonts();
+    await Bun.sleep(0);
+    logo.complete = true;
+    h.imageError();
+    expect(h.state.ready).toBe(0);
+    logo.src = '/fallback.png';
+    logo.complete = false;
+    await Bun.sleep(5);
+    expect(h.state.ready).toBe(0);
+    logo.complete = true;
+    logo.naturalWidth = 48;
+    h.changed();
+    await Bun.sleep(0);
+    expect(h.state.ready).toBe(1);
   } finally {
     stop();
     h.restore();

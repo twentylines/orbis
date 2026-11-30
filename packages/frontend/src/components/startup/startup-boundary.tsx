@@ -47,6 +47,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   const morphRef = useRef<SessionMorph | null>(null);
   const [authDestination, setAuthDestination] = useState<HTMLElement | null>(null);
   const [homeLanding, setHomeLanding] = useState(false);
+  const [wallpaperOnly, setWallpaperOnly] = useState(false);
   const [authExpansion, setAuthExpansion] = useState(false);
   const expansionRun = useRef(0);
   const expansionController = useRef<AbortController | null>(null);
@@ -71,6 +72,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     setMorph(nextMorph);
     setAuthExpansion(false);
     setWorkspaceSlow(false);
+    setWallpaperOnly(false);
     expansionRun.current++;
     transitionRef.current = transition;
     if (transition === 'preparing-orbis') {
@@ -117,6 +119,15 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     const authTarget = authDestination?.isConnected ? authDestination : document.querySelector<HTMLElement>('.desktop-auth:not(.desktop-auth-setup)');
     const desktopTarget = document.querySelector<HTMLElement>('.desktop');
     const guestTarget = desktopTarget?.classList.contains('desktop-guest');
+    const homeTarget = Boolean(guestTarget || desktopTarget?.querySelector('.desktop-view-home'));
+    const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
+    const wallpaperEntrance =
+      homeTarget &&
+      !reduced &&
+      !themeHandoff.active &&
+      !operationBoot.operation &&
+      sessionTransition !== 'logging-out' &&
+      sessionTransition !== 'preparing-orbis';
     if (
       morph &&
       !morph.cancelled &&
@@ -132,7 +143,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
         return;
       }
       const shell = surface.current?.querySelector<HTMLElement>('.orbis-session-galaxy');
-      if (morph && authTarget && shell && !morph.cancelled) {
+      if (!wallpaperEntrance && morph && authTarget && shell && !morph.cancelled) {
         setAuthExpansion(true);
         setPhase('finishing');
         document.documentElement.dataset.orbisSessionMorph = 'expanding-auth';
@@ -156,11 +167,12 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       timer = window.setTimeout(() => setPhase('finishing'), 0);
     };
     const finishLoading = () => {
-      if (!morph && !prefersReducedMotion() && document.documentElement.dataset.orbisEffects !== 'low')
-        stopFormation = waitForStartupFormation(surface.current, reveal);
+      if (!wallpaperEntrance && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);
       else reveal();
     };
-    const targets = [surface.current, desktopTarget, authTarget].filter((target): target is HTMLElement => Boolean(target));
+    const targets = (wallpaperEntrance ? [desktopTarget] : [surface.current, desktopTarget, authTarget]).filter((target): target is HTMLElement =>
+      Boolean(target),
+    );
     let wallpapersReady = false;
     let workspaceReady = false;
     const finishWhenReady = () => {
@@ -168,6 +180,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     };
     const stopWaiting = waitForStartupWallpapers(targets, () => {
       wallpapersReady = true;
+      if (wallpaperEntrance) setWallpaperOnly(true);
       finishWhenReady();
     });
     const stopWorkspace = waitForWorkspaceReady(
@@ -184,7 +197,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       stopFormation?.();
       window.clearTimeout(timer);
     };
-  }, [ready, sessionPending, phase, themeHandoff.pending, morph, sessionTransition, authDestination]);
+  }, [ready, sessionPending, phase, themeHandoff.pending, themeHandoff.active, operationBoot.operation, morph, sessionTransition, authDestination]);
 
   useEffect(() => {
     if (phase !== 'circle' && phase !== 'finishing' && phase !== 'revealing') return;
@@ -215,6 +228,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       setMorph(null);
       setAuthExpansion(false);
       setSessionTransition(null);
+      setWallpaperOnly(false);
       themeHandoff.complete();
       operationBoot.complete();
       for (const resolve of finished.current.splice(0)) resolve();
@@ -251,6 +265,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
               }
               prepareWallpaper={sessionTransition === 'preparing-orbis'}
               landing={homeLanding}
+              wallpaperOnly={wallpaperOnly && !workspaceSlow}
               morph={morph}
               firstBoot={sessionTransition === 'preparing-orbis' && phase === 'loading'}
               setupSigningIn={sessionTransition === 'preparing-orbis' && phase !== 'loading'}

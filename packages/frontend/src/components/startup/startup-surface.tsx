@@ -50,6 +50,7 @@ export function StartupSurface({
   setupHandoff = false,
   setupSigningIn = false,
   landing = false,
+  wallpaperOnly = false,
   morph = null,
   attention = false,
   expandingAuth = false,
@@ -74,6 +75,7 @@ export function StartupSurface({
   setupHandoff?: boolean;
   setupSigningIn?: boolean;
   landing?: boolean;
+  wallpaperOnly?: boolean;
   morph?: SessionMorph | null;
   attention?: boolean;
   expandingAuth?: boolean;
@@ -199,6 +201,7 @@ export function StartupSurface({
       data-setup-handoff={setupHandoff || undefined}
       data-setup-sign-in={setupSigningIn || undefined}
       data-landing={landing || undefined}
+      data-wallpaper-only={wallpaperOnly || undefined}
       data-expanding-auth={expandingAuth || undefined}
       data-morph-ready={morphVisible || undefined}
       data-reset-ready={resetting || undefined}

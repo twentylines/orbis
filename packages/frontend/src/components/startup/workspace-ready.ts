@@ -11,6 +11,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
   const document = surface.ownerDocument;
   const events = guest ? document : surface;
   const observer = new MutationObserver(check);
+  let errorCheck: number | undefined;
   const timeout = window.setTimeout(() => {
     stop();
     slow();
@@ -20,14 +21,21 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
     observer.disconnect();
     window.clearTimeout(timeout);
     events.removeEventListener('load', check, true);
-    events.removeEventListener('error', check, true);
+    window.clearTimeout(errorCheck);
+    events.removeEventListener('error', afterError, true);
+  }
+  function afterError() {
+    // The logo switches to its fallback in the image error handler.
+    window.clearTimeout(errorCheck);
+    errorCheck = window.setTimeout(check, 0);
   }
   function check() {
     if (stopped) return;
     // Suspense replaces the pending Guest shell, so observe its document and
     // resolve the current surface rather than holding the removed fallback.
     const home = guest ? document.querySelector('.desktop-guest') : surface?.querySelector('.workspace');
-    if (!home || home.getAttribute('data-startup-ready') !== 'true' || home.querySelector('[data-startup-ready="false"]')) return;
+    if (!home) return;
+    const dataReady = home.getAttribute('data-startup-ready') === 'true' && !home.querySelector('[data-startup-ready="false"]');
     let pending = false;
     const batch: Promise<void>[] = [];
     for (const image of home.querySelectorAll<HTMLImageElement>('img')) {
@@ -37,6 +45,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
       if (image.loading === 'lazy') {
         const { top, bottom } = image.getBoundingClientRect();
         if (top >= innerHeight || bottom <= 0) continue;
+        image.loading = 'eager';
       }
       if (image.complete && !image.naturalWidth) continue;
       pending = true;
@@ -50,7 +59,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
       batch.push(image.decode().then(complete, complete));
     }
     if (batch.length) void Promise.all(batch).then(check);
-    if (pending || !fontsReady) return;
+    if (!dataReady || pending || !fontsReady) return;
     stop();
     ready();
   }
@@ -61,7 +70,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
     attributeFilter: ['data-startup-ready', 'src'],
   });
   events.addEventListener('load', check, true);
-  events.addEventListener('error', check, true);
+  events.addEventListener('error', afterError, true);
   // Font readiness and image decode are independent. Prepare both together,
   // retaining the final gate so the workspace never reveals between them.
   check();

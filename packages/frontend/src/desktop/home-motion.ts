@@ -19,7 +19,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
   if (entrance.current.key !== key) entrance.current = { key, direction };
   const entryDirection = entrance.current.direction;
   useLayoutEffect(() => {
-    if (!active || prefersReducedMotion()) return;
+    if (!active || prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low') return;
     const root = document.querySelector('#desktop-content');
     if (!root) return;
     const entered = new WeakSet<HTMLElement>();
@@ -42,7 +42,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
         }
       }
       if (!tiles.length) return;
-      const distance = opening ? Math.min(72, innerWidth * 0.08) : Math.min(40, innerWidth * 0.055) * entryDirection;
+      const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
       const now = document.timeline.currentTime;
       if (opening && openingStart === null && typeof now === 'number') openingStart = now;
       const start = opening ? openingStart : now;
@@ -72,8 +72,11 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
         const animation = tile.animate(
           opening
             ? [
-                { ...(fade ? { opacity: 0 } : {}), transform: `translate3d(${app ? 18 : distance}px, 8px, 0) scale(.97)` },
-                { ...(fade ? { opacity: 1 } : {}), transform: 'translate3d(0, 0, 0) scale(1)' },
+                {
+                  ...(fade ? { opacity: 0 } : {}),
+                  transform: `perspective(1100px) translate3d(${app ? distance * 0.55 : distance}px, 12px, -32px) rotateY(-6deg)`,
+                },
+                { ...(fade ? { opacity: 1 } : {}), transform: 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' },
               ]
             : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
           {

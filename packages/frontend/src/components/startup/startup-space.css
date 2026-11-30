@@ -340,3 +340,28 @@ html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not(.orbis-start
   width: 78%;
   height: 78%;
 }
+
+/* Use the destination wallpaper during the pause, with its eventual glass and layout already mounted. */
+html:has(.orbis-startup-overlay[data-wallpaper-only]:not([data-revealing])) .desktop > :not(.desktop-wallpaper-layer) {
+  visibility: hidden;
+}
+.orbis-startup.orbis-startup-redesigned.orbis-startup-overlay[data-wallpaper-only] {
+  background: transparent;
+  animation: none;
+}
+.orbis-startup-overlay[data-wallpaper-only] > * {
+  visibility: hidden;
+}
+.orbis-startup-overlay[data-wallpaper-only]:not([data-revealing])::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.14);
+  content: "";
+  animation: orbis-wallpaper-arrive 200ms ease-out both;
+}
+@keyframes orbis-wallpaper-arrive {
+  to {
+    opacity: 0;
+  }
+}

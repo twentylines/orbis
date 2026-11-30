@@ -81,7 +81,7 @@ export function HomeAttentionContent({
                 to={`/apps/${encodeURIComponent(app.urn.split(':')[1] ?? '')}/${encodeURIComponent(app.id)}${app.stopped || !canUpdate ? '' : '/update'}`}
                 state={app.stopped || !canUpdate ? undefined : { from: '/dashboard' }}
               >
-                <AppLogo urn={app.urn} size={34} alt="" loading="lazy" startupOptional />
+                <AppLogo urn={app.urn} size={34} alt="" />
                 <span className="home-attention-app">
                   <strong>{app.name}</strong>
                   <small>
