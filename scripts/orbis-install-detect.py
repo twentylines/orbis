@@ -29,6 +29,8 @@ IDENTIFIER = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 VERSION = re.compile(r"^v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$")
 APP_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+# App activation passes its frozen Compose document on this descriptor.
+FROZEN_APP_COMPOSE = "/proc/self/fd/3"
 LIST_FORMAT = (
     '{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},'
     '"project":{{json (.Label "com.docker.compose.project")}},'
@@ -302,6 +304,12 @@ def app_directory_evidence(row: dict, installation: dict) -> tuple[list[str], st
         return [], reason
     files = set()
     config_files = row.get("configFiles", "")
+    if config_files == FROZEN_APP_COMPOSE:
+        # Docker retains the descriptor label after the launching process exits.
+        # Require the working directory to match this exact registered app.
+        if directories and directories == set(registered_app_directories(row, installation)):
+            return sorted(directories), None
+        return [], "Frozen Compose working directory does not match the registered app"
     for filename in config_files.split(",") if config_files else []:
         filename = path(filename) or (path(posixpath.join(working, filename)) if working else None)
         if filename and posixpath.basename(filename) in {"docker-compose.generated.yml", "docker-compose.yml"}:
@@ -493,7 +501,16 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
         candidates = len(owners)
         core = None
         data_reason = None
-        data_owned = False
+        ownership_evidence = None
+        if owners and row.get("configFiles") == FROZEN_APP_COMPOSE:
+            data_reason = "Frozen Compose working directory matches, but no unique registered local app configuration was verified"
+            if resolve_registered_app_owners is not None:
+                owners = resolve_registered_app_owners(row, owners)
+                host_files_inspected = True
+                if len(owners) == 1:
+                    ownership_evidence = "registered-app-and-frozen-compose"
+            else:
+                owners = []
         if not owners and registered_app_identity(row) and any(registered_app_directories(row, item) for item in installations):
             # A maintenance tool can launch a registered app using Compose files
             # elsewhere. Never infer that ownership from its labels alone.
@@ -514,7 +531,8 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
                     if resolve_registered_app_owners is not None:
                         owners = resolve_registered_app_owners(row, matched)
                         host_files_inspected = True
-                        data_owned = len(owners) == 1
+                        if len(owners) == 1:
+                            ownership_evidence = "registered-app-and-data-bind"
         if len(owners) > 1 and resolve_app_owners is not None:
             owners = resolve_app_owners(row, owners)
             host_files_inspected = True
@@ -531,8 +549,8 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
             continue
         owner = owners[0]
         core = core or inspect_container(reader, row)
-        if data_owned:
-            summary["ownershipEvidence"] = "registered-app-and-data-bind"
+        if ownership_evidence:
+            summary["ownershipEvidence"] = ownership_evidence
         summary["storage"] = storage_mounts(validate_mounts(core.get("mounts")), owner["installRoot"], app=True)
         owner["apps"].append(summary)
     for installation in installations:

@@ -406,6 +406,54 @@ class InstallationAppTests(unittest.TestCase):
         APPS.resume(self.root, self.docker, self.journal)
         self.assert_original_states()
 
+    def frozen_compose_app(self):
+        app = self.docker.apps[identifier("app-0")]
+        directory = self.root / "apps/migrated/qbittorrent"
+        directory.mkdir(parents=True)
+        (directory / "config.json").write_text('{"id":"qbittorrent"}')
+        (directory / "docker-compose.generated.yml").write_text("services: {}")
+        app["labels"].update({
+            "runtipi.appurn": "qbittorrent:migrated",
+            "com.docker.compose.project": "qbittorrent_migrated",
+            "com.docker.compose.project.working_dir": "/data/apps/migrated/qbittorrent",
+            "com.docker.compose.project.config_files": "/proc/self/fd/3",
+        })
+        app["mounts"] = [{"Type": "volume", "Name": "fixture-qbittorrent", "Source": "/volumes/qbittorrent",
+                          "Destination": "/config", "RW": True}]
+        return app, directory
+
+    def test_updated_app_with_frozen_compose_keeps_its_registered_owner(self):
+        app, directory = self.frozen_compose_app()
+        for working in ("/data/apps/migrated/qbittorrent", str(directory)):
+            with self.subTest(working=working):
+                app["labels"]["com.docker.compose.project.working_dir"] = working
+                before = copy.deepcopy(self.docker.apps)
+                report, installation = APPS.selected_installation(self.docker, self.root)
+                self.assertEqual(report["unassignedManagedContainers"], [])
+                owned = next(item for item in installation["apps"] if item["container"]["id"] == app["id"])
+                self.assertEqual(owned["ownershipEvidence"], "registered-app-and-frozen-compose")
+                self.assertEqual(self.docker.calls, [])
+                self.assertEqual(self.docker.apps, before)
+
+    def test_frozen_compose_requires_the_exact_directory_project_and_local_record(self):
+        app, directory = self.frozen_compose_app()
+        original = dict(app["labels"])
+        for key, mismatched in (
+            ("com.docker.compose.project.config_files", "/proc/self/fd/31"),
+            ("com.docker.compose.project.working_dir", str(directory.parent / "another-app")),
+            ("com.docker.compose.project", "other_migrated"),
+        ):
+            with self.subTest(key=key):
+                app["labels"] = {**original, key: mismatched}
+                with self.assertRaisesRegex(APPS.AppError, "Unassigned"):
+                    APPS.selected_installation(self.docker, self.root)
+        app["labels"] = original
+        (directory / "config.json").unlink()
+        with self.assertRaisesRegex(APPS.AppError, "no unique registered local app configuration"):
+            APPS.selected_installation(self.docker, self.root)
+        self.assertEqual(self.docker.calls, [])
+        self.assertFalse(self.journal.exists())
+
     def test_shared_alias_requires_a_unique_real_host_compose_directory(self):
         other = self.root.parent / "other"
         owners = [
