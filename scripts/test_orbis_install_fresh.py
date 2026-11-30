@@ -74,17 +74,19 @@ class FreshTests(unittest.TestCase):
         key = hmac.digest(seed, b"jwt_secret", "sha256").hex()
         seed_file = self.root / "state/seed"
         seed_file.write_bytes(seed)
-        seed_file.chmod(0o600)
         environment = f"JWT_SECRET={key}\n"
         (self.root / ".env").write_text(environment)
         self.raw["Config"]["Env"] = ["JWT_SECRET="]
         with mock.patch.object(FRESH, "cli_credential", return_value={"fixture": True}):
-            for image in FRESH.STOCK_412_IMAGES:
-                with self.subTest(image=image):
-                    self.raw["Image"] = image
-                    reviewed = self.plan(cli_volume={"Source": "fixture"})
-                    self.assertEqual(reviewed["jwtHash"], FRESH.key_hash(key))
-                    self.assertNotIn(key, json.dumps(reviewed))
+            for permissions in (0o644, 0o640, 0o600):
+                seed_file.chmod(permissions)
+                for image in FRESH.STOCK_412_IMAGES:
+                    with self.subTest(permissions=permissions, image=image):
+                        self.raw["Image"] = image
+                        reviewed = self.plan(cli_volume={"Source": "fixture"})
+                        self.assertEqual(reviewed["jwtHash"], FRESH.key_hash(key))
+                        self.assertNotIn(key, json.dumps(reviewed))
+                self.assertEqual(seed_file.stat().st_mode & 0o777, permissions)
             with self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
                 self.plan()
         self.assertEqual((self.root / ".env").read_text(), environment)
@@ -111,7 +113,7 @@ class FreshTests(unittest.TestCase):
                 self.plan(cli_volume=volume)
         self.raw["Image"] = stock_image
         self.raw["Config"]["Env"] = ["JWT_SECRET="]
-        for content, permissions in ((b"1" * 64, 0o600), (seed, 0o644)):
+        for content, permissions in ((b"1" * 64, 0o600), (seed, 0o664), (seed, 0o646), (seed, 0o744)):
             with self.subTest(permissions=permissions), self.assertRaisesRegex(FRESH.FreshError, "different signing key"):
                 seed_file.write_bytes(content)
                 seed_file.chmod(permissions)

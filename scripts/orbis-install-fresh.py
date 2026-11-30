@@ -401,8 +401,10 @@ def stock_generated_key(root, raw, key):
             fd = os.open("seed", flags | os.O_NONBLOCK, dir_fd=directory_fd)
             with os.fdopen(fd, "rb") as stream:
                 info = os.fstat(stream.fileno())
+                mode = stat.S_IMODE(info.st_mode)
+                # The stock CLI creates this file as 0644 before applying umask.
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != 64
-                        or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                        or info.st_uid != os.geteuid() or mode & 0o600 != 0o600 or mode & ~0o644):
                     return False
                 seed = stream.read(65)
                 if (not re.fullmatch(rb"[a-f0-9]{64}", seed)
