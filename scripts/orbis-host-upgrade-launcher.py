@@ -401,6 +401,23 @@ def validate_job(service, job):
     return supervision
 
 
+def retain_worker_bytecode(setup, source, operation):
+    name = '.host-bytecode-' + operation
+    workspace = source.parent / name
+    # Keep the rename on the installed helper filesystem, outside both
+    # the executable source directory and its sealed worker snapshot.
+    with directory(source.parent, private=False) as parent:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        try:
+            setup.stage_legacy_host_bytecode(source, workspace)
+        finally:
+            with directory(workspace) as retained:
+                empty = not os.listdir(retained)
+            if empty:
+                os.rmdir(name, dir_fd=parent)
+            os.fsync(parent)
+
+
 def stage_worker(service, job):
     """Snapshot the accepting Host's real installed closure after acceptance."""
     operator()
@@ -413,8 +430,10 @@ def stage_worker(service, job):
     require(1 <= len(names) <= 128 and len(set(names)) == len(names)
             and {'orbis-host-upgrade-launcher.py', 'orbis-host-upgrade-supervision.py',
                  'orbis-host-upgrade-runner.py', 'orbis-host-service.py', 'orbis-host-service-setup.py'} <= set(names))
+    expected = set(names)
     with directory(source) as source_folder:
-        require(set(os.listdir(source_folder)) == set(names))
+        observed = set(os.listdir(source_folder))
+        require(observed == expected or observed == expected | {'__pycache__'})
         files = {}
         total = 0
         for name in names:
@@ -429,6 +448,9 @@ def stage_worker(service, job):
             require(all(inputs.body(source / name) == body for name, body in files.items()))
             host_unit = read_file(setup.UNIT_FILE, 32768, private=False)
             require(inputs.body(setup.UNIT_FILE) == host_unit)
+            if '__pycache__' in observed:
+                retain_worker_bytecode(setup, source, job['id'])
+            require(set(os.listdir(source_folder)) == expected)
             base = make_directory(service.state_dir, 'component-upgrades', existing=True)
             operation = make_directory(base, job['id'])
             bootstrap = make_directory(operation, 'bootstrap')
@@ -443,7 +465,7 @@ def stage_worker(service, job):
             write_exclusive(operation / 'intake.json', body)
             write_exclusive(operation / 'worker.lock', b'')
             inputs.verify()
-        require(set(os.listdir(source_folder)) == set(names))
+        require(set(os.listdir(source_folder)) == expected)
     validate_job(service, job)
     reference = {'schema': WORKER_SCHEMA, 'unit': supervision.unit_name(job['id']), 'requestSha256': sha(body)}
     return reference
@@ -700,11 +722,11 @@ def live_reconciliation(service, job):
     return True
 
 
-def interrupt_unowned_worker(service, job):
+def interrupt_unowned_worker(service, job, *, wait_for_service=False):
     """Set reconciliation only when no independent writer owns the job lock."""
     operator()
     service_module = load_sibling('orbis-host-service.py', 'orbis_worker_interruption_writer')
-    if not service.lock.acquire(blocking=False):
+    if not service.lock.acquire(blocking=wait_for_service):
         return
     try:
         saved = service_module.read_private(service.job_file)

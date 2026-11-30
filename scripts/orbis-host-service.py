@@ -2465,7 +2465,9 @@ class HostService:
             # A lost systemctl reply must not overwrite a running or completed
             # worker. The launcher serializes this observation with its writer.
             if module is not None:
-                module.interrupt_unowned_worker(self, job)
+                # A concurrent status request may briefly hold the service lock.
+                # Dispatch failure must still become visible after it releases.
+                module.interrupt_unowned_worker(self, job, wait_for_service=True)
         finally:
             with self.lock:
                 self.busy = False

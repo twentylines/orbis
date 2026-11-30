@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import py_compile
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -78,7 +79,8 @@ class WorkerTests(unittest.TestCase):
             finalize=mock.Mock())
         SERVICE.write_private(self.service.job_file, self.job)
         self.setup = SimpleNamespace(INSTALL_DIR=self.source, UNIT_FILE=self.host_unit, SCRIPTS=self.names,
-            _SetupSources=SETUP._SetupSources, _systemd_main_pid=mock.Mock(return_value=os.getpid()))
+            _SetupSources=SETUP._SetupSources, _systemd_main_pid=mock.Mock(return_value=os.getpid()),
+            stage_legacy_host_bytecode=SETUP.stage_legacy_host_bytecode)
         self.runtime = SimpleNamespace(supported=mock.Mock(), unit=mock.Mock(side_effect=self.unit),
             boot=lambda: self.frame['bootId'], cgroup_empty=mock.Mock(return_value=True),
             generation_gone=mock.Mock(return_value=True))
@@ -145,6 +147,28 @@ class WorkerTests(unittest.TestCase):
         self.job['worker'] = reference
         SERVICE.write_private(self.service.job_file, self.job)
         return L.Bootstrap(self.state, self.operation, reference, supervision=S)
+
+    def test_staging_retains_legacy_bytecode_outside_both_source_trees(self):
+        cache = Path(py_compile.compile(str(self.source / self.names[0]), doraise=True))
+        before = cache.read_bytes()
+        with mock.patch.object(SETUP.HOST.CREDENTIAL_FENCE, 'OWNER', os.geteuid()):
+            bootstrap = self.staged()
+        self.assertEqual(set(path.name for path in self.source.iterdir()), set(self.names))
+        self.assertEqual(set(bootstrap.intake['files']), set(self.names))
+        retained = self.source.parent / ('.host-bytecode-' + self.operation)
+        self.assertEqual((retained / '__pycache__' / cache.name).read_bytes(), before)
+
+    def test_staging_refuses_an_unrecognized_entry_in_legacy_bytecode(self):
+        cache = Path(py_compile.compile(str(self.source / self.names[0]), doraise=True))
+        unknown = cache.parent / 'unrecognized.json'
+        unknown.write_text('{}')
+        with mock.patch.object(SETUP.HOST.CREDENTIAL_FENCE, 'OWNER', os.geteuid()):
+            with self.assertRaisesRegex(ValueError, 'cache needs review'):
+                self.staged()
+        self.assertTrue(unknown.is_file())
+        self.assertEqual(set(path.name for path in cache.parent.iterdir()), {cache.name, unknown.name})
+        self.assertFalse(self.operation_dir.exists())
+        self.assertFalse((self.source.parent / ('.host-bytecode-' + self.operation)).exists())
 
     @contextmanager
     def worker_entry(self):
@@ -489,6 +513,32 @@ class WorkerTests(unittest.TestCase):
             L.interrupt_unowned_worker(self.service, self.job)
         self.assertEqual(self.service.job_file.read_bytes(), original)
         L.interrupt_unowned_worker(self.service, self.job)
+        self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'interrupted')
+
+    def test_failed_dispatch_records_interruption_after_concurrent_status_releases_lock(self):
+        lock = self.service.lock
+        attempting = threading.Event()
+
+        def acquire(*, blocking):
+            attempting.set()
+            return lock.acquire(blocking=blocking)
+
+        self.service.lock = mock.MagicMock(wraps=lock)
+        self.service.lock.acquire.side_effect = acquire
+        self.service.lock.__enter__.side_effect = lock.__enter__
+        self.service.lock.__exit__.side_effect = lock.__exit__
+        self.service.busy = True
+        dispatch = threading.Thread(target=SERVICE.HostService._start_update_worker, args=(self.service, self.job))
+        with mock.patch.object(SERVICE, 'load_script', return_value=L), \
+                mock.patch.object(L, 'launch_worker', side_effect=ValueError('worker staging failed')):
+            with lock:
+                dispatch.start()
+                reached_interruption = attempting.wait(2)
+                self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'running')
+            dispatch.join(2)
+        self.assertTrue(reached_interruption)
+        self.assertFalse(dispatch.is_alive())
+        self.assertFalse(self.service.busy)
         self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'interrupted')
 
     def test_status_does_not_interrupt_the_window_before_parent_start_acknowledgement(self):
