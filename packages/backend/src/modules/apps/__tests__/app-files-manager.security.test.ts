@@ -6,6 +6,7 @@ import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import type { AppUrn } from '@runtipi/common/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as packageAssets from '../../app-stores/app-package-links';
 import { AppFilesManager } from '../app-files-manager';
 
 const directories = {
@@ -84,20 +85,23 @@ describe('AppFilesManager file security', () => {
     const urn = 'demo:store' as AppUrn;
     const installed = manager.getAppPaths(urn).appInstalledDir;
     await writeFile(path.join(installed, 'config.json'), JSON.stringify(validAppConfig));
-    const descriptionPath = path.join(installed, 'metadata', 'description.md');
     const markdown = '# Demo\n\nDetailed documentation';
-    await writeFile(descriptionPath, markdown);
-    const open = vi.spyOn(fs.promises, 'open');
-    const descriptionReads = () => open.mock.calls.filter(([file]) => String(file).endsWith('/description.md')).length;
+    // The mock filesystem has no Linux /proc/self/fd links. Check the same
+    // package reader boundary on every platform.
+    const read = vi.spyOn(packageAssets, 'readAppPackageAsset').mockResolvedValueOnce({
+      bytes: Buffer.from(markdown),
+      contentType: 'text/markdown',
+      etag: 'fixture-etag',
+    });
     try {
       const summary = await manager.getInstalledAppInfo(urn, undefined, { includeDescription: false });
-      expect(descriptionReads()).toBe(0);
+      expect(read).not.toHaveBeenCalled();
       const details = await manager.getInstalledAppInfo(urn);
-      expect(descriptionReads()).toBe(1);
+      expect(read).toHaveBeenCalledExactlyOnceWith(installed, 'metadata/description.md');
       expect(details?.description).toBe(markdown);
       expect(summary).toEqual({ ...details, description: '' });
     } finally {
-      open.mockRestore();
+      read.mockRestore();
     }
   });
 
