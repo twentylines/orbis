@@ -38,6 +38,8 @@ STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
 # Stock migration was introduced after 0.9.4. Later Stable releases
 # must keep proving that path without maintaining an allowlist of tags.
 STOCK_MIGRATION_MINIMUM = (0, 9, 5)
+# Earlier published releases keep their original rehearsal format.
+DASHBOARD_RESET_MINIMUM = (0, 9, 14)
 # The reusable signed draft predates a correction to stock test registration.
 # Accept only the exact corrected fixture revision for this release source.
 STOCK_REHEARSAL_SOURCES = {
@@ -89,6 +91,12 @@ class Refused(ValueError):
 def need(condition, message):
     if not condition:
         raise Refused(message)
+
+
+def requires_dashboard_reset(case, target_tag):
+    return (case.removesuffix("-arm64") in (STABLE_FRESH, SAME_RUNTIME)
+            and isinstance(target_tag, str) and TAG.fullmatch(target_tag) is not None and "-" not in target_tag
+            and tuple(map(int, target_tag[1:].split("."))) >= DASHBOARD_RESET_MINIMUM)
 
 
 def release_assets(role):
@@ -166,6 +174,10 @@ def rehearsal_receipt(result, environment):
         need(result.get("frozenComposeOwnershipVerified") is True,
              "Orbis 0.9.4 must verify frozen Compose ownership on the installed host.")
         approval["frozenComposeOwnershipVerified"] = True
+    if requires_dashboard_reset(case, target_tag):
+        need(result.get("dashboardResetVerified") is True,
+             "The installed rehearsal did not verify dashboard reset.")
+        approval["dashboardResetVerified"] = True
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
@@ -192,6 +204,10 @@ def validate_receipt(receipt, case):
         keys.add("frozenComposeOwnershipVerified")
         need(receipt.get("frozenComposeOwnershipVerified") is True,
              "The receipt did not verify frozen Compose ownership on the installed host.")
+    if stable and requires_dashboard_reset(case, receipt["target"]["tag"]):
+        keys.add("dashboardResetVerified")
+        need(receipt.get("dashboardResetVerified") is True,
+             "The rehearsal receipt did not verify dashboard reset.")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -310,6 +326,7 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("installedOperatorResetVerified", None)
         item.pop("stableChannelVerified", None)
         item.pop("frozenComposeOwnershipVerified", None)
+        item.pop("dashboardResetVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")

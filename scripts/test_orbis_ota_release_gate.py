@@ -43,6 +43,8 @@ def terminal(case, arch="amd64", env=ENV):
             result.pop(field)
     if case == gate.SAME_RUNTIME_PUBLIC and "-" not in env["DRAFT_TARGET_TAG"]:
         result["stableChannelVerified"] = True
+    if gate.requires_dashboard_reset(case, env["DRAFT_TARGET_TAG"]):
+        result["dashboardResetVerified"] = True
     return result
 
 
@@ -298,6 +300,28 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         self.assertIs(public.pop("stableChannelVerified"), True)
         with self.assertRaises(gate.Refused):
             gate.validate_receipt(public, gate.SAME_RUNTIME_PUBLIC)
+
+    def test_new_stable_fresh_and_upgrade_receipts_require_dashboard_reset(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
+        field = "dashboardResetVerified"
+        for base in (gate.STABLE_FRESH, gate.SAME_RUNTIME):
+            for arch in ("amd64", "arm64"):
+                case = base if arch == "amd64" else base + "-arm64"
+                result = terminal(base, arch, env)
+                result.pop(field)
+                with self.subTest(case=case):
+                    with self.assertRaisesRegex(gate.Refused, "dashboard reset"):
+                        seal(case, result, env)
+                    receipt = seal(case, {**result, field: True}, env)
+                    self.assertIs(receipt[field], True)
+                    for value in (None, False, 1):
+                        invalid = dict(receipt)
+                        if value is None:
+                            invalid.pop(field)
+                        else:
+                            invalid[field] = value
+                        with self.assertRaisesRegex(gate.Refused, "dashboard reset"):
+                            gate.validate_receipt(invalid, case)
 
     def test_094_fresh_receipts_require_real_frozen_compose_ownership(self):
         env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.3", DRAFT_TARGET_TAG="v0.9.4")

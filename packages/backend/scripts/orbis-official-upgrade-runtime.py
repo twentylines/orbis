@@ -709,6 +709,7 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
               '/api/auth/login': 'login', '/api/auth/logout': 'logout', '/api/system/build': 'build',
               '/login': 'login-page', '/api/links': 'links', '/api/custom-apps': 'custom-app', '/api/tasks': 'tasks',
               '/api/system/core-update-progress': 'core-update-progress',
+              '/api/system-reset': 'dashboard-reset', '/api/system/operation-status?client=1': 'operation-status',
               '/api/host-updates/channel': 'update-channel', '/api/system/orbis-release-channels': 'update-channels',
               '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply',
               '/api/host-updates/channel/stable/plan': 'update-plan',
@@ -973,7 +974,13 @@ def seed(cookie, pin=SOURCE):
     raise Refused('fixture-app-task-timeout')
 
 
-def app_data(identity):
+def read_fixture_database(statement, *, code):
+    # Keep the result from SELECT while all commands share one read-only transaction.
+    return run(DOCKER + ['exec', 'runtipi-db', 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'tipi', '-d', 'tipi',
+                         '-c', 'BEGIN READ ONLY', '-c', statement, '-c', 'ROLLBACK'], code=code)
+
+
+def app_data(identity, *, reset_link=False):
     marker, name, link_id = identity
     path = ROOT / 'app-data' / '_user' / name / 'data' / 'marker'
     until = time.monotonic() + 12
@@ -984,17 +991,57 @@ def app_data(identity):
             'fixture-file-identity-refused')
     body = path.read_bytes()
     require(body == marker.encode(), 'fixture-file-content-refused')
-    sql = ('BEGIN READ ONLY; '
-           "SELECT json_build_object('id',id,'userId',user_id,'url',url,'title',title,'description',description,"
-           f"'guest',is_visible_on_guest_dashboard) FROM link WHERE id={link_id}; ROLLBACK;")
-    result = json.loads(run(DOCKER + ['exec', 'runtipi-db', 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
-                                    '-U', 'tipi', '-d', 'tipi', '-c', sql], code='fixture-sql-refused'))
-    require(result['id'] == link_id and result['url'] == 'https://ota-fixture.invalid/' + marker
-            and result['guest'] is False, 'fixture-row-refused')
+    sql = ("SELECT json_build_object('id',id,'userId',user_id,'url',url,'title',title,'description',description,"
+           f"'guest',is_visible_on_guest_dashboard) FROM link WHERE id={link_id}")
+    record = read_fixture_database(sql, code='fixture-sql-refused')
+    link_sha256 = None
+    if reset_link:
+        require(not record, 'dashboard-reset-link-still-present')
+    else:
+        result = json.loads(record)
+        require(result['id'] == link_id and result['url'] == 'https://ota-fixture.invalid/' + marker
+                and result['guest'] is False, 'fixture-row-refused')
+        link_sha256 = sha(json.dumps(result, sort_keys=True).encode())
     identifier = run(DOCKER + ['ps', '-q', '--no-trunc', '--filter', 'label=io.orbis.ota-fixture=' + marker])
     require(re.fullmatch(r'[a-f0-9]{64}', identifier), 'running-fixture-app-refused')
     started = run(DOCKER + ['inspect', '--format', '{{.State.StartedAt}}', identifier])
-    return (sha(body), sha(json.dumps(result, sort_keys=True).encode()), identifier, started)
+    return (sha(body), link_sha256, identifier, started)
+
+
+def verify_dashboard_reset(cookie, credential, identity, target):
+    """Use the installed dashboard contract on the disposable release fixture."""
+    status_path = '/api/system/operation-status?client=1'
+    before = app_data(identity)
+    status, _ = http('GET', status_path)
+    require(status == {'version': 1, 'status': {'state': 'idle'}, 'resetGeneration': None},
+            'dashboard-reset-initial-state-refused')
+    body = {'accounts': 'keep', 'confirmation': 'reset orbis', 'method': 'password', 'password': credential['password']}
+    http('POST', '/api/system-reset', body=body, expect=(401,))
+    http('POST', '/api/system-reset', cookie=cookie, body={**body, 'password': secrets.token_urlsafe(32)}, expect=(400, 401, 403))
+    denied, _ = http('GET', status_path)
+    require(denied == status, 'dashboard-reset-denied-request-changed-state')
+    accepted, _ = http('POST', '/api/system-reset', cookie=cookie, body=body, expect=(202,), timeout=45)
+    reset_id = accepted.get('id') if isinstance(accepted, dict) else None
+    require(isinstance(reset_id, str) and str(uuid.UUID(reset_id)) == reset_id and accepted.get('state') == 'resetting',
+            'dashboard-reset-generation-refused')
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        current, _ = http('GET', status_path, timeout=3)
+        require(current.get('resetGeneration') in (None, reset_id), 'dashboard-reset-generation-changed')
+        if current == {'version': 1, 'status': {'state': 'idle'}, 'resetGeneration': reset_id}:
+            break
+        require(current.get('status') != {'state': 'resetting', 'stage': 'recovering'}, 'dashboard-reset-needs-recovery')
+        time.sleep(0.25)
+    else:
+        raise Refused('dashboard-reset-completion-timeout')
+    sql = f"SELECT count(*) FROM orbis_reset_receipt WHERE id='{reset_id}'"
+    require(read_fixture_database(sql, code='dashboard-reset-receipt-unavailable') == '1', 'dashboard-reset-receipt-refused')
+    require(app_data(identity, reset_link=True) == (before[0], None, *before[2:]), 'dashboard-reset-changed-app-data-or-runtime')
+    verified_cookie = session('login', credential)
+    try:
+        build(verified_cookie, target)
+    finally:
+        http('POST', '/api/auth/logout', cookie=verified_cookie, expect=(204,))
 
 
 
@@ -1735,6 +1782,10 @@ def fixture(environment, result, resources):
     )), 'ota-delivery-mode-refused')
     legacy_discovery = ota == 'legacy-discovery'
     stable_fresh = draft_case == STABLE_FRESH
+    dashboard_reset = False
+    if draft_case in (STABLE_FRESH, SAME_RUNTIME):
+        gate = load('orbis-ota-release-gate', SCRIPTS.parent / '.github' / 'scripts')
+        dashboard_reset = gate.requires_dashboard_reset(draft_case, target[0])
     stable_public = draft_case == SAME_RUNTIME_PUBLIC and '-' not in target[0]
     return_to_stable = stable_public and '-' in predecessor[0]
     if bridge or legacy_discovery:
@@ -1838,6 +1889,10 @@ def fixture(environment, result, resources):
                 verify_frozen_compose_ownership(fresh_identity, target)
                 result['frozenComposeOwnershipVerified'] = True
             verify_internal_network()
+            if dashboard_reset:
+                result['phase'] = 'stable-fresh-dashboard-reset'
+                verify_dashboard_reset(cookie, credential, fresh_identity, target)
+                result['dashboardResetVerified'] = True
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
         result.update(phase='complete', passed=True, target=target[0], targetCommit=target[1], targetDigest=target[2],
@@ -2056,6 +2111,10 @@ def fixture(environment, result, resources):
             store_cli.installed_cli_update(sys.modules[__name__], cookie, predecessor, target)
             require(app_data(identity) == before_store_update, 'installed-cli-update-changed-ota-markers')
             result['installedAppUpdateVerified'] = True
+        if dashboard_reset:
+            result['phase'] = 'stable-upgraded-dashboard-reset'
+            verify_dashboard_reset(cookie, credential, identity, target)
+            result['dashboardResetVerified'] = True
     finally:
         http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
     result.update(phase='complete', source=predecessor[0], target=target[0], targetCommit=target[1], targetDigest=target[2],
