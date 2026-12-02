@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,7 +64,8 @@ class HostHistoryIdentityTests(unittest.TestCase):
 
     def collect(self, reader, now=10):
         with mock.patch.object(MODULE.time, "monotonic", return_value=now):
-            result = reader.collect()
+            reader.refresh_devices(threading.Event())
+            result = reader.combine(reader.collect(), now)
         self.assertTrue(result["available"])
         self.assertEqual(result["unavailable"], [])
         self.assertEqual(len(result["network"]), 1)
