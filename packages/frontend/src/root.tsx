@@ -52,6 +52,11 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       // Browser storage is optional; authentication still runs normally.
     }
   }
+  // Once the initial destination is settled, Providers owns the desktop's
+  // session query. Keep checking operation status without a second auth read.
+  if (reloadDestinationChecked && url.pathname !== '/' && !['/login', '/register', '/reset-password'].includes(url.pathname)) {
+    return { restoration };
+  }
   const user = await userContext();
   if (restoration.state === 'idle' && !reloadDestinationChecked) {
     reloadDestinationChecked = true;

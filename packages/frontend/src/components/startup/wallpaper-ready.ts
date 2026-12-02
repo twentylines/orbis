@@ -39,6 +39,7 @@ export function waitForStartupWallpaper(surface: HTMLElement, ready: () => void,
     if (!image) return finish();
     if (!image.complete) return;
     if (!image.naturalWidth) return finish();
+    if (typeof image.decode !== 'function') decoded = image;
     if (decoded !== image) {
       if (decoding === image) return;
       decoding = image;

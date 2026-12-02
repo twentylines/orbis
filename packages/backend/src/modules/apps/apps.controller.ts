@@ -1,9 +1,9 @@
 import { castAppUrn } from '@/common/helpers/app-helpers';
-import { Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { AppsService } from './apps.service';
 import { GetAppDto, GetComposeDiffDto, GetConfigDiffDto, GetRandomPortDto, GuestAppsDto, MyAppsDto } from './dto/app.dto';
-import { ApiResponse } from '@nestjs/swagger';
+import { ApiHeader, ApiResponse } from '@nestjs/swagger';
 
 @Controller('apps')
 export class AppsController {
@@ -11,9 +11,11 @@ export class AppsController {
 
   @Get('installed')
   @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @ApiHeader({ name: 'X-Orbis-Context', required: false, description: 'Use desktop to load installed summaries with descriptions omitted.' })
   @ApiResponse({ type: MyAppsDto })
-  async getInstalledApps() {
-    const installed = await this.appsService.getInstalledApps();
+  async getInstalledApps(@Headers('x-orbis-context') context?: string) {
+    const installed = await this.appsService.getInstalledApps({ includeDescription: context !== 'desktop' });
     return MyAppsDto.parse({ installed }, { reportOnly: true });
   }
 

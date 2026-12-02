@@ -44,12 +44,13 @@ function harness(guest = false) {
     changed: () => changed(),
     imageError: () => surface.dispatchEvent(new Event('error')),
     releaseFonts: () => releaseFonts(),
-    start: (timeout = 1000) =>
+    start: (timeout = 1000, visualBudget = 1000) =>
       waitForWorkspaceReady(
         surface as unknown as HTMLElement,
         () => state.ready++,
         () => state.slow++,
         timeout,
+        visualBudget,
       ),
     restore: () => {
       for (const [name, descriptor] of [
@@ -105,7 +106,7 @@ test('Guest suspense remains covered until shared content, fonts and visible ima
   }
 });
 
-test('a failed or cancelled Guest load cannot reveal stale content', async () => {
+test('a Guest load can recover after showing the slow notice', async () => {
   const h = harness(true);
   const stop = h.start(10);
   try {
@@ -114,7 +115,7 @@ test('a failed or cancelled Guest load cannot reveal stale content', async () =>
     expect(h.state).toMatchObject({ ready: 0, slow: 1 });
     h.state.dataReady = true;
     h.changed();
-    expect(h.state.ready).toBe(0);
+    expect(h.state.ready).toBe(1);
   } finally {
     stop();
     h.restore();
@@ -218,9 +219,24 @@ test('a stalled Home reports a retry state instead of claiming readiness', async
     h.releaseFonts();
     await Bun.sleep(25);
     expect(h.state).toMatchObject({ ready: 0, slow: 1 });
-    h.state.dataReady = true;
-    h.changed();
+  } finally {
+    stop();
+    h.restore();
+  }
+});
+
+test('essential data can reveal Home after the visual budget even with a stalled icon and font', async () => {
+  const h = harness();
+  h.state.dataReady = true;
+  h.state.images = [{ src: '/slow.png', loading: 'eager', complete: false } as HTMLImageElement];
+  const stop = h.start(10, 15);
+  try {
     expect(h.state.ready).toBe(0);
+    await Bun.sleep(30);
+    expect(h.state).toMatchObject({ ready: 1, slow: 0 });
+    h.releaseFonts();
+    h.changed();
+    expect(h.state.ready).toBe(1);
   } finally {
     stop();
     h.restore();

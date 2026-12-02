@@ -17,9 +17,11 @@ export function AppUpdateSchedule({ urn, name }: { urn: string; name: string }) 
   const [customTime, setCustomTime] = useState<string | null | undefined>(undefined);
   const rule: AppUpdateRule = draft ?? status.data?.rule ?? { mode: 'disabled' };
   const save = useMutation({
+    meta: { invalidates: false },
     mutationFn: (value: AppUpdateRule) => saveAppUpdateSchedule(urn, value),
     onSuccess: (value) => {
       client.setQueryData(options.queryKey, value);
+      void client.invalidateQueries({ queryKey: ['orbis-automatic-updates'] });
       setDraft(null);
       setCustomTime(undefined);
     },

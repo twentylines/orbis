@@ -15,6 +15,8 @@ export const RESERVED_APP_STORE_SLUGS = ['_user'];
 
 @Injectable()
 export class AppStoreService {
+  private catalogueRevision = 0;
+
   constructor(
     private readonly logger: LoggerService,
     private readonly repoQueue: RepoEventsQueue,
@@ -58,6 +60,7 @@ export class AppStoreService {
       this.logger.debug(`Refreshing app store ${store.slug}`);
       const result =
         command === 'clone' ? await this.repoHelpers.cloneRepo(store.url, store.slug) : await this.repoHelpers.pullRepo(store.url, store.slug);
+      if (result.success) this.catalogueRevision++;
       return { success: result.success, message: result.success ? '' : store.name };
     });
   }
@@ -74,6 +77,10 @@ export class AppStoreService {
 
   public async pullRepositories() {
     return this.refreshRepositories('update');
+  }
+
+  public getCatalogueRevision() {
+    return this.catalogueRevision;
   }
 
   /**

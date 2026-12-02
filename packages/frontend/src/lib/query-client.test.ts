@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { QueryObserver } from '@tanstack/react-query';
+import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { clearAccountQueries, createAppQueryClient } from './query-client';
 
 function watchedQueries() {
@@ -58,6 +59,65 @@ test('state-changing operations retain the existing global refresh', async () =>
     expect(scope.client.getQueryCache().find({ queryKey: ['inactive'] })?.state.isInvalidated).toBe(true);
   } finally {
     scope.close();
+  }
+});
+
+test('a schedule save updates its dependent cache without refetching apps or monitoring', async () => {
+  const scope = watchedQueries();
+  try {
+    await scope.client
+      .getMutationCache()
+      .build(scope.client, {
+        meta: { invalidates: false },
+        mutationFn: async () => '03:00',
+        onSuccess: (time) => scope.client.setQueryData(['schedule'], time),
+      })
+      .execute(undefined);
+    expect(scope.client.getQueryData<string>(['schedule'])).toBe('03:00');
+    expect(scope.requests).toEqual({ apps: 0, monitoring: 0 });
+  } finally {
+    scope.close();
+  }
+});
+
+test('starting an app refreshes its status, installed counts and tasks while leaving the catalogue and unrelated queries alone', async () => {
+  const client = createAppQueryClient();
+  const urn = 'test:store';
+  const observed = [
+    { key: [{ _id: 'getInstalledApps' }], expected: 1 },
+    { key: [{ _id: 'getApp', path: { urn } }], expected: 1 },
+    { key: [{ _id: 'getAppBackups', path: { urn } }], expected: 0 },
+    { key: [{ _id: 'getApp', path: { urn: 'other:store' } }], expected: 0 },
+    { key: ['tasks'], expected: 1 },
+    { key: ['app-job', 1, urn], expected: 1 },
+    { key: ['app-job', 1, 'other:store'], expected: 0 },
+    { key: [{ _id: 'searchApps' }], expected: 0 },
+    { key: [{ _id: 'appContext' }], expected: 0 },
+    { key: ['host-telemetry'], expected: 0 },
+  ];
+  const subscriptions = observed.map(({ key, expected }) => {
+    let requests = 0;
+    client.setQueryData(key, 0);
+    const unsubscribe = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: () => ++requests,
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => undefined);
+    return { key, expected, unsubscribe, count: () => requests };
+  });
+  try {
+    await client
+      .getMutationCache()
+      .build(client, {
+        meta: { invalidates: appMutationInvalidation(urn, true) },
+        mutationFn: async () => ({ success: true }),
+      })
+      .execute(undefined);
+    expect(subscriptions.map(({ count }) => count())).toEqual(subscriptions.map(({ expected }) => expected));
+    for (const { key, expected } of subscriptions) expect(client.getQueryData<number>(key)).toEqual(expected);
+  } finally {
+    for (const { unsubscribe } of subscriptions) unsubscribe();
+    client.clear();
   }
 });
 

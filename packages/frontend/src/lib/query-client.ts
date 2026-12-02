@@ -12,8 +12,11 @@ export function createAppQueryClient() {
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({
       onSuccess: (_data, _variables, _context, mutation) => {
-        if (mutation.meta?.invalidates === false) return;
-        void queryClient.invalidateQueries();
+        const invalidates = mutation.meta?.invalidates;
+        if (invalidates === false) return;
+        void queryClient.invalidateQueries({
+          predicate: typeof invalidates === 'function' ? ({ queryKey }) => invalidates(queryKey) : undefined,
+        });
       },
     }),
     defaultOptions: {

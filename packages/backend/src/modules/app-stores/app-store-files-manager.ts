@@ -84,14 +84,15 @@ export class AppStoreFilesManager {
     };
   }
 
-  private async getAppInfoFromDirectory(appUrn: AppUrn, appDirectory: string) {
+  private async getAppInfoFromDirectory(appUrn: AppUrn, appDirectory: string, includeDescription = true) {
     const configPath = path.join(appDirectory, 'config.json');
+    const hasConfig = await this.filesystem.isFile(configPath);
 
-    if (!(await this.filesystem.isFile(configPath)) && (await this.filesystem.isFile(path.join(appDirectory, 'umbrel-app.yml')))) {
+    if (!hasConfig && (await this.filesystem.isFile(path.join(appDirectory, 'umbrel-app.yml')))) {
       return (await this.getUmbrelPackage(appUrn, appDirectory)).info;
     }
 
-    if (!(await this.filesystem.isFile(configPath))) {
+    if (!hasConfig) {
       return;
     }
 
@@ -111,6 +112,8 @@ export class AppStoreFilesManager {
       return null;
     }
 
+    if (!includeDescription) return { ...parsedConfig, description: '' };
+
     const description = (await readAppPackageAsset(appDirectory, 'metadata/description.md').catch(() => undefined))?.bytes.toString('utf8') ?? '';
 
     return { ...parsedConfig, description };
@@ -120,11 +123,11 @@ export class AppStoreFilesManager {
    * Get the app info from the app store
    * @param appUrn - The app id
    */
-  public async getAppInfoFromAppStore(appUrn: AppUrn) {
+  public async getAppInfoFromAppStore(appUrn: AppUrn, { includeDescription = true } = {}) {
     try {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
 
-      return await this.getAppInfoFromDirectory(appUrn, appRepoDir);
+      return await this.getAppInfoFromDirectory(appUrn, appRepoDir, includeDescription);
     } catch (error) {
       this.logger.error(`Error getting app info from app store for ${appUrn}:`, error);
     }
@@ -262,7 +265,7 @@ export class AppStoreFilesManager {
    *  @param {string} appUrn - The app id.
    */
   public async getAppUpdateInfo(appUrn: AppUrn) {
-    const config = await this.getAppInfoFromAppStore(appUrn);
+    const config = await this.getAppInfoFromAppStore(appUrn, { includeDescription: false });
     const paths = { ...this.getAppPaths(appUrn), appRepoDir: await this.getAppRepoDirectory(appUrn) };
 
     if (config) {

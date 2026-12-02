@@ -40,7 +40,10 @@ class HostTelemetryTests(unittest.TestCase):
 
     def collect(self, now):
         with mock.patch.object(MODULE.time, "monotonic", return_value=now):
-            return self.reader.collect()
+            if now - self.reader.slow_last_attempt >= MODULE.DEVICE_MIN_INTERVAL:
+                self.reader.slow_last_attempt = now
+                self.reader.refresh_devices(threading.Event())
+            return self.reader.combine(self.reader.collect(), now)
 
     def test_battery_requires_one_present_physical_battery_and_valid_capacity(self):
         base = self.sys / "class/power_supply/BAT0"
@@ -270,6 +273,38 @@ class HostTelemetryTests(unittest.TestCase):
         self.reader.sample["sampledAt"] = (datetime.now(timezone.utc) - timedelta(seconds=40)).isoformat()
         self.reader.last_attempt = time.monotonic()
         self.assertTrue(self.reader.read()["stale"])
+
+    def test_blocked_filesystem_does_not_hold_back_network_or_disk(self):
+        started, release, devices_finished = threading.Event(), threading.Event(), threading.Event()
+        complete = self.reader.refresh_devices
+
+        def blocked(_mount):
+            started.set()
+            release.wait(3)
+            return SimpleNamespace(f_frsize=4096, f_blocks=100, f_bfree=40, f_bavail=30)
+
+        def refresh(done):
+            complete(done)
+            devices_finished.set()
+
+        self.usage.side_effect = blocked
+        with mock.patch.object(self.reader, "refresh_devices", side_effect=refresh):
+            try:
+                with mock.patch.object(MODULE.time, "monotonic", return_value=10):
+                    first = self.reader.read()
+                self.assertTrue(started.wait(1))
+                self.assertEqual(first["unavailable"], ["filesystems"])
+                self.counters(received=2000, read=110)
+                with mock.patch.object(MODULE.time, "monotonic", return_value=11):
+                    second = self.reader.read()
+                self.assertEqual(second["network"][0]["rxBytesPerSecond"], 1000)
+                self.assertEqual(second["disks"][0]["readBytesPerSecond"], 5120)
+                self.assertFalse(second["stale"])
+                self.usage.assert_called_once()
+            finally:
+                release.set()
+                self.assertTrue(devices_finished.wait(1))
+        self.assertTrue(self.reader.read()["filesystems"])
 
 
 if __name__ == "__main__":

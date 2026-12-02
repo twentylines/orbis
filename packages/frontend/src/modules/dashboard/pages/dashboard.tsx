@@ -44,7 +44,7 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
   const cluster = useCluster();
   if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local))
     return (
-      <div className="cluster-home">
+      <div className="cluster-home" data-startup-ready="true">
         <ClusterOverview />
         <ClusterApps compact />
       </div>
@@ -129,8 +129,9 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const [saveRequested, setSaveRequested] = useState(false);
   const { preferences, update, syncState } = useDesktopPreferences();
   const { workspace } = preferences;
+  const statusVisible = !workspace.hidden.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
-  const containers = useContainerTelemetry();
+  const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health');
   const tasks = useTasks();
 
   const { installed, visibleInstalled, running, attentionApps } = useMemo(() => {
@@ -201,7 +202,6 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   );
   const orderedWidgets = mergeWorkspaceOrder(movableWidgets, movableWidgets, widgetSort.order);
   const mainWidgets = orderedWidgets.filter((id) => id !== 'activity');
-  const statusVisible = !workspace.hidden.includes('activity');
   const pinned = new Set(workspace.pinnedApps);
   const visiblePinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [info.urn] : []));
   const unpinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [] : [info.urn]));

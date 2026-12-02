@@ -63,6 +63,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
   const independent = hasIndependentUpdateSchedules(status.data);
   const savedTime = mode === 'apps' ? status.data?.settings.schedule.time : status.data?.orbisSchedule?.time;
   const save = useMutation({
+    meta: { invalidates: false },
     scope: { id: automaticSettingsScope },
     networkMode: 'always',
     retry: false,
@@ -79,6 +80,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
       if (write.signal.aborted || write.epoch !== currentEpoch.current) return;
       client.setQueryData(options.queryKey, result);
       void client.invalidateQueries({ queryKey: ['orbis-system-update-schedule'] });
+      if (mode === 'apps' && write.time !== undefined) void client.invalidateQueries({ queryKey: ['orbis-app-update-schedule'] });
       if (write.time !== undefined) {
         setDraft((current) => (current?.epoch === write.epoch && current.version === write.version ? null : current));
         setRequestedTime((current) => (current === write ? null : current));

@@ -112,6 +112,25 @@ describe('Docker telemetry', () => {
     expect(docker.listContainers).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps health and readiness current without reading container resource stats', async () => {
+    const docker = mock<Dockerode>();
+    const apps = mock<AppsRepository>();
+    apps.getApps.mockResolvedValue([]);
+    docker.listContainers.mockResolvedValue([{ Id: 'container-a', Names: ['/demo'], State: 'running', Labels: {} }] as never);
+    const inspect = vi.fn().mockResolvedValue({ State: { Status: 'running', Health: { Status: 'healthy' } } });
+    const stats = vi.fn().mockResolvedValue(statistics());
+    docker.getContainer.mockReturnValue({ inspect, stats } as never);
+    const service = new ContainerTelemetryService(docker, apps);
+    const [a, b] = await Promise.all([service.read('health'), service.read('health')]);
+    expect(a).toBe(b);
+    expect(a.containers[0]).toMatchObject({ health: 'healthy', statsAvailable: false, cpuPercent: null });
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(stats).not.toHaveBeenCalled();
+    const metrics = await service.read();
+    expect(metrics.containers[0]).toMatchObject({ health: 'healthy', statsAvailable: true, cpuPercent: 5 });
+    expect(stats).toHaveBeenCalledOnce();
+  });
+
   it('preserves zero readiness counts, converts nanoseconds, and only reports the latest check', () => {
     const result = containerReadiness({
       State: {

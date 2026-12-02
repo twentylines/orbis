@@ -6,6 +6,7 @@ import { useAppContext } from '@/context/app-context';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import type { AppCommand } from './search-intent';
+import { appMutationInvalidation } from './app-event-cache';
 
 export type SearchAppAction = { action: AppCommand; urn: string; name: string };
 const labels = { start: 'Start', stop: 'Stop', restart: 'Restart' };
@@ -14,6 +15,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
   const { user } = useAppContext();
   const [error, setError] = useState(false);
   const mutation = useMutation({
+    meta: { invalidates: appMutationInvalidation(request.urn, true) },
     mutationFn: async () => {
       if (!user.operator || sessionAbortSignal.aborted) throw new Error('Session unavailable');
       setError(false);

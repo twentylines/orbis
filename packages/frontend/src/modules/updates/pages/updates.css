@@ -466,18 +466,95 @@
   padding: 0.5rem 0.9rem;
   line-height: 1.35;
 }
-.desktop-update-check-label {
-  display: inline-grid;
-  place-items: center;
-}
-.desktop-update-check-label > span {
-  grid-area: 1 / 1;
+/** Reserve the action's resting footprint while its surface retracts. */
+.desktop-update-check-slot {
+  position: relative;
+  max-width: 100%;
 }
 .desktop-update-check-reserve {
   visibility: hidden;
+  pointer-events: none;
+}
+.desktop-update-check-slot .desktop-update-check {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  transition:
+    width 240ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    height 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.desktop-update-check-label,
+.desktop-update-check-spinner {
+  grid-area: 1 / 1;
+  pointer-events: none;
+}
+.desktop-update-check-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-width: 0;
+  padding-inline: 14px;
+  opacity: 1;
+  transition: opacity 110ms ease-out 140ms;
+}
+.desktop-update-check-label > svg {
+  flex: none;
+}
+.desktop-update-check-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+.desktop-update-check[aria-busy="true"] {
+  width: 44px;
+  height: 44px;
+  transition-delay: 100ms;
+}
+.desktop-update-check[aria-busy="true"] .desktop-update-check-label {
+  opacity: 0;
+  transition-delay: 70ms;
+}
+.desktop-update-check[aria-busy="true"] .desktop-update-check-spinner {
+  opacity: 1;
+  transition-delay: 140ms;
+  animation: desktop-update-check-spin 720ms linear infinite;
 }
 .desktop-update-check[aria-disabled="true"] {
   cursor: wait;
+}
+@keyframes desktop-update-check-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+:root[data-orbis-motion="reduced"] :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *),
+:root[data-orbis-effects="low"] :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *) {
+  animation-duration: 0s;
+  transition-duration: 0s;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-update-check-slot :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *) {
+    animation-duration: 0s;
+    transition-duration: 0s;
+    transition-delay: 0s;
+  }
 }
 .desktop-os-check-status {
   display: grid;

@@ -1137,6 +1137,17 @@ class ExplicitChannelTests(GuidedFixture):
         with contextlib.redirect_stdout(io.StringIO()):
             GUIDE.acknowledge_release_channel(MANIFEST, accepted=True, channel="nightly")
 
+    def test_unattended_target_is_required_before_dependency_installation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / 'manifest.json'
+            manifest.write_text(json.dumps(MANIFEST))
+            argv = ['installer', '--manifest', str(manifest), '--state-dir', str(Path(folder) / 'state'), '--yes']
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(GUIDE.BOOT, 'require_supported_host'), \
+                    mock.patch.object(GUIDE, 'require_docker_prerequisites') as prepare:
+                with self.assertRaisesRegex(ValueError, 'explicit --root'):
+                    GUIDE.main()
+                prepare.assert_not_called()
+
     def test_stable_channel_cannot_install_prerelease_before_any_docker_inspection(self):
         with tempfile.TemporaryDirectory() as folder:
             manifest = Path(folder) / "manifest.json"; manifest.write_text(json.dumps(NIGHTLY_MANIFEST))
@@ -1249,7 +1260,7 @@ class ExplicitChannelTests(GuidedFixture):
             mock.call.verify(MANIFEST),
             mock.call.prepare_sentinel(display, None),
             mock.call.job_identity(),
-            mock.call.activate(display, mock.sentinel.prepared),
+            mock.call.activate(display, mock.sentinel.prepared, existing=True),
             mock.call.enable(root, "test", source, source_custody=custody),
             mock.call.upgrade(root, "test", source, str(root), source_custody=custody),
             mock.call.request(socket, "/v1/status"),

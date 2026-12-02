@@ -242,6 +242,7 @@ export function OrbisDowngrade({
         >
           <DialogContent
             className="desktop-downgrade-dialog"
+            presentation="confirmation"
             restoreFocusTo={reviewButton}
             closeDisabled={apply.isPending}
             onOpenAutoFocus={(event) => {

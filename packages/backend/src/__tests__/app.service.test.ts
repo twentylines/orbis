@@ -7,7 +7,6 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { FsMock } from '@/tests/__mocks__/fs';
 import { GithubService } from '@/utils/github/github.service';
-import { faker } from '@faker-js/faker';
 import { Test } from '@nestjs/testing';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -511,94 +510,15 @@ describe('AppService', () => {
     expect(queueFactory.completeInstallationResume).not.toHaveBeenCalled();
   });
 
-  describe('getVersion', () => {
-    it('should return the version', async () => {
-      // arrange
-      const version = faker.system.semver();
-      const latest = faker.system.semver();
-      const body = faker.lorem.paragraph();
-      configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
-      githubService.getLatestRelease.mockResolvedValueOnce({ version: latest, body });
-      githubService.getReleasesSince.mockResolvedValueOnce([]);
+  it('returns installed and cached release information synchronously', () => {
+    const version = '4.12.0';
+    const news = { current: version, latest: version, body: '', releases: [], status: 'unavailable' as const, checkedAt: null };
+    configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
+    githubService.getCachedReleaseNews.mockReturnValueOnce(news);
 
-      // act
-      const result = await appService.getVersion();
-
-      // assert
-      expect(result.current).toBe(version);
-      expect(result.latest).toBe(latest);
-      expect(result.body).toBe(body);
-    });
-
-    it('should return version from cache if set', async () => {
-      // arrange
-      const version = faker.system.semver();
-      const latest = faker.system.semver();
-      const body = faker.lorem.paragraph();
-      configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
-      githubService.getLatestRelease.mockResolvedValueOnce({ version: latest, body });
-      githubService.getReleasesSince.mockResolvedValueOnce([]);
-
-      // act
-      const result = await appService.getVersion();
-
-      // assert
-      expect(result.current).toBe(version);
-      expect(result.latest).toBe(latest);
-      expect(result.body).toBe(body);
-    });
-
-    it('should fetch latest version from github if not in cache', async () => {
-      // arrange
-      const version = faker.system.semver();
-      const latest = faker.system.semver();
-      const body = faker.lorem.paragraph();
-      configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
-      githubService.getLatestRelease.mockResolvedValueOnce({ version: latest, body });
-      githubService.getReleasesSince.mockResolvedValueOnce([]);
-
-      // act
-      const result = await appService.getVersion();
-
-      // assert
-      expect(result.current).toBe(version);
-      expect(result.latest).toBe(latest);
-      expect(result.body).toBe(body);
-      expect(githubService.getLatestRelease).toHaveBeenCalledWith('runtipi', 'runtipi');
-      expect(githubService.getReleasesSince).toHaveBeenCalledWith('runtipi', 'runtipi', version);
-    });
-
-    it('should return current version if github service returns empty', async () => {
-      // arrange
-      const version = faker.system.semver();
-      configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
-      githubService.getLatestRelease.mockResolvedValueOnce({ version: '', body: '' });
-      githubService.getReleasesSince.mockResolvedValueOnce([]);
-
-      // act
-      const result = await appService.getVersion();
-
-      // assert
-      expect(result.current).toBe(version);
-      expect(result.latest).toBe(version); // Should fall back to current version when github returns empty string
-      expect(result.body).toBe('');
-    });
-
-    it('should return current version if github service returns empty', async () => {
-      // arrange
-      const version = faker.system.semver();
-      configurationService.getConfig.mockReturnValueOnce(fromPartial({ version }));
-      githubService.getLatestRelease.mockResolvedValueOnce({ version: '', body: '' });
-      githubService.getReleasesSince.mockResolvedValueOnce([]);
-
-      // act
-      const result = await appService.getVersion();
-
-      // assert
-      expect(result.current).toBe(version);
-      expect(result.latest).toBe(version); // Should fall back to current version when github returns empty string
-      expect(result.body).toBe('');
-    });
+    expect(appService.getVersion()).toEqual(news);
+    expect(githubService.getCachedReleaseNews).toHaveBeenCalledWith(version);
+    expect(githubService.refreshReleaseNews).not.toHaveBeenCalled();
   });
 
   describe('copyAssets', () => {

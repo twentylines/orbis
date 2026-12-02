@@ -80,6 +80,27 @@ describe('AppFilesManager file security', () => {
     expect(appInfo?.description).toBe('');
   });
 
+  it('reads installed descriptions on demand while keeping summary configuration intact', async () => {
+    const urn = 'demo:store' as AppUrn;
+    const installed = manager.getAppPaths(urn).appInstalledDir;
+    await writeFile(path.join(installed, 'config.json'), JSON.stringify(validAppConfig));
+    const descriptionPath = path.join(installed, 'metadata', 'description.md');
+    const markdown = '# Demo\n\nDetailed documentation';
+    await writeFile(descriptionPath, markdown);
+    const open = vi.spyOn(fs.promises, 'open');
+    const descriptionReads = () => open.mock.calls.filter(([file]) => String(file).endsWith('/description.md')).length;
+    try {
+      const summary = await manager.getInstalledAppInfo(urn, undefined, { includeDescription: false });
+      expect(descriptionReads()).toBe(0);
+      const details = await manager.getInstalledAppInfo(urn);
+      expect(descriptionReads()).toBe(1);
+      expect(details?.description).toBe(markdown);
+      expect(summary).toEqual({ ...details, description: '' });
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('does not read app env symlink targets', async () => {
     const envPath = path.join(APP_DATA_DIR, 'evil', 'demo', 'app.env');
     await fs.promises.mkdir(path.dirname(envPath), { recursive: true });

@@ -1,12 +1,13 @@
 /* biome-ignore-all lint/a11y/noNoninteractiveTabindex: The bounded activity list needs native keyboard scrolling. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { useMutationState } from '@tanstack/react-query';
+import { useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import * as Dialog from '@radix-ui/react-dialog';
 import { IconApps, IconMinus, IconPackage, IconServerCog, IconHistory, IconShield } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { useAppContext } from '@/context/app-context';
+import { getAppQueryKey, getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import type { GetAppDto } from '@/api-client';
 import { useReducedMotion } from './motion-preferences';
 import { prefersReducedMotion } from './motion-setting';
 import { useHostUpdateWatch } from './host-update-watch';
@@ -33,13 +34,22 @@ function ActivityIcon({ kind, appUrn }: Pick<DesktopActivityItem, 'kind' | 'appU
 }
 
 export function DockActivity() {
-  const { apps } = useAppContext();
   const tasks = useTasks();
+  const queryClient = useQueryClient();
+  const { data: installed } = useQuery({ ...getInstalledAppsOptions(), enabled: false });
   const capture = useTimeMachineActivity();
   const sentinel = useSentinelUpdateProgress(true, true);
   const { watch, packageJob } = useHostUpdateWatch();
   const desktop = useDesktopWindows();
-  const names = useMemo(() => new Map(apps.map((app) => [app.urn, app.name])), [apps]);
+  const names = useMemo(() => {
+    const known = new Map(installed?.installed.map(({ info }) => [info.urn, info.name]));
+    for (const { appUrn, status, displayName } of tasks.data?.tasks ?? []) {
+      if (displayName || known.has(appUrn) || (status !== 'queued' && status !== 'running')) continue;
+      const detail = queryClient.getQueryData<GetAppDto>(getAppQueryKey({ path: { urn: appUrn } }));
+      if (detail?.info.name) known.set(appUrn, detail.info.name);
+    }
+    return known;
+  }, [installed, queryClient, tasks.data]);
   const checks = useMutationState({
     filters: { mutationKey: ['orbis-compatibility'], status: 'pending' },
     select: (mutation) => {

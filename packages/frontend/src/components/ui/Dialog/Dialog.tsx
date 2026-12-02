@@ -136,7 +136,7 @@ const DialogContent = ({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> &
   ModalProps & {
-    presentation?: 'dialog' | 'scene';
+    presentation?: 'dialog' | 'scene' | 'anchored' | 'confirmation';
     closeDisabled?: boolean;
     hideClose?: boolean;
     overlayClassName?: string;
@@ -153,7 +153,9 @@ const DialogContent = ({
   if (!visible) return null;
   return (
     <DialogPortal>
-      <DialogOverlay data-reduced={Boolean(reduced)} data-presentation={presentation} className={overlayClassName} />
+      {presentation !== 'anchored' ? (
+        <DialogOverlay data-reduced={Boolean(reduced)} data-presentation={presentation} className={overlayClassName} />
+      ) : null}
       <DialogPrimitive.Content
         className={clsx('modal-content', 'orbis-dialog-content', 'orbis-modal-frame', className)}
         data-size={size}
@@ -191,7 +193,8 @@ const DialogContent = ({
           const menuTriggerId = active?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
           const menuTrigger = menuTriggerId ? document.getElementById(menuTriggerId) : null;
           opener.current = menuTrigger ?? active;
-          focusFallback.current = opener.current?.closest<HTMLElement>('[data-dialog-focus-fallback]') ?? null;
+          focusFallback.current =
+            (presentation === 'anchored' ? restoreFocusTo?.current : opener.current)?.closest<HTMLElement>('[data-dialog-focus-fallback]') ?? null;
           onOpenAutoFocus?.(event);
           if (!event.defaultPrevented) {
             event.preventDefault();
@@ -212,8 +215,12 @@ const DialogContent = ({
                 !element.matches(':disabled,[aria-disabled="true"]') &&
                 element.getClientRects().length,
             );
+          const candidates =
+            presentation === 'anchored'
+              ? [restoreFocusTo?.current, opener.current, focusFallback.current]
+              : [opener.current, restoreFocusTo?.current, focusFallback.current];
           const target =
-            [opener.current, restoreFocusTo?.current, focusFallback.current].find(available) ??
+            candidates.find(available) ??
             [
               ...document.querySelectorAll<HTMLElement>('#desktop-content [role="tab"][aria-selected="true"], .desktop-dock a[aria-current="page"]'),
             ].find(available);

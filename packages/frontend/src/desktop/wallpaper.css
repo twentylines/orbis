@@ -45,6 +45,32 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   height: 100%;
   display: block;
 }
+
+/* The image can download and decode underneath the tiles. Keep Safari's
+ * extended-area background from exposing it ahead of the image layer. */
+html[data-orbis-workspace-entrance] .desktop.orbis-theme[data-desktop-wallpaper] {
+  background-image: none;
+}
+html[data-orbis-workspace-entrance="finishing"] .desktop > .desktop-wallpaper-layer {
+  opacity: 0;
+}
+html[data-orbis-workspace-entrance="revealing"] .desktop > .desktop-wallpaper-layer {
+  animation: orbis-wallpaper-after-tiles 520ms 1100ms ease-out both;
+}
+@keyframes orbis-wallpaper-after-tiles {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-orbis-workspace-entrance="revealing"] .desktop > .desktop-wallpaper-layer {
+    animation: none;
+  }
+}
+
 .desktop-wallpaper-shade,
 .desktop-wallpaper-dim {
   position: absolute;

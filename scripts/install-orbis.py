@@ -674,10 +674,16 @@ def main():
                 raise ValueError("Unattended Nightly installation requires --accept-nightly")
             if prompted:
                 remaining.append("--accept-nightly")
-        destination = Path(tempfile.mkdtemp(prefix="selected-", dir=private_directory(args.work_dir)))
-        launcher = destination / "install-orbis.py"
-        launcher.write_bytes(data); launcher.chmod(0o600)
-        os.execv(sys.executable, [sys.executable, str(launcher), "--work-dir", str(args.work_dir), "--channel", channel, *remaining])
+        # Only the release-bound second stage needs durable source custody.
+        # The selector itself can pass the checked launcher in an anonymous file.
+        with tempfile.TemporaryFile(dir=private_directory(args.work_dir)) as launcher:
+            launcher.write(data)
+            launcher.flush()
+            launcher.seek(0)
+            descriptor = launcher.fileno()
+            os.set_inheritable(descriptor, True)
+            os.execv(sys.executable, [sys.executable, "-I", "-B", f"/proc/self/fd/{descriptor}",
+                     "--work-dir", str(args.work_dir), "--channel", channel, *remaining])
         return
     if not isinstance(EXPECTED_RELEASE, dict):
         raise ValueError("Download the installer from a published Orbis release")

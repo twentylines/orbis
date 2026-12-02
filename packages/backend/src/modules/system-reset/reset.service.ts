@@ -17,6 +17,7 @@ import { ClusterSyncStore } from '../cluster/cluster-sync.store';
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
 import {
   acquireBackupMaintenance,
+  BackupDrainBusyError,
   backupMaintenanceActive,
   backupMaintenanceOutsideResetActive,
   setResetRecoveryRequired,
@@ -117,7 +118,8 @@ export class ResetService {
     const pending = recovery ? stored : null;
     const eligible = (state: string) =>
       recovery ? state === 'resetting' && pending?.phase !== 'complete' && pending?.accounts === accounts : state === 'idle';
-    if (this.busy || (recovery ? backupMaintenanceOutsideResetActive() : backupMaintenanceActive()) || !eligible((await readOperationStatus()).state))
+    const operation = await readOperationStatus();
+    if (this.busy || (recovery ? backupMaintenanceOutsideResetActive() : backupMaintenanceActive()) || !eligible(operation.state))
       throw new ConflictException('Wait for the current system operation to finish, or recover its original reset choice.');
     this.busy = true;
     let release: (() => void) | undefined;
@@ -145,7 +147,20 @@ export class ResetService {
         await this.bundles.reconcileResetOwnership(before.userId, request);
         await this.machine.reconcileResetOwnership(before.userId, request);
       }
-      release = await acquireBackupMaintenance(AbortSignal.timeout(30_000));
+      try {
+        // The drain has its own deadline. An unrelated backup cancellation
+        // message would hide the active-operation conflict from the operator.
+        release = await acquireBackupMaintenance(new AbortController().signal);
+      } catch (error) {
+        if (error instanceof BackupDrainBusyError) {
+          const message =
+            ownership && ownership.outcome.writes !== 'not-started'
+              ? 'Reset could not start while another system operation was running. Review account recovery before trying again.'
+              : 'Reset could not start while another system operation was running. Let it finish, then try again.';
+          throw new ConflictException(message);
+        }
+        throw error;
+      }
       if (!eligible((await readOperationStatus()).state) || !sameActor(before, await this.auth.operatorActionContext(request)))
         throw new ConflictException('Server state changed. Confirm this reset again.');
       if (ownership) await ownership.verifyCurrent();

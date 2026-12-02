@@ -32,7 +32,7 @@ export const ResetDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent type="danger" size="sm">
+      <DialogContent type="danger" size="sm" presentation="confirmation">
         <DialogHeader>
           <DialogTitle>{t('APP_RESET_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

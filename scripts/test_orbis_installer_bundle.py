@@ -386,15 +386,21 @@ class ChannelLauncherTests(unittest.TestCase):
         data = BUILD.release_launcher(Path(BOOT.__file__).read_bytes(), identity)
         record = {**self.record, "launcherSha256": BUILD.sha(data)}
         current = {**self.catalog, "channels": {"stable": None, "nightly": record}}
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "EXPECTED_RELEASE", None), mock.patch.object(BOOT, "CHANNEL_CATALOG", self.catalog), mock.patch.object(BOOT.sys, "platform", "linux"), mock.patch.object(BOOT.os, "geteuid", return_value=0), mock.patch.object(BOOT.sys, "argv", ["install", "--channel", "nightly", "--yes", "--accept-nightly", "--root", "/opt/orbis/server"]), mock.patch.object(BOOT, "fetch", side_effect=[json.dumps(current).encode(), data]) as fetch, mock.patch.object(BOOT, "private_directory", return_value=Path(folder)), mock.patch.object(BOOT.os, "execv", side_effect=SystemExit(0)) as execute:
+        def exec_launcher(_python, args):
+            self.assertEqual(args[1:3], ['-I', '-B'])
+            descriptor = int(args[3].removeprefix('/proc/self/fd/'))
+            self.assertTrue(os.get_inheritable(descriptor))
+            self.assertEqual(os.pread(descriptor, len(data) + 1, 0), data)
+            self.assertEqual(os.fstat(descriptor).st_nlink, 0)
+            raise SystemExit(0)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "EXPECTED_RELEASE", None), mock.patch.object(BOOT, "CHANNEL_CATALOG", self.catalog), mock.patch.object(BOOT.sys, "platform", "linux"), mock.patch.object(BOOT.os, "geteuid", return_value=0), mock.patch.object(BOOT.sys, "argv", ["install", "--channel", "nightly", "--yes", "--accept-nightly", "--root", "/opt/orbis/server"]), mock.patch.object(BOOT, "fetch", side_effect=[json.dumps(current).encode(), data]) as fetch, mock.patch.object(BOOT, "private_directory", return_value=Path(folder)), mock.patch.object(BOOT.os, "execv", side_effect=exec_launcher) as execute:
             with self.assertRaises(SystemExit): BOOT.main()
             self.assertEqual(fetch.call_count, 2)
             self.assertEqual(fetch.call_args_list[0].args[0], BOOT.CHANNEL_METADATA_URL)
             self.assertEqual(fetch.call_args_list[1].args[0], "https://github.com/twentylines/orbis/releases/download/" + record["tag"] + "/install-orbis.py")
             args = execute.call_args.args[1]
             self.assertEqual(args[args.index("--channel") + 1], "nightly")
-            self.assertEqual(Path(args[1]).read_bytes(), data)
-            self.assertEqual(Path(args[1]).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_published_head_installer_fetches_the_release_manifest_separately(self):
         release = {"schema": "orbis.release.v1", "image": "ghcr.io/twentylines/orbis", "tag": self.record["tag"], "commit": self.record["commit"], "digest": "sha256:" + "b" * 64, "installationProtocol": "orbis.installation-state.v1", "runtipiCompatibility": "4.10.1"}

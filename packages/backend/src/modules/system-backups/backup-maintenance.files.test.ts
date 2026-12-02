@@ -5,6 +5,7 @@ import {
   acquireBackupMaintenance,
   BackupMaintenanceInterceptor,
   backupMaintenanceActive,
+  backupMaintenanceLeaseHeld,
   backupMaintenanceMiddleware,
   enterBackupMutation,
   borrowBackupMutation,
@@ -15,7 +16,7 @@ import {
   backupMaintenanceOutsideResetActive,
 } from '@/common/backup-maintenance';
 import { Subject } from 'rxjs';
-import type { ExecutionContext } from '@nestjs/common';
+import { Logger, type ExecutionContext } from '@nestjs/common';
 
 afterEach(() => {
   setBackupRecoveryRequired(false);
@@ -236,6 +237,66 @@ it('does not wait for read-only browser event streams while still draining mutat
   streams.complete();
   for (const subscription of subscriptions) subscription.unsubscribe();
 });
+it('drains a real mutation while an authenticated monitor request is still sampling', async () => {
+  const active = enterBackupMutation();
+  if (!active) throw new Error('Missing mutation admission');
+  const response = Object.assign(new EventEmitter(), { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() });
+  const monitor = (method: string, originalUrl: string) => {
+    const request = { method, originalUrl } as Request;
+    const next = vi.fn();
+    backupMaintenanceMiddleware(request, response as unknown as Response, next);
+    return { next, request };
+  };
+  const telemetry = monitor('GET', '/api/system/telemetry');
+  expect(telemetry.next).toHaveBeenCalledOnce();
+  const sample = new Subject<void>();
+  const context = { switchToHttp: () => ({ getRequest: () => telemetry.request }) } as unknown as ExecutionContext;
+  const subscription = new BackupMaintenanceInterceptor().intercept(context, { handle: () => sample }).subscribe();
+  const waiting = acquireBackupMaintenance(AbortSignal.timeout(1000));
+  try {
+    expect(monitor('GET', '/api/system/containers?view=health').next).toHaveBeenCalledOnce();
+    expect(monitor('POST', '/api/system/containers').next).not.toHaveBeenCalled();
+    expect(monitor('GET', '/api/system/containers/modify').next).not.toHaveBeenCalled();
+    expect(backupMaintenanceLeaseHeld()).toBe(false);
+  } finally {
+    active();
+  }
+  const release = await waiting;
+  try {
+    expect(backupMaintenanceLeaseHeld()).toBe(true);
+    expect(subscription.closed).toBe(false);
+    expect(monitor('GET', '/api/system/telemetry').next).not.toHaveBeenCalled();
+  } finally {
+    release();
+    subscription.unsubscribe();
+  }
+});
+
+it('records the registered handler when a drain times out without logging request data', async () => {
+  const request = {
+    method: 'POST',
+    originalUrl: '/api/apps/unpublished-app?token=fixture-secret',
+    route: { path: '/api/apps/:urn' },
+  } as Request;
+  const response = Object.assign(new EventEmitter(), { setHeader: vi.fn() });
+  backupMaintenanceMiddleware(request, response as unknown as Response, vi.fn());
+  const handler = new Subject<void>();
+  const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+  const subscription = new BackupMaintenanceInterceptor().intercept(context, { handle: () => handler }).subscribe();
+  const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  vi.useFakeTimers();
+  try {
+    const failed = expect(acquireBackupMaintenance(new AbortController().signal)).rejects.toThrow('Wait for current operations');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Maintenance admission timed out. Active operations (1) include POST /api/apps/:urn.');
+  } finally {
+    vi.useRealTimers();
+    warn.mockRestore();
+    subscription.unsubscribe();
+  }
+});
+
 it('keeps unknown event routes and mutation methods blocked during a snapshot', async () => {
   const release = await acquireBackupMaintenance(new AbortController().signal);
   try {

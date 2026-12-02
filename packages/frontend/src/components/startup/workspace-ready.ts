@@ -1,25 +1,29 @@
-export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => void, slow: () => void, timeoutMs = 15000) {
+export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => void, slow: () => void, timeoutMs = 15000, visualBudgetMs = 1500) {
   const guest = Boolean(surface?.classList?.contains('desktop-guest'));
   if (!surface || (!surface.querySelector('.desktop-view-home') && !guest)) {
     ready();
     return () => undefined;
   }
+  const desktop = surface;
   let stopped = false;
   let fontsReady = false;
-  const decoded = new Map<HTMLImageElement, string>();
-  const decoding = new Map<HTMLImageElement, string>();
+  let visualsOptional = false;
+  let essentialsReady = false;
+  const decoded = new WeakMap<HTMLImageElement, string>();
+  const decoding = new WeakMap<HTMLImageElement, string>();
   const document = surface.ownerDocument;
   const events = guest ? document : surface;
   const observer = new MutationObserver(check);
   let errorCheck: number | undefined;
+  let visualTimeout: number | undefined;
   const timeout = window.setTimeout(() => {
-    stop();
-    slow();
+    if (!essentialsReady) slow();
   }, timeoutMs);
   function stop() {
     stopped = true;
     observer.disconnect();
     window.clearTimeout(timeout);
+    window.clearTimeout(visualTimeout);
     events.removeEventListener('load', check, true);
     window.clearTimeout(errorCheck);
     events.removeEventListener('error', afterError, true);
@@ -33,9 +37,25 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
     if (stopped) return;
     // Suspense replaces the pending Guest shell, so observe its document and
     // resolve the current surface rather than holding the removed fallback.
-    const home = guest ? document.querySelector('.desktop-guest') : surface?.querySelector('.workspace');
+    const home = guest ? document.querySelector('.desktop-guest') : (desktop.querySelector('.workspace') ?? desktop.querySelector('.cluster-home'));
+    if (!home && desktop.querySelector('.desktop-view-home .desktop-section-unavailable')) {
+      stop();
+      ready();
+      return;
+    }
+    essentialsReady = home?.getAttribute('data-startup-ready') === 'true' && !home.querySelector('[data-startup-ready="false"]');
     if (!home) return;
-    const dataReady = home.getAttribute('data-startup-ready') === 'true' && !home.querySelector('[data-startup-ready="false"]');
+    if (essentialsReady) {
+      visualTimeout ??= window.setTimeout(() => {
+        visualsOptional = true;
+        check();
+      }, visualBudgetMs);
+      if (visualsOptional) {
+        stop();
+        ready();
+        return;
+      }
+    }
     let pending = false;
     const batch: Promise<void>[] = [];
     for (const image of home.querySelectorAll<HTMLImageElement>('img')) {
@@ -48,6 +68,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
         image.loading = 'eager';
       }
       if (image.complete && !image.naturalWidth) continue;
+      if (image.complete && typeof image.decode !== 'function') continue;
       pending = true;
       if (!image.complete || decoding.get(image) === source) continue;
       decoding.set(image, source);
@@ -59,7 +80,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
       batch.push(image.decode().then(complete, complete));
     }
     if (batch.length) void Promise.all(batch).then(check);
-    if (!dataReady || pending || !fontsReady) return;
+    if (!essentialsReady || pending || !fontsReady) return;
     stop();
     ready();
   }
@@ -74,9 +95,10 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
   // Font readiness and image decode are independent. Prepare both together,
   // retaining the final gate so the workspace never reveals between them.
   check();
-  void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+  const settleFonts = () => {
     fontsReady = true;
     check();
-  });
+  };
+  void (document.fonts?.ready ?? Promise.resolve()).then(settleFonts, settleFonts);
   return stop;
 }

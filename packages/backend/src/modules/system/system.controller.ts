@@ -74,8 +74,8 @@ export class SystemController {
 
   @UseGuards(AuthGuard)
   @Get('/containers')
-  containerTelemetry() {
-    return this.containers.read();
+  containerTelemetry(@Query('view') view?: string) {
+    return this.containers.read(view === 'health' ? 'health' : 'metrics');
   }
 
   @UseGuards(AuthGuard)

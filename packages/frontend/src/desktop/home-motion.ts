@@ -43,7 +43,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       }
       if (!tiles.length) return;
       const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
-      const now = document.timeline.currentTime;
+      const now = document.timeline?.currentTime;
       if (opening && openingStart === null && typeof now === 'number') openingStart = now;
       const start = opening ? openingStart : now;
       const viewBounds = opening ? view.getBoundingClientRect() : null;
@@ -66,6 +66,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       });
       for (const { tile, app, delay } of positions) {
         entered.add(tile);
+        if (typeof tile.animate !== 'function') continue;
         // Opacity on a widget ancestor clips its children's backdrop sampling
         // until the animation ends. Keep the glass at full opacity while moving.
         const fade = app || tile.classList.contains('workspace-heading');
@@ -80,9 +81,9 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
               ]
             : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
           {
-            duration: opening ? (app ? 580 : 760) : dockMotionDuration,
+            duration: opening ? (app ? 780 : 920) : dockMotionDuration,
             delay,
-            easing: opening ? 'cubic-bezier(.2, .7, .2, 1)' : sectionMotionEasing,
+            easing: opening ? 'cubic-bezier(.18, .72, .24, 1)' : sectionMotionEasing,
             fill: 'backwards',
           },
         );

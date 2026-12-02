@@ -1,12 +1,14 @@
-import type { AppContextDto } from '@/api-client';
+import { appContext as fetchAppContext, type AppContextDto } from '@/api-client';
 import { appContextOptions, appContextQueryKey, systemLoadOptions } from '@/api-client/@tanstack/react-query.gen';
 import { type QueryClient, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { patchAppContext } from './app-context-cache';
 
-interface AppContextValue extends AppContextDto {
+type DesktopContext = Pick<AppContextDto, 'user' | 'userSettings' | 'version'>;
+
+interface AppContextValue extends DesktopContext {
   refreshAppContext: () => Promise<void>;
-  setAppContext: (newAppContext: Partial<AppContextDto>) => void;
+  setAppContext: (newAppContext: Partial<DesktopContext>) => void;
   sessionIdentity: object;
 }
 
@@ -25,14 +27,20 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [queryClient]);
 
   // Suspense handles an initial failure; cached context keeps the desktop usable during a server restart.
-  const { data: appContext } = useSuspenseQuery({ ...appContextOptions() });
+  const { data: appContext } = useSuspenseQuery({
+    ...appContextOptions(),
+    queryFn: async ({ signal }) => {
+      const { data } = await fetchAppContext({ headers: { 'X-Orbis-Context': 'desktop' }, signal, throwOnError: true });
+      return data;
+    },
+  });
 
   const refreshAppContext = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: appContextQueryKey() });
   }, [queryClient]);
 
   const setAppContext = useCallback(
-    (patch: Partial<AppContextDto>) => {
+    (patch: Partial<DesktopContext>) => {
       patchAppContext(queryClient, patch, appContext);
     },
     [queryClient, appContext],
@@ -40,7 +48,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const value = useMemo(
     () => ({
-      ...appContext,
+      user: appContext.user,
+      userSettings: appContext.userSettings,
+      version: appContext.version,
       sessionIdentity,
       refreshAppContext,
       setAppContext,

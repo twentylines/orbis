@@ -25,7 +25,17 @@
     "/api/app-context": {
       "get": {
         "operationId": "appContext",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Orbis-Context",
+            "in": "header",
+            "description": "Use desktop for local context with empty catalogue and update count fields.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "default": {
             "description": "",
@@ -33,6 +43,27 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AppContextDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/api/runtipi-release-news": {
+      "get": {
+        "operationId": "appRuntipiReleaseNews",
+        "parameters": [],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNewsDto"
                 }
               }
             }
@@ -967,7 +998,17 @@
     "/api/apps/installed": {
       "get": {
         "operationId": "getInstalledApps",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-Orbis-Context",
+            "in": "header",
+            "description": "Use desktop to load installed summaries with descriptions omitted.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "default": {
             "description": "",
@@ -6930,6 +6971,63 @@
           "user",
           "userSettings",
           "version"
+        ]
+      },
+      "ReleaseNewsDto": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "checkedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "type": "string"
+          },
+          "latest": {
+            "type": "string"
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "body",
+                "version"
+              ]
+            }
+          },
+          "status": {
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "body",
+          "checkedAt",
+          "current",
+          "latest",
+          "releases",
+          "status"
         ]
       },
       "UserSettingsBody": {

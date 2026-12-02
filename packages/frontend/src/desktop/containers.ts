@@ -4,11 +4,11 @@ import { useWindowVisible } from './window-visibility';
 import { useServerPath } from './cluster-data';
 
 export const containerTelemetryKey = ['container-telemetry'] as const;
-export const useContainerTelemetry = () => {
+export const useContainerTelemetry = (view: 'health' | 'metrics' = 'metrics', enabled = true) => {
   const visible = useWindowVisible();
-  const path = useServerPath()('/api/system/containers');
+  const path = useServerPath()(view === 'health' ? '/api/system/containers?view=health' : '/api/system/containers');
   return useQuery<ContainerTelemetry>({
-    enabled: visible,
+    enabled: visible && enabled,
     queryKey: [...containerTelemetryKey, path],
     queryFn: async ({ signal }) => {
       const response = await fetch(path, { credentials: 'include', signal });

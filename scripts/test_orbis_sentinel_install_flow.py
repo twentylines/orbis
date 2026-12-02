@@ -200,7 +200,7 @@ class SentinelFlowTests(unittest.TestCase):
         self.assertIn(name, GUIDE.BOOT.REQUIRED)
         self.assertIn('orbis-sentinel-install.py', SETUP.SCRIPTS)
 
-    def test_existing_controller_checks_sentinel_before_any_core_update(self):
+    def existing_controller(self, matches):
         events = []
         upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: MANIFEST,
             read_channel=lambda *_: {'channel': 'stable', 'revision': 'owned'}),
@@ -209,15 +209,22 @@ class SentinelFlowTests(unittest.TestCase):
         enable = SimpleNamespace(enable=lambda *_: events.append('enable-helper'))
         with mock.patch.object(GUIDE, 'load', side_effect=lambda name, _: upgrade if name == 'orbis-host-service-upgrade.py' else enable), \
                 mock.patch.object(GUIDE.REPLACE.UPDATE, 'verify_release'), mock.patch.object(GUIDE, 'prepare_backup_tools'), \
+                mock.patch.object(GUIDE.SENTINEL, 'current_installation_matches', return_value=matches), \
                 mock.patch.object(GUIDE, 'prepare_sentinel', side_effect=lambda *_: events.append('prepare-sentinel') or object()), \
-                mock.patch.object(GUIDE, 'activate_sentinel', side_effect=lambda *_: events.append('activate-sentinel')), \
+                mock.patch.object(GUIDE.SENTINEL, 'activate', side_effect=lambda *_: events.append('activate-sentinel')), \
                 mock.patch.object(GUIDE, 'host_request', return_value={'capabilities': ['restart.v1', 'packages.refresh.v1', 'release-channels.v1']}) as request, \
                 contextlib.redirect_stdout(io.StringIO()):
             result = GUIDE.update_existing(Path('/unused'), SimpleNamespace(context='default'), MANIFEST,
                 SimpleNamespace(set_remaining_steps=lambda *_: None, step=lambda *_: contextlib.nullcontext()))
         self.assertEqual(result['result'], 'up-to-date')
-        self.assertEqual(events, ['prepare-sentinel', 'activate-sentinel', 'enable-helper', 'upgrade-helper'])
         request.assert_called_once_with(Path('/unused/host.sock'), '/v1/status')
+        return events
+
+    def test_existing_controller_checks_sentinel_before_any_core_update(self):
+        self.assertEqual(self.existing_controller(False), ['prepare-sentinel', 'activate-sentinel', 'enable-helper', 'upgrade-helper'])
+
+    def test_healthy_matching_collector_keeps_its_running_service_and_retained_activation(self):
+        self.assertEqual(self.existing_controller(True), ['prepare-sentinel', 'enable-helper', 'upgrade-helper'])
 
 
 if __name__ == '__main__':

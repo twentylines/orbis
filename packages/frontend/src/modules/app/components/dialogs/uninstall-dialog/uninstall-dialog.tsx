@@ -1,23 +1,25 @@
 import { uninstallAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { Switch } from '@/components/ui/Switch';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
 interface IProps {
+  anchor: RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const UninstallDialog = ({ info, isOpen, onClose }: IProps) => {
+export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
@@ -40,12 +42,13 @@ export const UninstallDialog = ({ info, isOpen, onClose }: IProps) => {
 
   return (
     <Dialog
+      modal={false}
       open={isOpen}
       onOpenChange={(open) => {
         if (!open) closeDialog();
       }}
     >
-      <DialogContent type="danger" size="sm">
+      <AnchoredDialogContent anchor={anchor} type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
@@ -63,11 +66,14 @@ export const UninstallDialog = ({ info, isOpen, onClose }: IProps) => {
           </div>
         </DialogDescription>
         <DialogFooter>
+          <Button type="button" data-confirmation-cancel variant="outline" onClick={closeDialog}>
+            {t('CANCEL')}
+          </Button>
           <Button onClick={() => uninstallMutation.mutate({ path: { urn: info.urn }, body: { removeBackups: shouldRemoveBackups } })} intent="danger">
             {t('APP_UNINSTALL_FORM_SUBMIT')}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </AnchoredDialogContent>
     </Dialog>
   );
 };

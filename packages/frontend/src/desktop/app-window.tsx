@@ -14,7 +14,7 @@ import {
   IconHelp,
   IconX,
 } from '@tabler/icons-react';
-import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -359,10 +359,10 @@ export function AppWindow({
     setSettings(false);
     bar.current?.focus({ preventScroll: true });
   };
-  const closeHelp = () => {
+  const closeHelp = useCallback(() => {
     setHelp(false);
     bar.current?.focus({ preventScroll: true });
-  };
+  }, []);
   const openHelp = () => {
     setSettings(false);
     setLayoutOpen(false);

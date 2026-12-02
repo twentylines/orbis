@@ -10,8 +10,21 @@ import './cpu-performance.css';
 
 const percent = (value: number | null) => (percentReading(value) !== null ? `${value?.toFixed(1)}%` : 'Unavailable');
 
+export function useCpuHistory(sample: Telemetry | undefined) {
+  const [samples, setSamples] = useState<ProcessorSample[]>(() => (sample ? appendProcessorSample([], sample) : []));
+  useEffect(() => {
+    if (sample) setSamples((previous) => appendProcessorSample(previous, sample));
+  }, [sample]);
+  const current = sample ? appendProcessorSample(samples, sample) : samples;
+  const totals = useLiveSamples(sample?.sampledAt, JSON.stringify([sample?.cpu.scope, sample?.cpu.model]), [
+    sample?.cpu.scope === 'host-proc' ? percentReading(sample.cpu.totalPercent) : null,
+  ]);
+  return { current, totals };
+}
+
 export function CpuPerformance({
   sample,
+  live,
   history,
   loading,
   historyControls,
@@ -20,6 +33,7 @@ export function CpuPerformance({
   savingLogicalProcessors,
 }: {
   sample: Telemetry;
+  live: ReturnType<typeof useCpuHistory>;
   history?: MetricHistory;
   loading: boolean;
   historyControls?: ReactNode;
@@ -33,10 +47,6 @@ export function CpuPerformance({
   const logicalAvailable = systemSource && sample.cpu.perCorePercent.length > 0;
   const showLogical = logicalAvailable && logicalProcessors;
   const totalPercent = systemSource ? percentReading(sample.cpu.totalPercent) : null;
-  const [samples, setSamples] = useState<ProcessorSample[]>(() => appendProcessorSample([], sample));
-  useEffect(() => setSamples((previous) => appendProcessorSample(previous, sample)), [sample]);
-  const current = appendProcessorSample(samples, sample);
-  const totals = useLiveSamples(sample.sampledAt, JSON.stringify([sample.cpu.scope, sample.cpu.model]), [totalPercent]);
   return (
     <section className="desktop-telemetry-cpu" data-cpu-view={showLogical ? 'logical' : 'total'} aria-labelledby="telemetry-cpu-title">
       <header className="monitor-cpu-heading">
@@ -81,13 +91,13 @@ export function CpuPerformance({
               // biome-ignore lint/suspicious/noArrayIndexKey: Position is the logical processor order supplied by telemetry.
               key={index}
               label={`Logical processor ${index + 1}`}
-              samples={current}
+              samples={live.current}
               index={index}
             />
           ))}
         </section>
       ) : (
-        <LiveMetricChart label="Total CPU utilisation" samples={totals} />
+        <LiveMetricChart label="Total CPU utilisation" samples={live.totals} />
       )}
       {historyControls}
       <CpuRecordedChart history={history} loading={loading} />

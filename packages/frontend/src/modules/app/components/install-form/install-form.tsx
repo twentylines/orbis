@@ -107,6 +107,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
 
     const randomPortMutation = useMutation({
       ...getRandomPortMutation(),
+      meta: { invalidates: false },
       ...(getTargetPort ? { mutationFn: getTargetPort } : {}),
       onError: (e: TranslatableError) => {
         toast.error(t(e.message, e.intlParams));

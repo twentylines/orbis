@@ -24,7 +24,7 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
   const location = useLocation();
   const preview = useStorePreview();
   const [, setParams] = useSearchParams();
-  const containers = useContainerTelemetry();
+  const containers = useContainerTelemetry('health', Boolean(app && app.status !== 'missing'));
   const tasks = useTasks();
   const active = tasks.data?.tasks.filter((task) => task.appUrn === info.urn && taskIsActive(task)) ?? [];
   const storeId = info.urn.split(':')[1];

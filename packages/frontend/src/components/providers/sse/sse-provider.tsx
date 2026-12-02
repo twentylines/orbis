@@ -15,51 +15,70 @@ import { AppNotification } from '@/components/notifications/app-notification';
 import { clientStatusHintEvent } from '@/components/recovery-progress/operation-status';
 
 const announcePreferences = () => window.dispatchEvent(new Event(preferenceChangeEvent));
+const newRefreshBatch = () => ({
+  urns: new Set<string>(),
+  changedDetails: new Set<string>(),
+  catalogue: false,
+  reconnect: false,
+  app: false,
+  context: false,
+  tasks: false,
+  timer: undefined as ReturnType<typeof setTimeout> | undefined,
+});
 
 export const SSEProvider = ({ children }: PropsWithChildren) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const { userSettings, refreshAppContext } = useAppContext();
+  const { userSettings } = useAppContext();
   const setConnectionStatus = useConnectionStore((state) => state.setStatus);
-  const pending = useRef({
-    urns: new Set<string>(),
-    catalogue: false,
-    reconnect: false,
-    timer: undefined as ReturnType<typeof setTimeout> | undefined,
-  });
-  const taskRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const refreshTasks = () => {
-    if (taskRefresh.current !== undefined) return;
-    taskRefresh.current = setTimeout(() => {
-      taskRefresh.current = undefined;
-      void queryClient.invalidateQueries({
-        predicate: ({ queryKey }) => (queryKey.length === 1 && queryKey[0] === 'tasks') || queryKey[0] === 'app-job',
-      });
-    }, 100);
-  };
-  const refresh = (urn?: string, catalogue = false, reconnect = false) => {
+  const pending = useRef(newRefreshBatch());
+  const hasOpened = useRef(false);
+  const refresh = ({
+    urn,
+    catalogue,
+    reconnect,
+    app,
+    context,
+    tasks,
+    details,
+  }: {
+    urn?: string;
+    catalogue?: boolean;
+    reconnect?: boolean;
+    app?: boolean;
+    context?: boolean;
+    tasks?: boolean;
+    details?: boolean;
+  }) => {
     const batch = pending.current;
-    if (urn) batch.urns.add(urn);
-    batch.catalogue ||= catalogue;
-    batch.reconnect ||= reconnect;
+    if (urn) {
+      batch.urns.add(urn);
+      if (details) batch.changedDetails.add(urn);
+    }
+    batch.catalogue ||= Boolean(catalogue);
+    batch.reconnect ||= Boolean(reconnect);
+    batch.app ||= Boolean(app);
+    batch.context ||= Boolean(context);
+    batch.tasks ||= Boolean(tasks);
     if (batch.timer !== undefined) return;
     batch.timer = setTimeout(() => {
-      const urns = new Set(batch.urns);
-      const refreshCatalogue = batch.catalogue;
-      const refreshDetails = batch.reconnect;
-      batch.urns.clear();
-      batch.catalogue = false;
-      batch.reconnect = false;
-      batch.timer = undefined;
-      void queryClient.invalidateQueries({ predicate: (query) => appEventAffectsQuery(query.queryKey, urns, refreshCatalogue, refreshDetails) });
+      pending.current = newRefreshBatch();
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => {
+          const id = queryKey[0];
+          if (batch.tasks && (id === 'tasks' || id === 'app-job')) return true;
+          if (batch.context && id && typeof id === 'object' && '_id' in id && id._id === 'appContext') return true;
+          return batch.app && appEventAffectsQuery(queryKey, batch.urns, batch.catalogue, batch.reconnect, batch.changedDetails);
+        },
+      });
     }, 100);
   };
   useEffect(
     () => () => {
       clearTimeout(pending.current.timer);
-      clearTimeout(taskRefresh.current);
+      pending.current = newRefreshBatch();
     },
     [],
   );
@@ -70,15 +89,14 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
     onOpen: () => {
       announcePreferences();
       window.dispatchEvent(new Event(clientStatusHintEvent));
-      void refreshAppContext();
-      refreshTasks();
-      refresh(undefined, true, true);
+      refresh({ app: true, catalogue: hasOpened.current, reconnect: hasOpened.current, tasks: true });
+      hasOpened.current = true;
     },
     onPreferencesChanged: announcePreferences,
-    onTasksChanged: refreshTasks,
+    onTasksChanged: () => refresh({ tasks: true }),
     onClientStatusChanged: () => {
       announcePreferences();
-      void refreshAppContext();
+      refresh({ context: true });
       window.dispatchEvent(new Event(clientStatusHintEvent));
     },
     onEvent: ({ event, appUrn, error }) => {
@@ -104,7 +122,13 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
           { duration: kind === 'error' ? 10_000 : 7000 },
         );
 
-      refresh(appUrn, event !== 'status_change');
+      refresh({
+        urn: appUrn,
+        app: true,
+        catalogue: event === 'install_success' || event === 'uninstall_success' || event === 'update_success',
+        tasks: true,
+        details: event !== 'status_change',
+      });
 
       if (appStoreId === '_user' && event === 'uninstall_success' && location.pathname === `/apps/${appName}`) {
         navigate('/apps', { replace: true });

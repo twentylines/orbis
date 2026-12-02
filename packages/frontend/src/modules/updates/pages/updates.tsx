@@ -9,6 +9,7 @@ import { AppLogo } from '@/components/app-logo/app-logo';
 import { InstalledVersions } from '@/components/installed-versions/installed-versions';
 import { OrbisReleaseNotes } from './orbis-release-notes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useAppContext } from '@/context/app-context';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import {
@@ -18,7 +19,6 @@ import {
   IconDeviceDesktopCog,
   IconPackage,
   IconPower,
-  IconRefresh,
   IconServerCog,
   IconSettings,
 } from '@tabler/icons-react';
@@ -31,6 +31,7 @@ import { useCluster } from '@/desktop/cluster';
 import { ClusterUpdates } from '@/desktop/cluster-updates';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
 import { SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
+import { UpdateCheckButton } from './update-check-button';
 import { compatibilityReviewTime, useCompatibilityResult } from './orbis-downgrade';
 import {
   rememberAcceptedCoreUpdate,
@@ -585,21 +586,7 @@ function LocalUpdates() {
           ))}
         </SelectionGroup>
         <div className="desktop-updates-toolbar-actions">
-          <button
-            type="button"
-            className="desktop-update-action secondary desktop-update-check"
-            aria-disabled={!visible || checking || osChecking}
-            aria-busy={checking || osChecking}
-            onClick={() => void checkUpdates()}
-          >
-            <IconRefresh size={18} aria-hidden="true" />
-            <span className="desktop-update-check-label">
-              <span className="desktop-update-check-reserve" aria-hidden="true">
-                Check for updates
-              </span>
-              <span>{checking || osChecking ? 'Checking…' : 'Check for updates'}</span>
-            </span>
-          </button>
+          <UpdateCheckButton checking={checking || osChecking} disabled={!visible} onCheck={() => void checkUpdates()} />
           <Link className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
             <IconSettings size={18} aria-hidden="true" /> Update settings
           </Link>
@@ -683,6 +670,7 @@ function LocalUpdates() {
                 >
                   <DialogContent
                     className="desktop-update-review-dialog"
+                    presentation="confirmation"
                     data-action-tint="warning"
                     closeDisabled={coreUpdatePending}
                     restoreFocusTo={coreReviewButton}
@@ -1022,6 +1010,8 @@ function LocalUpdates() {
                       <button
                         type="button"
                         className="desktop-update-action"
+                        aria-haspopup="dialog"
+                        aria-expanded={Boolean(restartPlan)}
                         aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
                         disabled={
                           !restart?.available ||
@@ -1065,18 +1055,19 @@ function LocalUpdates() {
               <p role="alert">Restart could not be started. Check the server status before trying again.</p>
             ) : null}
             <Dialog
+              modal={false}
               open={Boolean(restartPlan)}
               onOpenChange={(open) => {
                 if (!open && !applyRestart.isPending) closeRestartReview();
               }}
             >
-              <DialogContent data-action-tint="warning" closeDisabled={applyRestart.isPending} restoreFocusTo={restartReviewButton}>
+              <AnchoredDialogContent anchor={restartReviewButton} data-action-tint="warning" closeDisabled={applyRestart.isPending}>
                 <DialogHeader>
                   <DialogTitle>Restart this server?</DialogTitle>
-                  <DialogDescription>
-                    Applications will stop while the server restarts. This page reloads automatically when the server is ready.
-                  </DialogDescription>
                 </DialogHeader>
+                <DialogDescription>
+                  Applications will stop while the server restarts. This page reloads automatically when the server is ready.
+                </DialogDescription>
                 {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
                   <div className="modal-body">
                     {restartReviewExpired ? <output>Restart details expired. Check again before continuing.</output> : null}
@@ -1086,7 +1077,7 @@ function LocalUpdates() {
                   </div>
                 ) : null}
                 <DialogFooter className="desktop-update-plan-actions">
-                  <button type="button" disabled={applyRestart.isPending} onClick={closeRestartReview}>
+                  <button type="button" data-confirmation-cancel disabled={applyRestart.isPending} onClick={closeRestartReview}>
                     Cancel
                   </button>
                   <button
@@ -1103,7 +1094,7 @@ function LocalUpdates() {
                     {applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
                   </button>
                 </DialogFooter>
-              </DialogContent>
+              </AnchoredDialogContent>
             </Dialog>
             {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
             {user?.operator === true && systemPackages.isPending ? <p>Reading the host package cache…</p> : null}

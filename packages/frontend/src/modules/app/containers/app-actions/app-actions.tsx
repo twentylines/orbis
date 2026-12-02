@@ -36,6 +36,7 @@ import { UpdateSettingsDialog } from '../../components/dialogs/update-settings-d
 import { TemplateSyncDialog } from '../../components/template-sync-dialog/template-sync-dialog';
 import { useAppStatus } from '../../helpers/use-app-status';
 import { appDestinations } from '@/desktop/app-destinations';
+import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import { DropdownMenuChevron, DropdownMenuSeparator } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useLocation, useNavigate } from 'react-router';
@@ -78,6 +79,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const uninstallDisclosure = useDisclosure();
   const resetAppDisclosure = useDisclosure();
   const syncTemplateDisclosure = useDisclosure();
+  const stopAnchor = useRef<HTMLButtonElement>(null);
+  const moreAnchor = useRef<HTMLButtonElement>(null);
+  const stopReviewAnchor = useRef<HTMLButtonElement | null>(null);
 
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
@@ -103,6 +107,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   const startMutation = useMutation({
     ...startAppMutation(),
+    meta: { invalidates: appMutationInvalidation(info.urn, true) },
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));
     },
@@ -113,6 +118,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   const ignoreVersionMutation = useMutation({
     ...ignoreAppVersionMutation(),
+    meta: { invalidates: appMutationInvalidation(info.urn) },
     onSuccess: () => {
       toast.success(t('APP_ACTION_IGNORE_VERSION_SUCCESS'));
     },
@@ -123,6 +129,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   const unignoreVersionMutation = useMutation({
     ...unignoreAppVersionMutation(),
+    meta: { invalidates: appMutationInvalidation(info.urn) },
     onSuccess: () => {
       toast.success(t('APP_ACTION_UNIGNORE_VERSION_SUCCESS'));
     },
@@ -205,7 +212,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     </DropdownMenuItem>
   );
   const CancelListItem = (
-    <DropdownMenuItem onClick={stopDisclosure.open} key="cancel">
+    <DropdownMenuItem
+      onClick={() => {
+        stopReviewAnchor.current = moreAnchor.current;
+        stopDisclosure.open();
+      }}
+      key="cancel"
+    >
       <IconPlayerPause className="me-2" size={16} />
       {t('APP_ACTION_CANCEL')}
     </DropdownMenuItem>
@@ -236,7 +249,19 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   );
 
   const StopButton = (
-    <ActionButton key="stop" IconComponent={IconPlayerPause} onClick={stopDisclosure.open} title={t('APP_ACTION_STOP')} intent="default" />
+    <ActionButton
+      key="stop"
+      ref={stopAnchor}
+      IconComponent={IconPlayerPause}
+      aria-haspopup="dialog"
+      aria-expanded={stopDisclosure.isOpen}
+      onClick={() => {
+        stopReviewAnchor.current = stopAnchor.current;
+        stopDisclosure.open();
+      }}
+      title={t('APP_ACTION_STOP')}
+      intent="default"
+    />
   );
   const InstallButton = (
     <ActionButton
@@ -359,9 +384,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   return (
     <>
       <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
-      <StopDialog isOpen={stopDisclosure.isOpen} onClose={stopDisclosure.close} info={info} />
-      <RestartDialog isOpen={restartDisclosure.isOpen} onClose={restartDisclosure.close} info={info} />
-      <UninstallDialog isOpen={uninstallDisclosure.isOpen} onClose={uninstallDisclosure.close} info={info} />
+      <StopDialog anchor={stopReviewAnchor} isOpen={stopDisclosure.isOpen} onClose={stopDisclosure.close} info={info} />
+      <RestartDialog anchor={moreAnchor} isOpen={restartDisclosure.isOpen} onClose={restartDisclosure.close} info={info} />
+      <UninstallDialog anchor={moreAnchor} isOpen={uninstallDisclosure.isOpen} onClose={uninstallDisclosure.close} info={info} />
       <ResetDialog isOpen={resetAppDisclosure.isOpen} onClose={resetAppDisclosure.close} info={info} />
       <UpdateSettingsDialog
         isOpen={updateSettingsDisclosure.isOpen}
@@ -382,7 +407,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         {listItems.length + listItemsAdvanced.length + listItemsDestructive.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button name="more" className="more-button" aria-label="More application actions">
+              <Button ref={moreAnchor} name="more" className="more-button" aria-label="More application actions">
                 <IconDots size={14} />
                 {((updateAvailable && !versionIsIgnored) || app?.pendingRestart) && <span className="app-action-notice" aria-hidden="true" />}
               </Button>

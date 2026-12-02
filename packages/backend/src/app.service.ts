@@ -195,20 +195,12 @@ export class AppService {
     this.retainedTimersInstalled = true;
   }
 
-  public async getVersion() {
-    const { version: currentVersion } = this.configuration.getConfig();
+  public getVersion() {
+    return this.githubService.getCachedReleaseNews(this.configuration.getConfig().version);
+  }
 
-    const [githubRelease, releasesSince] = await Promise.all([
-      this.githubService.getLatestRelease('runtipi', 'runtipi'),
-      this.githubService.getReleasesSince('runtipi', 'runtipi', currentVersion),
-    ]);
-
-    return {
-      current: currentVersion,
-      latest: githubRelease?.version || currentVersion,
-      body: githubRelease?.body ?? '',
-      releases: releasesSince,
-    };
+  public refreshReleaseNews() {
+    return this.githubService.refreshReleaseNews();
   }
 
   public async copyAssets() {

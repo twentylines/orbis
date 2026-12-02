@@ -5,7 +5,6 @@ import { type PropsWithChildren, Suspense, useLayoutEffect, useState } from 'rea
 import { ErrorBoundary } from 'react-error-boundary';
 import { ErrorPage } from '../error/error-page';
 import { I18nProvider } from './i18n/i18n-provider';
-import { AutoThemeProvider } from './theme/auto-theme-provider';
 import { ThemeProvider } from './theme/theme-provider';
 import { DebugPanel } from '../debug-panel/debug-panel';
 import { DesktopPreferencesProvider, useDesktopPreferences } from '@/desktop/preferences';
@@ -30,9 +29,7 @@ const ThemedProviders = ({ children }: PropsWithChildren) => {
   const { resolvedMode } = useDesktopPreferences();
   return (
     <ThemeProvider colourMode={resolvedMode}>
-      <AutoThemeProvider>
-        <I18nProvider>{children}</I18nProvider>
-      </AutoThemeProvider>
+      <I18nProvider>{children}</I18nProvider>
     </ThemeProvider>
   );
 };

@@ -308,7 +308,7 @@ export function ReleaseChannelSettings() {
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>
-        <DialogContent size="md" className="release-channel-dialog" aria-describedby={`${id}-stable-description`}>
+        <DialogContent size="md" presentation="confirmation" className="release-channel-dialog" aria-describedby={`${id}-stable-description`}>
           <DialogHeader>
             <DialogTitle>Switch to Stable</DialogTitle>
           </DialogHeader>

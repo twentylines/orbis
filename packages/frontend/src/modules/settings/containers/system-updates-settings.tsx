@@ -40,6 +40,7 @@ export function SystemUpdatesSettings() {
   const timeDraft = activeDraft?.time;
   const toggle = useSystemUpdateToggle(status.data, visible);
   const save = useMutation({
+    meta: { invalidates: false },
     scope: { id: systemSettingsScope },
     networkMode: 'always',
     retry: false,
@@ -58,6 +59,7 @@ export function SystemUpdatesSettings() {
     onSuccess: (value, write) => {
       if (write.signal.aborted || write.epoch !== currentEpoch.current) return;
       client.setQueryData(options.queryKey, value);
+      void client.invalidateQueries({ queryKey: ['orbis-automatic-updates'] });
       setDraft((current) => (current?.epoch === write.epoch && current.version === write.version ? null : current));
       setRequested((current) => (current === write ? null : current));
     },

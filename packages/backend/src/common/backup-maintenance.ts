@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { Injectable, ServiceUnavailableException, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
 import { finalize } from 'rxjs';
 import {
   useVerifiedCoreCompletion,
@@ -52,8 +52,10 @@ export const backupMaintenanceLeaseHeld = () => held;
 export const holdCoreCaptureRecovery = () => {
   captureRecoveryRequired = true;
 };
-let active = 0;
-const mutationScopes = new WeakMap<() => void, { released: boolean }>();
+const logger = new Logger('BackupMaintenance');
+type MutationScope = { operation: string };
+const active = new Set<MutationScope>();
+const mutationScopes = new WeakMap<() => void, MutationScope>();
 const drained = new Set<() => void>();
 const available = new Set<() => void>();
 const requests = new WeakMap<Request, { release: () => void; entered: boolean; disconnected: boolean }>();
@@ -111,7 +113,7 @@ export async function initializeCoreCaptureRecovery<T>(
 ): Promise<T> {
   try {
     return await useVerifiedCoreCompletion(token, async (details) => {
-      if (!captureRecoveryRequired || !held || active !== 0 || captureInitializing || corePreparationRecoveryRequired)
+      if (!captureRecoveryRequired || !held || active.size !== 0 || captureInitializing || corePreparationRecoveryRequired)
         throw new Error('Core capture initialization is not available.');
       captureInitializing = true;
       captureRecoveryRequired = false;
@@ -136,7 +138,7 @@ export async function settleCoreCaptureRecovery(token: VerifiedCoreCompletion, c
       !held ||
       !captureInitializing ||
       captureRecoveryRequired ||
-      active !== 0 ||
+      active.size !== 0 ||
       recoveryRequired ||
       restoreRecoveryRequired ||
       resetRecoveryRequired ||
@@ -164,7 +166,7 @@ export async function settleCoreCaptureAbortRecovery(
   const check = () => {
     if (
       !held ||
-      active !== 0 ||
+      active.size !== 0 ||
       !captureRecoveryRequired ||
       captureInitializing ||
       initializedCaptureApproval ||
@@ -195,7 +197,7 @@ export async function settleCoreCaptureEmptyAbortRecovery(
   const check = () => {
     if (
       !held ||
-      active !== 0 ||
+      active.size !== 0 ||
       !captureRecoveryRequired ||
       captureInitializing ||
       initializedCaptureApproval ||
@@ -219,8 +221,8 @@ export async function settleCoreCaptureEmptyAbortRecovery(
   captureRecoveryRequired = false;
 }
 
-export async function waitForBackupMutation() {
-  let release = enterBackupMutation();
+export async function waitForBackupMutation(operation?: string) {
+  let release = enterBackupMutation(operation);
   while (!release) {
     await new Promise<void>((resolve) => {
       const notify = () => {
@@ -229,42 +231,42 @@ export async function waitForBackupMutation() {
       };
       available.add(notify);
     });
-    release = enterBackupMutation();
+    release = enterBackupMutation(operation);
   }
   return release;
 }
 
-function holdBackupMutation(): () => void {
-  active++;
-  const scope = { released: false };
+function holdBackupMutation(operation: string): () => void {
+  const scope = { operation };
+  active.add(scope);
   const release = () => {
-    if (scope.released) return;
-    scope.released = true;
-    active--;
-    if (!active) for (const notify of drained) notify();
+    if (!active.delete(scope)) return;
+    if (!active.size) for (const notify of drained) notify();
   };
   mutationScopes.set(release, scope);
   return release;
 }
 
-export function enterBackupMutation(): (() => void) | null {
-  return backupMaintenanceActive() ? null : holdBackupMutation();
+export function enterBackupMutation(operation = 'background operation'): (() => void) | null {
+  return backupMaintenanceActive() ? null : holdBackupMutation(operation);
 }
 
 // A queued continuation must finish before its already-admitted parent can drain.
-export function borrowBackupMutation(parent: () => void): (() => void) | null {
+export function borrowBackupMutation(parent: () => void, operation?: string): (() => void) | null {
   const scope = mutationScopes.get(parent);
-  if (!scope || scope.released || held || backupRecoveryOutsideResetActive() || resetRecoveryHeld()) return null;
-  return holdBackupMutation();
+  if (!scope || !active.has(scope) || held || backupRecoveryOutsideResetActive() || resetRecoveryHeld()) return null;
+  return holdBackupMutation(operation ?? scope.operation);
 }
 
+export class BackupDrainBusyError extends Error {}
+
 export async function acquireBackupMaintenance(signal: AbortSignal): Promise<() => void> {
-  if (held || acquiring) throw new Error('Another full backup is in progress.');
+  if (held || acquiring) throw new BackupDrainBusyError('Another full backup is in progress.');
   acquiring = true;
   const deadline = Date.now() + 30_000;
   try {
     signal.throwIfAborted();
-    while (active) {
+    while (active.size) {
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => {
           clearTimeout(timeout);
@@ -282,7 +284,9 @@ export async function acquireBackupMaintenance(signal: AbortSignal): Promise<() 
         const timeout = setTimeout(
           () => {
             cleanup();
-            reject(new Error('Wait for current operations to finish, then retry the backup.'));
+            const operations = [...new Set(Array.from(active, (scope) => scope.operation))].sort().slice(0, 12);
+            logger.warn(`Maintenance admission timed out. Active operations (${active.size}) include ${operations.join(', ')}.`);
+            reject(new BackupDrainBusyError('Wait for current operations to finish, then retry the backup.'));
           },
           Math.max(0, deadline - Date.now()),
         );
@@ -342,7 +346,16 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     (['GET', 'HEAD'].includes(request.method) || /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
   )
     return next();
-  const release = enterBackupMutation();
+  // Monitor samples read the host and Docker, and may outlive a browser request.
+  // Their in-memory results do not participate in a snapshot. Block new reads
+  // once maintenance owns the lease, just as for other protected endpoints.
+  if (
+    !held &&
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    /^\/api\/system\/(?:build|load|telemetry|host-telemetry|containers|host-processes|host-sensors)\/?$/.test(pathname)
+  )
+    return next();
+  const release = enterBackupMutation('HTTP authentication or guards');
   if (!release) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Retry-After', '2');
@@ -366,10 +379,15 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
 @Injectable()
 export class BackupMaintenanceInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler) {
-    const state = requests.get(context.switchToHttp().getRequest<Request>());
+    const request = context.switchToHttp().getRequest<Request>();
+    const state = requests.get(request);
     if (!state) return next.handle();
     if (state.disconnected) throw new ServiceUnavailableException('The request disconnected before it could be processed.');
     state.entered = true;
+    const scope = mutationScopes.get(state.release);
+    // Use the registered route template, never the request URL or its parameters.
+    const route = request.route?.path;
+    if (scope && typeof route === 'string') scope.operation = `${request.method} ${route}`;
     try {
       return next.handle().pipe(finalize(state.release));
     } catch (error) {

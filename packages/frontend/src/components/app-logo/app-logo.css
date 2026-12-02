@@ -7,3 +7,6 @@
   object-fit: cover;
   border-radius: 24%;
 }
+.workspace .app-logo {
+  background-color: var(--desktop-control-fill, rgb(127 127 127 / 0.16));
+}

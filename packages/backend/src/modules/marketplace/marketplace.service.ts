@@ -30,9 +30,14 @@ const filterApp =
 @Injectable()
 export class MarketplaceService {
   private stores: Map<string, AppStoreFilesManager> = new Map();
-  private appsAvailable: AppList | null = null;
-  private cacheTimeout = 1000 * 60 * 15; // 15 minutes
-  private cacheLastUpdated = 0;
+  private catalogue?: {
+    apps: AppList;
+    stores: Map<string, AppStoreFilesManager>;
+    revision: number;
+    expiresAt: number;
+  };
+  private catalogueRefresh?: Promise<void>;
+  private initialization = 0;
 
   constructor(
     private readonly configuration: ConfigurationService,
@@ -42,18 +47,18 @@ export class MarketplaceService {
   ) {}
 
   async initialize({ refreshRepositories = true }: { refreshRepositories?: boolean } = {}) {
-    this.stores.clear();
-
+    const initialization = ++this.initialization;
     const stores = await this.appStoreService.getAllAppStores();
+    const nextStores = new Map<string, AppStoreFilesManager>();
 
     for (const config of stores) {
       const store = new AppStoreFilesManager(this.configuration, this.filesystem, this.logger, config);
-      this.stores.set(config.slug, store);
+      nextStores.set(config.slug, store);
     }
 
     // TODO: This is a temporary fix to ensure that internal app stores are always present.
     for (const reservedSlug of RESERVED_APP_STORE_SLUGS) {
-      if (!this.stores.has(reservedSlug)) {
+      if (!nextStores.has(reservedSlug)) {
         const store = new AppStoreFilesManager(this.configuration, this.filesystem, this.logger, {
           branch: 'main',
           createdAt: Math.floor(Date.now() / 1000),
@@ -64,7 +69,7 @@ export class MarketplaceService {
           url: 'https://example.com',
           updatedAt: Math.floor(Date.now() / 1000),
         });
-        this.stores.set(reservedSlug, store);
+        nextStores.set(reservedSlug, store);
       }
     }
 
@@ -72,15 +77,16 @@ export class MarketplaceService {
       const result = await this.appStoreService.pullRepositories();
       if (!result.success) this.logger.warn(`Using cached app stores after refresh failed: ${result.message}`);
     }
-    this.invalidateCache();
+    if (initialization !== this.initialization) return;
+    this.stores = nextStores;
 
     this.logger.debug('Marketplace service initialized with stores', Array.from(this.stores.keys()).join(', '));
   }
 
-  private getStoreFromUrn(appUrn: AppUrn) {
+  private getStoreFromUrn(appUrn: AppUrn, stores = this.stores) {
     const { appStoreId } = extractAppUrn(appUrn);
 
-    const store = this.stores.get(appStoreId);
+    const store = stores.get(appStoreId);
     if (!store) {
       throw new Error(`Store ${appStoreId} not found`);
     }
@@ -100,9 +106,9 @@ export class MarketplaceService {
     return store.getAppInfoFromAppStoreOrInstalled(appUrn);
   }
 
-  async getAvailableAppUrns(): Promise<AppUrn[]> {
+  async getAvailableAppUrns(stores = this.stores): Promise<AppUrn[]> {
     const allUrns: AppUrn[] = [];
-    for (const store of this.stores.values()) {
+    for (const store of stores.values()) {
       if (store.storeConfig.enabled) {
         const urns = await store.getAvailableAppUrns();
         allUrns.push(...urns);
@@ -115,15 +121,15 @@ export class MarketplaceService {
    * Get all available apps from the catalog
    * @returns All available apps
    */
-  private async getAllAppFromStores() {
-    const appUrns = await this.getAvailableAppUrns();
+  private async getAllAppFromStores(stores: Map<string, AppStoreFilesManager>) {
+    const appUrns = await this.getAvailableAppUrns(stores);
 
     const limit = pLimit(10);
     const apps = await Promise.all(
       appUrns.map(async (appUrn) => {
         return limit(() => {
-          const { store } = this.getStoreFromUrn(appUrn);
-          return store.getAppInfoFromAppStore(appUrn);
+          const { store } = this.getStoreFromUrn(appUrn, stores);
+          return store.getAppInfoFromAppStore(appUrn, { includeDescription: false });
         });
       }),
     );
@@ -142,30 +148,33 @@ export class MarketplaceService {
   }
 
   /**
-   * Invalidate the cache
-   */
-  private invalidateCache() {
-    this.appsAvailable = null;
-  }
-
-  /**
    * Get all available apps from all stores
    * @returns All available apps
    */
   public async getAvailableApps(): Promise<AppList> {
-    if (this.cacheLastUpdated && Date.now() - this.cacheLastUpdated > this.cacheTimeout) {
-      this.invalidateCache();
+    for (;;) {
+      const stores = this.stores;
+      const revision = this.appStoreService.getCatalogueRevision();
+      if (this.catalogue?.stores === stores && this.catalogue.revision === revision && this.catalogue.expiresAt > Date.now()) {
+        return this.catalogue.apps;
+      }
+      // Readers from an obsolete revision wait for that scan to finish before sharing its replacement.
+      this.catalogueRefresh ??= this.refreshCatalogue(stores, revision).finally(() => {
+        this.catalogueRefresh = undefined;
+      });
+      await this.catalogueRefresh;
     }
+  }
 
-    if (!this.appsAvailable?.length) {
-      const apps = await this.getAllAppFromStores();
-
-      this.appsAvailable = this.filterApps(apps);
-
-      this.cacheLastUpdated = Date.now();
+  private async refreshCatalogue(stores: Map<string, AppStoreFilesManager>, revision: number) {
+    try {
+      const apps = this.filterApps(await this.getAllAppFromStores(stores));
+      if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) {
+        this.catalogue = { apps, stores, revision, expiresAt: Date.now() + 15 * 60 * 1000 };
+      }
+    } catch (error) {
+      if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) throw error;
     }
-
-    return this.appsAvailable;
   }
 
   /**

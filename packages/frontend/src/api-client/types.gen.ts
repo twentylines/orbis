@@ -90,6 +90,18 @@ export type AppContextDto = {
     };
 };
 
+export type ReleaseNewsDto = {
+    body: string;
+    checkedAt: string | null;
+    current: string;
+    latest: string;
+    releases: Array<{
+        body: string;
+        version: string;
+    }>;
+    status: 'fresh' | 'stale' | 'unavailable';
+};
+
 export type UserSettingsBody = {
     advancedSettings?: boolean;
     allowAutoThemes?: boolean;
@@ -970,6 +982,12 @@ export type UserContextResponse = UserContextResponses[keyof UserContextResponse
 
 export type AppContextData = {
     body?: never;
+    headers?: {
+        /**
+         * Use desktop for local context with empty catalogue and update count fields.
+         */
+        'X-Orbis-Context'?: string;
+    };
     path?: never;
     query?: never;
     url: '/api/app-context';
@@ -980,6 +998,19 @@ export type AppContextResponses = {
 };
 
 export type AppContextResponse = AppContextResponses[keyof AppContextResponses];
+
+export type AppRuntipiReleaseNewsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/runtipi-release-news';
+};
+
+export type AppRuntipiReleaseNewsResponses = {
+    default: ReleaseNewsDto;
+};
+
+export type AppRuntipiReleaseNewsResponse = AppRuntipiReleaseNewsResponses[keyof AppRuntipiReleaseNewsResponses];
 
 export type UpdateUserSettingsData = {
     body: UserSettingsBody;
@@ -1417,6 +1448,12 @@ export type AppEmbeddingCheckResponses = {
 
 export type GetInstalledAppsData = {
     body?: never;
+    headers?: {
+        /**
+         * Use desktop to load installed summaries with descriptions omitted.
+         */
+        'X-Orbis-Context'?: string;
+    };
     path?: never;
     query?: never;
     url: '/api/apps/installed';

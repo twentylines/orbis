@@ -1,0 +1,132 @@
+import { useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { DialogContent } from './Dialog';
+import { placeAnchoredConfirmation } from './anchor-position';
+
+export function AnchoredDialogContent({
+  anchor,
+  closeDisabled = false,
+  ...props
+}: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & { anchor: RefObject<HTMLElement | null> }) {
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const outside = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!panel) return;
+
+    const opener = anchor.current;
+    // Radix coordinates dismissal and focus with the existing dialog stack.
+    // Manual Popover enhances stacking without introducing a second dismissal path.
+    if (typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
+      panel.setAttribute('popover', 'manual');
+      try {
+        panel.showPopover();
+      } catch {
+        panel.removeAttribute('popover');
+      }
+    }
+
+    let frame: number | undefined;
+    function updatePosition() {
+      if (!panel || !opener?.isConnected || !opener.getClientRects().length) return;
+      const viewport = window.visualViewport;
+      const bounds = {
+        left: viewport?.offsetLeft ?? 0,
+        top: viewport?.offsetTop ?? 0,
+        right: (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth),
+        bottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight),
+      };
+      const windowBounds = opener.closest('.desktop-window-content')?.getBoundingClientRect();
+      if (windowBounds) {
+        bounds.left = Math.max(bounds.left, windowBounds.left);
+        bounds.top = Math.max(bounds.top, windowBounds.top);
+        bounds.right = Math.min(bounds.right, windowBounds.right);
+        bounds.bottom = Math.min(bounds.bottom, windowBounds.bottom);
+      }
+      const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
+      const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
+      if (bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
+      if (dock?.height) bounds.bottom = Math.min(bounds.bottom, dock.top);
+
+      const rect = opener.getBoundingClientRect();
+      const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * 22;
+      const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16));
+      if (width <= 0 || bounds.bottom - bounds.top < 32 || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
+        panel.removeAttribute('data-placement');
+        panel.style.removeProperty('left');
+        panel.style.removeProperty('top');
+        panel.style.removeProperty('width');
+        panel.style.removeProperty('max-height');
+        return;
+      }
+
+      panel.style.width = `${width}px`;
+      const position = placeAnchoredConfirmation(rect, { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight }, bounds);
+      panel.style.left = `${position.left}px`;
+      panel.style.top = `${position.top}px`;
+      panel.style.maxHeight = `${position.maxHeight}px`;
+      panel.dataset.placement = position.side;
+    }
+
+    function schedulePosition() {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        updatePosition();
+      });
+    }
+
+    updatePosition();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedulePosition) : null;
+    observer?.observe(panel);
+    for (const child of panel.children) observer?.observe(child);
+    if (opener) observer?.observe(opener);
+    window.addEventListener('resize', schedulePosition);
+    window.addEventListener('scroll', schedulePosition, true);
+    window.visualViewport?.addEventListener('resize', schedulePosition);
+    window.visualViewport?.addEventListener('scroll', schedulePosition);
+    return () => {
+      observer?.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedulePosition);
+      window.removeEventListener('scroll', schedulePosition, true);
+      window.visualViewport?.removeEventListener('resize', schedulePosition);
+      window.visualViewport?.removeEventListener('scroll', schedulePosition);
+    };
+  }, [anchor, panel]);
+
+  return (
+    <DialogContent
+      {...props}
+      ref={setPanel}
+      presentation="anchored"
+      closeDisabled={closeDisabled}
+      restoreFocusTo={anchor}
+      onOpenAutoFocus={(event) => {
+        outside.current = null;
+        props.onOpenAutoFocus?.(event);
+        if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+        const cancel = event.target.querySelector<HTMLElement>('[data-confirmation-cancel]');
+        if (!cancel || event.target.scrollHeight > event.target.clientHeight) return;
+        event.preventDefault();
+        cancel.focus({ preventScroll: true });
+      }}
+      onCloseAutoFocus={(event) => {
+        props.onCloseAutoFocus?.(event);
+        if (!event.defaultPrevented && outside.current?.isConnected && outside.current === document.activeElement) event.preventDefault();
+      }}
+      onEscapeKeyDown={(event) => {
+        if (closeDisabled) event.preventDefault();
+        else props.onEscapeKeyDown?.(event);
+      }}
+      onInteractOutside={(event) => {
+        if (closeDisabled) {
+          event.preventDefault();
+          return;
+        }
+        props.onInteractOutside?.(event);
+        const node = event.detail.originalEvent.target;
+        outside.current = node instanceof Element ? node.closest<HTMLElement>('button,a[href],input,select,textarea,[tabindex]') : null;
+      }}
+    />
+  );
+}

@@ -1,5 +1,6 @@
 export const startupCycle = 1400;
 export const setupLandingDuration = 1200;
+export const workspaceLandingDuration = 1700;
 export const setupPreparationMinimum = 1600;
 export const setupCircleDuration = 1700;
 export function waitForStartupFormation(surface: HTMLElement | null, complete: () => void) {

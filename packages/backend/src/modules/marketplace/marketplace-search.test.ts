@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { AppStoreService } from '../app-stores/app-store.service';
+import type { ConfigurationService } from '@/core/config/configuration.service';
+import type { LoggerService } from '@/core/logger/logger.service';
 import { MarketplaceService } from './marketplace.service';
 
 describe('marketplace search used by Store, global search and cluster installation', () => {
@@ -22,5 +25,65 @@ describe('marketplace search used by Store, global search and cluster installati
     expect((await service.searchApps({ search: 'jelyfin' })).data[0]?.name).toBe('Jellyfin');
     expect((await service.searchApps({ search: 'jelyfin', category: 'network' })).total).toBe(0);
     expect((await service.searchApps({ search: 'nothing matches' })).total).toBe(0);
+  });
+});
+
+function catalogueFixture() {
+  let revision = 0;
+  const service = new MarketplaceService(
+    { getConfig: () => ({ architecture: 'amd64' }) } as ConfigurationService,
+    {} as never,
+    { debug: vi.fn() } as unknown as LoggerService,
+    { getCatalogueRevision: () => revision, getAllAppStores: async () => [] } as unknown as AppStoreService,
+  );
+  return { service, advanceRevision: () => ++revision };
+}
+
+describe('catalogue scan reuse', () => {
+  it('shares one scan across eight cold reads and caches a valid empty snapshot', async () => {
+    const { service } = catalogueFixture();
+    const scan = vi.spyOn(service, 'getAvailableAppUrns').mockResolvedValue([]);
+    expect(await Promise.all(Array.from({ length: 8 }, () => service.getAvailableApps()))).toEqual(Array.from({ length: 8 }, () => []));
+    for (let warmRead = 0; warmRead < 3; warmRead++) expect(await service.getAvailableApps()).toEqual([]);
+    expect(scan).toHaveBeenCalledOnce();
+  });
+
+  it('replaces an in-flight obsolete scan without running two scans in parallel', async () => {
+    const { service, advanceRevision } = catalogueFixture();
+    const oldScan = Promise.withResolvers<never>();
+    const currentScan = Promise.withResolvers<never[]>();
+    const scan = vi.spyOn(service, 'getAvailableAppUrns').mockReturnValueOnce(oldScan.promise).mockReturnValueOnce(currentScan.promise);
+    const reader = service.getAvailableApps();
+    advanceRevision();
+    const secondReader = service.getAvailableApps();
+    expect(scan).toHaveBeenCalledOnce();
+    oldScan.reject(new Error('obsolete checkout'));
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+    currentScan.resolve([]);
+    await expect(Promise.all([reader, secondReader])).resolves.toEqual([[], []]);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed current scan and invalidates a warm snapshot when the store mapping changes', async () => {
+    const { service } = catalogueFixture();
+    const scan = vi.spyOn(service, 'getAvailableAppUrns').mockRejectedValueOnce(new Error('transient I/O')).mockResolvedValue([]);
+    await expect(service.getAvailableApps()).rejects.toThrow('transient I/O');
+    await expect(service.getAvailableApps()).resolves.toEqual([]);
+    expect(scan).toHaveBeenCalledTimes(2);
+    await service.initialize({ refreshRepositories: false });
+    await expect(service.getAvailableApps()).resolves.toEqual([]);
+    expect(scan).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not publish a successful scan from an obsolete store mapping', async () => {
+    const { service } = catalogueFixture();
+    const previous = Promise.withResolvers<never[]>();
+    const scan = vi.spyOn(service, 'getAvailableAppUrns').mockReturnValueOnce(previous.promise).mockResolvedValueOnce([]);
+    const reader = service.getAvailableApps();
+    await service.initialize({ refreshRepositories: false });
+    previous.resolve([]);
+    await expect(reader).resolves.toEqual([]);
+    await expect(service.getAvailableApps()).resolves.toEqual([]);
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 });

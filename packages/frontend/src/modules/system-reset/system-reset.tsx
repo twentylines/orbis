@@ -171,6 +171,7 @@ export function SystemResetWizard({ open, onClose, recovery = false }: { open: b
       <DialogContent
         size="sm"
         className="system-reset-dialog"
+        presentation="confirmation"
         closeDisabled={busy}
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault();

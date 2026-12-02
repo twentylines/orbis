@@ -484,8 +484,10 @@ def prepare_sentinel(display, state_dir):
         return SENTINEL.prepare(state)
 
 
-def activate_sentinel(display, prepared):
-    with display.step("Enabling Sentinel"):
+def activate_sentinel(display, prepared, *, existing=False):
+    with display.step("Checking the installed Sentinel collector" if existing else "Enabling Sentinel"):
+        if existing and SENTINEL.current_installation_matches(prepared):
+            return
         return SENTINEL.activate(prepared)
 
 
@@ -530,7 +532,7 @@ def update_existing(root, reader, target, display, *, without_host_service=False
         prepared_sentinel = prepare_sentinel(display, state_dir)
         with upgrade.HOST.host_lock(root):
             upgrade.job_identity()
-            activate_sentinel(display, prepared_sentinel)
+            activate_sentinel(display, prepared_sentinel, existing=True)
         with display.step("Updating account security" if without_host_service else "Updating the host service"):
             enable = load("orbis-host-service-enable.py", "orbis_guided_update_enable")
             custody = {"source_custody": source_custody} if source_custody is not None else {}
@@ -678,6 +680,9 @@ def main():
         raise ValueError("This release is not available on the selected update channel")
     if channel == "nightly" and args.yes and not args.accept_nightly:
         raise ValueError("Nightly installation was not approved. Use --accept-nightly only after reviewing this warning")
+    if args.yes and not args.inspect and args.root is None:
+        raise ValueError("Unattended installation requires an explicit --root")
+    supplied_root = safe_root(args.root) if args.root and not args.inspect else None
     if not args.inspect:
         SENTINEL.require_host()
     reader = APPS.Docker(args.docker_context)
@@ -697,8 +702,6 @@ def main():
                 tty = Terminal()
             except OSError as error:
                 raise ValueError("An interactive terminal is required, or provide --yes with an explicit --root and mode") from error
-        elif args.root is None:
-            raise ValueError("Unattended installation requires an explicit --root")
 
         def ask(question):
             if tty is None:
@@ -707,7 +710,6 @@ def main():
 
         acknowledge_release_channel(manifest, args.accept_nightly, None if args.yes else ask, channel=channel)
 
-        supplied_root = safe_root(args.root) if args.root else None
         roots = {item["installRoot"] for item in report["installations"] if item.get("installRoot")}
         roots.update(item["root"] for item in report.get("recoveryTargets", []) if item.get("root"))
         possible_root = supplied_root or (safe_root(Path(next(iter(roots)))) if len(roots) == 1 else None)

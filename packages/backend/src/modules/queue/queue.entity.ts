@@ -74,9 +74,9 @@ export class QueueLifecycle {
     scope.admission = release;
   }
 
-  public borrowMutation() {
+  public borrowMutation(operation: string) {
     const scope = this.worker.getStore();
-    return scope?.active && scope.admission ? borrowBackupMutation(scope.admission) : null;
+    return scope?.active && scope.admission ? borrowBackupMutation(scope.admission, operation) : null;
   }
 
   public async drainAndSeal() {
@@ -215,7 +215,7 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
         },
         async (req, reply) =>
           this.lifecycle.runWorker(async () => {
-            const release = this.claimAdmittedConsumer(req) ?? (await waitForBackupMutation());
+            const release = this.claimAdmittedConsumer(req) ?? (await waitForBackupMutation(`${this.queueName} consumer`));
             let rpcSuccess = false;
             let rpcResultMessage = '';
 
@@ -266,9 +266,10 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
 
   private async publishWhileRunning(event: unknown): Promise<{ success: boolean; message: string } | Infer<R>> {
     if (!this.enabled) return { success: false, message: INSTALLATION_MESSAGE };
-    const continuation = this.lifecycle.borrowMutation();
+    const operation = `${this.queueName} publisher`;
+    const continuation = this.lifecycle.borrowMutation(operation);
     if (this.backupPaused && !continuation) return { success: false, message: 'A full backup is draining the queue. Retry when it finishes.' };
-    const release = continuation ?? enterBackupMutation();
+    const release = continuation ?? enterBackupMutation(operation);
     if (!release) return { success: false, message: 'A full backup or app recovery is in progress. Retry when it finishes.' };
     this.admittedPublications++;
     try {
@@ -300,7 +301,7 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
     } catch {
       return null;
     }
-    const release = borrowBackupMutation(scope.parent);
+    const release = borrowBackupMutation(scope.parent, `${this.queueName} consumer`);
     if (release) scope.claimed = true;
     return release;
   }

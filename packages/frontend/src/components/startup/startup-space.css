@@ -341,27 +341,26 @@ html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not(.orbis-start
   height: 78%;
 }
 
-/* Use the destination wallpaper during the pause, with its eventual glass and layout already mounted. */
-html:has(.orbis-startup-overlay[data-wallpaper-only]:not([data-revealing])) .desktop > :not(.desktop-wallpaper-layer) {
+.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing] {
   visibility: hidden;
-}
-.orbis-startup.orbis-startup-redesigned.orbis-startup-overlay[data-wallpaper-only] {
-  background: transparent;
+  opacity: 0;
+  pointer-events: none;
   animation: none;
 }
-.orbis-startup-overlay[data-wallpaper-only] > * {
-  visibility: hidden;
+
+.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-session-galaxy {
+  animation: orbis-sign-in-dot 200ms cubic-bezier(0.55, 0, 0.85, 0.45) forwards;
 }
-.orbis-startup-overlay[data-wallpaper-only]:not([data-revealing])::after {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: rgb(0 0 0 / 0.14);
-  content: "";
-  animation: orbis-wallpaper-arrive 200ms ease-out both;
+.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-startup-copy {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
 }
-@keyframes orbis-wallpaper-arrive {
+.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) > .desktop-wallpaper-layer {
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+@keyframes orbis-sign-in-dot {
   to {
-    opacity: 0;
+    transform: scale(0.035);
   }
 }

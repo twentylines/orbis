@@ -5,7 +5,7 @@ import { IconCpu, IconDeviceDesktopAnalytics, IconNetwork, IconCircuitResistor }
 import type { Telemetry } from '@/desktop/telemetry';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { MetricChart } from '@/components/metric-chart/metric-chart';
-import { CpuPerformance, CpuRecordedChart } from './cpu-performance';
+import { CpuPerformance, CpuRecordedChart, useCpuHistory } from './cpu-performance';
 import { LiveMetricChart, useLiveSamples } from './live-metric-chart';
 import { percentReading, rateReading } from './logical-processor-history';
 import { GpuReadings } from './gpu-readings';
@@ -56,6 +56,7 @@ export function MonitorPerformance({
   const [params, setParams] = useSearchParams();
   const { hash } = useLocation();
   const resource = monitorMetricForHash(hash) ?? resources.find(({ value }) => value === params.get('metric'))?.value ?? 'cpu';
+  const cpuHistory = useCpuHistory(sample);
   const total = sample?.memory.totalBytes ?? null;
   const available = sample?.memory.availableBytes ?? null;
   const used = total !== null && available !== null && usagePercent(total - available, total) !== null ? total - available : null;
@@ -99,26 +100,29 @@ export function MonitorPerformance({
       {resource !== 'gpu' && resourceDelayed ? (
         <output className="monitor-resource-note">Readings are delayed. Values are from the last received sample.</output>
       ) : null}
-      <div className="monitor-performance-live" hidden={resource !== 'cpu'}>
-        {sample ? (
-          <CpuPerformance
-            sample={sample}
-            history={history}
-            loading={loading}
-            historyControls={resource === 'cpu' ? historyControls : null}
-            logicalProcessors={logicalProcessors}
-            onLogicalProcessorsChange={onLogicalProcessorsChange}
-            savingLogicalProcessors={savingLogicalProcessors}
-          />
-        ) : (
-          <section aria-labelledby="telemetry-cpu-title">
-            <h2 id="telemetry-cpu-title">CPU</h2>
-            <p className="monitor-resource-empty">{telemetryPending ? 'Loading CPU readings…' : 'CPU readings are unavailable.'}</p>
-            {resource === 'cpu' ? historyControls : null}
-            <CpuRecordedChart history={history} loading={loading} />
-          </section>
-        )}
-      </div>
+      {resource === 'cpu' ? (
+        <div className="monitor-performance-live">
+          {sample ? (
+            <CpuPerformance
+              sample={sample}
+              live={cpuHistory}
+              history={history}
+              loading={loading}
+              historyControls={historyControls}
+              logicalProcessors={logicalProcessors}
+              onLogicalProcessorsChange={onLogicalProcessorsChange}
+              savingLogicalProcessors={savingLogicalProcessors}
+            />
+          ) : (
+            <section aria-labelledby="telemetry-cpu-title">
+              <h2 id="telemetry-cpu-title">CPU</h2>
+              <p className="monitor-resource-empty">{telemetryPending ? 'Loading CPU readings…' : 'CPU readings are unavailable.'}</p>
+              {historyControls}
+              <CpuRecordedChart history={history} loading={loading} />
+            </section>
+          )}
+        </div>
+      ) : null}
       {resource === 'memory' ? (
         <section className="monitor-memory" data-high={highUsage(usedPercent)} aria-labelledby="telemetry-memory-title">
           <header className="monitor-resource-heading">

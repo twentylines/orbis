@@ -188,13 +188,13 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
   color: var(--desktop-ink);
   box-shadow: none;
 }
-.modal-content.orbis-dialog-content[data-presentation="scene"] {
+.modal-content.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"]) {
   position: fixed;
   inset: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100dvh;
+  height: 100vh;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -209,10 +209,15 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.orbis-dialog-content[data-presentation="scene"][data-state="open"] {
+@supports (height: 100dvh) {
+  .modal-content.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"]) {
+    height: 100dvh;
+  }
+}
+.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"])[data-state="open"] {
   animation-name: orbis-scene-enter;
 }
-.orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
+.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"])[data-state="closed"] {
   animation-name: orbis-scene-exit;
 }
 @keyframes orbis-scene-enter {
@@ -328,5 +333,100 @@ body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-fo
   body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
     padding-inline: var(--orbis-dialog-gutter);
     gap: 12px;
+  }
+}
+
+.modal-content.orbis-dialog-content[data-presentation="confirmation"],
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-presentation="confirmation"] {
+  justify-content: start;
+  padding-block: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-presentation="confirmation"][data-state] {
+  --orbis-confirmation-fill: color-mix(in srgb, var(--orbis-dialog-action-color, var(--desktop-preset-tint)) 12%, var(--desktop-pane-surface));
+  background-color: Canvas;
+  background-image: linear-gradient(var(--orbis-confirmation-fill), var(--orbis-confirmation-fill));
+}
+
+.orbis-dialog-content[data-presentation="confirmation"] > :not(.modal-status) {
+  width: min(100%, 44rem);
+  margin-inline: auto;
+  flex: none;
+}
+
+.orbis-dialog-content[data-presentation="confirmation"][data-size="sm"] > :not(.modal-status) {
+  width: min(100%, 36rem);
+}
+
+.modal-content.orbis-dialog-content[data-presentation="anchored"] {
+  right: auto;
+  bottom: auto;
+  max-width: min(calc(100% - 32px), 22em);
+  padding: 0;
+  scroll-padding-block: 12px;
+}
+
+.orbis-dialog-content[data-presentation="anchored"][data-placement] {
+  --orbis-confirm-offset: -6px;
+  transform: none;
+  transform-origin: top right;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement="top"] {
+  --orbis-confirm-offset: 6px;
+  transform-origin: bottom right;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement][data-state="open"] {
+  animation-name: orbis-anchored-confirmation-in;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement][data-state="closed"] {
+  pointer-events: none;
+  animation-name: orbis-anchored-confirmation-out;
+}
+.orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header,
+body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
+  --orbis-dialog-gutter: 18px;
+  min-height: auto;
+  gap: 12px;
+  padding: 14px var(--orbis-dialog-gutter);
+}
+.orbis-dialog-content[data-presentation="anchored"] .modal-title {
+  font-size: 1rem;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-body {
+  padding: 0 18px 16px;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-footer {
+  padding: 0 18px 18px;
+  gap: 10px;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-footer > button {
+  flex: 1 1 6rem;
+  width: auto;
+  min-width: min-content;
+}
+
+@keyframes orbis-anchored-confirmation-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--orbis-confirm-offset)) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes orbis-anchored-confirmation-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--orbis-confirm-offset)) scale(0.985);
   }
 }

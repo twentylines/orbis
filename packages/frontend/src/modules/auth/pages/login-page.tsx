@@ -9,10 +9,13 @@ import {
 } from '@/components/startup/auth-session-navigation';
 import { clearNavigation } from '@/components/startup/navigation-recovery';
 import { userContext } from '@/api-client';
-import { loginMutation, verifyTotpMutation } from '@/api-client/@tanstack/react-query.gen';
+import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/api-client/@tanstack/react-query.gen';
+import { preloadAppLogos } from '@/components/app-logo/app-logo';
+import { readCachedDesktopPreferences } from '@/desktop/preferences';
+import { homeApps } from '@/desktop/workspace-apps';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -81,6 +84,7 @@ export async function clientLoader() {
 
 export default () => {
   const { isLoggedIn, isConfigured, refreshUserContext, setUserContext } = useUserContext();
+  const queryClient = useQueryClient();
   const boot = useSignInBoot();
   const [totpSessionId, setTotpSessionId] = useState<string | null>(null);
   const [passkeyPending, setPasskeyPending] = useState(false);
@@ -137,6 +141,20 @@ export default () => {
   const completeSignIn = async (redirectUrl?: string) => {
     if (!boot.isActive()) return;
     signInHandoff.current = true;
+    if (returnTo === '/dashboard' && !redirect_url) {
+      const { pinnedApps, showAllApps } = readCachedDesktopPreferences().workspace;
+      void queryClient
+        .fetchQuery({ ...getInstalledAppsOptions(), staleTime: 15000 })
+        .then(({ installed }) => {
+          const launchers = homeApps(
+            installed.filter(({ info }) => info.available),
+            pinnedApps,
+            showAllApps,
+          );
+          preloadAppLogos(launchers.map(({ info }) => info.urn));
+        })
+        .catch(() => undefined);
+    }
     const firstSetup = await firstSetupAfterSignIn();
     if (!boot.isActive()) return;
     boot.begin(firstSetup);

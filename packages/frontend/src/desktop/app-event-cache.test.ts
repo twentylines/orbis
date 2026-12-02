@@ -4,6 +4,7 @@ import { appEventAffectsQuery } from './app-event-cache';
 test('resynchronizes open app details and backups after missed events while keeping unrelated host queries cached', () => {
   for (const id of ['getApp', 'getAppBackups', 'getUserConfig'])
     expect(appEventAffectsQuery([{ _id: id, path: { urn: 'missed:store' } }], new Set(), true, true)).toBe(true);
+  expect(appEventAffectsQuery([{ _id: 'appContext' }], new Set(), true, true)).toBe(true);
   expect(appEventAffectsQuery(['orbis-host-update-inventory'], new Set(), true, true)).toBe(false);
 });
 
@@ -11,15 +12,14 @@ test('refreshes app inventories and affected details without refetching unrelate
   const urns = new Set(['test:store']);
   for (const key of [
     [{ _id: 'getInstalledApps' }],
-    [{ _id: 'appContext' }],
     [{ _id: 'getApp', path: { urn: 'test:store' } }],
-    ['tasks'],
     ['container-telemetry', '/api/system/containers'],
     ['cluster-server', 'server', 'apps'],
   ])
     expect(appEventAffectsQuery(key, urns, false)).toBe(true);
   for (const key of [
     [{ _id: 'getApp', path: { urn: 'other:store' } }],
+    [{ _id: 'appContext' }],
     [{ _id: 'userContext' }],
     ['system-telemetry'],
     ['host-telemetry'],
@@ -29,6 +29,16 @@ test('refreshes app inventories and affected details without refetching unrelate
   ])
     expect(appEventAffectsQuery(key, urns, false)).toBe(false);
   expect(appEventAffectsQuery([{ _id: 'searchApps', _infinite: true }], urns, true)).toBe(true);
+});
+
+test('a status tick refreshes only status-bearing details for that app', () => {
+  const urn = 'test:store';
+  const urns = new Set([urn]);
+  const statusOnly = new Set<string>();
+  expect(appEventAffectsQuery([{ _id: 'getApp', path: { urn } }], urns, false, false, statusOnly)).toBe(true);
+  expect(appEventAffectsQuery([{ _id: 'appEmbeddingCheck', path: { urn } }], urns, false, false, statusOnly)).toBe(true);
+  expect(appEventAffectsQuery([{ _id: 'getAppBackups', path: { urn } }], urns, false, false, statusOnly)).toBe(false);
+  expect(appEventAffectsQuery([{ _id: 'getAppBackups', path: { urn } }], urns, false, false, urns)).toBe(true);
 });
 
 import { createElement } from 'react';

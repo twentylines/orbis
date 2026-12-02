@@ -47,7 +47,7 @@ function LocalApps() {
   const visible = useWindowVisible();
   const location = useLocation();
   const preview = useStorePreview();
-  const containers = useContainerTelemetry();
+  const containers = useContainerTelemetry('health');
   const { data: apps } = useSuspenseQuery({
     ...getInstalledAppsOptions(),
     staleTime: 15000,
@@ -59,7 +59,7 @@ function LocalApps() {
     ...getLinksOptions(),
   });
 
-  const { updatesAvailable, userSettings } = useAppContext();
+  const { userSettings } = useAppContext();
 
   const addLinkDisclosure = useDisclosure();
   const batchActions = useDisclosure();
@@ -193,10 +193,10 @@ function LocalApps() {
           >
             <ActionBar className="app-library-batch-actions">
               <ActionBar.Left>
-                <StartAllButton availableUpdates={updatesAvailable} />
+                <StartAllButton />
               </ActionBar.Left>
               <ActionBar.Center>
-                <StopAllButton availableUpdates={updatesAvailable} />
+                <StopAllButton />
               </ActionBar.Center>
               <ActionBar.Right>
                 <RestartAllButton />

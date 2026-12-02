@@ -97,10 +97,21 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
 ];
 
 if (process.env.NODE_ENV === 'production') {
+  const frontend = path.join(APP_DIR, 'assets', 'frontend');
+  const chunks = path.join(frontend, 'assets');
   imports.push(
     ServeStaticModule.forRoot({
-      rootPath: path.join(APP_DIR, 'assets', 'frontend'),
+      rootPath: frontend,
       exclude: ['/api*path'],
+      serveStaticOptions: {
+        setHeaders: (response, file) => {
+          if (file === path.join(frontend, 'index.html')) response.setHeader('Cache-Control', 'no-cache');
+          // Vite's generated chunks change URL whenever their bytes change.
+          if (path.dirname(file) === chunks && /-[\w-]{8}\.(?:js|css)$/.test(path.basename(file))) {
+            response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      },
     }),
   );
 } else {

@@ -49,7 +49,7 @@ export class AppFilesManager {
    * Get the app info from the installed apps apps
    * @param id - The app id
    */
-  public async getInstalledAppInfo(appUrn: AppUrn, stagedDirectory?: string) {
+  public async getInstalledAppInfo(appUrn: AppUrn, stagedDirectory?: string, { includeDescription = true } = {}) {
     try {
       const appInstalledDir = stagedDirectory ?? this.getAppPaths(appUrn).appInstalledDir;
       const configPath = path.join(appInstalledDir, 'config.json');
@@ -67,6 +67,7 @@ export class AppFilesManager {
         }
 
         if (parsedConfig.available) {
+          if (!includeDescription) return { ...parsedConfig, description: '' };
           const description =
             (await readAppPackageAsset(appInstalledDir, 'metadata/description.md').catch(() => undefined))?.bytes.toString('utf8') ?? '';
 

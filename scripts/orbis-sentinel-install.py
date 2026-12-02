@@ -811,16 +811,32 @@ def _prepare_files(state_dir, release, *, pinned):
                 or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('binarySha256', '')))
                 or spec.get('url') != 'https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_linux_' + spec['architecture'] + '.tar.gz'):
             raise SentinelInstallError('Pinned verifier metadata is unavailable')
-        files.append(_download(work, work / 'inputs' / 'github-cli.tar.gz', spec['url'], spec['archiveBytes'],
-                               size=spec['archiveBytes'], digest=spec['archiveSha256']))
+        archive = work / 'inputs' / 'github-cli.tar.gz'
+        generation = "gh-{version}-linux-{architecture}-{digest}".format(
+            version=spec['version'], architecture=spec['architecture'], digest=spec['archiveSha256'][:12])
+        # The pinned bootstrapper authenticates the full cache generation, including
+        # its receipt and licence. It opens the input archive only on a cache miss.
+        downloaded = None
+        if not os.path.lexists(verifiers / generation):
+            downloaded = _download(work, archive, spec['url'], spec['archiveBytes'],
+                                   size=spec['archiveBytes'], digest=spec['archiveSha256'])
         _check_files(files)
         result = _json(_run(work, 'bootstrap-verifier',
             "import json,pathlib,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps({'verifier':str(b.bootstrap_verifier(pathlib.Path(sys.argv[2]),pathlib.Path(sys.argv[3])))}))",
-            [work / 'toolkit', work / 'inputs' / 'github-cli.tar.gz', verifiers]))
+            [work / 'toolkit', archive, verifiers]))
         verifier = Path(result['verifier'])
         if not verifier.is_absolute() or not verifier.is_relative_to(verifiers):
             raise SentinelInstallError('Prepared verifier is outside its protected cache')
         files.append(_file(verifier, spec['binaryBytes'], spec['binarySha256'], mode=0o555))
+        if downloaded is not None:
+            # Only this invocation's compressed verifier input is spent. Keep
+            # the verifier, Sentinel package, proofs and rollback records.
+            with Directory(archive.parent, private=True) as inputs:
+                inputs.check()
+                if _seal(os.stat(archive.name, dir_fd=inputs.fd, follow_symlinks=False)) != downloaded['identity']:
+                    raise SentinelInstallError('Verifier input changed before cleanup')
+                os.unlink(archive.name, dir_fd=inputs.fd)
+                os.fsync(inputs.fd)
         filename = 'orbis-sentinel-' + release['version'] + '.tar.gz'
         url = 'https://github.com/twentylines/orbis-sentinel/releases/download/v' + release['version'] + '/' + filename
         files.append(_download(work, work / 'inputs' / filename, url, 72 * 1024 * 1024, digest=release['sha256']))
@@ -1055,7 +1071,7 @@ if (api.get('ACTIVATION_LEASE_PROTOCOL')!='orbis-sentinel.activation-lease.v1'
 if action=='spec':
     result={'schema':'orbis-sentinel.observer-spec.v1','profile':'orbis-observer-v2',
             'groupName':'orbis-observer','files':api['OBSERVER_PROFILES']['orbis-observer-v2']}
-elif action=='observe':
+elif action in ('observe','current'):
     api['_operator']()
     parents=[]
     lock=None
@@ -1077,13 +1093,18 @@ elif action=='observe':
                 raise api['RecoveryRequired']('The collector unit bytes changed')
         systemd=api['Systemd']()
         observed=api['_profile'](systemd,True)
-        if any(not observed[name]['active'] for name in api['UNIT_HASHES']):
-            raise api['RecoveryRequired']('The collector units are not active')
-        host=api['_observer_host'](systemd,observed.get('observerProfile'))
-        api['_health'](installed['version'],10)
         result={'release':{key:installed[key] for key in ('version','sha256','sourceCommit')},
-                'inventorySha256':hashlib.sha256(api['_encoded'](installed['files'])).hexdigest(),
-                'profile':observed.get('observerProfile'),'host':host}
+                'inventorySha256':hashlib.sha256(api['_encoded'](installed['files'])).hexdigest()}
+        if action=='current':
+            result['ready']=all(observed[name]['active'] and observed[name]['enabled'] for name in api['UNIT_HASHES'])
+            if result['ready']:
+                api['_ready'](systemd,installed['version'])
+        else:
+            if any(not observed[name]['active'] for name in api['UNIT_HASHES']):
+                raise api['RecoveryRequired']('The collector units are not active')
+            result['host']=api['_observer_host'](systemd,observed.get('observerProfile'))
+            api['_health'](installed['version'],10)
+            result['profile']=observed.get('observerProfile')
         for parent in parents:
             parent.assert_current()
     finally:
@@ -1339,6 +1360,30 @@ def observe_installation(prepared, *, lease):
         raise SentinelInstallError('The installed collector changed during observation')
     _activation_lease_descriptor(lease)
     return json.loads(json.dumps(result))
+
+
+def current_installation_matches(prepared):
+    """Verify an existing coordinated collector before omitting standalone activation."""
+    if not os.path.lexists(INSTALLED_STATE / 'installed.json'):
+        return False
+    with activation_lease() as lease:
+        receipt = _file(INSTALLED_STATE / 'installed.json', None, None, maximum=1024 * 1024, read_body=True)
+        installed = _json(receipt)
+        if _release_identity({key: installed[key] for key in RELEASE}) != prepared.release:
+            return False
+        _installed_payload(INSTALLED_STATE, INSTALLED_ROOT)
+        observed = _observer_call(prepared, 'current', lease=lease)
+        inventory = (json.dumps(installed['files'], sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode('ascii')
+        if (type(observed) is not dict or set(observed) != {'release', 'inventorySha256', 'ready'}
+                or observed['release'] != prepared.release or observed['inventorySha256'] != hashlib.sha256(inventory).hexdigest()
+                or type(observed['ready']) is not bool):
+            raise SentinelInstallError('The installed collector differs from the verified release')
+        _installed_payload(INSTALLED_STATE, INSTALLED_ROOT)
+        if _file(INSTALLED_STATE / 'installed.json', None, None, maximum=1024 * 1024, read_body=True) != receipt:
+            raise SentinelInstallError('The installed collector changed while checking its release')
+        if not observed['ready']:
+            raise SentinelInstallError('The matching Sentinel installation is inactive or disabled. Review its service before updating Orbis.')
+        return True
 
 
 def _observer_retention(prepared, retained, binding):

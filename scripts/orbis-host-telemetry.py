@@ -12,6 +12,8 @@ from pathlib import Path
 LIMIT = 32
 COUNTER_MIN_INTERVAL = 0.9
 COUNTER_RESPONSE_BUDGET = 0.05
+DEVICE_MIN_INTERVAL = 10
+DEVICE_STALE_AFTER = 30
 MAX_SAFE_INTEGER = 2**53 - 1
 NAME = re.compile(r"[a-zA-Z0-9_.:@+!-]{1,128}\Z")
 PSEUDO = {
@@ -53,6 +55,8 @@ class HostTelemetry:
         self.sample = None
         self.failed = False
         self.slow_sample = None
+        self.slow_running = False
+        self.slow_last_attempt = float("-inf")
         self.previous_network = {}
         self.previous_disks = {}
         boot = self.small(self.proc / "sys/kernel/random/boot_id")
@@ -273,18 +277,7 @@ class HostTelemetry:
     def collect(self):
         now = time.monotonic()
         sampled_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        # Network/disk deltas need one-second counters; filesystem probes and
-        # battery attributes retain a ten-second cadence in the same bounded worker.
-        if self.slow_sample is None or now - self.slow_sample[0] >= 10:
-            try:
-                filesystems = self.filesystems()
-            except (OSError, ValueError, OverflowError):
-                filesystems = ([], 0, True)
-            self.slow_sample = (now, self.battery(), filesystems)
-        _, battery, filesystems = self.slow_sample
-        result = {"available": True, "sampledAt": sampled_at, "battery": battery, "filesystems": filesystems[0], "network": [], "disks": [], "omitted": {"filesystems": filesystems[1]}, "unavailable": []}
-        if len(filesystems) == 3 and filesystems[2]:
-            result["unavailable"].append("filesystems")
+        result = {"sampledAt": sampled_at, "network": [], "disks": [], "omitted": {}, "unavailable": []}
         for section in ("network", "disks"):
             try:
                 values = getattr(self, section)(now)
@@ -292,8 +285,32 @@ class HostTelemetry:
             except (OSError, ValueError, OverflowError):
                 result["unavailable"].append(section)
                 result["omitted"][section] = 0
-        result["available"] = any(result[section] for section in ("filesystems", "network", "disks")) or len(result["unavailable"]) < 3
         return result
+
+    def refresh_devices(self, done):
+        try:
+            try:
+                filesystems = self.filesystems()
+            except (OSError, ValueError, OverflowError):
+                filesystems = ([], 0, True)
+            sample = (time.monotonic(), self.battery(), filesystems)
+            with self.lock:
+                self.slow_sample = sample
+        finally:
+            with self.lock:
+                self.slow_running = False
+                done.set()
+
+    def combine(self, sample, now):
+        device = self.slow_sample
+        recent = device is not None and now - device[0] <= DEVICE_STALE_AFTER
+        _, battery, (filesystems, omitted, failed) = device if recent else (now, None, ([], 0, True))
+        unavailable = (["filesystems"] if failed else []) + sample["unavailable"]
+        return {
+            **sample, "battery": battery, "filesystems": filesystems,
+            "omitted": {"filesystems": omitted, **sample["omitted"]}, "unavailable": unavailable,
+            "available": any((filesystems, sample["network"], sample["disks"])) or len(unavailable) < 3,
+        }
 
     def refresh(self, done):
         try:
@@ -311,20 +328,27 @@ class HostTelemetry:
 
     def read(self):
         done = None
+        devices = None
+        start = time.monotonic()
         with self.lock:
-            now = time.monotonic()
-            if not self.running and now - self.last_attempt >= COUNTER_MIN_INTERVAL:
+            if not self.running and start - self.last_attempt >= COUNTER_MIN_INTERVAL:
                 self.running = True
-                self.last_attempt = now
-                # One bounded worker prevents an unresponsive network filesystem from tying up HTTP handlers or spawning more probes.
+                self.last_attempt = start
                 done = threading.Event()
                 threading.Thread(target=self.refresh, args=(done,), daemon=True, name="orbis-host-counters").start()
-        # Give the initiating request a short chance to receive the new counters.
-        # Concurrent readers keep using the previous sample if a device probe stalls.
+            if not self.slow_running and start - self.slow_last_attempt >= DEVICE_MIN_INTERVAL:
+                self.slow_running = True
+                self.slow_last_attempt = start
+                devices = threading.Event()
+                threading.Thread(target=self.refresh_devices, args=(devices,), daemon=True, name="orbis-host-devices").start()
+        # Each class has one worker. A blocked mount leaves the live counter
+        # worker available, and concurrent readers never wait for either.
         if done is not None:
             done.wait(COUNTER_RESPONSE_BUDGET)
+        if devices is not None:
+            devices.wait(max(0, COUNTER_RESPONSE_BUDGET - (time.monotonic() - start)))
         with self.lock:
             if self.sample is None:
                 return {"available": False, "reason": "Collecting host readings." if self.running else "Host readings are unavailable."}
             age = datetime.now(timezone.utc).timestamp() - datetime.fromisoformat(self.sample["sampledAt"].replace("Z", "+00:00")).timestamp()
-            return {**self.sample, "stale": self.failed or age > 30}
+            return {**self.combine(self.sample, time.monotonic()), "stale": self.failed or age > 30}

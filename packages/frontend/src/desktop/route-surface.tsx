@@ -90,12 +90,13 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         }
         return;
       }
-      if (!previous || previous.key !== sizeKey || Math.abs(previous.height - height) < 1 || prefersReducedMotion()) return;
+      if (!previous || previous.key !== sizeKey || Math.abs(previous.height - height) < 1 || prefersReducedMotion() || !view.animate) return;
       const moving = view
-        .getAnimations()
+        .getAnimations?.()
         .some(
           (animation) =>
             ['running', 'paused'].includes(animation.playState) &&
+            typeof KeyframeEffect === 'function' &&
             animation.effect instanceof KeyframeEffect &&
             animation.effect.getKeyframes().some((frame) => frame.height),
         );
@@ -149,11 +150,13 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         >
           <div className="desktop-route-surface" aria-hidden="true" />
           <header ref={heading} className="desktop-page-heading">
-            <span className="desktop-window-icon" aria-hidden="true">
-              {icon}
-            </span>
             <div className="desktop-page-label">
-              <h1>{label}</h1>
+              <div className="desktop-page-title">
+                <span className="desktop-window-icon" aria-hidden="true">
+                  {icon}
+                </span>
+                <h1>{label}</h1>
+              </div>
               <div className="desktop-page-status" ref={setStatus} />
             </div>
             <div className="desktop-page-toolbar" ref={setToolbar} />

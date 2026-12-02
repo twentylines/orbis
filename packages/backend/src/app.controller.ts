@@ -1,14 +1,14 @@
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, ForbiddenException, Get, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Patch, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { AppContextDto, UserSettingsBody, UserContextDto } from './app.dto';
+import { AppContextDto, ReleaseNewsDto, UserSettingsBody, UserContextDto } from './app.dto';
 import { AppService } from './app.service';
 import { AppsService } from './modules/apps/apps.service';
 import { AuthGuard } from './modules/auth/auth.guard';
 import { MarketplaceService } from './modules/marketplace/marketplace.service';
 import type { UserDto } from './modules/user/dto/user.dto';
-import { ApiResponse } from '@nestjs/swagger';
+import { ApiHeader, ApiResponse } from '@nestjs/swagger';
 
 @Controller()
 export class AppController {
@@ -24,7 +24,7 @@ export class AppController {
   @ApiResponse({ type: UserContextDto })
   async userContext(@Req() req: Request) {
     const { guestDashboard, allowAutoThemes, themeColor, themeBase, localDomain, sslPort } = this.configuration.get('userSettings');
-    const version = await this.appService.getVersion();
+    const version = this.appService.getVersion();
     const operator = await this.userRepository.getFirstOperator();
 
     return UserContextDto.parse(
@@ -45,23 +45,34 @@ export class AppController {
 
   @Get('/app-context')
   @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @ApiHeader({ name: 'X-Orbis-Context', required: false, description: 'Use desktop for local context with empty catalogue and update count fields.' })
   @ApiResponse({ type: AppContextDto })
   async appContext(@Req() req: Request) {
-    const version = await this.appService.getVersion();
-
+    const version = this.appService.getVersion();
     const { userSettings } = this.configuration.getConfig();
+    const context = { version, userSettings, user: req.user as UserDto };
 
-    const apps = await this.marketplaceService.getAvailableApps();
+    if (req.headers['x-orbis-context'] === 'desktop') {
+      return AppContextDto.parse({ ...context, apps: [], updatesAvailable: 0 }, { reportOnly: true });
+    }
 
-    const installedApps = await this.appsService.getInstalledApps();
+    void this.appService.refreshReleaseNews();
+    const [apps, installedApps] = await Promise.all([this.marketplaceService.getAvailableApps(), this.appsService.getInstalledApps()]);
     const updatesAvailable = installedApps.filter(({ app, metadata }) => {
       return Number(app.version) < Number(metadata?.latestVersion ?? 0) && app.status !== 'updating';
     });
 
-    return AppContextDto.parse(
-      { version, userSettings, user: req.user as UserDto, apps, updatesAvailable: updatesAvailable.length },
-      { reportOnly: true },
-    );
+    return AppContextDto.parse({ ...context, apps, updatesAvailable: updatesAvailable.length }, { reportOnly: true });
+  }
+
+  @Get('/runtipi-release-news')
+  @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @ApiResponse({ type: ReleaseNewsDto })
+  async runtipiReleaseNews() {
+    await this.appService.refreshReleaseNews();
+    return ReleaseNewsDto.parse(this.appService.getVersion());
   }
 
   @Patch('/user-settings')

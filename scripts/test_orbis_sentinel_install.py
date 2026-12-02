@@ -62,7 +62,9 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(len(list((work / 'toolkit').iterdir())), len(self.toolkit))
             return json.dumps(self.spec).encode()
         if name == 'bootstrap-verifier':
-            verifier = Path(arguments[2]) / 'pinned-gh'
+            generation = Path(arguments[2]) / ('gh-2.103.3-linux-amd64-' + self.spec['archiveSha256'][:12])
+            generation.mkdir(mode=0o700, exist_ok=True)
+            verifier = generation / 'gh'
             if not verifier.exists():
                 verifier.write_bytes(self.binary)
                 verifier.chmod(0o555)
@@ -93,7 +95,7 @@ class PreparationTests(unittest.TestCase):
         prepared = self.prepare()
         self.assertEqual([item[0] for item in self.commands], ['verifier-spec', 'bootstrap-verifier', 'verify-package'])
         self.assertFalse(prepared.used)
-        self.assertEqual(len(prepared.files), len(self.toolkit) + 4)
+        self.assertEqual(len(prepared.files), len(self.toolkit) + 3)
         self.assertEqual(len(self.downloads), len(self.toolkit) + 3)
         for name, url, _ in self.downloads[:len(self.toolkit)]:
             self.assertIn(INSTALL.TOOLKIT_COMMIT, url)
@@ -104,6 +106,9 @@ class PreparationTests(unittest.TestCase):
         second = self.prepare()
         self.assertNotEqual(first.work, second.work)
         self.assertEqual(first.verifier, second.verifier)
+        self.assertEqual(sum(name == 'github-cli.tar.gz' for name, _, _ in self.downloads), 1)
+        self.assertFalse((first.work / 'inputs' / 'github-cli.tar.gz').exists())
+        self.assertTrue(first.verifier.is_file())
         self.assertNotEqual(first.files[0]['identity'], second.files[0]['identity'])
 
     def test_changed_toolkit_during_download_is_rejected_before_any_code_runs(self):
@@ -299,6 +304,27 @@ class PreparationTests(unittest.TestCase):
             'profile': None, 'host': {'MainPID': '123', 'InvocationID': 'a' * 32,
                                     'ControlGroup': '/system.slice/orbis-host.service'}}
         return prepared, path, observed
+
+    def test_skips_standalone_install_only_after_exact_live_attestation(self):
+        prepared, path, full = self.installed_observation_fixture()
+        observed = {'release': full['release'], 'inventorySha256': full['inventorySha256'], 'ready': True}
+        with mock.patch.object(INSTALL, '_installed_payload') as verified, mock.patch.object(
+                INSTALL, '_run', return_value=json.dumps(observed).encode()):
+            self.assertTrue(INSTALL.current_installation_matches(prepared))
+            self.assertEqual(verified.call_count, 2)
+        with mock.patch.object(INSTALL, '_installed_payload'), mock.patch.object(
+                INSTALL, '_run', return_value=json.dumps({**observed, 'ready': False}).encode()):
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'inactive or disabled'):
+                INSTALL.current_installation_matches(prepared)
+        with mock.patch.object(INSTALL, '_installed_payload', side_effect=INSTALL.SentinelInstallError('changed')):
+            with self.assertRaises(INSTALL.SentinelInstallError):
+                INSTALL.current_installation_matches(prepared)
+        receipt = json.loads(path.read_bytes())
+        receipt['version'] = '0.0.1'
+        path.write_text(json.dumps(receipt))
+        with mock.patch.object(INSTALL, '_run') as run:
+            self.assertFalse(INSTALL.current_installation_matches(prepared))
+            run.assert_not_called()
 
     def test_installed_observation_rechecks_full_payload_and_same_receipt_without_consuming_preparation(self):
         prepared, path, observed = self.installed_observation_fixture()

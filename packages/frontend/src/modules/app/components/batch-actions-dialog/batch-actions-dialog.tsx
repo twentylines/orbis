@@ -11,10 +11,6 @@ import { useTranslation } from 'react-i18next';
 
 type BatchAction = 'start-all' | 'stop-all' | 'restart-all';
 
-type Props = {
-  availableUpdates: number;
-};
-
 type BatchActionDialogProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -68,7 +64,7 @@ const BatchActionDialog = ({ isOpen, onClose, onConfirm, action }: BatchActionDi
   );
 };
 
-export const StartAllButton = (_: Props) => {
+export const StartAllButton = () => {
   const { t } = useTranslation();
   const dialogDisclosure = useDisclosure();
   const [selectedAction, setSelectedAction] = React.useState<BatchAction | null>(null);
@@ -106,7 +102,7 @@ export const StartAllButton = (_: Props) => {
   );
 };
 
-export const StopAllButton = (_: Props) => {
+export const StopAllButton = () => {
   const { t } = useTranslation();
   const dialogDisclosure = useDisclosure();
   const [selectedAction, setSelectedAction] = React.useState<BatchAction | null>(null);

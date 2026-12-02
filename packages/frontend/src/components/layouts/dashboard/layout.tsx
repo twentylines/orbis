@@ -9,7 +9,6 @@ import { animateSessionExit, rememberLogout } from '@/desktop/session-motion';
 import toast from 'react-hot-toast';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { logout, userContext } from '@/api-client';
-import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -61,7 +60,6 @@ export const DashboardLayoutSuspense = () => {
 };
 
 export const DashboardLayout = ({ children }: PropsWithChildren) => {
-  const { apps } = useAppContext();
   const { isLoggedIn, isGuestDashboardEnabled, endSession } = useUserContext();
   const startupSession = useStartupSession();
   const navigate = useNavigate();
@@ -296,9 +294,9 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
             >
               {isTool ? (
                 <RouteSurface section={location.pathname} label={current.label} icon={<current.Icon size={19} stroke={1.8} />}>
-                  {!pendingSection && !hasPageHeading && location.pathname.split('/').filter(Boolean).length > 1 ? (
+                  {!hasPageHeading && location.pathname.split('/').filter(Boolean).length > 1 ? (
                     <div className="desktop-route-title">
-                      <PageTitle apps={apps} />
+                      <PageTitle />
                     </div>
                   ) : null}
                   {routeContent}

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MetricHistory } from '@runtipi/common/schemas';
 import type { Telemetry } from '@/desktop/telemetry';
-import { CpuPerformance } from './cpu-performance';
+import { CpuPerformance, useCpuHistory } from './cpu-performance';
 
 const sample: Telemetry = {
   sampledAt: '2026-11-19T04:00:00.000Z',
@@ -12,7 +12,11 @@ const sample: Telemetry = {
   network: [],
 };
 const render = (cpu = sample.cpu, history?: MetricHistory, logicalProcessors?: boolean) =>
-  renderToStaticMarkup(<CpuPerformance sample={{ ...sample, cpu }} history={history} loading={false} logicalProcessors={logicalProcessors} />);
+  renderToStaticMarkup(<SampleCpu sample={{ ...sample, cpu }} history={history} loading={false} logicalProcessors={logicalProcessors} />);
+
+function SampleCpu(props: Omit<React.ComponentProps<typeof CpuPerformance>, 'live'>) {
+  return <CpuPerformance {...props} live={useCpuHistory(props.sample)} />;
+}
 
 test('CPU offers one labelled logical processor switch inside the CPU view and preserves actual model and idle utilisation', () => {
   const html = render({ ...sample.cpu, totalPercent: 0 });

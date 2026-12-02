@@ -13,6 +13,7 @@ import {
   resetOperationActive,
   setResetOperationActive,
   backupMaintenanceLeaseHeld,
+  enterBackupMutation,
   resetRecoveryHeld,
 } from '@/common/backup-maintenance';
 import { ResetState, type ResetJournal } from './reset-state';
@@ -522,6 +523,47 @@ it('refuses capture, restore and update locks without creating reset intent', as
     await expect(service.accept(request, body())).rejects.toThrow('current system operation');
   }
   expect(await new ResetState(root).read()).toBeNull();
+});
+it('reports an operation conflict when the drain expires and can retry after the writer finishes', async () => {
+  const writer = enterBackupMutation();
+  if (!writer) throw new Error('Missing writer admission');
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    const rejected = expect(service.accept(request, body())).rejects.toMatchObject({
+      status: 409,
+      message: 'Reset could not start while another system operation was running. Let it finish, then try again.',
+    });
+    await vi.waitFor(() => expect(backupMaintenanceActive()).toBe(true));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejected;
+    expect(backupMaintenanceActive()).toBe(false);
+    expect(await new ResetState(root).read()).toBeNull();
+    expect(mutations).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    writer();
+  }
+  const accepted = await service.accept(request, body());
+  accepted.start();
+  await complete();
+});
+it('does not enter account custody when another reset wins admission during the status read', async () => {
+  const statusRead = Promise.withResolvers<void>();
+  const releaseStatus = Promise.withResolvers<void>();
+  status.mockImplementationOnce(async () => {
+    statusRead.resolve();
+    await releaseStatus.promise;
+    return { state: 'idle' };
+  });
+  const first = expect(service.accept(request, body('remove'))).rejects.toThrow('Wait for the current system operation');
+  await statusRead.promise;
+  const second = await service.accept(request, body());
+  releaseStatus.resolve();
+  await first;
+  expect(ownership.beginOwnership).not.toHaveBeenCalled();
+  expect(bundles.reconcileResetOwnership).not.toHaveBeenCalled();
+  second.start();
+  await complete();
 });
 it('rejects symbolic and hard-linked preferences before any file or database changes', async () => {
   const outside = await file('outside');

@@ -117,8 +117,13 @@ export function containerUsage(stats: Dockerode.ContainerStats, previous?: Pick<
 
 @Injectable()
 export class ContainerTelemetryService {
-  private cache?: { expiresAt: number; value: ContainerTelemetry };
-  private pending?: Promise<ContainerTelemetry>;
+  private readonly views: Record<
+    'health' | 'metrics',
+    {
+      cache?: { expiresAt: number; value: ContainerTelemetry };
+      pending?: Promise<ContainerTelemetry>;
+    }
+  > = { health: {}, metrics: {} };
   private previous = new Map<string, Pick<Dockerode.ContainerStats, 'cpu_stats'>>();
 
   constructor(
@@ -126,27 +131,30 @@ export class ContainerTelemetryService {
     private readonly apps: AppsRepository,
   ) {}
 
-  async read(): Promise<ContainerTelemetry> {
-    if (this.cache && this.cache.expiresAt > Date.now()) return this.cache.value;
-    this.pending ??= this.sample()
+  async read(view: 'health' | 'metrics' = 'metrics'): Promise<ContainerTelemetry> {
+    const state = this.views[view];
+    if (state.cache && state.cache.expiresAt > Date.now()) return state.cache.value;
+    state.pending ??= this.sample(view === 'metrics')
       .then((value) => {
-        this.cache = { value, expiresAt: Date.now() + 5000 };
+        state.cache = { value, expiresAt: Date.now() + 5000 };
         return value;
       })
       .finally(() => {
-        this.pending = undefined;
+        state.pending = undefined;
       });
-    return this.pending;
+    return state.pending;
   }
 
-  private async sample(): Promise<ContainerTelemetry> {
+  private async sample(includeMetrics: boolean): Promise<ContainerTelemetry> {
     const signal = AbortSignal.timeout(4000);
     try {
       const listOptions = { all: true, abortSignal: signal };
       const [all, apps] = await Promise.all([this.docker.listContainers(listOptions), this.apps.getApps()]);
       const projects = new Map(apps.map((app) => [`${app.appName}_${app.appStoreSlug}`, `${app.appName}:${app.appStoreSlug}`]));
-      const liveIds = new Set(all.filter((item) => item.State === 'running').map((item) => item.Id));
-      for (const id of this.previous.keys()) if (!liveIds.has(id)) this.previous.delete(id);
+      if (includeMetrics) {
+        const liveIds = new Set(all.filter((item) => item.State === 'running').map((item) => item.Id));
+        for (const id of this.previous.keys()) if (!liveIds.has(id)) this.previous.delete(id);
+      }
       const selected = all.slice(0, 200);
       const readings: ContainerReading[] = [];
       let next = 0;
@@ -160,7 +168,7 @@ export class ContainerTelemetryService {
             const statsOptions = { stream: false as const, 'one-shot': true, abortSignal: signal };
             const [inspection, statistics] = await Promise.allSettled([
               container.inspect(inspectOptions),
-              info.State === 'running' ? container.stats(statsOptions) : Promise.resolve(null),
+              includeMetrics && info.State === 'running' ? container.stats(statsOptions) : Promise.resolve(null),
             ]);
             const state = inspection.status === 'fulfilled' ? inspection.value.State.Status : info.State;
             const dockerHealth = inspection.status === 'fulfilled' ? inspection.value.State.Health?.Status : undefined;
@@ -204,7 +212,7 @@ export class ContainerTelemetryService {
         omitted: all.length - selected.length,
       };
     } catch {
-      this.previous.clear();
+      if (includeMetrics) this.previous.clear();
       return { sampledAt: new Date().toISOString(), available: false, containers: [], omitted: 0 };
     }
   }
