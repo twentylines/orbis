@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from contextlib import redirect_stdout
+from contextvars import ContextVar
 from types import SimpleNamespace
 
 import test_orbis_fresh_namespace as namespace
@@ -193,6 +194,16 @@ class InstallerNamespaceTests(unittest.TestCase):
             self.proxy.initialize(self.root, installer_storage=self.storage, birth_reference=reference,
                                   context='local', daemon_sha256=self.daemon)
         self.assertFalse((self.flow.f.namespace / 'proxy-birth-identity.json').exists())
+
+    def test_fresh_install_carries_the_live_host_lock_into_the_proxy_helper(self):
+        # The proxy script's own import of orbis-host.py has a separate ContextVar.
+        other = SimpleNamespace(**vars(self.host))
+        other.LOCK_DESCRIPTOR = ContextVar('proxy-script-host-lock', default=None)
+        with mock.patch.object(self.proxy, 'HOST', other):
+            result = self.install()
+        self.assertEqual(result['result'], 'orbis-installed')
+        self.assertTrue(self.active)
+        self.assertEqual(self.proxy.owned(self.root)['phase'], 'owned')
 
     def test_same_content_layout_replacement_does_not_rebind_proxy_identity(self):
         self.initialize(self.birth())

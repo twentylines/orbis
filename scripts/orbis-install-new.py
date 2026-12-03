@@ -235,7 +235,7 @@ def finish(record, reader, journal):
                 or json.loads(planned.read_bytes()).get("x-orbis-proxy-host-identity") != expected_proxy):
             raise ValueError("This installation transaction requires explicit proxy layout review; existing data was preserved")
         ownership = (PROXY.initialize(root, installer_storage=storage, birth_reference=record['ownershipBootstrap'],
-                                     context=reader.context, daemon_sha256=record['daemon'])
+                                     context=reader.context, daemon_sha256=record['daemon'], installer_host=HOST)
                      if storage is not None else PROXY.initialize(root))
         record["proxyHostIdentitySha256"] = hashlib.sha256(PROXY.P.canonical(ownership)).hexdigest()
         APPS.write_journal(journal, record)

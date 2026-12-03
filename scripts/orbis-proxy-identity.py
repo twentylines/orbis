@@ -104,12 +104,12 @@ def _birth_identity(root):
         return value
 
 
-def _initialize_birth(root, storage, birth_reference, context, daemon_sha256):
-    if HOST.LOCK_DESCRIPTOR.get() is None:
+def _initialize_birth(root, storage, birth_reference, context, daemon_sha256, host):
+    if host.LOCK_DESCRIPTOR.get() is None:
         raise fail()
-    if adoption_selected(root) or BOOTSTRAP.verify_installer_storage(HOST, root, storage, context) is None:
+    if adoption_selected(root) or BOOTSTRAP.verify_installer_storage(host, root, storage, context) is None:
         raise fail()
-    BOOTSTRAP.verify_reference(HOST, root, context, daemon_sha256, birth_reference)
+    BOOTSTRAP.verify_reference(host, root, context, daemon_sha256, birth_reference)
     legacy_store = root.parent / ('.' + root.name + '.orbis-proxy-identity')
     legacy_receipt = root.parent / ('.' + root.name + '.orbis-proxy-identity.json')
     if any(os.path.lexists(path) for path in (legacy_store, legacy_receipt)):
@@ -119,7 +119,7 @@ def _initialize_birth(root, storage, birth_reference, context, daemon_sha256):
     intent = {'schema': SCHEMA, 'policy': POLICY, 'phase': 'allocating',
               'rootSha256': hashlib.sha256(str(root).encode()).hexdigest(),
               'directorySha256': hashlib.sha256(str(store).encode()).hexdigest(), 'custody': storage['custody']}
-    with HOST.CREDENTIAL_FENCE._directory(namespace, protected=True) as directory:
+    with host.CREDENTIAL_FENCE._directory(namespace, protected=True) as directory:
         if os.path.lexists(receipt):
             with A.protected_file(directory.fd, receipt.name, 4096) as body:
                 existing = P.metadata(body)
@@ -133,7 +133,7 @@ def _initialize_birth(root, storage, birth_reference, context, daemon_sha256):
         else:
             if os.path.lexists(store):
                 raise fail()
-            BOOTSTRAP.verify_installer_storage(HOST, root, storage, context)
+            BOOTSTRAP.verify_installer_storage(host, root, storage, context)
             A.atomic(receipt, P.canonical(intent))
         if not os.path.lexists(store):
             os.mkdir(store.name, 0o700, dir_fd=directory.fd)
@@ -142,15 +142,17 @@ def _initialize_birth(root, storage, birth_reference, context, daemon_sha256):
             if os.listdir(identity):
                 raise fail()
             value = _birth_identity_value(root, store, os.fstat(identity), storage)
-        BOOTSTRAP.verify_installer_storage(HOST, root, storage, context)
+        BOOTSTRAP.verify_installer_storage(host, root, storage, context)
         A.atomic(receipt, P.canonical(value))
     return value
 
 
-def initialize(root, *, installer_storage=None, birth_reference=None, context=None, daemon_sha256=None):
+def initialize(root, *, installer_storage=None, birth_reference=None, context=None, daemon_sha256=None, installer_host=None):
     root = Path(root)
     if installer_storage is not None:
-        return _initialize_birth(root, installer_storage, birth_reference, context, daemon_sha256)
+        # The installer owns the lock. Our separately loaded Host has its own lock ContextVar.
+        host = HOST if installer_host is None else installer_host
+        return _initialize_birth(root, installer_storage, birth_reference, context, daemon_sha256, host)
     existing = _birth_identity(root)
     if existing is not None:
         return existing
