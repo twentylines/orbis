@@ -7,5 +7,6 @@ import { ThemeFrameworkInstallService } from './theme-framework-install.service'
 @Module({
   controllers: [ThemeFrameworkCatalogueController, ThemeFrameworkInstallController],
   providers: [ThemeFrameworkCatalogueService, ThemeFrameworkInstallService],
+  exports: [ThemeFrameworkInstallService],
 })
 export class ThemeFrameworkCatalogueModule {}

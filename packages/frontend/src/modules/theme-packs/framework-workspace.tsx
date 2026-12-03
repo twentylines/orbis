@@ -6,7 +6,7 @@ import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { FrameworkNode, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import type { FrameworkSettingValue } from '@runtipi/common/schemas/theme-framework-preferences';
 import type { FrameworkActionId } from '@runtipi/common/schemas/theme-framework-registry';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import toast from 'react-hot-toast';
 import { FrameworkCoreMount } from './framework-core-slots';
@@ -68,16 +68,29 @@ type Props = {
   onDefault: () => Promise<unknown>;
   onLogout: () => Promise<unknown>;
   onSetting: (key: string, value: FrameworkSettingValue) => void;
+  onReady?: () => void;
 };
 
-export default function FrameworkWorkspace({ accountId, onLogout }: { accountId: number; onLogout: Props['onLogout'] }) {
+export default function FrameworkWorkspace({
+  accountId,
+  onLogout,
+  onReady,
+}: {
+  accountId: number;
+  onLogout: Props['onLogout'];
+  onReady?: () => void;
+}) {
   const framework = useFrameworkAppearance(accountId, true);
   const theme = framework.appearance;
+  useLayoutEffect(() => {
+    if (!framework.loading && theme?.mode !== 'framework') onReady?.();
+  }, [framework.loading, theme?.mode, onReady]);
   if (theme?.mode !== 'framework') return null;
   return (
     <AppliedWorkspace
       theme={theme}
       pending={framework.pending}
+      onReady={onReady}
       onDefault={() => framework.change({ expectedRevision: theme.revision, selection: { kind: 'default' } })}
       onLogout={onLogout}
       onSetting={(key, value) => {
@@ -87,7 +100,7 @@ export default function FrameworkWorkspace({ accountId, onLogout }: { accountId:
   );
 }
 
-function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting }: Props) {
+function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onReady }: Props) {
   const { preferences, resolvedMode } = useDesktopPreferences();
   const reduced = useReducedMotion();
   const navigate = useNavigate();
@@ -155,6 +168,8 @@ function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting }: Pr
         reducedMotion={Boolean(reduced)}
         measureCore={measureWorkspaceCore}
         requiredCore={placements}
+        deferImages
+        onReady={onReady}
         bindings={bindings}
         className="framework-workspace-projection"
         pending={null}

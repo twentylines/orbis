@@ -1,3 +1,4 @@
+import { ThemeFrameworkInstallService } from '@/modules/theme-framework-catalogue/theme-framework-install.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
@@ -28,6 +29,7 @@ describe('desktop preferences', () => {
     const module = await Test.createTestingModule({
       controllers: [DesktopPreferencesController],
       providers: [
+        { provide: ThemeFrameworkInstallService, useValue: mock<ThemeFrameworkInstallService>() },
         AuthGuard,
         DesktopPreferencesService,
         DesktopWallpaperService,

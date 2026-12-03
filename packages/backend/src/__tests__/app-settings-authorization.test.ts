@@ -1,3 +1,4 @@
+import { ThemeFrameworkInstallService } from '@/modules/theme-framework-catalogue/theme-framework-install.service';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,7 @@ describe('shared server settings authorization', () => {
     const module = await Test.createTestingModule({
       controllers: [AppController, DesktopPreferencesController],
       providers: [
+        { provide: ThemeFrameworkInstallService, useValue: mock<ThemeFrameworkInstallService>() },
         AuthGuard,
         DesktopPreferencesService,
         { provide: DesktopWallpaperService, useValue: mock<DesktopWallpaperService>() },

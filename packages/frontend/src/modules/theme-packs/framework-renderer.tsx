@@ -24,6 +24,8 @@ type Props = {
   pending?: ReactNode;
   className?: string;
   requiredCore?: readonly string[];
+  onReady?: () => void;
+  deferImages?: boolean;
 };
 
 function luminance(hex: string) {
@@ -52,6 +54,29 @@ function renderTokens(tokens: ThemeFrameworkDocument['tokens']) {
       focus: visibleColour(focus, surface, 3),
     },
   };
+}
+
+function isVisibleImage(image: HTMLImageElement, viewport: HTMLElement) {
+  const bounds = image.getBoundingClientRect();
+  if (bounds.width <= 0 || bounds.height <= 0) return false;
+  const screen = viewport.getBoundingClientRect();
+  if (bounds.top >= screen.bottom || bounds.bottom <= screen.top || bounds.left >= screen.right || bounds.right <= screen.left) return false;
+  for (let clip = image.parentElement?.closest('.framework-flow-region'); clip; clip = clip.parentElement?.closest('.framework-flow-region')) {
+    const rect = clip.getBoundingClientRect();
+    if (bounds.top >= rect.bottom || bounds.bottom <= rect.top || bounds.left >= rect.right || bounds.right <= rect.left) return false;
+  }
+  return true;
+}
+
+function waitForImage(image: HTMLImageElement, signal: AbortSignal): Promise<void> {
+  image.loading = 'eager';
+  if (typeof image.decode === 'function') return image.decode();
+  if (image.complete) return image.naturalWidth ? Promise.resolve() : Promise.reject(new Error('Theme image unavailable.'));
+  return new Promise((resolve, reject) => {
+    image.addEventListener('load', () => resolve(), { once: true, signal });
+    image.addEventListener('error', () => reject(new Error('Theme image unavailable.')), { once: true, signal });
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
 }
 
 function useVerifiedFont(document: ThemeFrameworkDocument, family: string | undefined) {
@@ -108,6 +133,8 @@ export function FrameworkRenderer({
   pending,
   className,
   requiredCore,
+  onReady,
+  deferImages,
 }: Props) {
   const viewport = useRef<HTMLDivElement | null>(null);
   const meter = useRef<HTMLDivElement | null>(null);
@@ -185,8 +212,32 @@ export function FrameworkRenderer({
   const current = layout?.document === document ? layout : null;
   const projected = current?.projection;
   const missingCore = projected && requiredCore?.some((id) => !projected.nodes.some((node) => node.id === id));
-  const rejected = !computed || font.failed || failedAsset === document || (current && projected?.status !== 'resolved') || missingCore;
+  const rejected = Boolean(!computed || font.failed || failedAsset === document || (current && projected?.status !== 'resolved') || missingCore);
   const waiting = !font.ready || !current;
+  useLayoutEffect(() => {
+    const target = viewport.current;
+    if (!onReady || !target) return;
+    if (rejected) {
+      onReady();
+      return;
+    }
+    if (waiting || !projected) return;
+    const images = [...target.querySelectorAll<HTMLImageElement>('img[data-framework-asset]')].filter((image) => isVisibleImage(image, target));
+    if (!images.length) {
+      onReady();
+      return;
+    }
+    const controller = new AbortController();
+    void Promise.all(images.map((image) => waitForImage(image, controller.signal))).then(
+      () => {
+        if (!controller.signal.aborted) onReady();
+      },
+      () => {
+        if (!controller.signal.aborted) onAssetError();
+      },
+    );
+    return () => controller.abort();
+  }, [onReady, rejected, waiting, projected, onAssetError]);
   return (
     <div ref={viewport} className={className ? `framework-renderer ${className}` : 'framework-renderer'}>
       <div ref={meter} className="framework-layout-meter" aria-hidden="true" />
@@ -207,6 +258,7 @@ export function FrameworkRenderer({
           tokens={computed.tokens}
           verifiedFont={font.name}
           textScale={textScale}
+          deferImages={deferImages}
           bindings={{ ...bindings, icons: computed.icons, onAssetError }}
         />
       ) : (

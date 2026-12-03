@@ -1,4 +1,5 @@
 import { AuthGuard } from '@/modules/auth/auth.guard';
+import { ThemeFrameworkInstallService } from '@/modules/theme-framework-catalogue/theme-framework-install.service';
 import {
   BadRequestException,
   Body,
@@ -30,6 +31,7 @@ export class DesktopPreferencesController {
   constructor(
     private readonly preferences: DesktopPreferencesService,
     private readonly wallpapers: DesktopWallpaperService,
+    private readonly themes: ThemeFrameworkInstallService,
   ) {}
 
   @Get('wallpaper/info')
@@ -86,12 +88,16 @@ export class DesktopPreferencesController {
   @ApiResponse({ type: DesktopPreferencesDto })
   async get(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     if (!request.user?.id) throw new UnauthorizedException();
-    const snapshot = await this.preferences.clientSnapshot(request.user.id);
+    const themesAvailable = themeFrameworkRuntimeAvailable && request.authMethod === 'session' && request.user.operator === true;
+    const [snapshot, appearance] = await Promise.all([
+      this.preferences.clientSnapshot(request.user.id),
+      themesAvailable ? this.themes.startupAppearance(request.user.id) : undefined,
+    ]);
     response.setHeader('X-Orbis-Reset-Generation', snapshot.generation ?? 'none');
     response.setHeader('Cache-Control', 'private, no-store');
     const capabilities = ['workspace-layout-v1', 'toolbar-order-v1'];
-    if (themeFrameworkRuntimeAvailable && request.authMethod === 'session' && request.user.operator === true)
-      capabilities.push('framework-themes-v1');
+    if (themesAvailable) capabilities.push('framework-themes-v1');
+    if (appearance === 'framework') capabilities.push('framework-selected-v1');
     response.setHeader('X-Orbis-Preference-Capabilities', capabilities.join(' '));
     return snapshot.preferences;
   }

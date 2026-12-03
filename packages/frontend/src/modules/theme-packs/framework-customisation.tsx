@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useId, useRef, useState } from 'react';
 import { frameworkCustomisationRequest, type FrameworkCustomisationSnapshot } from './framework-customisation-api';
 import { frameworkAppearanceKey } from './framework-packages';
+import { frameworkAppearanceSelected } from './framework-startup';
 import { useFrameworkAppearance } from './framework-workspace-appearance';
 import './framework-customisation.css';
 
@@ -308,8 +309,10 @@ function PreferencesForm({
               setApplyError('');
               void framework.change({ expectedRevision, selection: { kind: 'framework', theme } }).then(
                 (appearance) => {
-                  if (appearance.mode === 'framework') onClose();
-                  else setApplyError('This layout could not be applied.');
+                  if (appearance.mode === 'framework') {
+                    window.dispatchEvent(new Event(frameworkAppearanceSelected));
+                    onClose();
+                  } else setApplyError('This layout could not be applied.');
                 },
                 (error: unknown) => setApplyError(error instanceof Error ? error.message : 'This layout could not be applied.'),
               );

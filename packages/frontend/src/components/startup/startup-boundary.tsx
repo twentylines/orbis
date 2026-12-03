@@ -16,6 +16,7 @@ const StartupCompleteContext = createContext(false);
 export const useStartupComplete = () => useContext(StartupCompleteContext);
 
 const ReadyContext = createContext<(ready: boolean) => void>(() => undefined);
+const AppearanceReadyContext = createContext<(ready: boolean) => void>(() => undefined);
 type SessionTransition = 'signing-in' | 'logging-out' | 'preparing-orbis';
 const SessionContext = createContext<{
   begin: (transition?: SessionTransition, firstSetup?: boolean, setupStage?: string) => void;
@@ -35,8 +36,17 @@ export function useStartupReady(ready: boolean) {
   useLayoutEffect(() => setReady(ready), [ready, setReady]);
 }
 
+export function useStartupAppearanceReady(ready: boolean) {
+  const setReady = useContext(AppearanceReadyContext);
+  useLayoutEffect(() => {
+    setReady(ready);
+    return () => setReady(true);
+  }, [ready, setReady]);
+}
+
 export function StartupBoundary({ children }: PropsWithChildren) {
   const [ready, setReady] = useState(false);
+  const [appearanceReady, setAppearanceReady] = useState(true);
   const themeHandoff = useThemeApplyStartup();
   const operationBoot = useOperationStartup();
   const [phase, setPhase] = useState<'loading' | 'circle' | 'finishing' | 'revealing' | 'complete'>('loading');
@@ -115,7 +125,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!ready || sessionPending || themeHandoff.pending || phase !== 'loading') return;
+    if (!ready || !appearanceReady || sessionPending || themeHandoff.pending || phase !== 'loading') return;
     const authTarget = authDestination?.isConnected ? authDestination : document.querySelector<HTMLElement>('.desktop-auth:not(.desktop-auth-setup)');
     const desktopTarget = document.querySelector<HTMLElement>('.desktop');
     const guestTarget = desktopTarget?.classList.contains('desktop-guest');
@@ -202,6 +212,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     };
   }, [
     ready,
+    appearanceReady,
     sessionPending,
     phase,
     themeHandoff.pending,
@@ -264,7 +275,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     <SessionContext.Provider value={session}>
       <StartupCompleteContext.Provider value={phase === 'complete'}>
         <ReadyContext.Provider value={setReady}>
-          {children}
+          <AppearanceReadyContext.Provider value={setAppearanceReady}>{children}</AppearanceReadyContext.Provider>
           {themeHandoff.pending ? (
             <ThemeApplyCover
               label="Loading your theme…"

@@ -26,6 +26,14 @@ html:has(.desktop) {
 .desktop :where(a:not(.btn):hover) {
   color: var(--desktop-accent);
 }
+.desktop .desktop-layout-retry {
+  position: fixed;
+  inset-inline-end: var(--desktop-inset);
+  bottom: calc(var(--orbis-dock-bottom) + var(--orbis-dock-height, 78px) + 12px);
+  z-index: 18;
+  min-height: 44px;
+}
+
 .desktop-system-bar {
   box-sizing: border-box;
   height: 64px;

@@ -40,6 +40,7 @@ type Props = {
   bindings: FrameworkLayoutBindings;
   verifiedFont?: string;
   textScale: number;
+  deferImages?: boolean;
 };
 type Entry = {
   node: FrameworkNode;
@@ -55,6 +56,7 @@ type FrameModel = {
   assets: Map<string, FrameworkAsset>;
   variants: Map<FrameworkComponentId, string>;
   bindings: FrameworkLayoutBindings;
+  deferImages?: boolean;
 };
 
 function bounds(rect: FrameworkRect): CSSProperties {
@@ -103,6 +105,8 @@ function AssetImage({ asset, alt, model, icon = false }: { asset: FrameworkAsset
       alt={alt}
       width={asset.width}
       height={asset.height}
+      data-framework-asset=""
+      loading={model.deferImages ? 'lazy' : undefined}
       decoding="async"
       onError={model.bindings.onAssetError}
     />
@@ -289,7 +293,7 @@ function themeStyle(tokens: RenderTokens, verifiedFont?: string) {
   } as CSSProperties;
 }
 
-export function FrameworkLayoutView({ document, values, projection, tokens, bindings, verifiedFont, textScale }: Props) {
+export function FrameworkLayoutView({ document, values, projection, tokens, bindings, verifiedFont, textScale, deferImages }: Props) {
   const layout = buildLayout(document, projection);
   if (!layout) return null;
   const model: FrameModel = {
@@ -299,6 +303,7 @@ export function FrameworkLayoutView({ document, values, projection, tokens, bind
     assets: new Map(document.assets.map((asset) => [asset.id, asset])),
     variants: new Map(document.components.map(({ id, variant }) => [id, variant])),
     bindings,
+    deferImages,
   };
   return (
     <>

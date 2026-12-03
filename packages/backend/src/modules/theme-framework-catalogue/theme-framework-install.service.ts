@@ -465,6 +465,14 @@ export class ThemeFrameworkInstallService {
     return this.settingsSnapshot(document, preferences(registry));
   }
 
+  async startupAppearance(userId: number): Promise<FrameworkThemePreferences['selection']['kind']> {
+    try {
+      return preferences(await this.readRegistry(await this.folder(userId))).selection.kind;
+    } catch (error) {
+      return missing(error) ? 'inherit' : 'default';
+    }
+  }
+
   async readAppearance(userId: number) {
     let folder: AccountFolder;
     let profile: FrameworkThemePreferences;

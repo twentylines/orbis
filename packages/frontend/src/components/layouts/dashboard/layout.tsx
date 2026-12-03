@@ -10,6 +10,7 @@ import { logout, userContext } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { FrameworkCoreSlots } from '@/modules/theme-packs/framework-core-slots';
+import { useFrameworkStartup } from '@/modules/theme-packs/framework-startup';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { SetupCaptureNotice } from '@/components/welcome/setup-capture-notice';
@@ -62,7 +63,7 @@ export const DashboardLayoutSuspense = () => {
 };
 
 export const DashboardLayout = ({ children }: PropsWithChildren) => {
-  const { isLoggedIn, isGuestDashboardEnabled, endSession } = useUserContext();
+  const { isLoggedIn, isGuestDashboardEnabled, endSession, sessionEpoch } = useUserContext();
   const { user } = useAppContext();
   const startupSession = useStartupSession();
   const navigate = useNavigate();
@@ -103,7 +104,10 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   }, []);
   useDockStartupReveal(desktop, !requiresOnboarding);
   const startupComplete = useStartupComplete();
-  const themeWorkspace = startupComplete && isLoggedIn && user.operator === true && workspaceCapabilities?.frameworkThemes === true && !loggingOff;
+  const themeWorkspace =
+    isLoggedIn && user.operator === true && workspaceCapabilities?.frameworkThemes === true && !requiresOnboarding && !loggingOff;
+  const prepareTheme = themeWorkspace && workspaceCapabilities?.frameworkSelected === true && !startupComplete;
+  const themeStartup = useFrameworkStartup(sessionEpoch, prepareTheme);
   const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
   const warmNavigation = useNavigationWarmup(preloadNavigation);
   useLayoutEffect(() => {
@@ -383,10 +387,16 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                 </nav>
               }
               theme={
-                themeWorkspace ? (
-                  <Suspense fallback={null}>
-                    <FrameworkWorkspace accountId={user.id} onLogout={handleLogout} />
-                  </Suspense>
+                themeWorkspace && (prepareTheme || startupComplete) && !themeStartup.timedOut ? (
+                  <ErrorBoundary fallback={null} onError={themeStartup.ready}>
+                    <Suspense fallback={null}>
+                      <FrameworkWorkspace accountId={user.id} onLogout={handleLogout} onReady={prepareTheme ? themeStartup.ready : undefined} />
+                    </Suspense>
+                  </ErrorBoundary>
+                ) : themeWorkspace && themeStartup.timedOut ? (
+                  <Button type="button" className="desktop-layout-retry" onClick={themeStartup.retry}>
+                    Retry theme
+                  </Button>
                 ) : null
               }
             />

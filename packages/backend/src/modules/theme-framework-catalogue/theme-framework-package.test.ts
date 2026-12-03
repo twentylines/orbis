@@ -624,6 +624,7 @@ it('keeps typed settings by account, theme and settings version through updates,
     { key: 'icon', value: 'sample' },
   ];
   await expect(service.readAppearance(7)).resolves.toEqual({ revision: 0, mode: 'inherit' });
+  await expect(service.startupAppearance(7)).resolves.toBe('inherit');
   await service.install(7, original.id, original.version);
   await expect(service.saveSettings(7, original.id, original.version, { expectedRevision: 0, values })).resolves.toMatchObject({
     revision: 1,
@@ -678,8 +679,11 @@ it('uses Default for a retained selection when the renderer is unavailable and c
     namespaces: [{ id: original.id, settingsVersion: 1, values: [{ key: 'spacing', value: 0 }] }],
   };
   await fs.writeFile(file, JSON.stringify(registry));
+  await expect(service.startupAppearance(7)).resolves.toBe('framework');
+  await expect(service.startupAppearance(8)).resolves.toBe('inherit');
   await expect(service.readAppearance(7)).resolves.toEqual({ revision: 2, mode: 'default', reason: 'renderer' });
   await service.remove(7, original.id, original.version);
+  await expect(service.startupAppearance(7)).resolves.toBe('default');
   await expect(service.readAppearance(7)).resolves.toEqual({ revision: 3, mode: 'default' });
   expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({
     appearance: { namespaces: [{ id: original.id, settingsVersion: 1, values: [{ key: 'spacing', value: 0 }] }] },

@@ -87,6 +87,7 @@ export function useFrameworkAppearance(accountId: number, active: boolean) {
   });
   return {
     appearance: active && !sessionAbortSignal.aborted && !query.isError ? query.data : undefined,
+    loading: active && !sessionAbortSignal.aborted && query.isPending,
     change: change.mutateAsync,
     edit: edit.mutateAsync,
     pending: change.isPending || edit.isPending,

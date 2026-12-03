@@ -2,8 +2,13 @@ export const toolbarActionIds = ['mode', 'tasks', 'battery', 'search', 'connecti
 export type ToolbarActionId = (typeof toolbarActionIds)[number];
 export type WidgetSize = { columns: 2 | 3 | 4; height: number };
 export type WorkspaceLayout = { version: 1; appView: 'cards' | 'icons'; widgets: Record<string, WidgetSize> };
-export type WorkspaceCapabilities = { toolbarOrder: boolean; workspaceLayout: boolean; frameworkThemes: boolean };
-export const unavailableWorkspaceCapabilities: WorkspaceCapabilities = { toolbarOrder: false, workspaceLayout: false, frameworkThemes: false };
+export type WorkspaceCapabilities = { toolbarOrder: boolean; workspaceLayout: boolean; frameworkThemes: boolean; frameworkSelected: boolean };
+export const unavailableWorkspaceCapabilities: WorkspaceCapabilities = {
+  toolbarOrder: false,
+  workspaceLayout: false,
+  frameworkThemes: false,
+  frameworkSelected: false,
+};
 export const defaultWorkspaceLayout: WorkspaceLayout = { version: 1, appView: 'cards', widgets: {} };
 export const workspaceEditingEvent = 'orbis-workspace-editing';
 export const workspaceWidgetHeight = { min: 240, max: 960 } as const;
@@ -14,6 +19,7 @@ export function workspaceCapabilities(header: string | null): WorkspaceCapabilit
     toolbarOrder: capabilities.has('toolbar-order-v1'),
     workspaceLayout: capabilities.has('workspace-layout-v1'),
     frameworkThemes: capabilities.has('framework-themes-v1'),
+    frameworkSelected: capabilities.has('framework-themes-v1') && capabilities.has('framework-selected-v1'),
   };
 }
 export function validToolbarOrder(value: unknown): value is ToolbarActionId[] {

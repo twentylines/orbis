@@ -313,7 +313,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     setCapabilities((current) =>
       current.toolbarOrder === capabilityRef.current.toolbarOrder &&
       current.workspaceLayout === capabilityRef.current.workspaceLayout &&
-      current.frameworkThemes === capabilityRef.current.frameworkThemes
+      current.frameworkThemes === capabilityRef.current.frameworkThemes &&
+      current.frameworkSelected === capabilityRef.current.frameworkSelected
         ? current
         : capabilityRef.current,
     );
