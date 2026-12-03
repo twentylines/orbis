@@ -7,6 +7,7 @@ export type ArchiveEntry = { path: string; type: string; linkTarget?: string; at
 export type TarEntry = ArchiveEntry & { size: number };
 export type TarReaderOptions = {
   strict?: boolean;
+  ustarOnly?: boolean;
   attributes?: boolean;
   maxEntries?: number;
   maxExpandedBytes?: number;
@@ -188,6 +189,7 @@ async function readTarInput(
         if (checksum !== actual) throw invalid();
         const kind = String.fromCharCode(header[156] || 48);
         const headerSize = sizeOf(header.subarray(124, 136));
+        if (options.ustarOnly && (header.subarray(257, 265).toString('latin1') !== 'ustar\0' + '00' || !['0', '5'].includes(kind))) throw invalid();
         if (['x', 'g', 'L', 'K'].includes(kind)) {
           if (headerSize < 1 || headerSize > 1024 * 1024) throw invalid();
           extension = { kind, bytes: headerSize, chunks: [] };

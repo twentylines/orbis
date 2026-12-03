@@ -81,6 +81,15 @@ export class ThemePacksService {
     return folder;
   }
 
+  private async existingDirectory(userId: number, segments: string[]) {
+    try {
+      return await this.directory(userId, segments);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return undefined;
+    }
+  }
+
   private async readPrivate(file: string, limit: number, bundled = false) {
     const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
@@ -261,6 +270,9 @@ export class ThemePacksService {
         throw new NotFoundException('This theme is not available for installation.');
       if (old && sameVersion(old.manifest, manifest)) return this.snapshot(userId);
       if (!old && state.installed.length >= 12) throw new BadRequestException('Remove a theme before installing another.');
+      const obsoleteVersion = old?.previous?.manifest.version;
+      const obsolete =
+        obsoleteVersion && obsoleteVersion !== manifest.version ? await this.existingDirectory(userId, [id, obsoleteVersion]) : undefined;
       await this.stage(userId, manifest);
       const now = new Date().toISOString();
       const record = {
@@ -273,10 +285,7 @@ export class ThemePacksService {
       state.installed = [...state.installed.filter((item) => item.manifest.id !== id), record];
       if (state.selected?.id === id) state.selected = { id, version: manifest.version };
       await this.write(userId, state);
-      if (old?.previous && old.previous.manifest.version !== manifest.version) {
-        const obsolete = await this.directory(userId, [id, old.previous.manifest.version]);
-        await fs.rm(obsolete, { recursive: true });
-      }
+      if (obsolete) await fs.rm(obsolete, { recursive: true, force: true });
       return this.snapshot(userId);
     });
   }
@@ -320,12 +329,12 @@ export class ThemePacksService {
       const state = await this.read(userId);
       const installed = state.installed.find((item) => item.manifest.id === id);
       if (!installed) throw new NotFoundException('This theme is not installed.');
+      const folder = await this.existingDirectory(userId, [id]);
       state.installed = state.installed.filter((item) => item.manifest.id !== id);
       if (state.selected?.id === id) state.selected = null;
       // Persist the built-in fallback before removing any bytes used by this account.
       await this.write(userId, state);
-      const folder = await this.directory(userId, [id]);
-      await fs.rm(folder, { recursive: true });
+      if (folder) await fs.rm(folder, { recursive: true, force: true });
       return this.snapshot(userId);
     });
   }

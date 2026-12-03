@@ -108,6 +108,16 @@ describe('account theme pack lifecycle with real files', () => {
     expect((await service.snapshot(7)).state.selected?.version).toBe('1.1.0');
   });
 
+  it('returns to Default when removing a selected theme whose files are already absent', async () => {
+    await seedLegacyInstallation(7);
+    await service.select(7, seedIdentity);
+    await fs.rm(path.join(directory, 'state/theme-packs/7', pack.id), { recursive: true });
+
+    const removed = await service.remove(7, pack.id);
+    expect(removed.state).toEqual({ formatVersion: 1, installed: [], selected: null });
+    expect((await new ThemePacksService(config).snapshot(7)).state).toEqual(removed.state);
+  });
+
   it('rejects missing, extra, duplicate, corrupt and unregistered backup assets before writing account state', async () => {
     await seedLegacyInstallation(7);
     const saved = await service.backupSnapshot(7);

@@ -1,5 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { validateThemeFrameworkCatalogue, type ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { downloadFrameworkPackage, inspectFrameworkArchive } from './theme-framework-package';
 
 export const THEME_CATALOGUE_URL = 'https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json';
 export const THEME_AUTHORING_URL = 'https://github.com/twentylines/orbis-themes/blob/main/docs/README.md';
@@ -17,6 +21,44 @@ export class ThemeFrameworkCatalogueService {
   private cached?: Cached;
   private pending?: Promise<void>;
   private retryAfter = 0;
+  private reviewing?: {
+    id: string;
+    version: string;
+    result: Promise<{ state: 'archive-verified'; id: string; version: string; assets: number }>;
+  };
+
+  review(id: string, version: string) {
+    if (this.reviewing) {
+      if (this.reviewing.id === id && this.reviewing.version === version) return this.reviewing.result;
+      throw new ServiceUnavailableException('A theme package review is already running. Try again shortly.');
+    }
+    const result = this.reviewPackage(id, version).finally(() => {
+      this.reviewing = undefined;
+    });
+    this.reviewing = { id, version, result };
+    return result;
+  }
+
+  private async reviewPackage(id: string, version: string) {
+    const snapshot = await this.read();
+    if (snapshot.status !== 'ready' || !snapshot.catalogue) throw new ServiceUnavailableException('The theme catalogue is unavailable.');
+    const theme = snapshot.catalogue.themes.find((item) => item.id === id && item.version === version);
+    if (!theme) throw new NotFoundException('This theme version is not in the current catalogue.');
+    if (!theme.package.url.endsWith('.tar.gz')) throw new UnprocessableEntityException('Archive review currently requires a .tar.gz package.');
+
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-theme-'));
+    const file = path.join(directory, 'package.tar.gz');
+    const signal = AbortSignal.timeout(30_000);
+    try {
+      await downloadFrameworkPackage(theme, file, signal);
+      const document = await inspectFrameworkArchive(file, theme, signal);
+      return { state: 'archive-verified', id: document.id, version: document.version, assets: document.assets.length } as const;
+    } catch {
+      throw new UnprocessableEntityException('The theme archive could not be verified against the catalogue and its manifest.');
+    } finally {
+      await fs.rm(directory, { recursive: true });
+    }
+  }
 
   private async refresh() {
     const abort = new AbortController();
