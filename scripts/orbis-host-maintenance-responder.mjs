@@ -372,7 +372,6 @@ function controllerQueueReady({ hostname = 'runtipi', port = 3000 } = {}) {
 
 function watchCoreUpdate() {
   const { jobId, targetTag } = document.querySelector('main').dataset;
-  const title = document.querySelector('h1');
   const status = document.querySelector('#status');
   const detail = document.querySelector('#detail');
   const progress = document.querySelector('progress');
@@ -457,7 +456,6 @@ function watchCoreUpdate() {
     let measured = false;
     if (job) {
       unavailableSince = undefined;
-      show(title, `Orbis ${targetTag}`);
       if (job.state === 'complete') statusText = phaseLabels.verifying;
       else if (job.state === 'failed' || job.state === 'interrupted') statusText = 'Update needs attention';
       else if (job.state === 'recovering') statusText = phaseLabels.recovering;
@@ -613,11 +611,12 @@ const updatePolicy = `default-src 'none'; script-src ${cspHash(updateScript)}; s
 
 function updateDocument(request, response, binding, state) {
   const heading = state === 'downgrading' ? 'Downgrading Orbis' : 'Updating Orbis';
+  const version = /^v(\d+\.\d+\.\d+)/.exec(binding.targetTag)?.[1];
   const body = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${heading}</title><style>${updateStyle}</style></head><body>
 <main data-job-id="${binding.id}" data-target-tag="${binding.targetTag}">
-<h1>${heading}</h1>
+<h1>${version ? `Orbis ${version}` : heading}</h1>
 <div class="readout">
   <p id="status" role="status">Checking update progress</p>
   <p id="detail">Orbis will reopen automatically when it is ready.</p>

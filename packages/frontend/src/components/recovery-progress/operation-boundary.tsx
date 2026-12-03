@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useLocation, useRevalidator } from 'react-router';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { observeCoreOperationProgress, readCoreOperationProgress } from '@/desktop/core-operation-progress';
 import { readUpdateSentinel, rememberUpdateSentinel } from '@/desktop/update-sentinel-portal';
 import { forgetSubmittedCoreUpdate, readSubmittedCoreUpdate, useAcceptedCoreUpdate, useCoreUpdatePreparation } from '@/desktop/core-update-request';
@@ -501,7 +502,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const title =
     restoration?.title ??
     (kind !== 'restore' && core
-      ? `Orbis ${core.phase === 'returned' ? core.returnedTag : core.targetTag}`
+      ? orbisUpdateHeading(core.phase === 'returned' ? core.returnedTag : core.targetTag)
       : server.state === 'recovery'
         ? 'Recovery needed'
         : kind === 'update'
@@ -547,7 +548,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       )}
       <RecoveryScene
         open={Boolean(pendingPreparation) || (!showChildren && snapshot !== null)}
-        title={pendingPreparation ? `Orbis ${pendingPreparation.targetTag}` : reconnecting && !core ? 'Waiting for the server to respond' : title}
+        title={
+          pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Waiting for the server to respond' : title
+        }
         status={
           pendingPreparation
             ? coreUpdateTitle('preparing', pendingPreparation.operation)

@@ -35,6 +35,15 @@ def is_published_release_tag(tag: object) -> bool:
     return isinstance(tag, str) and len(tag) <= 80 and PUBLISHED_TAG.fullmatch(tag) is not None and parse_version(tag) is not None
 
 
+def display_version(parsed: dict[str, object]) -> str:
+    stage, iteration = parsed['prerelease'], parsed['iteration']
+    if stage is None:
+        return str(parsed['base'])
+    if stage == 'rc' and iteration == 1:
+        return f"{parsed['base']} GC"
+    return f"{parsed['base']} {stage} {iteration}"
+
+
 def is_stable_release_tag(tag: object) -> bool:
     parsed = parse_version(tag) if is_published_release_tag(tag) else None
     return parsed is not None and parsed["prerelease"] is None

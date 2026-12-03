@@ -699,7 +699,7 @@ function LocalUpdates() {
                           </li>
                           <li>
                             <strong>Install</strong>
-                            <span>Switch Orbis to {coreReview.tag}.</span>
+                            <span>Switch Orbis to {formatOrbisVersion(coreReview.tag)}.</span>
                           </li>
                           <li>
                             <strong>Reconnect</strong>

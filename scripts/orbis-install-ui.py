@@ -59,10 +59,10 @@ def display_release(tag):
     match = re.fullmatch(r"v?(\d+\.\d+\.\d+)(?:-(beta|rc)\.(\d+))?", tag) if isinstance(tag, str) else None
     if match is None:
         return "version unavailable"
-    base = match[1]
-    if match[2] is not None and base.endswith(".0"):
-        base = base[:-2]
-    return base if match[2] is None else f"{base} {match[2]} {match[3]}"
+    base, stage, iteration = match.groups()
+    if stage is None:
+        return base
+    return f"{base} GC" if (stage, iteration) == ("rc", "1") else f"{base} {stage} {iteration}"
 
 
 def star_position(index, tick, width, height=12):

@@ -143,7 +143,7 @@ for (const kind of ['active', 'terminal-hint', 'reported', 'expired', 'unrelated
   });
   const open = scenes.filter((value) => value.open).at(-1);
   if (kind === 'active' || kind === 'terminal-hint' || kind === 'reported') {
-    expect(open?.title).toBe('Orbis v0.9.2');
+    expect(open?.title).toBe('Orbis 0.9.2');
     expect(open?.status).toBe(kind === 'reported' ? 'Starting Orbis' : 'Reconnecting to update progress');
     expect(open?.variant).toBe('update');
     expect(open?.progress).toBeUndefined();
@@ -182,17 +182,17 @@ await act(async () => {
     { targetTag: 'v0.9.2' },
   );
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis v0.9.2', status: 'Preparing update' });
+expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Preparing update' });
 await act(async () => {
   sent();
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis v0.9.2', status: 'Preparing update' });
+expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Preparing update' });
 await act(async () => {
   publishAcceptedCoreUpdate({ id, targetTag: 'v0.9.2' });
   complete();
   await starting;
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis v0.9.2', status: 'Preparing update' });
+expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Preparing update' });
 expect(scenes.slice(scenes.findIndex((scene) => scene.open)).every((scene) => scene.open)).toBe(true);
 await act(async () => {
   root.unmount();
@@ -227,7 +227,7 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
   });
   const matched = kind === 'matched-progress' || kind === 'matched-terminal';
   const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Verifying Orbis' : 'Preparing update';
-  expect(lastOpen()).toMatchObject({ title: 'Orbis v0.9.2', status, variant: 'update' });
+  expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status, variant: 'update' });
   if (!matched) expect(lastOpen()?.detail).toBe('Checking whether Orbis Host accepted the request.');
   expect(Boolean(readSubmittedCoreUpdate())).toBe(!matched);
   expect(childRenders).toBe(0);

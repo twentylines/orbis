@@ -64,6 +64,10 @@
     { "version": "v1.0.1-beta.9007199254740992", "parsed": null, "published": false, "stable": false, "nightly": false }
   ],
   "order": [
+    { "first": "v0.9.13", "second": "v0.9.14-beta.1", "result": -1 },
+    { "first": "v0.9.14-beta.10", "second": "v0.9.14-rc.1", "result": -1 },
+    { "first": "v0.9.14-rc.1", "second": "v0.9.14", "result": -1 },
+    { "first": "v0.9.14", "second": "v0.9.14-beta.1", "result": 1 },
     { "first": "v1.0.1-beta.9", "second": "v1.0.1-beta.10", "result": -1 },
     { "first": "v1.0.1-rc.1", "second": "v1.0.1", "result": -1 },
     { "first": "v1.0.1-beta.10", "second": "v1.0.1-rc.1", "result": -1 },

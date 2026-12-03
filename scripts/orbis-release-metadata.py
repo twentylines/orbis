@@ -72,13 +72,9 @@ def release_metadata(tag: str, notes_path: Path) -> dict[str, object]:
     if not body.strip():
         raise ValueError("release notes must contain a changelog")
     prerelease = parsed["prerelease"] is not None
-    suffix = f" {parsed['prerelease']} {parsed['iteration']}" if prerelease else ""
-    base = parsed["base"]
-    if prerelease and base.endswith(".0"):
-        base = base[:-2]
     return {
         "tag": tag,
-        "displayVersion": f"{base}{suffix}",
+        "displayVersion": POLICY.display_version(parsed),
         "channel": "nightly" if prerelease else "stable",
         "prerelease": prerelease,
         "priority": priority,

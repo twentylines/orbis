@@ -257,9 +257,7 @@ export function OrbisDowngrade({
           >
             <DialogHeader>
               <DialogTitle>{review?.forced ? 'Force downgrade?' : 'Downgrade?'}</DialogTitle>
-              <DialogDescription>
-                {review?.currentTag} → {review?.targetTag}
-              </DialogDescription>
+              <DialogDescription>{review && `${formatOrbisVersion(review.currentTag)} → ${formatOrbisVersion(review.targetTag)}`}</DialogDescription>
             </DialogHeader>
             <div className="modal-body">
               {review?.forced ? (
@@ -292,7 +290,7 @@ export function OrbisDowngrade({
                 <li>
                   <strong>Switch release</strong>
                   <span>
-                    Install {review?.targetTag} and check server health.{' '}
+                    Install {review && formatOrbisVersion(review.targetTag)} and check server health.{' '}
                     {review?.backupPolicy === 'none'
                       ? 'An interrupted switch requires local recovery review.'
                       : 'Restore the current release if startup fails.'}
@@ -309,7 +307,7 @@ export function OrbisDowngrade({
               {review?.forced ? (
                 <label className="desktop-downgrade-confirm">
                   <span>
-                    Type <strong>{review.targetTag}</strong> to confirm the risks
+                    Type <strong>{formatOrbisVersion(review.targetTag)}</strong> to confirm the risks
                   </span>
                   <input
                     type="text"
@@ -349,7 +347,9 @@ export function OrbisDowngrade({
                   !enabled ||
                   planning ||
                   apply.isPending ||
-                  (!needsReview && (review.appsMustBeStopped || (review.forced && confirmation !== review.targetTag)))
+                  (!needsReview &&
+                    (review.appsMustBeStopped ||
+                      (review.forced && confirmation !== review.targetTag && confirmation !== formatOrbisVersion(review.targetTag))))
                 }
                 onClick={() => {
                   if (!review) return;

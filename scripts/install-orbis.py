@@ -124,9 +124,9 @@ def release_channel(tag):
 def display_release(tag):
     release_channel(tag)
     base, separator, suffix = tag[1:].partition("-")
-    if separator and base.endswith(".0"):
-        base = base[:-2]
-    return base + (" " + suffix.replace(".", " ") if separator else "")
+    if not separator:
+        return base
+    return f"{base} GC" if suffix == "rc.1" else base + " " + suffix.replace(".", " ")
 
 
 def select_channel(catalog, requested=None, ask=None):

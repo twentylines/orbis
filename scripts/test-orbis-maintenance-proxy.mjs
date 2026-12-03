@@ -129,6 +129,8 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     assert(policy.includes(`${directive}-src 'sha256-${createHash('sha256').update(source).digest('base64')}'`));
   }
   assert.match(html, /Checking update progress/);
+  assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
+  assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.match(html, /id="sentinel"[^>]*>Open Sentinel<\/a>/);
   const head = await fetch(pageUrl, { method: 'HEAD', headers: { accept: 'text/html' } });
   assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(html)));
@@ -341,7 +343,9 @@ test('temporary handoff stays available through an active job and drains after v
   for (const route of ['/', '/updates']) {
     const result = await fetch(origin + route, { headers: { Accept: 'text/html' } });
     assert.equal(result.headers.get('X-Orbis-Update'), '1');
-    assert.match(await result.text(), new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));
+    const document = await result.text();
+    assert.match(document, new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));
+    assert.match(document, /<h1>Orbis 0\.9\.14<\/h1>/);
   }
   assert.equal((await fetch(`${origin + probe}?state=ready`, { method: 'POST' })).status, 204);
   assert.equal((await fetch(origin + probe)).status, 204);

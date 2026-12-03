@@ -98,15 +98,15 @@ describe('dock activity describes actual active work', () => {
     const id = 'd8b4a1ec-f912-4e14-8e20-58d2754a0130';
     const watch = advanceCoreUpdate(advanceCoreUpdate(null, { type: 'accepted', id, targetTag: 'v0.1.0-beta.79' }), { type: 'unavailable' });
     const activity = desktopActivity([], names, watch, null);
-    expect(activity).toMatchObject({ title: 'Reconnecting', detail: 'Orbis 0.1 beta 79', kind: 'core', count: 1 });
-    expect(activity?.items[0]).toMatchObject({ title: 'Reconnecting', detail: '0.1 beta 79 · Last reported: Preparing update' });
+    expect(activity).toMatchObject({ title: 'Reconnecting', detail: 'Orbis 0.1.0 beta 79', kind: 'core', count: 1 });
+    expect(activity?.items[0]).toMatchObject({ title: 'Reconnecting', detail: '0.1.0 beta 79 · Last reported: Preparing update' });
   });
 });
 
 test('compatibility reviews appear in the tasks pill without creating an app operation', () => {
   const result = desktopActivity([], new Map(), null, null, [{ id: 'review-1', target: 'v0.1.0-beta.91', operation: 'downgrade' }]);
   expect(result?.title).toBe('Checking');
-  expect(result?.detail).toBe('Beta 91');
+  expect(result?.detail).toBe('0.1.0 beta 91');
   expect(result?.items[0]?.kind).toBe('core');
   expect(desktopActivity([], new Map(), null, null, [])).toBeNull();
 });

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { OrbisReleaseNotes } from '@/modules/updates/pages/orbis-release-notes';
 import type { OrbisRelease } from './orbis-release';
+import { formatOrbisVersion } from './orbis-version';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
 import { useWindowVisible } from './window-visibility';
@@ -234,8 +235,8 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
               {server.role === 'admin' ? ' · Admin' : ''}
             </h4>
             <p>
-              Installed {data.build.version}
-              {data.release && data.release.tag !== data.build.version ? ` · Available ${data.release.tag}` : ''}
+              Installed {formatOrbisVersion(data.build.version)}
+              {data.release && data.release.tag !== data.build.version ? ` · Available ${formatOrbisVersion(data.release.tag)}` : ''}
             </p>
             {data.status?.job ? (
               <output>

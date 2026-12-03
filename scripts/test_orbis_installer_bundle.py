@@ -238,8 +238,8 @@ class BundleTests(unittest.TestCase):
 
     def test_channel_prompt_uses_human_versions_with_canonical_selection_unchanged(self):
         self.assertEqual(BOOT.display_release("v1.2.3"), "1.2.3")
-        self.assertEqual(BOOT.display_release("v0.1.0-beta.126"), "0.1 beta 126")
-        for tag, expected in [("v0.5.0-beta.1","0.5 beta 1"),("v1.1.0-beta.2","1.1 beta 2"),("v1.1.3-beta.2","1.1.3 beta 2"),("v0.5.0-rc.1","0.5 rc 1"),("v1.2.0","1.2.0")]:
+        self.assertEqual(BOOT.display_release("v0.1.0-beta.126"), "0.1.0 beta 126")
+        for tag, expected in [("v0.5.0-beta.1","0.5.0 beta 1"),("v1.1.0-beta.2","1.1.0 beta 2"),("v1.1.3-beta.2","1.1.3 beta 2"),("v0.5.0-rc.1","0.5.0 GC"),("v1.2.0","1.2.0")]:
             self.assertEqual(BOOT.display_release(tag),expected)
             self.assertEqual(BOOT.release_channel(tag),"stable" if "-" not in tag else "nightly")
         with self.assertRaises(ValueError): BOOT.display_release("v1.0.0\nprivate")
