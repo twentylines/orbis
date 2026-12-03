@@ -949,8 +949,12 @@ class HostService:
         self.require_core_overlay_clear(previous)
 
     def require_core_overlay_clear(self, previous):
-        if previous and previous.get("overlayId") and not self.core_overlays().settled(previous):
-            raise ValueError("The previous update's maintenance route needs recovery before another core operation.")
+        if previous and previous.get("overlayId"):
+            overlay = self.core_overlays()
+            if not overlay.settled(previous):
+                raise ValueError("The previous update's maintenance route needs recovery before another core operation.")
+            if previous.get("current", {}).get("tag") == "v0.9.13" and overlay.legacy_responder_pending(previous):
+                raise ValueError("The previous update's temporary progress page is still closing. Try again shortly.")
 
     def controller_capture_identity(self, expected_id: str, expected_image: str, enrollment: dict) -> dict:
         template = ('{"id":{{json .Id}},"imageId":{{json .Image}},"imageReference":{{json .Config.Image}},'

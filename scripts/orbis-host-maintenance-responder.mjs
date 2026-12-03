@@ -662,6 +662,7 @@ export function proxyToOrbis(request, response, options = {}) {
         incoming.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() === 'text/event-stream'
       ) {
         upstream.setTimeout(0);
+        options.onEventStream?.(response);
       }
       const resultHeaders = { ...incoming.headers, 'cache-control': 'no-store' };
       for (const key of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer']) delete resultHeaders[key];
@@ -686,13 +687,23 @@ export function proxyToOrbis(request, response, options = {}) {
 export function createMaintenanceServer(options = {}) {
   const read = options.readState ?? maintenanceState;
   const directory = options.assets ?? assets;
-  const forward = options.proxy ?? ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable }));
   const binding = progressBinding(options.coreProgressBinding);
   const privateProbe = binding && /^[a-f0-9]{64}$/.test(options.privateProbe ?? '') ? Buffer.from(options.privateProbe) : null;
   const hostProgress = options.readProgress ?? readRootCoreProgress;
   const workerProgress = options.readWorkerProgress ?? readRootCoreProgress;
-  let draining = false;
-  return http.createServer(async (request, response) => {
+  const temporaryHandoff = Boolean(binding && options.temporaryHandoff);
+  const eventStreams = temporaryHandoff ? new Set() : null;
+  const onEventStream = eventStreams
+    ? (response) => {
+        eventStreams.add(response);
+        response.once('close', () => eventStreams.delete(response));
+      }
+    : undefined;
+  const forward =
+    options.proxy ??
+    ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable, onEventStream }));
+  let draining = temporaryHandoff;
+  const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
       const pathname = url.pathname;
@@ -785,12 +796,47 @@ export function createMaintenanceServer(options = {}) {
       else json(response, 503, { code: 'ORBIS_MAINTENANCE', message: 'The server is reconnecting.' });
     }
   });
+  if (temporaryHandoff) {
+    let timer;
+    const checkTerminal = async () => {
+      if (!server.listening) return;
+      try {
+        if (!draining) {
+          // The worker keeps the page online, but only Host can settle a job.
+          const { job } = validateCoreUpdateProgress(await hostProgress({ deadlineMs: 650 }));
+          const superseded = job && job.id !== binding.id;
+          const settled =
+            job?.id === binding.id &&
+            job.targetTag === binding.targetTag &&
+            (job.state === 'complete' || job.state === 'failed') &&
+            (await read()).state === 'idle' &&
+            (await controllerQueueReady(options.upstream));
+          if (superseded || settled) {
+            // Keep forwarding while Traefik observes the failed health check.
+            draining = true;
+            timer = setTimeout(() => {
+              server.close();
+              for (const response of eventStreams) response.destroy();
+            }, 5000);
+            return;
+          }
+        }
+      } catch {
+        // The next observation can recover progress or controller readiness.
+      }
+      if (server.listening) timer = setTimeout(checkTerminal, 1000);
+    };
+    server.once('listening', checkTerminal);
+    server.once('close', () => clearTimeout(timer));
+  }
+  return server;
 }
 
 if (process.env.ORBIS_MAINTENANCE_RESPONDER === '1') {
   const server = createMaintenanceServer({
     coreProgressBinding: process.env.ORBIS_CORE_PROGRESS_BINDING,
     privateProbe: process.env.ORBIS_TAILNET_UPDATE_PROBE,
+    temporaryHandoff: process.env.ORBIS_TEMPORARY_UPDATE_HANDOFF === '1',
   });
   server.requestTimeout = 0;
   server.headersTimeout = 5000;

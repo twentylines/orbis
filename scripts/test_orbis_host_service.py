@@ -352,6 +352,21 @@ class HostServiceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     observer.require_idle_core()
 
+    def test_legacy_progress_page_drains_before_another_core_operation(self):
+        previous = {'id': str(uuid.uuid4()), 'overlayId': True, 'current': {'tag': 'v0.9.13'}}
+        overlay = self.service.core_overlay_manager
+        overlay.settled.return_value = True
+        overlay.legacy_responder_pending.return_value = True
+        with self.assertRaisesRegex(ValueError, 'temporary progress page is still closing'):
+            self.service.require_core_overlay_clear(previous)
+        overlay.legacy_responder_pending.assert_called_once_with(previous)
+
+        overlay.legacy_responder_pending.return_value = False
+        self.service.require_core_overlay_clear(previous)
+        overlay.legacy_responder_pending.reset_mock()
+        self.service.require_core_overlay_clear({**previous, 'current': {'tag': 'v0.9.14'}})
+        overlay.legacy_responder_pending.assert_not_called()
+
     def test_daemon_restart_still_records_an_interrupted_job_by_default(self):
         SERVICE.write_private(self.service.job_file, {"state": "running", "message": "original operation"})
         restarted = SERVICE.HostService(self.root, "test-daemon", self.snapshots, self.state)

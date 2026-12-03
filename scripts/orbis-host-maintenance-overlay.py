@@ -6,8 +6,10 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import secrets
 import stat
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -25,6 +27,7 @@ DISCOVERY = load('orbis-host-discovery.py', 'orbis_discovery_for_core_overlay')
 SCHEMA = 'orbis.core-maintenance-overlay.v1'
 ACCEPTANCE = 'orbis.core-maintenance-acceptance.v1'
 CORE_DATA_DIRECTORIES = ('/app-data', '/data/apps', '/data/user-config', '/data/state', '/data/repos')
+LEGACY_BROWSER_RESPONDER = 'f1cda28a71de53e7ba6876cf2173939430c773a19b3fe7df24fbea6eaa84a697'
 
 
 def boot_identity():
@@ -96,6 +99,148 @@ class CoreOverlay:
         raw = responder if responder is not None else self.runtime.inspect(record['responderId'])
         self.runtime.verify_networks(record, raw)
         DISCOVERY.switch_dashboard_handoff(self.root, self.context, record, raw, release=release)
+
+    def stage_legacy_responder(self, job, responder_sha):
+        """Give an accepted v0.9.13 update its signed target's standalone page."""
+        record = self.read(job['id'])
+        if record['current'].get('tag') != 'v0.9.13':
+            return False
+        previous = record['intents']['responder']['body']['Cmd']
+        if (len(previous) != 3 or previous[:2] != ['--input-type=module', '-e']
+                or hashlib.sha256(previous[-1].encode('utf8')).hexdigest() != LEGACY_BROWSER_RESPONDER):
+            return False
+        if (record.get('componentProgress') != 'orbis.component-browser-progress.v1'
+                or record.get('tailnetDashboard') is not None
+                or job['state'] != 'running' or record['phase'] != 'active'
+                or self.receipt(record)['phase'] != 'accepted' or not self.accepted_job(record)):
+            raise ValueError('The previous responder is outside the accepted update handoff')
+        self.unchanged_source(record)
+        self.runtime.validate_overlay(record)
+        self.runtime.live_docker_sockets(allow_stale_controller=True)
+
+        configuration = record['source']['overlay']
+        name = 'orbis-retained-' + record['id'] + '-handoff'
+        service = 'orbis-maintenance-' + record['id'].replace('-', '')
+        successor = service + '-handoff'
+        proxy = self.runtime.inspect(configuration['proxyId'])
+        routes = self.runtime.proxy_routers(record['responderId'], proxy, configuration['network'])
+        # Leave other routers' existing precedence intact.
+        successor_routes = {successor + '-' + router + '@docker' for router in configuration['routers']}
+        for name, route in routes.items():
+            if route.get('status') != 'enabled' or name in successor_routes:
+                continue
+            if any(
+                route.get('priority') == expected['priority'] + 1
+                and expected['entrypoint'] in (route.get('entryPoints') or ())
+                for expected in configuration['routers'].values()
+            ):
+                raise ValueError('An existing proxy route uses the update handoff priority')
+        body = self.runtime.overlay_body(record)
+        if hashlib.sha256(body['Cmd'][-1].encode('utf8')).hexdigest() != responder_sha:
+            raise ValueError('The update responder differs from the signed target')
+        labels = {}
+        for label, value in body['Labels'].items():
+            if label.startswith(('traefik.http.routers.', 'traefik.http.services.')):
+                label = label.replace(service, successor)
+                if label.endswith('.service'):
+                    value = successor
+                elif label.endswith('.priority'):
+                    value = str(int(value) + 1)
+            labels[label] = value
+        labels['io.orbis.restore.role'] = 'handoff'
+        body['Labels'] = labels
+        body['Env'].append('ORBIS_TEMPORARY_UPDATE_HANDOFF=1')
+        body['HostConfig'].update(AutoRemove=True, RestartPolicy={'Name': 'no', 'MaximumRetryCount': 0})
+
+        def existing():
+            reply = self.runtime.engine('GET', '/containers/' + name + '/json', allow_missing=True)
+            return None if reply is None else self.P.metadata(reply)
+
+        if existing() is None:
+            try:
+                self.runtime.engine('POST', '/containers/create?name=' + name, body)
+            except (OSError, ValueError, RuntimeError):
+                # An unconfirmed response may have already created the exact responder.
+                if existing() is None:
+                    raise
+        raw = existing()
+        if (raw is None or raw.get('Name') != '/' + name or raw.get('Image') != record['source']['imageId']
+                or not re.fullmatch(r'[a-f0-9]{64}', raw.get('Id', ''))):
+            raise ValueError('The update responder allocation could not be verified')
+        self.runtime.check_intent(raw, body)
+        self.runtime.verify_networks(record, raw)
+        try:
+            if not raw['State'].get('Running'):
+                self.runtime.change(['start', raw['Id']])
+            self.verify_legacy_responder(record, raw['Id'], proxy, successor, body)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            # The original route is still live. Retire only the exact temporary container.
+            self.runtime.validate_overlay(record)
+            current = existing()
+            if current is not None and current.get('Id') == raw['Id']:
+                self.runtime.check_intent(current, body)
+                self.runtime.verify_networks(record, current)
+                if current['State'].get('Running'):
+                    self.runtime.change(['stop', raw['Id']])
+                else:
+                    self.runtime.engine('DELETE', '/containers/' + raw['Id'], allow_missing=True)
+            raise
+        return True
+
+    def legacy_responder_pending(self, job):
+        if job.get('current', {}).get('tag') != 'v0.9.13':
+            return False
+        identifier = job['id']
+        if str(uuid.UUID(identifier)) != identifier or uuid.UUID(identifier).version != 4:
+            raise ValueError('Core maintenance identity is invalid')
+        name = 'orbis-retained-' + identifier + '-handoff'
+        return self.runtime.engine('GET', '/containers/' + name + '/json', allow_missing=True) is not None
+
+    def verify_legacy_responder(self, record, identifier, proxy, service, body):
+        configuration = record['source']['overlay']
+        target = json.dumps({'id': record['id'], 'tag': record['target']['tag']})
+        probe = 'const target = ' + target + ';' + '''
+            const get = (path, options) => fetch('http://127.0.0.1:3000' + path, {
+              signal: AbortSignal.timeout(2000),
+              ...options,
+            });
+            const binding = 'data-job-id="' + target.id + '" data-target-tag="' + target.tag + '"';
+            for (const path of ['/', '/updates']) {
+              const reply = await get(path, { headers: { accept: 'text/html' } });
+              if (reply.status !== 200 || reply.headers.get('x-orbis-update') !== '1'
+                  || !(await reply.text()).includes(binding)) process.exit(1);
+            }
+            const reply = await get('/api/system/core-update-progress');
+            const job = reply.ok && (await reply.json()).job;
+            if (job?.id !== target.id || job.targetTag !== target.tag
+                || !['queued', 'running', 'recovering'].includes(job.state)) process.exit(1);
+            if ((await get('/_orbis/responder-readiness?state=ready', { method: 'POST' })).status !== 204) process.exit(1);
+            process.stdout.write('ready');
+        '''
+        observed = self.runtime.inspect(identifier)
+        self.runtime.check_intent(observed, body)
+        self.runtime.verify_networks(record, observed)
+        expires = time.monotonic() + 20
+        while time.monotonic() < expires:
+            try:
+                observed = self.runtime.bounded_output(['docker', '--context', self.context, 'exec', identifier, 'node',
+                    '--input-type=module', '-e', probe], 1024, 8)
+                if observed == b'ready':
+                    routes = self.runtime.proxy_routers(identifier, proxy, configuration['network'])
+                    if all(
+                        (route := routes.get(service + '-' + name + '@docker', {})).get('status') == 'enabled'
+                        and route.get('rule') == expected['rule'] and route.get('service') == service
+                        and route.get('entryPoints') == [expected['entrypoint']]
+                        and route.get('priority') == expected['priority'] + 1
+                        and isinstance(route.get('tls'), dict) == expected['tls']
+                        for name, expected in configuration['routers'].items()
+                    ):
+                        self.runtime.validate_overlay(record)
+                        return
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                pass
+            time.sleep(0.25)
+        raise ValueError('The signed update page did not take over the verified Dashboard routes')
 
     def receipt(self, record):
         with self.authority.protected_directory(self.directory(record['id'])) as directory:

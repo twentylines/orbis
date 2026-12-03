@@ -588,6 +588,17 @@ def attest_recovery_host_copy(root, context, source, source_custody, expected_di
             return receipt
 
 
+def prepare_legacy_update_page(root, context, operation, responder_sha):
+    job = SERVICE.read_private(STATE_DIR / 'job.json')
+    if (not isinstance(job, dict) or (job.get('id'), job.get('state')) != (operation, 'running')
+            or job.get('overlayId') != operation):
+        raise ValueError('The accepted update changed before preparing the progress page')
+    if job.get('current', {}).get('tag') != 'v0.9.13':
+        return
+    service = SERVICE.HostService(root, context, Path(job['snapshot']).parent, STATE_DIR, recover_interrupted_job=False)
+    service.core_overlays().stage_legacy_responder(job, responder_sha)
+
+
 def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *, source_custody=None, retain=None, lock_fds=None) -> dict:
     if os.geteuid() != 0:
         raise ValueError("helper upgrade requires root privileges")
@@ -658,6 +669,9 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
                 record['componentUpgrade'] = retain
             if HOST.retained_state(root):
                 record["retainedSource"] = HOST.retained_descriptor(root, context)
+            if retain is not None:
+                prepare_legacy_update_page(root, context, retain['operationId'],
+                    copy_custody['candidate']['inventory']['orbis-host-maintenance-responder.mjs'])
             SERVICE.write_private(MAINTENANCE, record)
             require_maintenance_identity(root, context)
             require_profile(ready['observerProfile'], new)

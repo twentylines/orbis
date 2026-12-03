@@ -139,6 +139,89 @@ class OverlayAcceptanceTests(unittest.TestCase):
         self.assertTrue(self.responder['State']['Running'])
         self.assertEqual(self.events, [])
 
+    def legacy_handoff(self):
+        self.current['tag'] = 'v0.9.13'
+        record = self.begin()
+        job = self.job()
+        self.service.job_file.write_text(json.dumps(job))
+        self.service.job_file.chmod(0o600)
+        self.overlay.accept(job)
+        previous, candidate = 'signed predecessor fixture', 'signed candidate fixture'
+        record['intents']['responder']['body']['Cmd'] = ['--input-type=module', '-e', previous]
+        record['source']['overlay'] = {'proxyId': 'p' * 64, 'network': 'fixture', 'routers': {
+            'dashboard': {'rule': 'PathPrefix(`/`)', 'entrypoint': 'web', 'priority': 101, 'tls': False},
+        }}
+        self.overlay.save(record)
+        self.overlay.save_receipt(record, {**self.overlay.acceptance_binding(record), 'phase': 'accepted', 'retirement': None})
+        self.enterContext(mock.patch.object(M, 'LEGACY_BROWSER_RESPONDER', hashlib.sha256(previous.encode()).hexdigest()))
+        service = 'orbis-maintenance-' + self.identifier.replace('-', '')
+        router = 'traefik.http.routers.' + service + '-dashboard'
+        body = {
+            'Cmd': ['--input-type=module', '-e', candidate], 'Env': [],
+            'Labels': {router + '.rule': 'PathPrefix(`/`)', router + '.service': service, router + '.priority': '101',
+                       'traefik.http.services.' + service + '.loadbalancer.server.port': '3000'},
+            'HostConfig': {'PortBindings': {}},
+        }
+        self.runtime.overlay_body.side_effect = lambda _: copy.deepcopy(body)
+        self.runtime.inspect.side_effect = None
+        self.runtime.inspect.return_value = {'Id': record['source']['overlay']['proxyId']}
+        self.runtime.proxy_routers.return_value = {}
+        self.runtime.change.side_effect = None
+        name = 'orbis-retained-' + self.identifier + '-handoff'
+        raw = {'Id': 'e' * 64, 'Name': '/' + name, 'Image': record['source']['imageId'], 'State': {'Running': False}}
+        return job, record, name, raw, hashlib.sha256(candidate.encode()).hexdigest(), service + '-handoff'
+
+    def test_first_update_stages_exact_candidate_and_reuses_a_lost_allocation_reply(self):
+        job, record, name, raw, digest, service = self.legacy_handoff()
+        data = H.IDENTITY.PUBLICATION.canonical(raw)
+        self.runtime.engine.side_effect = [None, OSError('response lost'), data, data]
+        with mock.patch.object(self.overlay, 'unchanged_source'), mock.patch.object(self.overlay, 'verify_legacy_responder') as verify:
+            self.assertTrue(self.overlay.stage_legacy_responder(job, digest))
+        self.assertEqual(self.overlay.read(job['id']), record)
+        verb, route, body = self.runtime.engine.call_args_list[1].args
+        self.assertEqual((verb, route), ('POST', '/containers/create?name=' + name))
+        self.assertEqual(body['Env'], ['ORBIS_TEMPORARY_UPDATE_HANDOFF=1'])
+        self.assertEqual(body['Labels']['traefik.http.routers.' + service + '-dashboard.priority'], '102')
+        self.assertEqual(body['Labels']['traefik.http.routers.' + service + '-dashboard.rule'], 'PathPrefix(`/`)')
+        self.assertEqual(body['Labels']['traefik.http.routers.' + service + '-dashboard.service'], service)
+        self.assertEqual(body['HostConfig'], {
+            'PortBindings': {}, 'AutoRemove': True, 'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0},
+        })
+        self.runtime.check_intent.assert_called_once_with(raw, body)
+        self.runtime.change.assert_called_once_with(['start', raw['Id']])
+        verify.assert_called_once_with(record, raw['Id'], self.runtime.inspect.return_value, service, body)
+
+    def test_handoff_refuses_unverified_code_foreign_container_and_missing_route(self):
+        job, record, _, raw, digest, _ = self.legacy_handoff()
+        with mock.patch.object(self.overlay, 'unchanged_source'), mock.patch.object(
+                self.overlay, 'verify_legacy_responder', side_effect=ValueError('route unavailable')):
+            with self.assertRaisesRegex(ValueError, 'signed target'):
+                self.overlay.stage_legacy_responder(job, '0' * 64)
+            self.runtime.engine.assert_not_called()
+            foreign = H.IDENTITY.PUBLICATION.canonical({**raw, 'Image': 'sha256:' + 'd' * 64})
+            self.runtime.engine.side_effect = [foreign, foreign]
+            with self.assertRaisesRegex(ValueError, 'allocation could not'):
+                self.overlay.stage_legacy_responder(job, digest)
+            self.runtime.change.assert_not_called()
+            exact = H.IDENTITY.PUBLICATION.canonical(raw)
+            running = H.IDENTITY.PUBLICATION.canonical({**raw, 'State': {'Running': True}})
+            self.runtime.engine.side_effect = [exact, exact, running]
+            with self.assertRaisesRegex(ValueError, 'route unavailable'):
+                self.overlay.stage_legacy_responder(job, digest)
+        self.assertEqual(self.runtime.change.call_args_list, [mock.call(['start', raw['Id']]), mock.call(['stop', raw['Id']])])
+        self.assertEqual(self.overlay.read(job['id']), record)
+
+    def test_handoff_does_not_displace_a_route_using_the_next_priority(self):
+        job, _, _, _, digest, _ = self.legacy_handoff()
+        self.runtime.proxy_routers.return_value = {
+            'installed-app@docker': {'status': 'enabled', 'entryPoints': ['web'], 'priority': 102}
+        }
+        with mock.patch.object(self.overlay, 'unchanged_source'):
+            with self.assertRaisesRegex(ValueError, 'existing proxy route'):
+                self.overlay.stage_legacy_responder(job, digest)
+        self.runtime.engine.assert_not_called()
+        self.runtime.change.assert_not_called()
+
     def test_older_acceptance_still_requires_the_exact_original_start_after_a_reboot(self):
         with mock.patch.object(M, 'boot_identity', side_effect=FileNotFoundError):
             record = self.begin()

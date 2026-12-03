@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { afterEach, test } from 'node:test';
 import http from 'node:http';
 import { runInNewContext } from 'node:vm';
@@ -307,6 +308,55 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(storage.has(storageSlot), false);
   const returning = await fetch(pageUrl, { headers: { accept: 'text/html', cookie: 'session=fixture' } });
   assert.match(await returning.text(), /Normal Orbis/);
+});
+
+test('temporary handoff stays available through an active job and drains after verified terminal health', { timeout: 12000 }, async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const targetTag = 'v0.9.14';
+  let phase = 'restarting';
+  let state = 'running';
+  let maintenance = 'checking';
+  let queueReady = false;
+  const upstream = await listen(http.createServer((request, response) => {
+    if (request.url === '/api/health') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ status: 'ok', details: { queue: { status: queueReady ? 'up' : 'down' } } }));
+    } else {
+      response.end('Orbis');
+    }
+  }));
+  const responder = createMaintenanceServer({
+    temporaryHandoff: true,
+    coreProgressBinding: `${id}:${targetTag}:${'a'.repeat(64)}`,
+    readState: async () => ({ state: maintenance }),
+    readProgress: async () => ({ version: 1, job: { id, targetTag, state, phase } }),
+    upstream: { hostname: '127.0.0.1', port: upstream },
+  });
+  const port = await listen(responder);
+  const origin = 'http://127.0.0.1:' + port;
+  const probe = '/_orbis/responder-readiness';
+  assert.equal((await fetch(origin + probe)).status, 503);
+  for (const route of ['/', '/updates']) {
+    const result = await fetch(origin + route, { headers: { Accept: 'text/html' } });
+    assert.equal(result.headers.get('X-Orbis-Update'), '1');
+    assert.match(await result.text(), new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));
+  }
+  assert.equal((await fetch(origin + probe + '?state=ready', { method: 'POST' })).status, 204);
+  assert.equal((await fetch(origin + probe)).status, 204);
+  state = 'complete';
+  phase = null;
+  maintenance = 'idle';
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal((await fetch(origin + probe)).status, 204);
+  queueReady = true;
+  const end = once(responder, 'close');
+  const deadline = Date.now() + 3500;
+  while ((await fetch(origin + probe)).status === 204) {
+    assert.ok(Date.now() < deadline, 'readiness must drain once the controller is usable');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(await (await fetch(origin + '/updates', { headers: { Accept: 'text/html' } })).text(), 'Orbis');
+  await end;
 });
 
 test('idle SSE outlives the ordinary timeout and client disconnect closes upstream', { timeout: 3000 }, async () => {
