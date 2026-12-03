@@ -68,6 +68,9 @@ export class SettingsBackupApplyService {
   async status(ownerId: number) {
     const transaction = await SettingsBackupTransaction.active(this.dataDir());
     if (!transaction || transaction.state.ownerId !== ownerId) return { job: null };
+    const active = this.active;
+    // The durable outcome can be visible while the worker is still releasing its maintenance lease.
+    if (active?.id === transaction.state.id && finished(transaction.state.phase)) await active.done;
     return { job: this.public(transaction) };
   }
   async accept(importId: string, ownerId: number, request: Request, credentials: Credentials, selection: unknown, passphrase: string) {

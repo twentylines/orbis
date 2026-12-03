@@ -223,16 +223,44 @@ it('keeps current settings when the operator is revoked during restore preparati
     return transaction;
   });
   const promote = vi.spyOn(SettingsBackupTransaction.prototype, 'applyFiles');
+  const startedCleanup = Promise.withResolvers<void>();
+  const finishCleanup = Promise.withResolvers<void>();
+  const removeDirectory = fs.rmdir.bind(fs);
+  vi.spyOn(fs, 'rmdir').mockImplementation(async (directory) => {
+    if (path.basename(String(directory)).startsWith('inputs-')) {
+      startedCleanup.resolve();
+      await finishCleanup.promise;
+    }
+    return removeDirectory(directory);
+  });
   try {
     const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
     accepted.start();
-    expect((await terminal(accepted.job.id))?.status).toBe('rolled-back');
+    await startedCleanup.promise;
+    const readJournal = Promise.withResolvers<void>();
+    const transactionActive = SettingsBackupTransaction.active.bind(SettingsBackupTransaction);
+    vi.spyOn(SettingsBackupTransaction, 'active').mockImplementation(async (dataDir) => {
+      const transaction = await transactionActive(dataDir);
+      readJournal.resolve();
+      return transaction;
+    });
+    let reported = false;
+    const response = apply.status(7).finally(() => {
+      reported = true;
+    });
+    await readJournal.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(reported).toBe(false);
+    expect(backupMaintenanceActive()).toBe(true);
+    finishCleanup.resolve();
+    expect((await response).job).toMatchObject({ id: accepted.job.id, status: 'rolled-back' });
     expect(prepared).toHaveBeenCalledOnce();
     expect(promote).not.toHaveBeenCalled();
     expect(await fs.readFile(path.join(root, 'state/settings.json'))).toEqual(before);
     expect(await fs.readFile(path.join(root, 'exports/saved.orbis-settings'))).toEqual(saved);
     expect(backupMaintenanceActive()).toBe(false);
   } finally {
+    finishCleanup.resolve();
     vi.restoreAllMocks();
   }
 });
