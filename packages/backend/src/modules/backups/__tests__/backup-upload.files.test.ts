@@ -110,13 +110,16 @@ describe('Streamed backup uploads with real files and archives', () => {
     expect((await fs.promises.stat(file.destination)).mode & 0o777).toBe(0o700);
     expect(await manager.listBackupsByAppId(appUrn)).toEqual([]);
     const sourceStat = await fs.promises.stat(file.path);
-    await publish(file);
+    await manager.uploadBackup(appUrn, 'legacy.tar.gz', file.path);
     const target = path.join(backups, 'legacy.tar.gz');
     expect(await fs.promises.readFile(target)).toEqual(await fs.promises.readFile(incoming));
     expect((await fs.promises.stat(target)).mode & 0o777).toBe(0o600);
     expect((await fs.promises.stat(target)).ino).toBe(sourceStat.ino);
-    expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
+    expect((await fs.promises.stat(target)).nlink).toBe(1);
+    expect(await fs.promises.readdir(file.destination)).toEqual([]);
     await manager.restoreApp(appUrn, 'legacy.tar.gz');
+    await storage.remove(file);
+    expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
     expect(await fs.promises.readFile(path.join(root, 'app-data/store/demo/binary.bin'))).toEqual(Buffer.from([0, 255, 128, 0]));
     expect(await fs.promises.readFile(path.join(root, 'data/user-config/store/demo/app.env'), 'utf8')).toBe('SETTING=archived\n');
     expect(fs.existsSync(path.join(root, 'app-data/store/demo/newer-data'))).toBe(false);
@@ -394,6 +397,19 @@ describe('Streamed backup uploads with real files and archives', () => {
     expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
   });
 
+  it('rolls back an upload that cannot detach its private receive file', async () => {
+    const file = await uploaded();
+    const unlink = fs.promises.unlink.bind(fs.promises);
+    vi.spyOn(fs.promises, 'unlink').mockImplementation((target) => {
+      if (target === file.path) return Promise.reject(new Error('Private receive file could not be detached'));
+      return unlink(target);
+    });
+    await expect(manager.uploadBackup(appUrn, 'legacy.tar.gz', file.path)).rejects.toThrow('could not be detached');
+    expect(await manager.listBackupsByAppId(appUrn)).toEqual([]);
+    expect((await fs.promises.stat(file.path)).nlink).toBe(1);
+    await storage.remove(file);
+  });
+
   it('copies across a device boundary only when linking cannot cross it', async () => {
     const link = fs.promises.link.bind(fs.promises);
     vi.spyOn(fs.promises, 'link').mockImplementation((source, target) => {
@@ -505,7 +521,8 @@ describe('Streamed backup uploads with real files and archives', () => {
     const record = JSON.parse(await fs.promises.readFile(path.join(records, names[0] ?? 'missing'), 'utf8'));
     expect(record.kind).toBe('upload');
     expect(path.dirname(record.target)).toBe(backups);
-    expect(await fs.promises.readFile(path.join(record.target, 'backup.tar.gz'))).toEqual(before);
+    expect(await fs.promises.readdir(record.target)).toEqual([]);
+    expect((await fs.promises.stat(target)).nlink).toBe(1);
     remove.mockRestore();
     await newManager().onModuleInit();
     expect(fs.existsSync(record.target)).toBe(false);

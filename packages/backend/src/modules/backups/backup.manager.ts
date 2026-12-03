@@ -551,7 +551,7 @@ export class BackupManager implements OnModuleInit {
     }
     const file = await fs.promises.open(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let sibling: string | undefined;
-    let linked = false;
+    let linked: { ino: number; dev: number } | undefined;
     let publishedSource = source;
     try {
       const before = await file.stat();
@@ -578,6 +578,7 @@ export class BackupManager implements OnModuleInit {
       signal?.throwIfAborted();
       try {
         await fs.promises.link(source, backupPath);
+        linked = before;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
         sibling = await fs.promises.mkdtemp(path.join(backupDir, '.orbis-upload-'));
@@ -586,15 +587,38 @@ export class BackupManager implements OnModuleInit {
         await fs.promises.chmod(publishedSource, 0o600);
         const copy = await fs.promises.open(publishedSource, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
         try {
-          if ((await copy.stat()).size !== before.size) throw new Error('The uploaded backup copy is incomplete');
+          const copied = await copy.stat();
+          if (copied.size !== before.size) throw new Error('The uploaded backup copy is incomplete');
           await copy.sync();
+          signal?.throwIfAborted();
+          await fs.promises.link(publishedSource, backupPath);
+          linked = copied;
         } finally {
           await this.stagingCleanup.closeReadOnly(copy);
         }
-        signal?.throwIfAborted();
-        await fs.promises.link(publishedSource, backupPath);
       }
-      linked = true;
+      signal?.throwIfAborted();
+      const staged = await fs.promises.lstat(publishedSource);
+      const published = await fs.promises.lstat(backupPath);
+      if (
+        staged.ino !== linked.ino ||
+        staged.dev !== linked.dev ||
+        published.ino !== linked.ino ||
+        published.dev !== linked.dev ||
+        staged.nlink !== 2 ||
+        published.nlink !== 2
+      ) {
+        throw new Error('The uploaded backup publication changed');
+      }
+      // Restore accepts only a single-link archive. Detach the receive file
+      // before success even if the controller cannot remove its directory.
+      await fs.promises.unlink(publishedSource);
+      const staging = await fs.promises.open(path.dirname(publishedSource), fs.constants.O_RDONLY);
+      try {
+        await staging.sync();
+      } finally {
+        await this.stagingCleanup.closeReadOnly(staging);
+      }
       const parent = await fs.promises.open(backupDir, fs.constants.O_RDONLY);
       try {
         await parent.sync();
@@ -606,8 +630,7 @@ export class BackupManager implements OnModuleInit {
     } catch (error) {
       if (linked) {
         const target = await fs.promises.lstat(backupPath).catch(() => null);
-        const staged = await fs.promises.lstat(publishedSource);
-        if (target?.ino === staged.ino && target.dev === staged.dev) await fs.promises.unlink(backupPath);
+        if (target?.ino === linked.ino && target.dev === linked.dev) await fs.promises.unlink(backupPath);
       }
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new ConflictException('A backup with this filename already exists');
       throw error;

@@ -126,7 +126,7 @@ describe('Backup multipart HTTP endpoint with real disk staging', () => {
     await empty();
   });
 
-  it('keeps a committed upload successful and retries failed private cleanup on the next receive', async () => {
+  it('keeps a committed upload usable and retries failed private cleanup on the next receive', async () => {
     const remove = fs.promises.rm.bind(fs.promises);
     let failOnce = true;
     vi.spyOn(fs.promises, 'rm').mockImplementation((target, options) => {
@@ -138,7 +138,11 @@ describe('Backup multipart HTTP endpoint with real disk staging', () => {
     });
     await post().attach('file', source, 'first.tar.gz').expect(201, { success: true });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Backup saved'), expect.any(Error));
-    expect(await fs.promises.readdir(uploads)).toHaveLength(1);
+    const retained = await fs.promises.readdir(uploads);
+    expect(retained).toHaveLength(1);
+    expect(await fs.promises.readdir(path.join(uploads, retained[0] ?? 'missing'))).toEqual([]);
+    const ready = await manager.getBackupPath(createAppUrn('demo', 'store'), 'first.tar.gz');
+    expect((await fs.promises.stat(ready)).nlink).toBe(1);
     await post().attach('file', source, 'second.tar.gz').expect(201, { success: true });
     await empty();
     expect(await manager.listBackupsByAppId(createAppUrn('demo', 'store'))).toHaveLength(2);
