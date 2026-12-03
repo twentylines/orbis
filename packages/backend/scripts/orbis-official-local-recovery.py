@@ -7,9 +7,12 @@ from types import SimpleNamespace
 
 def verify(runtime, release, target, baseline, result):
     channel = 'nightly' if '-' in target[0] else 'stable'
-    selection_sha = runtime.executed_launcher(release, 'source', target, channel=channel)
-    custody = runtime.WORK / 'source' / 'custody'
-    source = next(custody.iterdir()) / 'scripts'
+    selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel=channel)
+    launcher = runtime.load('orbis-host-upgrade-launcher')
+    for name, (size, digest) in release[2].items():
+        body = launcher.read_file(selection / name, max(1, size))
+        runtime.require((len(body), runtime.sha(body)) == (size, digest), 'local-recovery-extraction-refused')
+    source = selection / 'scripts'
     product = runtime.load('orbis-host-recovery-admission', source)
     host = runtime.load('orbis-host', source)
     root = runtime.ROOT

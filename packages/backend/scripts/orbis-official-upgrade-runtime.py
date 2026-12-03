@@ -672,11 +672,21 @@ def executed_launcher(release, operation, pin, *, channel='nightly'):
     launcher = load('orbis-host-upgrade-launcher')
     path, _, _ = release
     custody = WORK / operation / 'custody'
-    selected = list(custody.iterdir())
-    require(len(selected) == 1 and re.fullmatch(re.escape(pin[0]) + r'-[a-z0-9_]{8}', selected[0].name),
-            'launcher-extraction-not-unique')
-    directory = selected[0]
+    with launcher.directory(custody) as held:
+        selected = os.listdir(held)
+    require(len(selected) == 1, 'launcher-extraction-not-unique')
+    slot = custody / selected[0]
+    reusable = re.fullmatch(r'release-([a-f0-9]{64})', slot.name)
+    if reusable:
+        with launcher.directory(slot) as held:
+            require(os.listdir(held) == ['selection'], 'launcher-selection-not-unique')
+        directory = slot / 'selection'
+    else:
+        require(re.fullmatch(re.escape(pin[0]) + r'-[a-z0-9_]{8}', slot.name), 'launcher-extraction-not-unique')
+        directory = slot
     selected_body = launcher.read_file(directory / 'installer-source-selection.json', 16384)
+    selection_sha = sha(selected_body)
+    require(reusable is None or reusable[1] == selection_sha, 'launcher-selection-slot-refused')
     selection = launcher.decoded(selected_body)
     executed = launcher.decoded(launcher.read_file(directory / 'installer-source-execution.json', 16384))
     core = launcher.read_file(directory / 'release-manifest.json', 16384)
@@ -689,9 +699,9 @@ def executed_launcher(release, operation, pin, *, channel='nightly'):
             and selection.get('proofs', {}).get('installer-source-launcher.py') == {'bytes': len(source), 'sha256': sha(source)}
             and selection.get('proofs', {}).get('release-manifest.json') == {'bytes': len(core), 'sha256': sha(core)}
             and (expected.get('tag'), expected.get('commit'), expected.get('digest')) == pin[:3]
-            and executed == {'schema': 'orbis.installer-source-execution.v1', 'selectionSha256': sha(selected_body),
+            and executed == {'schema': 'orbis.installer-source-execution.v1', 'selectionSha256': selection_sha,
                              'launcherSha256': sha(source), 'channel': channel}, 'launcher-execution-receipt-refused')
-    return sha(selected_body)
+    return directory, selection_sha
 
 
 def fence(name, pin):
@@ -1764,11 +1774,8 @@ def legacy_helper_failure_readback(source, pin, identity, original):
               'oldHelperHealthy': False, 'helperReplay': 'not-observed'}
     helper_source = None
     try:
-        executed_launcher(source, 'bridge', pin)
-        selection, = (WORK / 'bridge' / 'custody').iterdir()
+        selection, custody = executed_launcher(source, 'bridge', pin)
         helper_source = selection / 'scripts'
-        launcher = load('orbis-host-upgrade-launcher')
-        custody = sha(launcher.read_file(selection / 'installer-source-selection.json', 16384))
         observed = load('orbis-host-service-setup').read_socket_status()
         require(observed.get('currentTag') == STABLE[0] and observed.get('currentDigest') == STABLE[2]
                 and observed.get('coreHealth') == 'healthy' and observed.get('imageMatches') is True
@@ -2086,7 +2093,7 @@ def fixture(environment, result, resources):
                 if adopted_layout and error.evidence.get('installerFailureSites'):
                     result['legacyHelperReadback'] = legacy_helper_failure_readback(source, predecessor, identity, original)
                 raise
-            bridge_receipt = executed_launcher(source, 'bridge', predecessor)
+            _, bridge_receipt = executed_launcher(source, 'bridge', predecessor)
         result['phase'] = 'bridge-readback'
         operation, _, _ = verified_operation(check_host(predecessor), STABLE, predecessor, 'none', ())
         if legacy_updates:
@@ -2188,7 +2195,8 @@ def fixture(environment, result, resources):
             launch(candidate, 'target', 1500)
     result['phase'] = 'terminal-readback'
     if bridge and not legacy_updates and ota_operation is None:
-        require(executed_launcher(candidate, 'target', target) != bridge_receipt, 'launcher-receipt-replayed')
+        _, target_receipt = executed_launcher(candidate, 'target', target)
+        require(target_receipt != bridge_receipt, 'launcher-receipt-replayed')
     target_host = check_host(target)
     if same_runtime:
         operation, update, snapshot = verified_operation(target_host, predecessor, target, 'none', prior_operations,

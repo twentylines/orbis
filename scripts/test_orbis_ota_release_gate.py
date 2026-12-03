@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,6 +27,63 @@ ENV = {"GITHUB_SHA": SOURCE, "DRAFT_BRIDGE_TAG": "v0.9.2-beta.20", "DRAFT_TARGET
        "DRAFT_BRIDGE_RUN": "20", "DRAFT_TARGET_RUN": "21"}
 CASES = gate.REQUIRED_CASES
 RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
+
+
+class ExecutedLauncherCustodyTests(unittest.TestCase):
+    def verify_layout(self, *, reusable, wrong_slot=False, extra_selection=False):
+        launcher = runtime.load('orbis-host-upgrade-launcher')
+        pin = ('v0.9.15-beta.1', SOURCE, 'sha256:' + 'b' * 64)
+        identity = {'tag': pin[0], 'commit': pin[1], 'manifestSha256': 'a' * 64}
+        published = ('EXPECTED_RELEASE = ' + repr(identity) + '\n').encode()
+        manifest = launcher.canonical(dict(zip(('tag', 'commit', 'digest'), pin, strict=True)))
+        body = launcher.canonical({
+            'schema': 'orbis.installer-source-selection.v1', 'mode': 'release', 'channel': 'nightly',
+            'installer': identity,
+            'proofs': {
+                name: {'bytes': len(payload), 'sha256': launcher.sha(payload)}
+                for name, payload in (('installer-source-launcher.py', published), ('release-manifest.json', manifest))
+            },
+        })
+        digest = launcher.sha(body)
+        with tempfile.TemporaryDirectory() as directory, patch.object(launcher, 'OWNER', os.geteuid()):
+            root = Path(directory).resolve()
+            custody = root / 'source' / 'custody'
+            custody.mkdir(mode=0o700, parents=True)
+            slot = custody / (('release-' + ('c' * 64 if wrong_slot else digest)) if reusable else pin[0] + '-abcdefgh')
+            slot.mkdir(mode=0o700)
+            extracted = slot
+            if reusable:
+                extracted = slot / 'selection'
+                extracted.mkdir(mode=0o700)
+            if extra_selection:
+                (slot / 'another-selection').mkdir(mode=0o700)
+            official = root / 'install-orbis.py'
+            execution = launcher.canonical({
+                'schema': 'orbis.installer-source-execution.v1', 'selectionSha256': digest,
+                'launcherSha256': launcher.sha(published), 'channel': 'nightly',
+            })
+            for path, data in ((official, published), (extracted / 'installer-source-launcher.py', published),
+                               (extracted / 'installer-source-selection.json', body),
+                               (extracted / 'installer-source-execution.json', execution),
+                               (extracted / 'release-manifest.json', manifest)):
+                path.write_bytes(data)
+                path.chmod(0o600)
+            with patch.object(runtime, 'WORK', root), patch.object(runtime, 'load', return_value=launcher):
+                if wrong_slot or extra_selection:
+                    expected = 'launcher-selection-slot-refused' if wrong_slot else 'launcher-selection-not-unique'
+                    with self.assertRaisesRegex(runtime.Refused, expected):
+                        runtime.executed_launcher((official, None, {}), 'source', pin)
+                else:
+                    self.assertEqual(runtime.executed_launcher((official, None, {}), 'source', pin), (extracted, digest))
+
+    def test_verified_legacy_and_reusable_custody(self):
+        for reusable in (False, True):
+            with self.subTest(reusable=reusable):
+                self.verify_layout(reusable=reusable)
+
+    def test_reusable_selection_refuses_a_wrong_receipt_hash_or_second_selection(self):
+        self.verify_layout(reusable=True, wrong_slot=True)
+        self.verify_layout(reusable=True, extra_selection=True)
 
 
 def terminal(case, arch="amd64", env=ENV):
