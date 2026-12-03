@@ -38,6 +38,9 @@
   color: var(--desktop-muted);
   line-height: 1.5;
 }
+.orbis-dialog-content.theme-framework-settings-dialog .modal-title {
+  overflow-wrap: anywhere;
+}
 .theme-packs-store > div:first-child h2 {
   margin: 0 0 8px;
   font-size: var(--orbis-compact-section, 1.375rem);

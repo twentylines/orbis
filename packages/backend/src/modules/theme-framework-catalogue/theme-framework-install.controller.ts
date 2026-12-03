@@ -1,5 +1,5 @@
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { Controller, Delete, ForbiddenException, Get, Header, HttpCode, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ThemeFrameworkInstallService } from './theme-framework-install.service';
 
@@ -18,6 +18,18 @@ export class ThemeFrameworkInstallController {
   @Header('Cache-Control', 'private, no-store')
   listInstalledFrameworkThemes(@Req() request: Request) {
     return this.packages.list(this.account(request));
+  }
+
+  @Get('appearance')
+  @Header('Cache-Control', 'private, no-store')
+  readFrameworkAppearance(@Req() request: Request) {
+    return this.packages.readAppearance(this.account(request));
+  }
+
+  @Put('appearance')
+  @Header('Cache-Control', 'private, no-store')
+  selectFrameworkAppearance(@Req() request: Request, @Body() body: unknown) {
+    return this.packages.selectAppearance(this.account(request), body);
   }
 
   @Post('packages/:id/:version/install')
@@ -44,6 +56,18 @@ export class ThemeFrameworkInstallController {
   @Header('Cache-Control', 'private, no-store')
   readInstalledFrameworkTheme(@Req() request: Request, @Param('id') id: string, @Param('version') version: string) {
     return this.packages.document(this.account(request), id, version);
+  }
+
+  @Get('installed/:id/:version/settings')
+  @Header('Cache-Control', 'private, no-store')
+  readFrameworkThemeSettings(@Req() request: Request, @Param('id') id: string, @Param('version') version: string) {
+    return this.packages.settings(this.account(request), id, version);
+  }
+
+  @Put('installed/:id/:version/settings')
+  @Header('Cache-Control', 'private, no-store')
+  saveFrameworkThemeSettings(@Req() request: Request, @Param('id') id: string, @Param('version') version: string, @Body() body: unknown) {
+    return this.packages.saveSettings(this.account(request), id, version, body);
   }
 
   @Get('installed/:id/:version/assets/:asset')

@@ -1,22 +1,25 @@
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { frameworkCatalogueNotice, type FrameworkCatalogueResponse } from './framework-catalogue';
 import type { FrameworkPackageAction, frameworkStoreEntries } from './framework-packages';
 import { compareThemeVersions } from './theme-catalogue';
 import type { useFrameworkPackages } from './use-framework-packages';
 
 type Confirmation = { action: FrameworkPackageAction; name: string; point?: ConfirmationPoint; headingId: string; open: boolean };
+type Customisation = { theme: { id: string; version: string }; name: string; open: boolean };
+const FrameworkCustomisation = lazy(() => import('./framework-customisation'));
 const labels = { install: 'Install', update: 'Update', rollback: 'Roll back', remove: 'Remove' } as const;
 const completed = { install: 'installed', update: 'updated', rollback: 'restored', remove: 'removed' } as const;
 const working = { install: 'Installing', update: 'Updating', rollback: 'Restoring', remove: 'Removing' } as const;
 
 export function FrameworkThemeStore({
   entries,
+  accountId,
   catalogue,
   catalogueError,
   packages,
@@ -24,6 +27,7 @@ export function FrameworkThemeStore({
   refreshId,
 }: {
   entries: ReturnType<typeof frameworkStoreEntries>;
+  accountId: number;
   catalogue: FrameworkCatalogueResponse | null;
   catalogueError: string;
   packages: ReturnType<typeof useFrameworkPackages>;
@@ -33,17 +37,26 @@ export function FrameworkThemeStore({
   const visible = useWindowVisible();
   const id = useId();
   const anchor = useRef<HTMLButtonElement | null>(null);
+  const settingsAnchor = useRef<HTMLButtonElement | null>(null);
   const running = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+  const [settings, setSettings] = useState<Customisation | null>(null);
 
   useEffect(() => {
-    if (!visible) setConfirmation((current) => (current?.open ? { ...current, open: false } : current));
+    if (!visible) {
+      setConfirmation((current) => (current?.open ? { ...current, open: false } : current));
+      setSettings((current) => (current?.open ? { ...current, open: false } : current));
+    }
   }, [visible]);
 
   function dismiss() {
     setConfirmation((current) => (current?.open ? { ...current, open: false } : current));
+  }
+
+  function dismissSettings() {
+    setSettings((current) => (current?.open ? { ...current, open: false } : current));
   }
 
   function ask(event: MouseEvent<HTMLButtonElement>, action: FrameworkPackageAction, name: string, headingId: string) {
@@ -138,6 +151,18 @@ export function FrameworkThemeStore({
                       <button
                         type="button"
                         disabled={disabled}
+                        onClick={(event) => {
+                          settingsAnchor.current = event.currentTarget;
+                          setSettings({ theme: { id: themeId, version: installed.version }, name: themeName, open: true });
+                        }}
+                      >
+                        Customise
+                      </button>
+                    ) : null}
+                    {installed ? (
+                      <button
+                        type="button"
+                        disabled={disabled}
                         onClick={(event) => ask(event, { kind: 'remove', id: themeId, version: installed.version }, themeName, headingId)}
                       >
                         Remove
@@ -191,6 +216,35 @@ export function FrameworkThemeStore({
               onCancel={dismiss}
             />
           </AnchoredDialogContent>
+        ) : null}
+      </Dialog>
+      <Dialog
+        open={visible && settings?.open === true}
+        onOpenChange={(open) => {
+          if (!open) dismissSettings();
+        }}
+      >
+        {settings ? (
+          <DialogContent size="lg" className="theme-framework-settings-dialog" restoreFocusTo={settingsAnchor}>
+            <DialogHeader>
+              <DialogTitle>Customise {settings.name}</DialogTitle>
+              <DialogDescription>Version {settings.theme.version}</DialogDescription>
+            </DialogHeader>
+            <Suspense
+              fallback={
+                <div className="orbis-dialog-section">
+                  <output>Loading theme settings…</output>
+                </div>
+              }
+            >
+              <FrameworkCustomisation
+                key={`${settings.theme.id}@${settings.theme.version}`}
+                accountId={accountId}
+                theme={settings.theme}
+                onClose={dismissSettings}
+              />
+            </Suspense>
+          </DialogContent>
         ) : null}
       </Dialog>
     </section>

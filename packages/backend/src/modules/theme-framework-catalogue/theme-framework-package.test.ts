@@ -187,6 +187,27 @@ function frameworkRoot(account = 7) {
   return path.join(os.tmpdir(), 'state', 'theme-packs', String(account), '.framework');
 }
 
+function configuredThemes() {
+  const first = document();
+  first.settings = [
+    { key: 'enabled', label: 'Use accents', group: 'look', kind: 'boolean', default: true },
+    { key: 'spacing', label: 'Extra spacing', group: 'look', kind: 'integer', default: 2, min: 0, max: 10, step: 2 },
+    { key: 'tint', label: 'Accent colour', group: 'look', kind: 'colour', default: '#2244aa' },
+    { key: 'icon', label: 'Home icon', group: 'look', kind: 'asset', assetKind: 'icon', default: null },
+  ];
+  first.customisation.sections = [{ id: 'look', label: 'Appearance', settings: first.settings.map(({ key }) => key) }];
+  const updated = { ...first, version: '1.2.4', settingsVersion: 2 };
+  const originalBytes = archive(manifest(first), member(assetPath, png));
+  const updatedBytes = archive(manifest(updated), member(assetPath, png));
+  const original = input(originalBytes);
+  const next = {
+    ...input(updatedBytes),
+    version: updated.version,
+    package: { ...input(updatedBytes).package, url: packageUrl.replace('v1.2.3', 'v1.2.4') },
+  };
+  return { original, next, originalBytes, updatedBytes };
+}
+
 let temporaryDirectory: string | undefined;
 
 beforeEach(async () => {
@@ -438,6 +459,7 @@ it('installs, updates and rolls back actual archives, with versioned same-accoun
 
     const first = { id: original.id, name: original.name, version: original.version, previousVersion: null };
     await as(client.get(`${root}/installed`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.get(`${root}/appearance`)).expect(200, { revision: 0, mode: 'inherit' });
     await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
     await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
     expect(fetcher).toHaveBeenCalledTimes(2);
@@ -449,6 +471,22 @@ it('installs, updates and rolls back actual archives, with versioned same-accoun
       .expect('ETag', `"${hash(png)}"`)
       .expect(200);
     expect(Buffer.from(asset.body)).toEqual(png);
+    await as(client.get(`${installed}/1.2.3/settings`), 'other-account').expect(404);
+    const settings = await as(client.get(`${installed}/1.2.3/settings`))
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    expect(settings.body).toMatchObject({ revision: 0, values: [], settingsNeedReview: false });
+    await as(client.put(`${installed}/1.2.3/settings`), 'member')
+      .send({ expectedRevision: 0, values: [] })
+      .expect(403);
+    await as(client.put(`${installed}/1.2.3/settings`))
+      .set('Origin', 'http://other.example.test')
+      .send({ expectedRevision: 0, values: [] })
+      .expect(403);
+    const saved = await as(client.put(`${installed}/1.2.3/settings`))
+      .send({ expectedRevision: 0, values: [] })
+      .expect(200);
+    expect(saved.body).toMatchObject({ revision: 1, values: [] });
     await as(client.get(`${installed}/1.2.3/assets/sample`), 'other-account').expect(404);
     await expect(new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService()).list(7)).resolves.toEqual({
       installed: [first],
@@ -568,4 +606,82 @@ it('keeps the current package when publication fails and collects the unpublishe
   const retained = await fs.readdir(frameworkRoot());
   expect(retained).toHaveLength(3);
   expect(retained.filter((name) => orphan.has(name))).toHaveLength(2);
+});
+
+it('keeps typed settings by account, theme and settings version through updates, rollback and Default', async () => {
+  const { original, next, originalBytes, updatedBytes } = configuredThemes();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(catalogueEntries([original, next]))
+    .mockResolvedValueOnce(body(originalBytes))
+    .mockResolvedValueOnce(body(updatedBytes));
+  vi.stubGlobal('fetch', fetcher);
+  const service = new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService());
+  const values = [
+    { key: 'enabled', value: false },
+    { key: 'spacing', value: 0 },
+    { key: 'tint', value: null },
+    { key: 'icon', value: 'sample' },
+  ];
+  await expect(service.readAppearance(7)).resolves.toEqual({ revision: 0, mode: 'inherit' });
+  await service.install(7, original.id, original.version);
+  await expect(service.saveSettings(7, original.id, original.version, { expectedRevision: 0, values })).resolves.toMatchObject({
+    revision: 1,
+    values,
+  });
+  await expect(service.saveSettings(7, original.id, original.version, { expectedRevision: 0, values: [] })).rejects.toThrow('preferences changed');
+  await expect(
+    service.saveSettings(7, original.id, original.version, { expectedRevision: 1, values: [{ key: 'spacing', value: 3 }] }),
+  ).rejects.toThrow('do not belong');
+  await expect(service.saveSettings(7, original.id, original.version, { expectedRevision: 1, values: [values[0], values[0]] })).rejects.toThrow(
+    'do not belong',
+  );
+  await expect(service.settings(8, original.id, original.version)).rejects.toThrow('unavailable');
+  await expect(
+    new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService()).settings(7, original.id, original.version),
+  ).resolves.toMatchObject({ revision: 1, values });
+
+  await service.install(7, next.id, next.version);
+  await expect(service.settings(7, next.id, next.version)).resolves.toMatchObject({ revision: 1, values: [], settingsNeedReview: false });
+  await service.saveSettings(7, next.id, next.version, { expectedRevision: 1, values: [{ key: 'spacing', value: 10 }] });
+  await service.rollback(7, original.id, original.version);
+  await expect(service.settings(7, original.id, original.version)).resolves.toMatchObject({ revision: 2, values });
+  await expect(
+    service.selectAppearance(7, { expectedRevision: 2, selection: { kind: 'framework', theme: { id: original.id, version: original.version } } }),
+  ).rejects.toThrow('application is unavailable');
+  await expect(service.selectAppearance(7, { expectedRevision: 2, selection: { kind: 'default' } })).resolves.toEqual({
+    revision: 3,
+    mode: 'default',
+  });
+  await expect(service.settings(7, original.id, original.version)).resolves.toMatchObject({ revision: 3, values });
+  await service.rollback(7, next.id, next.version);
+  await expect(service.settings(7, next.id, next.version)).resolves.toMatchObject({ values: [{ key: 'spacing', value: 10 }] });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('uses Default for a retained selection when the renderer is unavailable and clears the selection on removal', async () => {
+  const { original, originalBytes } = configuredThemes();
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(catalogueEntries([original]))
+      .mockResolvedValueOnce(body(originalBytes)),
+  );
+  const service = new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService());
+  await service.install(7, original.id, original.version);
+  const file = path.join(frameworkRoot(), 'registry.json');
+  const registry: Record<string, unknown> = JSON.parse(await fs.readFile(file, 'utf8'));
+  registry.appearance = {
+    revision: 2,
+    selection: { kind: 'framework', theme: { id: original.id, version: original.version } },
+    namespaces: [{ id: original.id, settingsVersion: 1, values: [{ key: 'spacing', value: 0 }] }],
+  };
+  await fs.writeFile(file, JSON.stringify(registry));
+  await expect(service.readAppearance(7)).resolves.toEqual({ revision: 2, mode: 'default', reason: 'renderer' });
+  await service.remove(7, original.id, original.version);
+  await expect(service.readAppearance(7)).resolves.toEqual({ revision: 3, mode: 'default' });
+  expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({
+    appearance: { namespaces: [{ id: original.id, settingsVersion: 1, values: [{ key: 'spacing', value: 0 }] }] },
+  });
 });

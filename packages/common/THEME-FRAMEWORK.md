@@ -87,7 +87,9 @@ Fixed token fields cover semantic colours, typography, spacing, shape and bounde
 
 Settings are boolean, stepped integer, enum, colour or local asset selection, with typed defaults. Explicit `false`, `0` and `null` retain their meaning. Each setting belongs to exactly one declared section whose ID matches its group. Section/setting visibility uses bounded conjunctions of typed equality comparisons; visibility cannot depend on itself through section or setting cycles. Presets contain unique known keys and allowed values. Host accessibility/recovery controls stay available through `hostControls: "always"`; packages cannot replace them.
 
-Namespace ownership remains the exact theme ID plus its settings version. Do not combine different themes' values or rewrite old IDs. Settings migration and storage transactions are not implemented by this slice; an incompatible settings version requires a separately reviewed migration contract.
+Namespace ownership is the exact theme ID plus its settings version. Open Customise on an installed theme to edit its typed values, apply a preset or preview its light, dark and OLED palettes. The operator session API reads and saves these values at `/api/theme-framework/installed/{id}/{version}/settings`. Saves require the displayed revision. Updates and rollbacks retain each namespace independently, including explicit null, false and zero. An incompatible settings version requires a separately reviewed migration contract.
+
+The account appearance API resolves an explicit framework selection, Default or the legacy appearance path. It checks the exact installed version, host compatibility and stored settings before returning a framework document. Missing or incompatible resources and a gated renderer resolve to Default. Package updates, rollbacks and removal update the framework selection in the same registry transaction. The renderer gate controls activation.
 
 ## Hard host requirements and soft UI support
 

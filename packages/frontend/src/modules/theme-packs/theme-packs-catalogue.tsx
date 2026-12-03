@@ -401,6 +401,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
           {frameworkEnabled ? (
             <FrameworkThemeStore
               key={user.id}
+              accountId={user.id}
               entries={frameworkThemes}
               packages={frameworkPackages}
               catalogue={framework.data}
