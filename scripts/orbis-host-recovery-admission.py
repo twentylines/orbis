@@ -535,9 +535,13 @@ class Supervisor:
     @contextmanager
     def _held_runtime(self, *, storage_floor=False):
         resources = ExitStack()
+        directories = {}
         try:
             def pin(path, **kw):
-                p = C.PinnedFile(path, **kw); resources.callback(p.close); return p
+                pinned = C.PinnedFile(path, same_directory_as=directories.get(path.parent), **kw)
+                resources.callback(pinned.close)
+                directories.setdefault(path.parent, pinned)
+                return pinned
             installed = pin(STATE / 'installed.json', limit=MAXIMUM, private=True)
             receipt = _metadata(installed.body)
             if (set(receipt) != {'schema','version','sha256','sourceCommit','files'}
@@ -2385,10 +2389,12 @@ class OriginObservations:
         files = ORIGIN_EDGE_ROOT / 'generations' / generation
         with ExitStack() as resources:
             pins = []
+            directories = {}
 
             def pin(path, maximum=65536):
-                resource = C.PinnedFile(path, limit=maximum, private=True)
+                resource = C.PinnedFile(path, limit=maximum, private=True, same_directory_as=directories.get(path.parent))
                 resources.callback(resource.close)
+                directories.setdefault(path.parent, resource)
                 pins.append(resource)
                 return resource
             edge_request = pin(operations / 'request.json')

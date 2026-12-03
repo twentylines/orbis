@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import resource
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -847,6 +848,27 @@ class QualificationTests(unittest.TestCase):
         value,modules=self.supervisor._runtime()
         self.assertEqual(value['runtimeDirectory'],str(self.runtime));self.assertEqual(set(value['runtimeFiles']),set(P.C.RUNTIME_FILES))
         self.assertEqual(modules['writer_broker'].HOST_WRITER_PROTOCOL,1)
+
+    def test_complete_runtime_shares_ancestors_under_a_bounded_descriptor_limit(self):
+        documents = self.release / 'share' / 'documentation'
+        documents.mkdir(parents=True)
+        for index in range(90):
+            (documents / f'guide-{index}.txt').write_text('Retained Sentinel package member\n')
+        self.receipt()
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        limit = 192 if soft == resource.RLIM_INFINITY else min(192, soft)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+        try:
+            with self.supervisor._held_runtime() as (_, modules, check):
+                self.assertEqual(modules['writer_broker'].HOST_WRITER_PROTOCOL, P.C.PROTOCOL)
+                check()
+            with self.assertRaises(ValueError), self.supervisor._held_runtime():
+                member = documents / 'guide-89.txt'
+                replacement = documents / '.guide.new'
+                replacement.write_bytes(member.read_bytes())
+                os.replace(replacement, member)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
     @unittest.skipUnless(os.environ.get('ORBIS_RECOVERY_TEST_RUNTIME'), 'Set the real Sentinel source fixture path')
     def test_storage_consumer_loads_real_exact_held_retained_module_closure(self):
