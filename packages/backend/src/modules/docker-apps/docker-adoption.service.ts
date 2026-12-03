@@ -24,6 +24,7 @@ import {
   adoptionError,
   createDockerAdoptionPlan,
   DockerAdoptionError,
+  hasUnmappedLayerChanges,
   type AdoptionPlan,
   type AdoptionTargetBinding,
   pathContains,
@@ -474,7 +475,8 @@ export class DockerAdoptionService {
       }
       if (image.Id !== source.Image || image.Os !== 'linux' || image.Architecture !== architecture || !sameRegistryImage)
         throw adoptionError('Use a registry image with a verified digest for the Docker host architecture.');
-      if (changes !== null && (!Array.isArray(changes) || changes.length))
+      const mountDestinations = new Set(plan.storage.filter((entry) => entry.sourceId === source.Id).map((entry) => entry.containerPath));
+      if (hasUnmappedLayerChanges(changes, mountDestinations))
         throw adoptionError('The original container has changes in its writable layer. Move that data into a supported mount before adopting it.');
     }
     for (const mounting of plan.storage) {

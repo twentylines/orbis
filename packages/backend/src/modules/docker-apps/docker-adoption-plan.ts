@@ -7,6 +7,16 @@ type PortBindings = Record<string, { HostIp?: string; HostPort?: string }[] | nu
 
 export class DockerAdoptionError extends Error {}
 export const adoptionError = (message: string) => new DockerAdoptionError(message);
+
+export function hasUnmappedLayerChanges(changes: unknown, mountDestinations: ReadonlySet<string>) {
+  if (changes === null) return false;
+  // Docker can add the exact mountpoint to the image’s writable layer when the path is missing.
+  return (
+    !Array.isArray(changes) ||
+    changes.some((change) => change?.Kind !== 1 || typeof change.Path !== 'string' || !mountDestinations.has(change.Path))
+  );
+}
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject control characters from the Docker path.
 const safePathCharacters = /^[^\x00-\x1f\x7f\\:]+$/;
 const validPath = (value: string) =>

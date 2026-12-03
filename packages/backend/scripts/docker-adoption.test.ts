@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
-import { createDockerAdoptionPlan } from '../src/modules/docker-apps/docker-adoption-plan';
+import { createDockerAdoptionPlan, hasUnmappedLayerChanges } from '../src/modules/docker-apps/docker-adoption-plan';
 import { AdoptionStorage, readAdoptionArchive } from '../src/modules/docker-apps/docker-adoption-storage';
 import {
   assertExternalAdoptionSourceAvailable,
@@ -109,6 +109,15 @@ test('accepts Docker’s empty address fields on prepared containers and rejects
   expect(createDockerAdoptionPlan(input).storage).toHaveLength(2);
   addresses.IPv4Address = '172.30.0.9';
   expect(() => createDockerAdoptionPlan(input)).toThrow('special networking');
+});
+
+test('accepts Docker-created mountpoints without ignoring other writable-layer changes', () => {
+  const destinations = new Set(['/fixture-data']);
+  const mountpoint = { Path: '/fixture-data', Kind: 1 };
+  expect(hasUnmappedLayerChanges([mountpoint], destinations)).toBe(false);
+  expect(hasUnmappedLayerChanges([mountpoint, { Path: '/fixture-data/hidden', Kind: 1 }], destinations)).toBe(true);
+  expect(hasUnmappedLayerChanges([{ ...mountpoint, Kind: 0 }], destinations)).toBe(true);
+  expect(hasUnmappedLayerChanges([{ Path: '/run/postgresql', Kind: 0 }], destinations)).toBe(true);
 });
 
 test('rejects changed secrets, proxy labels, previously started targets and shared storage', () => {
