@@ -1039,6 +1039,23 @@ class ProtectedAppRouteTests(unittest.TestCase):
                 response.status = status
                 self.assertFalse(TAILSCALE.app_https(self.alias, self.vip, login))
 
+    def test_private_web_probe_accepts_app_login_and_retries_only_unsupported_head(self):
+        login = "https://" + HOST + ":8443"
+        path = "/ui?theme=auto"
+        for unsupported in (405, 501):
+            with self.subTest(unsupported=unsupported):
+                head, get = Mock(), Mock()
+                head.getresponse.return_value = TailscaleDashboardOriginTests.response(Mock(status=unsupported))
+                get.getresponse.return_value = TailscaleDashboardOriginTests.response(Mock(
+                    status=401, getheader=lambda name: 'Basic realm="App"' if name == "WWW-Authenticate" else None))
+                with patch.object(TAILSCALE, "TailnetHTTPSConnection", side_effect=[head, get]) as connect:
+                    self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, login, path), "application")
+                self.assertEqual(connect.call_count, 2)
+                head.request.assert_called_once_with("HEAD", path, headers={"Connection": "close"})
+                get.request.assert_called_once_with("GET", path, headers={"Connection": "close"})
+                head.close.assert_called_once_with()
+                get.close.assert_called_once_with()
+
     def test_proxy_listener_and_default_routes_cannot_be_public(self):
         for change in ({"asDefault": True}, {"reusePort": True}, {"forwardedHeaders": {"insecure": True}},
                        {"http": {"middlewares": ["skip-auth"]}}, {"address": ":80"}):

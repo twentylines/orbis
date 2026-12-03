@@ -1109,33 +1109,47 @@ def app_ports(root, context):
 
 
 def app_https(name, address, login_origin=None, path="/"):
-    connection = TailnetHTTPSConnection(name, 443, address)
     try:
-        connection.request("HEAD", path, headers={"Connection": "close"})
-        with connection.getresponse() as response:
-            location = response.getheader("Location")
-            target = urlsplit(location) if location and len(location) <= 4096 and "\\" not in location else None
-            if login_origin is not None and response.status == 302 and target is not None:
-                expected = urlsplit(login_origin)
-                if ((target.scheme, target.netloc, target.path, target.fragment) == ("https", expected.netloc, "/login", "")
-                        and response.getheader("Cache-Control") == "no-store"
-                        and response.getheader("Referrer-Policy") == "no-referrer"
-                        and parse_qs(target.query, strict_parsing=True, max_num_fields=2) == {
-                            "redirect_url": ["https://" + name + path], "app": [name.partition(".")[0]]}):
-                    return "orbis"
-            success = "application" if login_origin is not None else True
-            if 200 <= response.status < 300 or (login_origin is None and response.status in (401, 403)):
-                return success
-            if response.status not in (301, 302, 303, 307, 308) or target is None or location.startswith("//"):
-                return False
-            if (target.path.startswith("/") and target.path != path.partition("?")[0] and
-                    (not target.scheme and not target.netloc or target.scheme == "https" and target.netloc in (name, name + ":443"))):
-                return success
-            return False
+        for method in ("HEAD", "GET"):
+            connection = TailnetHTTPSConnection(name, 443, address)
+            try:
+                connection.request(method, path, headers={"Connection": "close"})
+                with connection.getresponse() as response:
+                    if method == "HEAD" and response.status in (405, 501):
+                        continue
+                    return app_https_result(response, name, path, login_origin)
+            finally:
+                connection.close()
     except (OSError, ValueError, http.client.HTTPException):
         return False
-    finally:
-        connection.close()
+
+
+def app_https_result(response, name, path, login_origin):
+    status = response.status
+    success = "application" if login_origin is not None else True
+    if 200 <= status < 300 or (login_origin is None and status in (401, 403)):
+        return success
+    # Core denies unknown and unapproved app routes with a bare 401.
+    if status == 401 and response.getheader("WWW-Authenticate"):
+        return success
+    if status not in (301, 302, 303, 307, 308):
+        return False
+    location = response.getheader("Location")
+    if not location or len(location) > 4096 or "\\" in location or location.startswith("//"):
+        return False
+    target = urlsplit(location)
+    if login_origin is not None and status == 302:
+        expected = urlsplit(login_origin)
+        if ((target.scheme, target.netloc, target.path, target.fragment) == ("https", expected.netloc, "/login", "")
+                and response.getheader("Cache-Control") == "no-store"
+                and response.getheader("Referrer-Policy") == "no-referrer"
+                and parse_qs(target.query, strict_parsing=True, max_num_fields=2) == {
+                    "redirect_url": ["https://" + name + path], "app": [name.partition(".")[0]]}):
+            return "orbis"
+    if (target.path.startswith("/") and target.path != path.partition("?")[0] and
+            (not target.scheme and not target.netloc or target.scheme == "https" and target.netloc in (name, name + ":443"))):
+        return success
+    return False
 
 
 def service_website(details, service):
