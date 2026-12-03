@@ -1087,12 +1087,62 @@ class NewInstallationTests(unittest.TestCase):
                 timeout = subprocess.TimeoutExpired("docker pull", 900)
                 with mock.patch.object(NEW, "require_protected_parents"), mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", return_value=result, side_effect=timeout if failure == "pull-timeout" else None) as execute, contextlib.redirect_stdout(io.StringIO()):
                     with self.assertRaises((ValueError, RuntimeError, subprocess.TimeoutExpired)):
-                        NEW.install(root, reader, MANIFEST, state, args, confirm)
+                        NEW.install(root, reader, MANIFEST, state, args, confirm, prepare_recovery_layout=True)
                     if failure == "cancel":
                         execute.assert_not_called()
                 self.assertEqual(list(root.iterdir()), [])
                 self.assertEqual(data.read_bytes(), b"existing application data")
                 reader.change.assert_not_called()
+
+    def test_signed_install_selects_fresh_layout_before_birth_and_keeps_it_for_retry(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            parent = Path(folder).resolve()
+            root, state, control = parent / 'server', parent / 'installer', parent / 'state'
+            state.mkdir(mode=0o700)
+            mountinfo = parent / 'mountinfo'
+            mountinfo.write_text('1 0 8:1 / / rw - ext4 /dev/test rw\n')
+            layout = NEW.HOST.AUTHORITY.LAYOUT
+            stack.enter_context(mock.patch.object(layout, 'STATE_ROOT', control))
+            stack.enter_context(mock.patch.object(layout, '_operator'))
+            stack.enter_context(mock.patch.object(NEW.HOST.CREDENTIAL_FENCE, 'OWNER', os.geteuid()))
+            stack.enter_context(mock.patch.object(NEW.OWNERSHIP.C, 'OWNER', os.geteuid()))
+            read, prepare = layout.read, layout.prepare_fresh_installation
+            stack.enter_context(mock.patch.object(layout, 'read',
+                side_effect=lambda root, daemon=None, context=None, mountinfo_argument=None:
+                    read(root, daemon, context, mountinfo_argument or mountinfo)))
+            stack.enter_context(mock.patch.object(layout, 'prepare_fresh_installation',
+                side_effect=lambda root, daemon, context: prepare(root, daemon, context, mountinfo)))
+            for owner, method, returned in (
+                (NEW, 'require_empty', None), (NEW, 'require_protected_parents', None),
+                (NEW.REPLACE, 'Engine', SimpleNamespace(endpoint='/run/docker.sock')),
+                (NEW.UI, 'pull_image', None), (NEW.RESET, 'review_external_legacy', {'approved': 'reset-plan'}),
+                (NEW.RESET, 'prepare_external_reviewed', {'prepared': 'reset'}),
+                (NEW.RESET, 'external_directory', parent / 'reset' / 'data'),
+                (NEW.PROXY, 'declaration', {'mutableIdentity': {'source': str(parent)}}),
+                (NEW, 'pointer', None), (NEW, 'finish', {'result': 'fixture-prepared'}),
+            ):
+                stack.enter_context(mock.patch.object(owner, method, return_value=returned))
+            reader = mock.Mock(context='default')
+            reader.daemon.return_value = 'fixture-daemon'
+            args = SimpleNamespace(http_port=8080, https_port=8443, server_ip='192.0.2.1')
+
+            def observe_birth(host, selected_root, reader, manifest):
+                self.assertEqual(selected_root, root)
+                self.assertTrue(layout.fresh_installation_layout(root, reader.daemon(), reader.context, mountinfo))
+                namespace = layout.namespace(root)
+                self.assertEqual(set(path.name for path in namespace.iterdir()), {'layout.json', 'host.lock'})
+                return {'selected': True}
+
+            stack.enter_context(mock.patch.object(NEW.OWNERSHIP, 'prepare_new', side_effect=observe_birth))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(NEW.install(root, reader, MANIFEST, state, args, mock.Mock(),
+                                         prepare_recovery_layout=True)['result'], 'fixture-prepared')
+            journal, = state.glob('new-*/transaction.json')
+            record = json.loads(journal.read_bytes())
+            self.assertEqual(record['installerStorage']['custody']['kind'], 'adopted')
+            self.assertEqual(record['ownershipBootstrap'], {'selected': True})
+            self.assertEqual(record['resetAuthority'], {'prepared': 'reset'})
+            self.assertIsNotNone(NEW.preflight(root, reader, args)[3])
 
     @unittest.skipUnless(NEW.socket.has_ipv6, "requires IPv6")
     def test_native_ipv6_only_listener_is_detected_before_installation(self):

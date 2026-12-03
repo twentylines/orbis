@@ -56,6 +56,45 @@ class LayoutTests(unittest.TestCase):
         with mock.patch.object(L.os, 'geteuid', return_value=12345):
             with self.assertRaises(L.LayoutError): self.require_operator()
 
+    def test_fresh_installer_can_resume_after_layout_publication_is_interrupted(self):
+        self.root.chmod(0o700)
+        rename = os.rename
+
+        def interrupt(src, dst, **options):
+            if src.startswith('.layout-stage-'):
+                raise OSError('fixture interruption')
+            return rename(src, dst, **options)
+
+        with mock.patch.object(os, 'rename', side_effect=interrupt):
+            with self.assertRaisesRegex(L.LayoutError, 'could not be opened safely'):
+                L.prepare_fresh_installation(self.root, 'daemon-a', 'local', self.mount)
+        self.assertIsNone(self.read())
+        self.assertEqual(list((self.state / 'installations').iterdir()), [])
+        claim, = self.state.glob('.fresh-layout-*.json')
+        original = claim.read_bytes()
+        self.assertEqual(claim.stat().st_mode & 0o777, 0o600)
+        L.prepare_fresh_installation(self.root, 'daemon-a', 'local', self.mount)
+        L.prepare_fresh_installation(self.root, 'daemon-a', 'local', self.mount)
+        self.assertTrue(L.fresh_installation_layout(self.root, 'daemon-a', 'local', self.mount))
+        self.assertEqual(claim.read_bytes(), original)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_approved_adopted_layout_and_known_existing_installation_are_not_fresh(self):
+        self.root.chmod(0o700)
+        self.enroll()
+        self.assertFalse(L.fresh_installation_layout(self.root, 'daemon-a', 'local', self.mount))
+        with self.assertRaisesRegex(L.LayoutError, 'enrollment exists'):
+            L.prepare_fresh_installation(self.root, 'daemon-a', 'local', self.mount)
+        self.assertFalse(list(self.state.glob('.fresh-layout-*.json')))
+        existing = self.base / 'existing'
+        existing.mkdir(mode=0o700)
+        data = existing / 'existing-data'
+        data.write_bytes(b'preserve existing data')
+        with self.assertRaisesRegex(L.LayoutError, 'requires an empty root'):
+            L.prepare_fresh_installation(existing, 'daemon-a', 'local', self.mount)
+        self.assertEqual(data.read_bytes(), b'preserve existing data')
+        self.assertFalse(L.namespace(existing).exists())
+
     def test_exact_approval_private_receipt_and_purpose(self):
         plan = self.review()
         self.assertEqual(plan, self.review())

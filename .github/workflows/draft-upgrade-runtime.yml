@@ -121,7 +121,8 @@ jobs:
           jq -e '
             select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
                    and .draftRehearsal == "local-recovery-install"
-                   and .localRecoveryRegistrationVerified == true and .localRecoveryTransportVerified == true)
+                   and .localRecoveryRegistrationVerified == true and .localRecoveryTransportVerified == true
+                   and .localRecoveryLayoutVerified == true)
             | .schema = "orbis.local-recovery-install.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 

@@ -105,6 +105,8 @@ def verify(runtime, release, target, baseline, result):
     request, review, approved = map(json.loads, (request_body, review_body, approved_body))
     observed = product.OriginObservations(scope)
     daemon = observed.local_daemon()
+    layout = host.AUTHORITY.LAYOUT.read(root, daemon, 'default')
+    runtime.require(layout is not None, 'local-recovery-installation-layout-refused')
     product._origin_request(request, operation.name, root, 'default', daemon)
     binding = {'operationId': operation.name, 'installationId': request['installationId'],
                'reviewSha256': runtime.sha(review_body)}
@@ -149,5 +151,6 @@ def verify(runtime, release, target, baseline, result):
     after = runtime.check_host(target)
     runtime.require(after.get('job') is None and baseline.get('job') is None, 'local-recovery-dispatched-update')
     result.update(localRecoveryReadback='complete', localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,
+                  localRecoveryLayoutVerified=True,
                   localRecoveryWorkerEnrolled=False, installedChannel=channel,
                   target=target[0], targetCommit=target[1], targetDigest=target[2])

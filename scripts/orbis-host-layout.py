@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -30,6 +31,7 @@ FILES = frozenset({'docker-compose.yml', 'orbis-compose.yml', 'orbis-host-compos
                    'user-config/tipi-compose.yml', 'VERSION'})
 LIMIT = 1024 * 1024
 RECEIPT_LIMIT = 65536
+FRESH_LAYOUT = 'orbis.fresh-installation-layout.v1'
 LayoutError = R.ResetAuthorityError
 ENROLLMENT_DESCRIPTOR = ContextVar('orbis_layout_enrollment_descriptor', default=None)
 
@@ -201,8 +203,84 @@ def review(root, daemon, context, mountinfo=None):
         return plan
 
 
-def prepare(root, daemon, context, approved_plan_sha256, mountinfo=None):
-    """Allocate a fresh namespace only for the exact independently approved plan."""
+def _fresh_record(name, approved, legacy_lock):
+    return (json.dumps({'schema': FRESH_LAYOUT, 'namespace': name, 'approvedPlanSha256': approved,
+                        'legacyLock': legacy_lock}, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def _read_fresh_claim(state, name):
+    try:
+        fd = os.open('.fresh-layout-' + name + '.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        _lock_identity(info)
+        if not 0 < info.st_size <= 4096:
+            raise LayoutError('Fresh installation layout claim is invalid')
+        body = os.read(fd, 4097)
+        if len(body) != info.st_size:
+            raise LayoutError('Fresh installation layout claim changed')
+        return body
+    finally:
+        os.close(fd)
+
+
+def _exclusive_record(directory, name, body):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    with os.fdopen(fd, 'wb') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(body)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _record_fresh_claim(state, name, approved, legacy_lock):
+    # The namespace itself is reserved for the layout and its later custody.
+    # A separate claim lets the installer resume before the layout becomes visible.
+    body = _fresh_record(name, approved, legacy_lock)
+    existing = _read_fresh_claim(state, name)
+    if existing is None:
+        pending = '.fresh-layout-stage-' + secrets.token_hex(12)
+        try:
+            _exclusive_record(state, pending, body)
+            os.rename(pending, '.fresh-layout-' + name + '.json', src_dir_fd=state, dst_dir_fd=state)
+        finally:
+            try:
+                os.unlink(pending, dir_fd=state)
+            except FileNotFoundError:
+                pass
+        os.fsync(state)
+        existing = _read_fresh_claim(state, name)
+    if existing != body:
+        raise LayoutError('Fresh installation layout claim differs from the verified installation')
+
+
+def fresh_installation_layout(root, daemon, context, mountinfo=None):
+    """Recognize installer-created storage only while its original root is empty."""
+    receipt = read(root, daemon, context, mountinfo)
+    if receipt is None:
+        return False
+    name = namespace(root).name
+    with R._root_descriptor(root) as directory, R._control_descriptor(STATE_ROOT) as state:
+        R._require_private(os.fstat(state))
+        return not os.listdir(directory) and _read_fresh_claim(state, name) == _fresh_record(
+            name, receipt['approvedPlanSha256'], receipt['legacyLock'])
+
+
+def prepare_fresh_installation(root, daemon, context, mountinfo=None):
+    """Select protected storage before the root-owned installer creates any installation files."""
+    _operator()
+    with R._control_descriptor(STATE_ROOT, create=True) as state:
+        R._require_private(os.fstat(state))
+        proposed = review(root, daemon, context, mountinfo)
+        if fresh_installation_layout(root, daemon, context, mountinfo):
+            return
+        prepare(root, daemon, context, plan_sha256(proposed), mountinfo, fresh_installation=True)
+
+
+def prepare(root, daemon, context, approved_plan_sha256, mountinfo=None, *, fresh_installation=False):
+    """Publish the exact layout selected by the operator or a verified fresh installer."""
     _operator()
     root = Path(root)
     with R._reviewed_ancestry(root) as (ancestry, seal):
@@ -219,12 +297,18 @@ def prepare(root, daemon, context, approved_plan_sha256, mountinfo=None):
             _no_legacy_authority(root)
             if _plan(root, daemon, context, ancestry, mountinfo) != plan:
                 raise LayoutError('Installation layout changed during enrollment')
+            if fresh_installation:
+                with R._root_descriptor(root) as directory:
+                    if os.listdir(directory):
+                        raise LayoutError('Fresh installation layout requires an empty root')
         check()
         # A new namespace supersedes a fresh-install birth proof. Retire that
         # proof under this live lock before allocating the namespace, so losing
         # the later admission mount can never resurrect initial authority.
         birth = root.parent / ('.' + root.name + '.orbis-main-ownership-bootstrap.json')
         if any(os.path.lexists(birth.with_name(birth.name + suffix)) for suffix in ('', '.pending', '.retired')):
+            if fresh_installation:
+                raise LayoutError('Existing installation ownership must be reviewed before changing layout')
             _ownership_bootstrap().retire_for_layout(root, SimpleNamespace(
                 ENROLLMENT_DESCRIPTOR=ENROLLMENT_DESCRIPTOR, _lock_identity=_lock_identity,
                 legacy_path=legacy_path, _no_legacy_authority=_no_legacy_authority), legacy_lock)
@@ -239,12 +323,17 @@ def prepare(root, daemon, context, approved_plan_sha256, mountinfo=None):
             with R._control_descriptor(STATE_ROOT / 'installations') as base:
                 R._require_private(os.fstat(base))
                 check()
-                try:
-                    os.mkdir(namespace(root).name, 0o700, dir_fd=base)
-                except FileExistsError as error:
-                    raise LayoutError('Installation enrollment exists or is interrupted; preserve for review') from error
-                os.fsync(base)
-                fd = os.open(namespace(root).name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
+                name = namespace(root).name
+                if os.path.lexists(namespace(root)):
+                    raise LayoutError('Installation enrollment exists or is interrupted; preserve for review')
+                if fresh_installation:
+                    _record_fresh_claim(state, name, approved_plan_sha256, legacy_lock)
+                elif _read_fresh_claim(state, name) is not None:
+                    raise LayoutError('Resume the pending fresh installer layout through the guided installer')
+                stage = '.layout-stage-' + secrets.token_hex(12)
+                os.mkdir(stage, 0o700, dir_fd=base)
+                fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
+                published = False
                 try:
                     R._require_private(os.fstat(fd))
                     receipt = {'schema': SCHEMA, 'plan': plan, 'approvedPlanSha256': approved_plan_sha256,
@@ -253,18 +342,28 @@ def prepare(root, daemon, context, approved_plan_sha256, mountinfo=None):
                     if len(body) > RECEIPT_LIMIT:
                         raise LayoutError('Installation enrollment is too large')
                     check()
-                    out = os.open('layout.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
-                    with os.fdopen(out, 'wb') as stream:
-                        os.fchmod(stream.fileno(), 0o600)
-                        stream.write(body)
-                        stream.flush()
-                        os.fsync(stream.fileno())
+                    _exclusive_record(fd, 'layout.json', body)
                     os.fsync(fd)
-                    R._assert_entry_named(base, fd, namespace(root).name)
+                    R._assert_entry_named(base, fd, stage)
+                    check()
+                    os.rename(stage, name, src_dir_fd=base, dst_dir_fd=base)
+                    published = True
+                    os.fsync(base)
+                    R._assert_entry_named(base, fd, name)
                     check()
                     return receipt
                 finally:
-                    os.close(fd)
+                    try:
+                        if not published:
+                            R._assert_entry_named(base, fd, stage)
+                            try:
+                                os.unlink('layout.json', dir_fd=fd)
+                            except FileNotFoundError:
+                                pass
+                            os.rmdir(stage, dir_fd=base)
+                            os.fsync(base)
+                    finally:
+                        os.close(fd)
 
 
 def read(root, daemon=None, context=None, mountinfo=None):

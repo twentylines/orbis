@@ -1081,7 +1081,9 @@ def run(args, emit=None):
             prepare_backup_tools(display)
             result = replacement(root, reader, manifest, state, mode, confirm, display, backup_scope=backup_scope, **custody_options)
         else:
-            result = new.install(root, reader, manifest, state, args, confirm, display=display, ask=None if args.yes else ask)
+            recovery_layout = {'prepare_recovery_layout': True} if custody is not None and not args.without_host_service else {}
+            result = new.install(root, reader, manifest, state, args, confirm, display=display, ask=None if args.yes else ask,
+                                 **recovery_layout)
         return finish_installation(result, root, enable, replacement_install=selected is not None)
     finally:
         if tty:

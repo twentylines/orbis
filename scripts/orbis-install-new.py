@@ -331,10 +331,15 @@ def preflight(root, reader, args):
     storage = OWNERSHIP.installer_storage(HOST, root, reader.context)
     reset_approval = getattr(args, 'approved_reset_plan_sha256', None)
     if storage is not None:
-        if not OWNERSHIP.K.valid_hash(reset_approval):
+        layout = HOST.AUTHORITY.LAYOUT
+        automatic = reset_approval is None and layout.fresh_installation_layout(root, reader.daemon(), reader.context)
+        if not automatic and not OWNERSHIP.K.valid_hash(reset_approval):
             raise ValueError('This installation needs the separately reviewed reset storage plan digest')
         reset_plan = RESET.review_external_legacy(root, APPS.digest_daemon(reader), reader.context)
-        if RESET.review_plan_sha256(reset_plan) != reset_approval:
+        reviewed_reset = RESET.review_plan_sha256(reset_plan)
+        if automatic:
+            reset_approval = reviewed_reset
+        elif reviewed_reset != reset_approval:
             raise ValueError('The reset storage approval does not match this installation')
     elif reset_approval is not None:
         raise ValueError('Reviewed reset storage requires the protected installation layout')
@@ -345,7 +350,7 @@ def preflight(root, reader, args):
     return address, endpoint, storage, reset_approval
 
 
-def install(root, reader, manifest, state, args, confirm, display=None, ask=None):
+def install(root, reader, manifest, state, args, confirm, display=None, ask=None, *, prepare_recovery_layout=False):
     base = HOST.PLAN.require_installation_protocol(manifest)["runtipiCompatibility"].removeprefix("v")
     address, endpoint, storage, reset_approval = preflight(root, reader, args)
     run = state / ("new-" + str(uuid.uuid4())); run.mkdir(mode=0o700)
@@ -360,6 +365,14 @@ def install(root, reader, manifest, state, args, confirm, display=None, ask=None
     if storage is None:
         require_protected_parents(root)
         root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if prepare_recovery_layout:
+            if preflight(root, reader, args) != (address, endpoint, storage, reset_approval):
+                raise ValueError("The reviewed installation settings changed. Review setup again")
+            root.mkdir(mode=0o700, exist_ok=True)
+            HOST.AUTHORITY.LAYOUT.prepare_fresh_installation(root, reader.daemon(), reader.context)
+            reviewed_address, reviewed_endpoint, storage, reset_approval = preflight(root, reader, args)
+            if (reviewed_address, reviewed_endpoint) != (address, endpoint) or storage is None:
+                raise ValueError("The reviewed installation settings changed. Review setup again")
     with HOST.host_lock(root):
         if preflight(root, reader, args) != (address, endpoint, storage, reset_approval):
             raise ValueError("The reviewed installation settings changed. Review setup again")
