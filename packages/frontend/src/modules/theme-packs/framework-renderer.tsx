@@ -1,0 +1,198 @@
+import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
+import type { FrameworkSettingValues } from '@runtipi/common/schemas/theme-framework-preferences';
+import { frameworkActionIds, type FrameworkMode } from '@runtipi/common/schemas/theme-framework-registry';
+import {
+  resolveThemeFrameworkIcon,
+  resolveThemeFrameworkLayout,
+  resolveThemeFrameworkTokens,
+  type FrameworkProjection,
+  type FrameworkProjectionHost,
+} from '@runtipi/common/schemas/theme-framework-resolution';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createFrameworkMeter } from './framework-layout-measure';
+import { frameworkAssetUrl, FrameworkLayoutView, type FrameworkLayoutBindings } from './framework-layout-view';
+
+type Props = {
+  document: ThemeFrameworkDocument;
+  values: FrameworkSettingValues;
+  mode: FrameworkMode;
+  textScale: number;
+  reducedMotion: boolean;
+  measureCore: FrameworkProjectionHost['measureCore'];
+  bindings: Omit<FrameworkLayoutBindings, 'icons' | 'onAssetError'>;
+  fallback: ReactNode;
+  pending?: ReactNode;
+  className?: string;
+};
+
+function luminance(hex: string) {
+  const channel = (offset: number) => {
+    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+function visibleColour(colour: string, surface: string, minimum: number) {
+  const foreground = luminance(colour);
+  const background = luminance(surface);
+  const ratio = (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
+  return ratio >= minimum ? colour : background > 0.179 ? '#000000' : '#ffffff';
+}
+
+function renderTokens(tokens: ThemeFrameworkDocument['tokens']) {
+  const { surface, ink, focus } = tokens.colours;
+  return {
+    ...tokens,
+    backgroundInk: visibleColour(ink, tokens.colours.background, 4.5),
+    colours: {
+      ...tokens.colours,
+      ink: visibleColour(ink, surface, 4.5),
+      focus: visibleColour(focus, surface, 3),
+    },
+  };
+}
+
+function useVerifiedFont(document: ThemeFrameworkDocument, family: string | undefined) {
+  const id = useId();
+  const name = `OrbisFramework${id.replace(/[^a-zA-Z0-9]/g, '')}`;
+  const [settled, setSettled] = useState<{ key: string; ready: boolean } | null>(null);
+  const key = `${document.id}@${document.version}/${family}`;
+  const asset = document.assets.find((item) => item.kind === 'font' && item.id === family);
+  const url = asset ? frameworkAssetUrl(document, asset.id) : null;
+
+  useEffect(() => {
+    if (!url) return;
+    let cancelled = false;
+    const fonts = window.document.fonts;
+    if (!fonts) {
+      setSettled({ key, ready: false });
+      return;
+    }
+    let face: FontFace | undefined;
+    try {
+      face = new FontFace(name, `url("${url}")`);
+      void face
+        .load()
+        .then((loaded) => {
+          if (cancelled) return;
+          fonts.add(loaded);
+          setSettled({ key, ready: true });
+        })
+        .catch(() => {
+          if (!cancelled) setSettled({ key, ready: false });
+        });
+    } catch {
+      setSettled({ key, ready: false });
+    }
+    return () => {
+      cancelled = true;
+      if (face) fonts.delete(face);
+    };
+  }, [key, name, url]);
+
+  if (!url) return { ready: true, failed: false, name: undefined };
+  return { ready: settled?.key === key && settled.ready, failed: settled?.key === key && !settled.ready, name };
+}
+
+export function FrameworkRenderer({ document, values, mode, textScale, reducedMotion, measureCore, bindings, fallback, pending, className }: Props) {
+  const viewport = useRef<HTMLDivElement | null>(null);
+  const meter = useRef<HTMLDivElement | null>(null);
+  const insets = useRef<HTMLDivElement | null>(null);
+  const [layout, setLayout] = useState<{ document: ThemeFrameworkDocument; projection: FrameworkProjection | null } | null>(null);
+  const [failedAsset, setFailedAsset] = useState<ThemeFrameworkDocument | null>(null);
+  const onAssetError = useCallback(() => setFailedAsset(document), [document]);
+  const computed = useMemo(() => {
+    try {
+      const tokens = renderTokens(resolveThemeFrameworkTokens(document, values, { mode, textScale, reducedMotion }));
+      const icons = Object.fromEntries(
+        frameworkActionIds.flatMap((role) => {
+          if (!document.icons.some((entry) => entry.role === role)) return [];
+          const selected = resolveThemeFrameworkIcon(document, role, mode, values);
+          return selected.source === 'asset' ? [[role, selected.asset]] : [];
+        }),
+      );
+      return { tokens, icons };
+    } catch {
+      return null;
+    }
+  }, [document, values, mode, textScale, reducedMotion]);
+  const font = useVerifiedFont(document, computed?.tokens.typography.family);
+
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    const measurement = meter.current;
+    const safeArea = insets.current;
+    if (!element || !measurement || !safeArea || !computed || !font.ready || failedAsset === document) return;
+    let frame = 0;
+    function measure() {
+      if (!element || !measurement || !safeArea) return;
+      const { clientWidth: width, clientHeight: height } = element;
+      const safe = window.getComputedStyle(safeArea);
+      try {
+        const projection = resolveThemeFrameworkLayout(document, values, {
+          width,
+          height,
+          textScale,
+          mode,
+          safeInsets: {
+            top: Number.parseFloat(safe.paddingTop),
+            right: Number.parseFloat(safe.paddingRight),
+            bottom: Number.parseFloat(safe.paddingBottom),
+            left: Number.parseFloat(safe.paddingLeft),
+          },
+          measureText: createFrameworkMeter(measurement, font.name),
+          measureCore,
+        });
+        setLayout({ document, projection });
+      } catch {
+        setLayout({ document, projection: null });
+      }
+    }
+    function schedule() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
+    }
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    observer?.observe(element);
+    window.addEventListener('resize', schedule);
+    window.document.fonts?.addEventListener?.('loadingdone', schedule);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+      window.document.fonts?.removeEventListener?.('loadingdone', schedule);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [document, values, textScale, mode, computed, font.ready, font.name, measureCore, failedAsset]);
+
+  const current = layout?.document === document ? layout : null;
+  const rejected = !computed || font.failed || failedAsset === document || (current && current.projection?.status !== 'resolved');
+  const waiting = !font.ready || !current;
+  return (
+    <div ref={viewport} className={className ? `framework-renderer ${className}` : 'framework-renderer'}>
+      <div ref={meter} className="framework-layout-meter" aria-hidden="true" />
+      <div ref={insets} className="framework-renderer-insets" aria-hidden="true" />
+      {rejected ? (
+        fallback
+      ) : waiting ? (
+        (pending ?? fallback)
+      ) : computed && current.projection ? (
+        <FrameworkLayoutView
+          document={document}
+          values={values}
+          projection={current.projection}
+          tokens={computed.tokens}
+          verifiedFont={font.name}
+          textScale={textScale}
+          bindings={{ ...bindings, icons: computed.icons, onAssetError }}
+        />
+      ) : (
+        fallback
+      )}
+    </div>
+  );
+}

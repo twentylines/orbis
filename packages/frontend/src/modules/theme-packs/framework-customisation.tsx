@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { DialogFooter } from '@/components/ui/Dialog';
 import { Switch } from '@/components/ui/Switch';
 import { useUserContext } from '@/context/user-context';
+import { useDesktopPreferences } from '@/desktop/preferences';
 import type { FrameworkSetting, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import {
   frameworkSettingsDefaults,
@@ -15,9 +16,11 @@ import type { FrameworkMode } from '@runtipi/common/schemas/theme-framework-regi
 import { resolveThemeFrameworkTokens } from '@runtipi/common/schemas/theme-framework-resolution';
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { lazy, Suspense, useId, useRef, useState } from 'react';
 import { frameworkCustomisationRequest, type FrameworkCustomisationSnapshot } from './framework-customisation-api';
 import './framework-customisation.css';
+
+const FrameworkLayoutPreview = lazy(() => import('./framework-layout-preview'));
 
 function SettingField({
   setting,
@@ -142,10 +145,13 @@ function PreferencesForm({
   signal: AbortSignal;
   onClose: () => void;
 }) {
+  const { preferences } = useDesktopPreferences();
   const [snapshot, setSnapshot] = useState(initial);
   const presetId = useId();
   const [draft, setDraft] = useState(initial.values);
   const [status, setStatus] = useState('');
+  const [showLayout, setShowLayout] = useState(false);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
   const { document } = snapshot;
   const valid = frameworkSettingsMatch(document, draft);
   const baseline = new Map(snapshot.values.map(({ key, value }) => [key, value]));
@@ -192,6 +198,22 @@ function PreferencesForm({
       }}
     >
       <PalettePreview document={document} values={valid ? draft : snapshot.values} />
+      <div>
+        <Button ref={previewTrigger} type="button" variant="outline" onClick={() => setShowLayout(true)}>
+          Preview layout
+        </Button>
+      </div>
+      {showLayout ? (
+        <Suspense fallback={<output>Preparing theme layout…</output>}>
+          <FrameworkLayoutPreview
+            document={document}
+            values={valid ? draft : snapshot.values}
+            textScale={preferences.appearance.textScale / 100}
+            restoreFocusTo={previewTrigger}
+            onClose={() => setShowLayout(false)}
+          />
+        </Suspense>
+      ) : null}
       {document.customisation.presets.length ? (
         <div className="theme-framework-field">
           <label htmlFor={presetId}>Preset</label>

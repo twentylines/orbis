@@ -852,6 +852,23 @@ describe('protected core layout projection', () => {
     expect(note.wrap).toBe('words');
     expect(projection.contentHeight).toBeGreaterThan(projection.viewport.height);
   });
+  test('labelled fields reserve room for the native control at enlarged text', () => {
+    const value = document();
+    value.layouts[0]!.nodes.push({
+      id: 'theme.density',
+      kind: 'control',
+      setting: 'density',
+      slot: 'shell.primary',
+      parent: null,
+      anchor: 'viewport.safe',
+      order: 30,
+      placement: { kind: 'flow', span: 1 },
+    });
+    const projection = resolveThemeFrameworkLayout(value, [], host(320, 740, 1.5));
+    expect(projection.status).toBe('resolved');
+    const field = projection.nodes.find(({ id }) => id === 'theme.density')!;
+    expect(field.rect.height).toBeGreaterThanOrEqual(30 + 44 + 16 + 6);
+  });
   test('colliding floats and enlarged desktop geometry reflow in reading order', () => {
     const value = document();
     const navigation = value.layouts[2]!.nodes.find((node) => node.id === 'shell.navigation')!;

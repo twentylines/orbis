@@ -1,6 +1,6 @@
 # Theme framework contract v1
 
-The framework provides an operator catalogue, package review and account-scoped installation. `themeFrameworkRuntimeAvailable` is `false` while rendering and application are gated. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. No package JavaScript, hooks, CSS, selectors, HTML, remote asset URLs or arbitrary action arguments are accepted.
+The framework provides an operator catalogue, package review and account-scoped installation. Installed packages can render in the layout preview while `themeFrameworkRuntimeAvailable` gates application to the workspace. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. No package JavaScript, hooks, CSS, selectors, HTML, remote asset URLs or arbitrary action arguments are accepted.
 
 ## Entry points
 
@@ -88,6 +88,8 @@ Fixed token fields cover semantic colours, typography, spacing, shape and bounde
 Settings are boolean, stepped integer, enum, colour or local asset selection, with typed defaults. Explicit `false`, `0` and `null` retain their meaning. Each setting belongs to exactly one declared section whose ID matches its group. Section/setting visibility uses bounded conjunctions of typed equality comparisons; visibility cannot depend on itself through section or setting cycles. Presets contain unique known keys and allowed values. Host accessibility/recovery controls stay available through `hostControls: "always"`; packages cannot replace them.
 
 Namespace ownership is the exact theme ID plus its settings version. Open Customise on an installed theme to edit its typed values, apply a preset or preview its light, dark and OLED palettes. The operator session API reads and saves these values at `/api/theme-framework/installed/{id}/{version}/settings`. Saves require the displayed revision. Updates and rollbacks retain each namespace independently, including explicit null, false and zero. An incompatible settings version requires a separately reviewed migration contract.
+
+**Preview layout** renders the draft settings, responsive positions and installed assets in a full-screen preview. The preview uses Orbis-owned navigation, account and exit controls. Actions and edits in the preview affect its sample workspace. If the projection or an installed image or font is unavailable, the preview offers a return to Customise. When a theme defines sounds, the operator can enable them in the preview and hear the bound navigation or control event after a trusted gesture.
 
 The account appearance API resolves an explicit framework selection, Default or the legacy appearance path. It checks the exact installed version, host compatibility and stored settings before returning a framework document. Missing or incompatible resources and a gated renderer resolve to Default. Package updates, rollbacks and removal update the framework selection in the same registry transaction. The renderer gate controls activation.
 

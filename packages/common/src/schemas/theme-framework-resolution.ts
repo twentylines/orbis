@@ -253,9 +253,11 @@ export function resolveThemeFrameworkLayout(document: ThemeFrameworkDocument, su
     for (const anchor of frameworkEscapeAnchors) {
       const label = host.escapeLabels?.[anchor.id.replace('escape.', '') as 'navigation' | 'session' | 'recovery'] ?? anchor.label;
       if (typeof label !== 'string' || !label.trim() || label.length > 160) throw new TypeError('Invalid host escape label.');
-      const metric = measured(host.measureText(label, Math.max(target, safe.width - 24), host.textScale, 'system'), safe.width - 24);
-      const width = Math.min(safe.width, Math.max(target, metric.minWidth + 24));
-      const wrapped = measured(host.measureText(label, width - 24, host.textScale, 'system'), width - 24);
+      const horizontalChrome = 32;
+      const labelWidth = safe.width - horizontalChrome;
+      const metric = measured(host.measureText(label, labelWidth, host.textScale, 'system'), labelWidth);
+      const width = Math.min(safe.width, Math.max(target, Math.ceil(metric.minWidth + horizontalChrome)));
+      const wrapped = measured(host.measureText(label, width - horizontalChrome, host.textScale, 'system'), width - horizontalChrome);
       const height = Math.max(target, wrapped.height + 16);
       let row = escapeRows[escapeRows.length - 1];
       if (!row || row.width + gap + width > safe.width) {
@@ -338,17 +340,19 @@ export function resolveThemeFrameworkLayout(document: ThemeFrameworkDocument, su
         const asset = data.assets.find((asset) => asset.id === node.asset);
         metric = { minWidth: 0, height: asset && 'width' in asset ? (width * asset.height) / asset.width : target };
       } else {
-        const label =
-          node.kind === 'text'
-            ? node.text
-            : node.kind === 'action'
-              ? node.label
-              : (data.settings.find((setting) => setting.key === node.setting)?.label ?? '');
-        metric = measured(
-          host.measureText(label, Math.max(1, width - (node.kind === 'text' ? 0 : 24)), measureScale, tokens.typography.family),
-          Math.max(1, width - (node.kind === 'text' ? 0 : 24)),
-        );
-        metric = { minWidth: metric.minWidth, height: metric.height + (node.kind === 'text' ? 0 : 16) };
+        const setting = node.kind === 'control' ? data.settings.find(({ key }) => key === node.setting) : undefined;
+        const label = node.kind === 'text' ? node.text : node.kind === 'action' ? node.label : (setting?.label ?? '');
+        const border = node.kind === 'action' ? tokens.shape.borderWidth * 2 : 0;
+        const checkbox = setting?.kind === 'boolean';
+        const hasIcon = node.kind === 'action' && data.icons.some(({ role }) => role === node.action);
+        const leading = checkbox ? 19 : hasIcon ? 18 * measureScale + 6 : 0;
+        const labelWidth = Math.max(1, width - (node.kind === 'text' ? 0 : 24 + border + leading));
+        metric = measured(host.measureText(label, labelWidth, measureScale, tokens.typography.family), labelWidth);
+        const fieldHeight = setting && !checkbox ? Math.max(44, 22 * measureScale + 8) + 6 : 0;
+        metric = {
+          minWidth: metric.minWidth,
+          height: Math.max(metric.height, hasIcon ? 18 * measureScale : 0) + (node.kind === 'text' ? 0 : 16 + border + fieldHeight),
+        };
       }
       const contentHeight = Math.max(minimum.minHeight, node.constraints?.minHeight ?? 0, metric.height);
       if (!finite(contentHeight, 0, 1000000)) throw new RangeError('content-budget');
