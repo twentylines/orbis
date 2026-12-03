@@ -13,8 +13,7 @@ export function hasUnmappedLayerChanges(changes: unknown, mountDestinations: Rea
   if (changes === null || (Buffer.isBuffer(changes) && changes.length <= 16 && changes.toString('utf8').trim() === 'null')) return false;
   // Docker can add the exact mountpoint to the image’s writable layer when the path is missing.
   return (
-    !Array.isArray(changes) ||
-    changes.some((change) => change?.Kind !== 1 || typeof change.Path !== 'string' || !mountDestinations.has(change.Path))
+    !Array.isArray(changes) || changes.some((change) => change?.Kind !== 1 || typeof change.Path !== 'string' || !mountDestinations.has(change.Path))
   );
 }
 
@@ -211,9 +210,7 @@ export function createDockerAdoptionPlan(input: {
           host.Links?.length ||
           Object.values(item.NetworkSettings.Networks ?? {}).some((network) => {
             const address = (network as typeof network & { IPAMConfig?: Record<string, unknown> }).IPAMConfig;
-            return (
-              address && Object.entries(address).some(([key, value]) => (key !== 'IPv4Address' && key !== 'IPv6Address') || value !== '')
-            );
+            return address && Object.entries(address).some(([key, value]) => (key !== 'IPv4Address' && key !== 'IPv6Address') || value !== '');
           }) ||
           host.ExtraHosts?.length ||
           host.Dns?.length ||

@@ -317,14 +317,16 @@ test('temporary handoff stays available through an active job and drains after v
   let state = 'running';
   let maintenance = 'checking';
   let queueReady = false;
-  const upstream = await listen(http.createServer((request, response) => {
-    if (request.url === '/api/health') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ status: 'ok', details: { queue: { status: queueReady ? 'up' : 'down' } } }));
-    } else {
-      response.end('Orbis');
-    }
-  }));
+  const upstream = await listen(
+    http.createServer((request, response) => {
+      if (request.url === '/api/health') {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', details: { queue: { status: queueReady ? 'up' : 'down' } } }));
+      } else {
+        response.end('Orbis');
+      }
+    }),
+  );
   const responder = createMaintenanceServer({
     temporaryHandoff: true,
     coreProgressBinding: `${id}:${targetTag}:${'a'.repeat(64)}`,
@@ -333,7 +335,7 @@ test('temporary handoff stays available through an active job and drains after v
     upstream: { hostname: '127.0.0.1', port: upstream },
   });
   const port = await listen(responder);
-  const origin = 'http://127.0.0.1:' + port;
+  const origin = `http://127.0.0.1:${port}`;
   const probe = '/_orbis/responder-readiness';
   assert.equal((await fetch(origin + probe)).status, 503);
   for (const route of ['/', '/updates']) {
@@ -341,7 +343,7 @@ test('temporary handoff stays available through an active job and drains after v
     assert.equal(result.headers.get('X-Orbis-Update'), '1');
     assert.match(await result.text(), new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));
   }
-  assert.equal((await fetch(origin + probe + '?state=ready', { method: 'POST' })).status, 204);
+  assert.equal((await fetch(`${origin + probe}?state=ready`, { method: 'POST' })).status, 204);
   assert.equal((await fetch(origin + probe)).status, 204);
   state = 'complete';
   phase = null;
@@ -355,7 +357,7 @@ test('temporary handoff stays available through an active job and drains after v
     assert.ok(Date.now() < deadline, 'readiness must drain once the controller is usable');
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert.equal(await (await fetch(origin + '/updates', { headers: { Accept: 'text/html' } })).text(), 'Orbis');
+  assert.equal(await (await fetch(`${origin}/updates`, { headers: { Accept: 'text/html' } })).text(), 'Orbis');
   await end;
 });
 

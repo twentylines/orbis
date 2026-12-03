@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -19,6 +20,11 @@ const urn = 'sample:catalogue';
 const targetHostPath = '/opt/orbis/app-data/catalogue/sample';
 const sourceId = 'b'.repeat(64);
 const reviews = { sourceId, target: urn, reviewId: 'c'.repeat(64), installId: 'd1111111-1111-4111-8111-111111111111' };
+
+function fixtureEntry<T>(value: T | undefined): T {
+  assert(value !== undefined, 'Missing Docker fixture entry');
+  return value;
+}
 
 function container(number: number, source: boolean, service: string, type: 'bind' | 'volume' = 'bind') {
   const id = createHash('sha256').update(String(number)).digest('hex');
@@ -93,7 +99,7 @@ test('maps private database and web services together, including a local named s
 
 test('rejects an incompatible database image and a partial Compose project', () => {
   const incompatible = fixture(true);
-  incompatible.sources[1]!.Image = `sha256:${'e'.repeat(64)}`;
+  fixtureEntry(incompatible.sources[1]).Image = `sha256:${'e'.repeat(64)}`;
   expect(() => createDockerAdoptionPlan(incompatible)).toThrow('different image digests');
   const partial = fixture(true);
   partial.targets.pop();
@@ -104,7 +110,7 @@ test('accepts Docker’s empty address fields on prepared containers and rejects
   const input = fixture(true);
   const addresses = { IPv4Address: '', IPv6Address: '' };
   for (const target of input.targets) {
-    Object.assign(Object.values(target.NetworkSettings.Networks)[0]!, { IPAMConfig: addresses });
+    Object.assign(fixtureEntry(Object.values(target.NetworkSettings.Networks)[0]), { IPAMConfig: addresses });
   }
   expect(createDockerAdoptionPlan(input).storage).toHaveLength(2);
   addresses.IPv4Address = '172.30.0.9';
@@ -129,33 +135,34 @@ test('treats a root bind as shared storage and an empty Docker path as unresolve
 
 test('rejects changed secrets, proxy labels, previously started targets and shared storage', () => {
   const changed = fixture();
-  changed.targets[0]!.Config.Env = ['DB_PASSWORD=other'];
+  fixtureEntry(changed.targets[0]).Config.Env = ['DB_PASSWORD=other'];
   expect(() => createDockerAdoptionPlan(changed)).toThrow('Runtime settings differ');
   const started = fixture();
-  started.targets[0]!.State.StartedAt = '2026-12-03T00:01:00Z';
+  fixtureEntry(started.targets[0]).State.StartedAt = '2026-12-03T00:01:00Z';
   expect(() => createDockerAdoptionPlan(started)).toThrow('never started');
   const proxy = fixture();
-  proxy.sources[0]!.Config.Labels['traefik.http.routers.web.rule'] = 'fixture';
+  fixtureEntry(proxy.sources[0]).Config.Labels['traefik.http.routers.web.rule'] = 'fixture';
   expect(() => createDockerAdoptionPlan(proxy)).toThrow('proxy routing');
   const shared = fixture(true);
-  shared.sources[1]!.Mounts[0]!.Source = shared.sources[0]!.Mounts[0]!.Source;
+  const [first, second] = shared.sources;
+  fixtureEntry(fixtureEntry(second).Mounts[0]).Source = fixtureEntry(fixtureEntry(first).Mounts[0]).Source;
   expect(() => createDockerAdoptionPlan(shared)).toThrow('Overlapping or shared');
 });
 
 test('refuses an ambiguous service match and binds the actual network aliases to the review', () => {
   const ambiguous = fixture(true);
-  ambiguous.targets[1]!.Config.Labels['com.docker.compose.service'] = 'web';
+  fixtureEntry(ambiguous.targets[1]).Config.Labels['com.docker.compose.service'] = 'web';
   expect(() => createDockerAdoptionPlan(ambiguous)).toThrow('do not map uniquely');
   const original = fixture();
   const before = createDockerAdoptionPlan(original);
-  const network = Object.values(original.targets[0]!.NetworkSettings.Networks)[0]!;
+  const network = fixtureEntry(Object.values(fixtureEntry(original.targets[0]).NetworkSettings.Networks)[0]);
   network.Aliases = ['web', 'updated-alias'];
   expect(createDockerAdoptionPlan(original).reviewId).not.toBe(before.reviewId);
 });
 
 test('stopping the source without disabling its Docker restart policy is insufficient', () => {
   const active = fixture();
-  active.sources[0]!.HostConfig.RestartPolicy = { Name: 'always' };
+  fixtureEntry(active.sources[0]).HostConfig.RestartPolicy = { Name: 'always' };
   expect(() => createDockerAdoptionPlan(active)).toThrow('disable its Docker restart policy');
 });
 
@@ -188,7 +195,7 @@ function archive(entries: { name: string; type: string; content?: string }[]) {
     header.write(file.type, 156);
     header.write('ustar\0' + '00', 257);
     const sum = header.reduce((prior, byte) => prior + byte, 0);
-    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
     pieces.push(header, value, Buffer.alloc((512 - (value.length % 512)) % 512));
   }
   return Readable.from([Buffer.concat([...pieces, Buffer.alloc(1024)])]);

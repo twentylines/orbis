@@ -31,7 +31,7 @@ function resolvePackagePath(names: ReadonlyMap<string, PackageLinkEntry>, select
     const row = names.get(name);
     if (row?.symlink !== undefined) {
       if (!portablePackageLink(row.symlink) || ++links > 64) throw fail();
-      const key = name + '/' + pending.join('/');
+      const key = `${name}/${pending.join('/')}`;
       if (seen.has(key)) throw fail();
       seen.add(key);
       pending = [...row.symlink.split('/'), ...pending];
@@ -156,7 +156,7 @@ async function readAppPackageFile(root: string, selected: string, maximum: numbe
     for (const item of links)
       if (fileIdentity(await fs.promises.lstat(item.name)) !== item.identity || (await fs.promises.readlink(item.name)) !== item.target) throw fail();
     const bytes = Buffer.from(buffer.subarray(0, length));
-    return { bytes, contentType, etag: '"' + createHash('sha256').update(bytes).digest('hex') + '"' };
+    return { bytes, contentType, etag: `"${createHash('sha256').update(bytes).digest('hex')}"` };
   } finally {
     await close();
   }

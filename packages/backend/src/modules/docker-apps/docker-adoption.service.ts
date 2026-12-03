@@ -357,12 +357,7 @@ export class DockerAdoptionService {
       !(await this.applications.readCurrentFreshInstallCommit(receipt))
     )
       throw adoptionError('The selected app needs a verified stopped catalogue installation without migration scripts.');
-    if (
-      path.basename(selectedConfig.path) !== 'config.json' ||
-      !selectedConfig.content ||
-      !installedCompose.content ||
-      !selectedCompose.content
-    )
+    if (path.basename(selectedConfig.path) !== 'config.json' || !selectedConfig.content || !installedCompose.content || !selectedCompose.content)
       throw adoptionError('Choose the matching installed Runtipi-format package from the selected catalogue.');
     const metadata = JSON.parse(installedConfig.toString('utf-8')) as { tipi_version?: number; version?: string };
     if (

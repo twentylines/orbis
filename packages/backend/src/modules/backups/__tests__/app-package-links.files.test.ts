@@ -36,7 +36,7 @@ async function fixture() {
   } as unknown as ConfigurationService;
   const filesystem = new FilesystemService(logger);
   vi.spyOn(filesystem, 'getSafeFilePath').mockImplementation((name) => {
-    if (name !== root && !name.startsWith(root + '/')) throw new Error('Outside fixture');
+    if (name !== root && !name.startsWith(`${root}/`)) throw new Error('Outside fixture');
     return name;
   });
   const store = new AppStoreFilesManager(configuration, filesystem, logger, { slug: 'store' } as AppStore);
@@ -84,7 +84,7 @@ it('takes and reopens a linked baseline, publishes a linked target and rolls met
   stage = await AppUpdateStage.create(input);
   await f.store.stageAppUpdate(urn, stage.targetDirectory);
   await stage.stageTarget('services: {}', 'NEW=true');
-  await stage.recordPulledImages({ activationSha256: 'a'.repeat(64), imageIds: { web: 'sha256:' + 'b'.repeat(64) } });
+  await stage.recordPulledImages({ activationSha256: 'a'.repeat(64), imageIds: { web: `sha256:${'b'.repeat(64)}` } });
   const baseline = await stage.readOriginalBaseline();
   expect(await fs.promises.readlink(path.join(baseline.metadata, 'metadata/logo.jpg'))).toBe('real.jpg');
   await stage.recordContext({

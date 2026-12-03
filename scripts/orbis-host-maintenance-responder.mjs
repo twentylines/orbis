@@ -700,8 +700,7 @@ export function createMaintenanceServer(options = {}) {
       }
     : undefined;
   const forward =
-    options.proxy ??
-    ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable, onEventStream }));
+    options.proxy ?? ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable, onEventStream }));
   let draining = temporaryHandoff;
   const server = http.createServer(async (request, response) => {
     try {

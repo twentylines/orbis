@@ -56,14 +56,7 @@ export const dockerAppGroup = (container: Dockerode.ContainerInfo) => {
 };
 
 export const dockerContainerDefinition = (value: Dockerode.ContainerInspectInfo) =>
-  dockerAppHash([
-    value.Id,
-    value.Name,
-    value.Image,
-    value.Config,
-    value.HostConfig,
-    orderedDockerMounts(value.Mounts),
-  ]);
+  dockerAppHash([value.Id, value.Name, value.Image, value.Config, value.HostConfig, orderedDockerMounts(value.Mounts)]);
 
 export function dockerAppSummary(id: string, containers: Dockerode.ContainerInspectInfo[]): DockerApp {
   const first = containers[0];
