@@ -198,7 +198,13 @@ describe('account theme pack lifecycle with real files', () => {
     }
 
     const restarted = new ThemePacksService(config);
-    expect((await restarted.restoreBackupSnapshot(8, saved)).state).toEqual(saved.state);
+    const stage = vi.spyOn(fs, 'mkdtemp');
+    try {
+      expect((await restarted.restoreBackupSnapshot(8, saved)).state).toEqual(saved.state);
+      expect(stage).not.toHaveBeenCalled();
+    } finally {
+      stage.mockRestore();
+    }
     await expect(fs.lstat(retired)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await restarted.backupSnapshot(8)).toEqual(saved);
     expect(await restarted.backupSnapshot(7)).toEqual(saved);

@@ -293,8 +293,19 @@ export class ThemePacksService {
     return this.stageData(userId, manifest, data);
   }
 
+  private async hasVerifiedAsset(userId: number, manifest: ThemePackManifest) {
+    try {
+      await this.installedAsset(userId, manifest);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
   private async stageData(userId: number, manifest: ThemePackManifest, data: Buffer) {
     validateThemeAsset(manifest, data);
+    if (await this.hasVerifiedAsset(userId, manifest)) return;
     const folder = await this.directory(userId, [manifest.id], true);
     const temporary = await fs.mkdtemp(path.join(folder, '.install-'));
     const target = path.join(folder, manifest.version);
@@ -307,11 +318,7 @@ export class ThemePacksService {
         await image.close();
       }
       validateThemeAsset(manifest, await this.readPrivate(path.join(temporary, manifest.wallpaper), 4_194_304));
-      try {
-        await this.directory(userId, [manifest.id, manifest.version]);
-        validateThemeAsset(manifest, await this.readPrivate(path.join(target, manifest.wallpaper), 4_194_304));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!(await this.hasVerifiedAsset(userId, manifest))) {
         await this.syncDirectory(temporary);
         await fs.rename(temporary, target);
         await this.syncDirectory(folder);
