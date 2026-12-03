@@ -495,7 +495,7 @@ function watchCoreUpdate() {
     if (!job) unavailableSince ??= Date.now();
     sentinel.hidden =
       !sentinelAvailable || !(lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000));
-    return Boolean(job && ['queued', 'running', 'recovering'].includes(job.state));
+    return job?.state === 'complete' || job?.state === 'failed';
   }
 
   async function controllerReady() {
@@ -530,8 +530,9 @@ function watchCoreUpdate() {
     }
     checking = true;
     clearTimeout(timer);
-    const [active, ready] = await Promise.all([updateProgress(), controllerReady()]);
-    if (ready && !active) {
+    // An answering controller can still be the source release. Only check its
+    // readiness after this page sees the bound update reach a terminal state.
+    if ((await updateProgress()) && (await controllerReady())) {
       returnToOrbis();
       return;
     }

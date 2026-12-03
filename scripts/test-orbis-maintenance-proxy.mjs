@@ -175,6 +175,8 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   const events = new Map();
   const deadlines = new Set();
   const pollDelays = [];
+  const browserProbes = [];
+  let bypassResponder = false;
   let now = 0;
   const noop = () => undefined;
   runInNewContext(script, {
@@ -182,7 +184,14 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     window: { addEventListener: (type, listener) => events.set(type, listener) },
     location: { hostname: 'orbis.example', href: pageUrl, reload: () => reopened.resolve() },
     sessionStorage: { getItem: (key) => storage.get(key) ?? null, removeItem: (key) => storage.delete(key) },
-    fetch: (url, options) => fetch(new URL(url, base), { ...options, headers: { ...options.headers, cookie: 'session=fixture' } }),
+    fetch(url, options) {
+      const target = new URL(url, base);
+      if (target.pathname !== '/api/system/core-update-progress') {
+        browserProbes.push(target.pathname);
+        if (bypassResponder) target.port = upstream;
+      }
+      return fetch(target, { ...options, headers: { ...options.headers, cookie: 'session=fixture' } });
+    },
     setTimeout(run, delay) {
       if (delay === 2500) {
         const deadline = { run };
@@ -203,7 +212,10 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     scheduled = nextPoll();
     run();
     if (event) events.get(event)({ type: event });
-    await scheduled.promise;
+    await Promise.race([
+      scheduled.promise,
+      reopened.promise.then(() => assert.fail('Orbis reopened before verifying the current update and workspace')),
+    ]);
   }
   await scheduled.promise;
   assert.equal(elements['#status'].textContent, 'Checking update progress');
@@ -264,7 +276,13 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(elements['#status'].textContent, 'Starting Orbis');
   assert.equal(storage.get(storageSlot), marker);
   job = null;
+  browserProbes.length = 0;
+  // The proxy can switch while a browser still has the update page open.
+  // A reachable workspace must not supersede missing progress.
+  bypassResponder = true;
   await advance('online');
+  bypassResponder = false;
+  assert.deepEqual(browserProbes, []);
   assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
   assert.equal(storage.get(storageSlot), marker);
   operationReady = false;
