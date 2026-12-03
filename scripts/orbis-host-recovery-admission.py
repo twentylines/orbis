@@ -1887,6 +1887,22 @@ def _active_edge_generation():
     return target.partition('/')[2]
 
 
+def _verify_retained_local_edge(generation, approved, installed, receipt_sha, facts, ca):
+    if (type(approved) is not dict or set(approved) != set(installed)
+            or not valid_hash(approved['packageSha256']) or not valid_hash(approved['profileSha256'])
+            or type(approved['sourceCommit']) is not str or not re.fullmatch(r'[a-f0-9]{40}', approved['sourceCommit'])
+            or _order(approved['version']) >= _order(installed['version'])):
+        raise _origin_fail()
+    sentinel = load('orbis-sentinel-install.py', 'orbis_origin_retained_local_installer')
+    result = sentinel._installed_recovery_command(
+        '--export-recovery-https-ca', ORIGIN_EDGE_ROOT, (generation,), timeout=30)
+    expected = {'origin': LOCAL_RECOVERY_ORIGIN, 'caCertificatePem': ca,
+                'caCertificateSha256': facts['trustSha256'], 'leafExpiresAtSec': facts['leafExpiresAtSec'],
+                'receiptSha256': receipt_sha}
+    if result is None or _metadata(result[1]) != expected:
+        raise _origin_fail()
+
+
 def _origin_guard_spec(hostname):
     body = {'http': {'routers': {}}, 'tls': {'options': {'orbis-recovery-strict': {'sniStrict': True}}}}
     for name, port in zip(ORIGIN_GUARD_NAMES, ('web', 'websecure')):
@@ -2422,7 +2438,7 @@ class OriginObservations:
                     or not valid_hash(approval.get('approvalId'))
                     or review.get('schema') != 'orbis.sentinel-recovery-https-review.v1'
                     or any(review.get(key) != item for key,item in expected_owner.items())
-                    or review.get('requestSha256') != digest(edge_request.body) or review.get('package') != expected_package
+                    or review.get('requestSha256') != digest(edge_request.body)
                     or any(view.get(key) != item for key,item in expected_owner.items())
                     or (view['root'], view['context'], view['daemon']) != (str(self.root), self.context, request['daemon'])
                     or view['profile'] != configured or configured['origin'] != request['origin']
@@ -2435,6 +2451,12 @@ class OriginObservations:
                     raise _origin_fail()
             elif view['mode'] != 'import':
                 raise _origin_fail()
+
+            if review.get('package') != expected_package:
+                if not local:
+                    raise _origin_fail()
+                _verify_retained_local_edge(generation, review.get('package'), expected_package,
+                                            request['edge']['receiptSha256'], facts, ca)
 
             def verify():
                 if _active_edge_generation() != generation:

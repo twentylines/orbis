@@ -150,6 +150,33 @@ class IngressTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 P._local_edge_scope(candidate, profile, rotated)
 
+    def test_retained_local_edge_uses_the_exact_installed_sentinel_export(self):
+        installed = {'version': '0.1.0-dev.32', 'sourceCommit': 'd' * 40,
+                     'packageSha256': 'e' * 64, 'profileSha256': 'f' * 64}
+        retained = {'version': '0.1.0-dev.30', 'sourceCommit': 'a' * 40,
+                    'packageSha256': 'b' * 64, 'profileSha256': 'c' * 64}
+        facts = {'trustSha256': '1' * 64, 'leafExpiresAtSec': 1234567890}
+        receipt_sha = '2' * 64
+        ca = 'fixture public certificate'
+        export = {'origin': P.LOCAL_RECOVERY_ORIGIN, 'caCertificatePem': ca,
+                  'caCertificateSha256': facts['trustSha256'], 'leafExpiresAtSec': facts['leafExpiresAtSec'],
+                  'receiptSha256': receipt_sha}
+        with mock.patch.object(P, 'load') as load:
+            command = load.return_value._installed_recovery_command
+            command.return_value = (0, json.dumps(export).encode())
+            P._verify_retained_local_edge(OPERATION, retained, installed, receipt_sha, facts, ca)
+            command.assert_called_once_with('--export-recovery-https-ca', P.ORIGIN_EDGE_ROOT, (OPERATION,), timeout=30)
+            for invalid in (None, (0, json.dumps({**export, 'receiptSha256': '3' * 64}).encode()),
+                            (0, json.dumps({**export, 'origin': ORIGIN_URL}).encode())):
+                command.return_value = invalid
+                with self.subTest(export=invalid), self.assertRaises(ValueError):
+                    P._verify_retained_local_edge(OPERATION, retained, installed, receipt_sha, facts, ca)
+            command.reset_mock()
+            with self.assertRaises(ValueError):
+                P._verify_retained_local_edge(OPERATION, {**retained, 'version': '0.1.0-dev.33'},
+                                              installed, receipt_sha, facts, ca)
+            command.assert_not_called()
+
     def test_guard_is_exact_and_leaves_acme_and_internal_redirect(self):
         routes = active_routers()
         routes['web-to-websecure@internal'] = {'entryPoints': ['web'], 'rule': 'HostRegexp(`^.+$`)',
