@@ -8,8 +8,7 @@
   pointer-events: none;
   isolation: isolate;
 }
-.orbis-interstellar > img,
-.orbis-interstellar-near {
+.orbis-interstellar > img {
   position: absolute;
   left: -8%;
   top: -8%;
@@ -18,9 +17,7 @@
   height: 116%;
   max-width: none;
   will-change: transform;
-}
-.orbis-interstellar > img {
-  animation: orbis-interstellar-drift 90s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  animation: orbis-nebula-clouds 28s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
   animation-delay: var(--orbis-interstellar-delay, 0ms);
   object-fit: cover;
   object-position: center;
@@ -31,27 +28,6 @@
   }
 }
 
-.orbis-interstellar-near {
-  fill: #dce8f7;
-  animation: orbis-interstellar-stars 70s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
-  animation-delay: var(--orbis-interstellar-delay, 0ms);
-}
-@keyframes orbis-interstellar-drift {
-  from {
-    transform: translate3d(-0.4%, 0.2%, 0) scale(1.01);
-  }
-  to {
-    transform: translate3d(0.4%, -0.2%, 0) scale(1.025);
-  }
-}
-@keyframes orbis-interstellar-stars {
-  from {
-    transform: translate3d(0.8%, -0.4%, 0) scale(1);
-  }
-  to {
-    transform: translate3d(-1.2%, 0.8%, 0) scale(1.04);
-  }
-}
 .orbis-interstellar[data-scene="nebula"] {
   background: #05080e;
 }
@@ -64,14 +40,6 @@
   opacity: 0.65;
   transition: background-color 440ms ease;
 }
-.orbis-interstellar[data-scene="nebula"] > img {
-  animation-name: orbis-nebula-clouds;
-  animation-duration: 28s;
-}
-.orbis-interstellar[data-scene="nebula"] .orbis-interstellar-near {
-  animation-name: orbis-nebula-stars;
-  animation-duration: 44s;
-}
 @keyframes orbis-nebula-clouds {
   from {
     transform: translate3d(-1%, 0.6%, 0) scale(1.02);
@@ -80,22 +48,14 @@
     transform: translate3d(1%, -0.6%, 0) scale(1.1);
   }
 }
-@keyframes orbis-nebula-stars {
-  from {
-    transform: translate3d(0.8%, -0.4%, 0) scale(1);
-  }
-  to {
-    transform: translate3d(-1.2%, 0.8%, 0) scale(1.18);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  :root .orbis-interstellar[data-scene] > :is(img, svg) {
+  :root .orbis-interstellar[data-scene] > img {
     animation: none;
     will-change: auto;
   }
 }
 
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-interstellar > :is(img, svg) {
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-interstellar > img {
   animation: none;
   will-change: auto;
 }

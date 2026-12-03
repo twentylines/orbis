@@ -235,7 +235,7 @@ export function StartupSurface({
       ) : (!setupSpace || prepareWallpaper || landing || morph) && current ? (
         <WallpaperLayer choice={current} />
       ) : null}
-      {morph ? null : <InterstellarBackdrop variant={setupSpace || setupSigningIn ? 'nebula' : 'starfield'} />}
+      {morph ? null : <InterstellarBackdrop variant={setupSpace || setupSigningIn ? 'nebula' : 'ambient'} />}
       <div className="orbis-startup-content">
         <div
           ref={galaxy}

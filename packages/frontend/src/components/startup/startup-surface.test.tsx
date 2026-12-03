@@ -90,7 +90,7 @@ test('setup and ordinary loading show one status and a scan without duplicate br
   expect(setup).toContain('data-centered-loading="true"');
 });
 
-test('initial loading uses the animated interstellar scene and shared scanning light without a canvas', () => {
+test('initial loading uses the ambient backdrop and shared scanning light without particles', () => {
   const loading = renderToStaticMarkup(<StartupSurface initial appearance={defaultDesktopPreferences} />);
   expect(loading).toContain('orbis-startup-loading-space');
   expect(loading).toContain('orbis-startup-mark');
@@ -100,7 +100,9 @@ test('initial loading uses the animated interstellar scene and shared scanning l
   expect(loading).toContain('data-desktop-mode="light"');
   expect(loading).not.toContain('depth-travel');
   expect(loading).toContain('orbis-interstellar');
-  expect(loading).toContain('/startup/starfield-v1.svg');
+  expect(loading).toContain('data-scene="ambient"');
+  expect(loading).not.toContain('orbis-interstellar-near');
+  expect(loading).not.toContain('/startup/starfield-v1.svg');
   expect(loading).toContain('orbis-startup-scan');
   expect(loading).toContain('data-known="false"');
   expect(loading).not.toContain('loading-galaxy-particles');
@@ -128,6 +130,7 @@ test('workspace and first setup use the same dot mark while measured operations 
   expect(setup.match(/class="orbis-logo-dot-group"/g)).toHaveLength(16);
   expect(setup).toContain('data-variation="setup"');
   expect(setup).toContain('orbis-interstellar');
+  expect(setup).not.toContain('orbis-interstellar-near');
   expect(setup).toContain('orbis-startup-scan');
   expect(setup).not.toContain('loading-galaxy-particles');
   expect(setup).toContain('data-first-boot="true"');
