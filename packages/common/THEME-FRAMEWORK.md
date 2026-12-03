@@ -1,6 +1,6 @@
 # Theme framework contract v1
 
-This is an inactive contract foundation. It does not make framework packages installable, enable a renderer or add a catalogue. `themeFrameworkRuntimeAvailable` is `false`. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. No package JavaScript, hooks, CSS, selectors, HTML, remote asset URLs or arbitrary action arguments are accepted.
+The framework provides an operator catalogue, package review and account-scoped installation. `themeFrameworkRuntimeAvailable` is `false` while rendering and application are gated. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. No package JavaScript, hooks, CSS, selectors, HTML, remote asset URLs or arbitrary action arguments are accepted.
 
 ## Entry points
 
@@ -28,6 +28,14 @@ Structural validation enforces types, enums, field limits, fixed file syntax and
 The operator archive review checks a downloaded package against the current catalogue. It accepts gzip-compressed USTAR with `theme.json` first, and ZIP with stored or deflated members in any order. Each archive must include one regular file at the exact path of every declared asset. Directory entries are optional and must be parents of declared assets. The reader verifies package and asset lengths and SHA-256, plus ZIP entry names, compression metadata and checksums. It checks media headers and actual decoding. FFmpeg verifies raster dimensions and audio sample counts, and the WOFF2 decoder verifies font decompression. Both tools ship in the Core image. Decoding has time and output limits. Font scratch files are removed after review.
 
 Asset descriptors use local paths beneath `assets/` for PNG/JPEG/WebP raster images and icons, WOFF2 fonts and MP3/OGG/WAV audio. The limits are 128 assets, 8 MiB per asset and 64 MiB total. Fonts have a 4 MiB limit. Icons have a 1 MiB and 1024×1024 limit. Raster images may contain up to 33,554,432 pixels and audio may last up to 30 seconds. Actual decoded audio duration must be within 100 milliseconds of the manifest value. Archive review returns verification metadata. The renderer remains gated until runtime admission is available.
+
+## Installed versions
+
+The operator session API installs a catalogue version at `POST /api/theme-framework/packages/{id}/{version}/install`. Orbis writes verified assets to private account storage and publishes the version only after the checked manifest and all asset files are in place. Installing a newer version retains one previous version for rollback. The account registry has room for up to 12 packages and 256 MiB of verified storage including retained versions.
+
+`GET /api/theme-framework/installed` lists current and retained versions. Use `POST /api/theme-framework/installed/{id}/{version}/rollback` with the exact retained version. Use `DELETE /api/theme-framework/installed/{id}/{version}` with the current version. Repeating a completed rollback or removal leaves its outcome in place. Deferred cleanup retries on the next package mutation.
+
+Manifest and asset reads are restricted to the current installed version in the operator session's account. The server checks the stored manifest and declared hash before serving bytes. Installed package operations have no effect on the active appearance while the runtime is gated.
 
 ## Stable registry and core behaviour
 

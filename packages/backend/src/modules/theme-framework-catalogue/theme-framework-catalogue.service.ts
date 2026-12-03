@@ -3,7 +3,8 @@ import { validateThemeFrameworkCatalogue, type ThemeFrameworkCatalogue } from '@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { downloadFrameworkPackage, inspectFrameworkArchive } from './theme-framework-package';
+import { themeFrameworkRuntimeAvailable } from '@runtipi/common/schemas/theme-framework-registry';
+import { downloadFrameworkPackage, inspectFrameworkArchive, type CatalogueTheme, type FrameworkAssetSink } from './theme-framework-package';
 import { ThemeDecoderUnavailable } from './theme-framework-media';
 
 export const THEME_CATALOGUE_URL = 'https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json';
@@ -40,24 +41,33 @@ export class ThemeFrameworkCatalogueService {
     return result;
   }
 
-  private async reviewPackage(id: string, version: string) {
+  async findPackage(id: string, version: string) {
     const snapshot = await this.read();
     if (snapshot.status !== 'ready' || !snapshot.catalogue) throw new ServiceUnavailableException('The theme catalogue is unavailable.');
     const theme = snapshot.catalogue.themes.find((item) => item.id === id && item.version === version);
     if (!theme) throw new NotFoundException('This theme version is not in the current catalogue.');
+    return theme;
+  }
+
+  async inspectPackage(theme: CatalogueTheme, acceptAsset?: FrameworkAssetSink) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-theme-'));
     const file = path.join(directory, 'package');
     const signal = AbortSignal.timeout(30_000);
     try {
       await downloadFrameworkPackage(theme, file, signal);
-      const document = await inspectFrameworkArchive(file, theme, signal);
-      return { state: 'archive-verified', id: document.id, version: document.version, assets: document.assets.length } as const;
+      return await inspectFrameworkArchive(file, theme, signal, acceptAsset);
     } catch (error) {
       if (error instanceof ThemeDecoderUnavailable) throw new ServiceUnavailableException('Theme media verification is unavailable on this server.');
+      if (error instanceof ServiceUnavailableException) throw error;
       throw new UnprocessableEntityException('The theme archive could not be verified against the catalogue and its manifest.');
     } finally {
       await fs.rm(directory, { recursive: true });
     }
+  }
+
+  private async reviewPackage(id: string, version: string) {
+    const document = await this.inspectPackage(await this.findPackage(id, version));
+    return { state: 'archive-verified', id: document.id, version: document.version, assets: document.assets.length } as const;
   }
 
   private async refresh() {
@@ -157,7 +167,7 @@ export class ThemeFrameworkCatalogueService {
       status: this.cached ? (checkedNow < this.cached.checkedAt || checkedNow - this.cached.checkedAt >= TTL_MS ? 'stale' : 'ready') : 'unavailable',
       catalogue: this.cached ? structuredClone(this.cached.value) : null,
       checkedAt: this.cached ? new Date(this.cached.checkedAt).toISOString() : null,
-      runtimeAvailable: false,
+      runtimeAvailable: themeFrameworkRuntimeAvailable,
       authoringUrl: THEME_AUTHORING_URL,
     } as const;
   }

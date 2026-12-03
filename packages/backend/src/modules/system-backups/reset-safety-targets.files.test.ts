@@ -782,11 +782,15 @@ it.each(['database', 'target'] as const)(
 );
 
 it('encrypts every exact root, absent account target, saved wallpaper and nested theme file without visiting excluded data', async () => {
+  await put('state/theme-packs/7/.framework/payload-fixture/asset-sample', 'framework image');
   const result = await authorized(writeResetSafetyTargets);
   const names = result.targets.map((entry) => entry.name);
   for (const name of resetTargetNames(journal)) expect(names).toContain(name);
   expect(names).toContain('theme-packs/7/nested');
   expect(names).toContain('theme-packs/7/nested/asset.bin');
+  const framework = result.targets.find((entry) => entry.name === 'theme-packs/7/.framework/payload-fixture/asset-sample');
+  if (framework?.type !== 'file') throw new Error('Missing framework asset');
+  expect(framework.plaintextSha256).toBe(digest('framework image'));
   expect(result.targets.find((entry) => entry.name === 'desktop/8.json')).toEqual({ name: 'desktop/8.json', type: 'absent' });
   const saved = result.targets.find((entry) => entry.name === 'wallpapers/7.image.saved');
   if (saved?.type !== 'file') throw new Error('Missing saved wallpaper');

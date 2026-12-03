@@ -108,9 +108,13 @@ it('erases a root-level preference through its own same-directory stage', async 
 it('removes matching directory targets recursively but preserves sibling entries', async () => {
   const target = await file('state/theme-packs/7/custom/asset');
   const kept = await file('state/theme-packs/8/custom/asset');
+  const framework = await file('state/theme-packs/7/.framework/payload-fixture/asset-sample');
+  const keptFramework = await file('state/theme-packs/8/.framework/payload-fixture/asset-sample');
   await store().erase(journal(), [path.join(state, 'theme-packs/7')]);
   expect(await exists(path.dirname(path.dirname(target)))).toBe(false);
+  expect(await exists(framework)).toBe(false);
   expect(await fs.readFile(kept, 'utf8')).toBe('old preference');
+  expect(await fs.readFile(keptFramework, 'utf8')).toBe('old preference');
 });
 
 it('works on a shared legacy state root without changing its permissions', async () => {

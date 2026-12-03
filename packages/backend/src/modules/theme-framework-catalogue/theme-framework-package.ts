@@ -12,6 +12,7 @@ import { openPromise } from 'yauzl';
 import { verifyFrameworkMedia } from './theme-framework-media';
 
 export type CatalogueTheme = ThemeFrameworkCatalogue['themes'][number];
+export type FrameworkAssetSink = (asset: FrameworkAsset, data: Buffer) => Promise<void>;
 const MANIFEST = 'theme.json';
 const MANIFEST_BYTES = 512 * 1024;
 const MAX_ENTRIES = 641;
@@ -195,7 +196,7 @@ async function inspectZip(
   }
 }
 
-export async function inspectFrameworkArchive(file: string, theme: CatalogueTheme, signal: AbortSignal) {
+export async function inspectFrameworkArchive(file: string, theme: CatalogueTheme, signal: AbortSignal, acceptAsset?: FrameworkAssetSink) {
   let document: ThemeFrameworkDocument | undefined;
   let entry: { data: Buffer; offset: number; asset?: FrameworkAsset } | undefined;
   let directories: Set<string> | undefined;
@@ -225,6 +226,8 @@ export async function inspectFrameworkArchive(file: string, theme: CatalogueThem
     if (entry.asset) {
       verifyAssetEnvelope(entry.asset, entry.data);
       await verifyFrameworkMedia(entry.asset, entry.data, signal);
+      signal.throwIfAborted();
+      await acceptAsset?.(entry.asset, entry.data);
     } else {
       document = readManifest(entry.data, theme);
       directories = expectedDirectories(document.assets);

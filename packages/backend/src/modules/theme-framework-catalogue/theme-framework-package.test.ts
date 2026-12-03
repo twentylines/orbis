@@ -1,4 +1,5 @@
 import { LoggerService } from '@/core/logger/logger.service';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { Test } from '@nestjs/testing';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import { essentialFrameworkComponents, frameworkComponentIds, frameworkComponents } from '@runtipi/common/schemas/theme-framework-registry';
@@ -13,6 +14,8 @@ import supertest from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ThemeFrameworkCatalogueController } from './theme-framework-catalogue.controller';
 import { THEME_CATALOGUE_URL, ThemeFrameworkCatalogueService } from './theme-framework-catalogue.service';
+import { ThemeFrameworkInstallController } from './theme-framework-install.controller';
+import { ThemeFrameworkInstallService } from './theme-framework-install.service';
 import { inspectFrameworkArchive, type CatalogueTheme } from './theme-framework-package';
 
 vi.unmock('node:fs');
@@ -157,6 +160,32 @@ function zip(entries: { name: string; data: Buffer; deflate?: boolean; mode?: nu
 
 const zipManifest = () => ({ name: 'theme.json', data: Buffer.from(JSON.stringify(document())), deflate: true });
 const zipAsset = { name: assetPath, data: png };
+
+function availableVersions() {
+  const initial = normal();
+  const value = { ...document(), version: '1.2.4', name: 'Review fixture updated' };
+  const updated = zip([{ name: 'theme.json', data: Buffer.from(JSON.stringify(value)) }, zipAsset]);
+  const original = input(initial);
+  const next: CatalogueTheme = {
+    ...input(updated),
+    version: value.version,
+    name: value.name,
+    package: { ...input(updated).package, url: zipUrl.replace('v1.2.3', 'v1.2.4') },
+  };
+  return { original, next, initial, updated };
+}
+
+function catalogueEntries(themes: CatalogueTheme[]) {
+  return Response.json({ schema: 'orbis.theme-framework-catalogue.v1', themes });
+}
+
+function accountConfig() {
+  return { get: () => ({ dataDir: temporaryDirectory }) } as unknown as ConfigurationService;
+}
+
+function frameworkRoot(account = 7) {
+  return path.join(os.tmpdir(), 'state', 'theme-packs', String(account), '.framework');
+}
 
 let temporaryDirectory: string | undefined;
 
@@ -362,4 +391,181 @@ it('limits archive download to the exact catalogue identity and approved provide
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(await files()).toEqual(before);
   }
+});
+
+it('installs, updates and rolls back actual archives, with versioned same-account reads through the API', async () => {
+  const { original, next, initial, updated } = availableVersions();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(catalogueEntries([original, next]))
+    .mockResolvedValueOnce(body(initial))
+    .mockResolvedValueOnce(body(updated));
+  vi.stubGlobal('fetch', fetcher);
+  const module = await Test.createTestingModule({
+    controllers: [ThemeFrameworkInstallController],
+    providers: [
+      ThemeFrameworkInstallService,
+      ThemeFrameworkCatalogueService,
+      { provide: ConfigurationService, useValue: accountConfig() },
+      { provide: LoggerService, useValue: { debug: vi.fn() } },
+    ],
+  }).compile();
+  const app = module.createNestApplication();
+  app.setGlobalPrefix('/api');
+  app.use((request: Request, _response: ExpressResponse, pass: NextFunction) => {
+    const actor = request.get('X-Fixture-Actor');
+    if (actor) {
+      request.user = { id: actor === 'other-account' ? 8 : 7, operator: actor !== 'member' } as Request['user'];
+      request.authMethod = actor === 'cli' ? 'cli' : 'session';
+    }
+    pass();
+  });
+  await app.init();
+  const client = supertest(app.getHttpServer());
+  const root = '/api/theme-framework';
+  const installed = `${root}/installed/review-fixture`;
+  const pkg = `${root}/packages/review-fixture`;
+  const as = (request: ReturnType<typeof client.get>, actor = 'operator') =>
+    request.set('X-Fixture-Actor', actor).set('Host', 'orbis.example.test').set('Origin', 'http://orbis.example.test');
+  try {
+    await client.get(`${root}/installed`).expect(401);
+    await as(client.get(`${root}/installed`), 'member').expect(403);
+    await as(client.post(`${pkg}/1.2.3/install`), 'cli').expect(403);
+    await as(client.post(`${pkg}/1.2.3/install`))
+      .set('Origin', 'http://other.example.test')
+      .expect(403);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const first = { id: original.id, name: original.name, version: original.version, previousVersion: null };
+    await as(client.get(`${root}/installed`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
+    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const asset = await as(client.get(`${installed}/1.2.3/assets/sample`))
+      .expect('Cache-Control', 'private, no-store')
+      .expect('X-Content-Type-Options', 'nosniff')
+      .expect('Cross-Origin-Resource-Policy', 'same-origin')
+      .expect('Content-Type', 'image/png')
+      .expect('ETag', `"${hash(png)}"`)
+      .expect(200);
+    expect(Buffer.from(asset.body)).toEqual(png);
+    await as(client.get(`${installed}/1.2.3/assets/sample`), 'other-account').expect(404);
+    await expect(new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService()).list(7)).resolves.toEqual({
+      installed: [first],
+      runtimeAvailable: false,
+    });
+    await as(client.post(`${pkg}/1.2.4/install`)).expect(200, {
+      installed: [{ ...first, name: next.name, version: '1.2.4', previousVersion: '1.2.3' }],
+      runtimeAvailable: false,
+    });
+    await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(404);
+    await as(client.delete(`${installed}/1.2.3`)).expect(409);
+    await as(client.get(`${installed}/1.2.4`))
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    for (let retry = 0; retry < 2; retry++) {
+      await as(client.post(`${installed}/1.2.3/rollback`)).expect(200, {
+        installed: [{ ...first, previousVersion: '1.2.4' }],
+        runtimeAvailable: false,
+      });
+    }
+    await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(200);
+    const sibling = path.join(frameworkRoot(), '../legacy-sibling');
+    await fs.writeFile(sibling, 'retain');
+    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(404);
+    await expect(fs.readdir(frameworkRoot())).resolves.toEqual(['registry.json']);
+    await expect(fs.readFile(sibling, 'utf8')).resolves.toBe('retain');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally {
+    await app.close();
+  }
+});
+
+it('cleans a failed partial install and leaves the existing version available', async () => {
+  const { original, next, initial } = availableVersions();
+  const brokenImage = png.subarray(0, 33);
+  const value = { ...document(), version: next.version, name: next.name };
+  const firstAsset = value.assets[0];
+  if (!firstAsset) throw new Error('Missing fixture asset');
+  const missingPixels = 'assets/icons/corrupt.png';
+  value.assets.push({ ...firstAsset, id: 'corrupt', path: missingPixels, bytes: brokenImage.length, sha256: hash(brokenImage) });
+  const bytes = zip([{ name: 'theme.json', data: Buffer.from(JSON.stringify(value)) }, zipAsset, { name: missingPixels, data: brokenImage }]);
+  const broken = { ...next, package: { ...next.package, bytes: bytes.length, sha256: hash(bytes) } };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(catalogueEntries([original, broken]))
+      .mockResolvedValueOnce(body(initial))
+      .mockResolvedValueOnce(body(bytes)),
+  );
+  const service = new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService());
+  const before = await service.install(7, original.id, original.version);
+  const filesBefore = (await fs.readdir(frameworkRoot())).sort();
+  await expect(service.install(7, next.id, next.version)).rejects.toThrow('archive could not be verified');
+  await expect(service.list(7)).resolves.toEqual(before);
+  expect((await fs.readdir(frameworkRoot())).sort()).toEqual(filesBefore);
+  await expect(service.asset(7, original.id, original.version, 'sample')).resolves.toMatchObject({ data: png });
+});
+
+it('rejects changed retained bytes before serving a payload or rolling back to it', async () => {
+  const { original, next, initial, updated } = availableVersions();
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(catalogueEntries([original, next]))
+      .mockResolvedValueOnce(body(initial))
+      .mockResolvedValueOnce(body(updated)),
+  );
+  const service = new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService());
+  await service.install(7, original.id, original.version);
+  const oldPayload = (await fs.readdir(frameworkRoot())).find((name) => name.startsWith('payload-'));
+  if (!oldPayload) throw new Error('Missing retained fixture');
+  const before = await service.install(7, next.id, next.version);
+  await fs.writeFile(path.join(frameworkRoot(), oldPayload, 'asset-sample'), Buffer.alloc(png.length));
+  await expect(service.rollback(7, original.id, original.version)).rejects.toThrow('storage needs a review');
+  await expect(service.list(7)).resolves.toEqual(before);
+  const current = (await fs.readdir(frameworkRoot())).find((name) => name.startsWith('payload-') && name !== oldPayload);
+  if (!current) throw new Error('Missing updated fixture');
+  const target = path.join(frameworkRoot(), current, 'asset-sample');
+  await fs.rm(target);
+  await fs.symlink(path.join(frameworkRoot(), oldPayload, 'asset-sample'), target);
+  await expect(service.asset(7, next.id, next.version, 'sample')).rejects.toThrow('storage needs a review');
+});
+
+it('keeps the current package when publication fails and collects the unpublished payload on retry', async () => {
+  const { original, next, initial, updated } = availableVersions();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(catalogueEntries([original, next]))
+    .mockResolvedValueOnce(body(initial))
+    .mockResolvedValueOnce(body(updated))
+    .mockResolvedValueOnce(body(updated));
+  vi.stubGlobal('fetch', fetcher);
+  const service = new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService());
+  const before = await service.install(7, original.id, original.version);
+  const publish = fs.rename;
+  const registryFile = path.join(frameworkRoot(), 'registry.json');
+  const rename = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (to === registryFile) throw Object.assign(new Error('Fixture publication failure'), { code: 'EIO' });
+    return publish(from, to);
+  });
+  try {
+    await expect(service.install(7, next.id, next.version)).rejects.toThrow('storage needs a review');
+  } finally {
+    rename.mockRestore();
+  }
+  await expect(service.list(7)).resolves.toEqual(before);
+  await expect(service.asset(7, next.id, next.version, 'sample')).rejects.toThrow('unavailable');
+  const orphan = new Set(await fs.readdir(frameworkRoot()));
+  expect(orphan.size).toBe(3);
+  await expect(service.install(7, next.id, next.version)).resolves.toMatchObject({
+    installed: [{ version: next.version, previousVersion: original.version }],
+  });
+  const retained = await fs.readdir(frameworkRoot());
+  expect(retained).toHaveLength(3);
+  expect(retained.filter((name) => orphan.has(name))).toHaveLength(2);
 });
