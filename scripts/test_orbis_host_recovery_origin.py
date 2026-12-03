@@ -536,6 +536,15 @@ class ProtectedOriginTests(unittest.TestCase):
         self.assertEqual(list(self.origin_dir.parent.iterdir()), [self.origin_dir])
         self.assertEqual(self.effects, [])
 
+    def test_guided_register_keeps_existing_recovery_authority_under_manual_review(self):
+        result = self.actor.register_local(self.edge['generation'], self.edge['receiptSha256'],
+                                           custody=CUSTODY, source_check=lambda: None)
+        self.assertEqual(result['phase'], 'awaits-origin-approval')
+        operation = P._origin_operation_path(self.namespace, result['operationId'])
+        self.assertFalse((operation / 'approval.json').exists())
+        self.assertFalse((operation / 'ingress-receipt.json').exists())
+        self.assertEqual(self.effects, [])
+
     def test_rerun_from_a_new_installer_copy_prepares_its_own_review(self):
         check = mock.Mock()
         args = (self.edge['generation'], self.edge['receiptSha256'])
@@ -798,6 +807,62 @@ class InitialOriginTests(unittest.TestCase):
         self.assertFalse((f.namespace / P.HISTORY).exists())
         self.assertFalse((f.namespace / P.ORIGIN_OPERATIONS).exists())
         self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.effects, [])
+
+    def test_guided_register_approves_first_local_ingress_without_stopping_core(self):
+        f = self.fixture
+        args = (f.edge['generation'], f.edge['receiptSha256'])
+        original = f.actor.register_local(*args, custody=CUSTODY, source_check=lambda: None)
+        self.assertEqual(original['phase'], 'ingress-registered')
+        operation = P._origin_operation_path(f.namespace, original['operationId'])
+        approved = (operation / 'approval.json').read_bytes()
+        receipt = (operation / 'ingress-receipt.json').read_bytes()
+        self.assertEqual(json.loads(approved)['reviewSha256'], original['reviewSha256'])
+        self.assertEqual(P.digest(receipt), original['ingressSha256'])
+        self.assertEqual(f.actor.register_local(*args, custody=CUSTODY, source_check=lambda: None), original)
+
+        refreshed = {**CUSTODY, 'hostCopySha256': '4' * 64}
+        successor = f.actor.register_local(*args, custody=refreshed, source_check=lambda: None)
+        self.assertEqual(successor['phase'], 'ingress-registered')
+        self.assertNotEqual(successor['operationId'], original['operationId'])
+        self.assertEqual((operation / 'approval.json').read_bytes(), approved)
+        self.assertEqual((operation / 'ingress-receipt.json').read_bytes(), receipt)
+        self.assertFalse(f.fence.exists())
+        self.assertFalse((f.namespace / P.HISTORY).exists())
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.effects, [])
+
+    def test_guided_registration_refuses_a_different_live_edge_before_writing_approval(self):
+        f = self.fixture
+        args = (f.edge['generation'], f.edge['receiptSha256'])
+        review = f.actor.prepare_local(*args, custody=CUSTODY, source_check=lambda: None)
+        f.observations.registered_edge.side_effect = [f.edge, f.edge, {**f.edge, 'certificateSha256': 'a' * 64}]
+        with self.assertRaises(ValueError):
+            f.actor.register_local(*args, custody=CUSTODY, source_check=lambda: None)
+        operation = P._origin_operation_path(f.namespace, review['operationId'])
+        self.assertFalse((operation / 'approval.json').exists())
+        self.assertFalse((operation / 'ingress-receipt.json').exists())
+        self.assertEqual(f.effects, [])
+
+    def test_guided_registration_resumes_an_approval_written_before_an_interruption(self):
+        f = self.fixture
+        args = (f.edge['generation'], f.edge['receiptSha256'])
+        review = f.actor.prepare_local(*args, custody=CUSTODY, source_check=lambda: None)
+        original_save = f.actor._save
+
+        def interrupt(directory, name, body):
+            original_save(directory, name, body)
+            if name == 'approval.json':
+                raise OSError('Lost reply after approving the exact local route')
+
+        with mock.patch.object(f.actor, '_save', side_effect=interrupt), self.assertRaisesRegex(OSError, 'Lost reply'):
+            f.actor.register_local(*args, custody=CUSTODY, source_check=lambda: None)
+        operation = P._origin_operation_path(f.namespace, review['operationId'])
+        approval = (operation / 'approval.json').read_bytes()
+        self.assertFalse((operation / 'ingress-receipt.json').exists())
+        result = f.actor.register_local(*args, custody=CUSTODY, source_check=lambda: None)
+        self.assertEqual(result['phase'], 'ingress-registered')
+        self.assertEqual((operation / 'approval.json').read_bytes(), approval)
         self.assertEqual(f.effects, [])
 
     def test_stage_commit_and_replay_require_approval_for_the_first_local_admission(self):

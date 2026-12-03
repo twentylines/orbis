@@ -2715,6 +2715,47 @@ class OriginTransition:
             raise _origin_fail()
         return {**binding, 'approvalSha256': digest(approval_body)}
 
+    @staticmethod
+    def _default_local_approval(request, review_body):
+        operation = request['operationId']
+        review_sha = digest(review_body)
+        return canonical({
+            'schema': ORIGIN_APPROVAL,
+            'operationId': operation,
+            'installationId': request['installationId'],
+            'reviewSha256': review_sha,
+            'approvalId': digest(['orbis.recovery-default-local-approval.v1', operation, review_sha]),
+        })
+
+    def _register_default_local(self, directory, namespace, state, root_fd, guard, request, review, review_body,
+                                runtime, modules, verify):
+        if request['schema'] != ORIGIN_LOCAL_REQUEST or guard.read() is not None:
+            raise _origin_fail()
+        history, admission, origin, journal = self._predecessor(namespace, state, request, runtime, modules)
+        if (_origin_previous_hash(history), _origin_previous_hash(admission), origin, journal) != (
+                review['oldHistorySha256'], review['oldAdmissionSha256'], review['oldOrigin'], review['priorJournal']):
+            raise _origin_fail()
+        review_sha = digest(review_body)
+        if history is not None:
+            return {'phase': 'awaits-origin-approval', 'reviewSha256': review_sha}
+        if (review['priorOriginFields'] != {'dotenv': False, 'container': False}
+                or digest(self._required(root_fd, '.env', ORIGIN_MAX_ENV)) != review['oldEnvironmentSha256']):
+            raise _origin_fail()
+
+        saved = self._read(directory, 'approval.json')
+        if saved is not None:
+            return {**self._ingress(directory, request, review, self._approval(directory, request, review_body), verify),
+                    'reviewSha256': review_sha}
+        approved = self._default_local_approval(request, review_body)
+        binding = {'operationId': request['operationId'], 'installationId': request['installationId'],
+                   'reviewSha256': review_sha, 'approvalSha256': digest(approved)}
+
+        def authorize():
+            verify()
+            self._save(directory, 'approval.json', approved)
+
+        return {**self._ingress(directory, request, review, binding, authorize), 'reviewSha256': review_sha}
+
     def _ingress(self, directory, request, review, binding, verify):
         loopback = ORIGIN_LOOPBACKS.get(request['schema'])
         if loopback is not None:
@@ -3114,6 +3155,13 @@ class OriginTransition:
         return self._prepare_loopback(ORIGIN_LOCAL_REQUEST, edge_generation, receipt_sha,
                                       custody=custody, source_check=source_check)
 
+    def register_local(self, edge_generation, receipt_sha, *, custody, source_check):
+        prepared = self.prepare_local(edge_generation, receipt_sha, custody=custody, source_check=source_check)
+        operation = prepared['operationId']
+        result = self.run('register-local', operation, custody=custody, source_check=source_check,
+                          review_sha=prepared['reviewSha256'])
+        return {'operationId': operation, **result}
+
     def prepare_tailscale(self, edge_generation, receipt_sha, *, custody, source_check):
         return self._prepare_loopback(ORIGIN_TAILSCALE_REQUEST, edge_generation, receipt_sha,
                                       custody=custody, source_check=source_check)
@@ -3140,8 +3188,14 @@ class OriginTransition:
                 raise _origin_fail()
             if reviewed['custody'] == custody:
                 return operation
-            if any(self._read(directory, name) is not None for name in ('approval.json', '.approval.json.pending')):
-                raise _origin_fail()
+            retained_approvals = [body for name in ('approval.json', '.approval.json.pending')
+                                  if (body := self._read(directory, name)) is not None]
+            if retained_approvals:
+                if (request['schema'] != ORIGIN_LOCAL_REQUEST or reviewed['oldOrigin'] is not None
+                        or retained_approvals != [self._default_local_approval({**request, 'operationId': operation}, retained)]
+                        or any(self._read(directory, name) is not None for name in (
+                            'intent.json', '.intent.json.pending', 'complete.json', '.complete.json.pending'))):
+                    raise _origin_fail()
         # A new installer copy needs its own review. The old request, review
         # and any future authorization remain tied to their original source.
         return digest({'request': request, 'custody': custody})
@@ -3256,8 +3310,7 @@ class OriginTransition:
 
             review_body = self._required(directory, 'review.json')
             review = _origin_value(review_body)
-            binding = self._approval(directory, request, review_body)
-            if (review_sha != binding['reviewSha256'] or approval_sha != binding['approvalSha256']
+            if (review_sha != digest(review_body)
                     or review.get('schema') != ORIGIN_REVIEW or review['operationId'] != operation
                     or (review['root'], review['context']) != (str(self.root), self.context)
                     or review['installationId'] != request['installationId'] or review['origin'] != request['origin']
@@ -3269,6 +3322,14 @@ class OriginTransition:
                     raise _origin_fail()
             elif (request['dashboardHost'] not in review['dashboardHosts']
                     or _parse_prospective_origin(request['origin']).hostname in review['dashboardHosts']):
+                raise _origin_fail()
+            if command == 'register-local':
+                if approval_sha is not None or phase_sha is not None:
+                    raise _origin_fail()
+                return self._register_default_local(directory, namespace, state, root_fd, guard, request, review,
+                                                    review_body, runtime, modules, verify)
+            binding = self._approval(directory, request, review_body)
+            if approval_sha != binding['approvalSha256']:
                 raise _origin_fail()
             if command == 'ingress' and phase_sha is None and guard.read() is None:
                 return self._ingress(directory, request, review, binding, verify)
@@ -3294,7 +3355,8 @@ class OriginTransition:
 
 def _origin_main(arguments):
     command = argparse.ArgumentParser(description="Prepare the retained Sentinel recovery origin for existing V1 admission.")
-    command.add_argument('phase', choices=('prepare-local', 'prepare-tailscale', 'review', 'ingress', 'stage', 'commit', 'abort'))
+    command.add_argument('phase', choices=('prepare-local', 'register-local', 'prepare-tailscale',
+                                          'review', 'ingress', 'stage', 'commit', 'abort'))
     command.add_argument('operation')
     command.add_argument('--root', type=Path, required=True)
     command.add_argument('--confirm-root', required=True)
@@ -3317,10 +3379,11 @@ def _origin_main(arguments):
         admission = Admission(service)
         with _origin_retained_source(service, args.selection_sha256, args.host_copy_sha256) as (custody, check):
             transition = OriginTransition(admission, OriginObservations(service))
-            if args.phase in ('prepare-local', 'prepare-tailscale'):
+            if args.phase in ('prepare-local', 'register-local', 'prepare-tailscale'):
                 if any(item is not None for item in (args.review_sha256, args.approval_sha256, args.phase_sha256)):
                     raise _origin_fail()
-                prepare = transition.prepare_local if args.phase == 'prepare-local' else transition.prepare_tailscale
+                prepare = {'prepare-local': transition.prepare_local, 'register-local': transition.register_local,
+                           'prepare-tailscale': transition.prepare_tailscale}[args.phase]
                 result = prepare(args.operation, args.edge_receipt_sha256, custody=custody, source_check=check)
             else:
                 if args.edge_receipt_sha256 is not None:

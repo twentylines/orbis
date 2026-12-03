@@ -552,10 +552,17 @@ def prepare_recovery_worker(source, root, context, custody, copy_sha, transport,
     if completed.returncode or len(completed.stdout) > 4096:
         raise ValueError('The installed recovery worker review could not be confirmed')
     review = json.loads(completed.stdout)
-    if (type(review) is not dict or set(review) != {'phase', 'operationId', 'reviewSha256'}
-            or review['phase'] != 'awaits-origin-approval'
+    if type(review) is not dict:
+        raise ValueError('The installed recovery worker returned an invalid review')
+    fields = {'operationId', 'reviewSha256'}
+    phase = review.get('phase')
+    if phase == 'ingress-registered' and command == 'register-local':
+        fields.add('ingressSha256')
+    elif phase != 'awaits-origin-approval':
+        raise ValueError('The installed recovery worker returned an invalid review')
+    if (set(review) != fields | {'phase'}
             or any(type(review[field]) is not str or not re.fullmatch(r'[a-f0-9]{64}', review[field])
-                   for field in ('operationId', 'reviewSha256'))):
+                   for field in fields)):
         raise ValueError('The installed recovery worker returned an invalid review')
     return review
 
@@ -596,7 +603,7 @@ def prepare_independent_recovery(result, root, context, manifest, custody, *, wi
         if review and review['phase'] == 'https-transport-configured':
             try:
                 worker = prepare_recovery_worker(source, root, context, custody, copy_sha, review,
-                                                 command='prepare-local')
+                                                 command='register-local')
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 worker = {'phase': 'origin-preparation-pending'}
             result['recoveryWorker'] = worker

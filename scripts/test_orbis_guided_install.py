@@ -206,10 +206,11 @@ class RecoveryPreparationTests(unittest.TestCase):
                  '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', 'a' * 64, '--host-copy-sha256', 'b' * 64],
                 cwd='/', stdin=GUIDE.subprocess.DEVNULL, capture_output=True, timeout=60)
 
-    def test_active_local_https_stages_a_worker_review_without_changing_install_result(self):
+    def test_active_local_https_registers_the_first_route_without_changing_install_result(self):
         result = {'result': 'orbis-installed'}
         transport = {'phase': 'https-transport-configured', 'operationId': 'c' * 64, 'receiptSha256': 'd' * 64}
-        worker = {'phase': 'awaits-origin-approval', 'operationId': 'e' * 64, 'reviewSha256': 'f' * 64}
+        worker = {'phase': 'ingress-registered', 'operationId': 'e' * 64, 'reviewSha256': 'f' * 64,
+                  'ingressSha256': '1' * 64}
         root = Path('/opt/orbis/server')
         source = Path(GUIDE.__file__).parent
         with (mock.patch.object(GUIDE.os.path, 'lexists', return_value=False),
@@ -228,11 +229,11 @@ class RecoveryPreparationTests(unittest.TestCase):
             self.assertEqual(call(), {**result, 'recovery': transport, 'recoveryWorker': worker})
             command.assert_called_once_with(
                 [GUIDE.sys.executable, '-I', '-B', str(source / 'orbis-host-recovery-admission.py'),
-                 'origin', 'prepare-local', 'c' * 64, '--edge-receipt-sha256', 'd' * 64,
+                 'origin', 'register-local', 'c' * 64, '--edge-receipt-sha256', 'd' * 64,
                  '--root', str(root), '--confirm-root', str(root), '--docker-context', 'default',
                  '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', 'a' * 64, '--host-copy-sha256', 'b' * 64],
                 cwd='/', stdin=GUIDE.subprocess.DEVNULL, capture_output=True, timeout=60)
-            for receipt in ({**worker, 'phase': 'ready'}, {**worker, 'reviewSha256': None}):
+            for receipt in ({**worker, 'phase': 'ready'}, {**worker, 'reviewSha256': None}, {**worker, 'ingressSha256': None}):
                 with self.subTest(receipt=receipt):
                     command.return_value = GUIDE.subprocess.CompletedProcess([], 0, GUIDE.json.dumps(receipt).encode())
                     self.assertEqual(call(), {**result, 'recovery': transport,
