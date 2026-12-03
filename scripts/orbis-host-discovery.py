@@ -3019,13 +3019,24 @@ def service_endpoint(host, port):
             "Web": {host + ":443": {"Handlers": {"/": {"Proxy": f"http://127.0.0.1:{port}"}}}}}
 
 
+class NativeAdvertisementNotStarted(OSError):
+    """An advertisement known to have made no request to tailscaled."""
+
+
 def advertise_native_service(service):
-    client = shutil.which("tailscale", path=NATIVE_PATH)
-    if not client or not SERVICE_NAME.fullmatch(service):
+    if not SERVICE_NAME.fullmatch(service):
         return
-    subprocess.run([client, "--socket", str(TAILSCALE_SOCKET), "serve", "advertise", service],
-                   env={"PATH": NATIVE_PATH}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, check=False, timeout=2)
+    client = shutil.which("tailscale", path=NATIVE_PATH)
+    if not client:
+        raise NativeAdvertisementNotStarted("Tailscale advertisement could not start")
+    try:
+        subprocess.run([client, "--socket", str(TAILSCALE_SOCKET), "serve", "advertise", service],
+                       env={"PATH": NATIVE_PATH}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=2)
+    except (FileNotFoundError, PermissionError) as error:
+        # An exec failure never reached tailscaled. Process exits and timeouts
+        # are separate errors because the preferences write may have committed.
+        raise NativeAdvertisementNotStarted("Tailscale advertisement could not start") from error
 
 
 def replace_native_services(request, identity, config, etag, services):
@@ -3049,9 +3060,31 @@ def publish_native_service_additions(request, identity, config, etag, additions)
     return replace_native_services(request, identity, config, etag, {**settings_map(config, "Services"), **additions})
 
 
+def discard_unstarted_services(request, identity, original, additions, attempted, released):
+    """Release this batch's unchanged mappings that never reached advertisement."""
+    if released is None or not (unstarted := additions.keys() - attempted):
+        return
+    current, etag = request("/serve-config")
+    expected = {**original, "Services": {**settings_map(original, "Services"), **additions}}
+    if current != expected or not isinstance(etag, str) or not re.fullmatch(r"[a-f0-9]{64}", etag):
+        return
+    prefs, _ = request("/prefs")
+    if not isinstance(prefs, dict):
+        return
+    advertised = prefs.get("AdvertiseServices")
+    if advertised is not None and (not isinstance(advertised, list) or any(not isinstance(item, str) for item in advertised)):
+        return
+    discard = unstarted - set(advertised or ())
+    if not discard or native_node_identity(request) != identity or request("/serve-config") != (current, etag):
+        return
+    local = settings_map(current, "Services")
+    if replace_native_services(request, identity, current, etag, {name: value for name, value in local.items() if name not in discard}):
+        released(discard)
+
+
 def stage_native_app_services(root, context, gateway, identity, config, etag, plan, *, request, runtime, daemon,
                               advertise=advertise_native_service, publish=publish_native_service_additions,
-                              excluded=frozenset()):
+                              excluded=frozenset(), released=None):
     proxy, core_address, web, _live = gateway
     if not isinstance(proxy, DedicatedProxy) or not identity[2] or not isinstance(etag, str) or not re.fullmatch(r"[a-f0-9]{64}", etag):
         return
@@ -3086,6 +3119,7 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
     if not publish(request, identity, config, etag, additions):
         return
     deadline = time.monotonic() + 8
+    attempted = set()
     for service in additions:
         if time.monotonic() >= deadline or native_node_identity(request) != identity:
             break
@@ -3095,9 +3129,13 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
                 or pending_service_action(current, host, service, proxy.port) != "approve-host"):
             continue
         try:
+            attempted.add(service)
             advertise(service)
+        except NativeAdvertisementNotStarted:
+            attempted.remove(service)
         except (OSError, subprocess.SubprocessError):
             continue
+    discard_unstarted_services(request, identity, config, additions, attempted, released)
 
 
 def reported_service_actions(request, identity, plan, port):
@@ -3128,7 +3166,7 @@ def reported_service_actions(request, identity, plan, port):
 
 def reconcile_protected_tailnet(root, context, *, request=local_request, daemon=docker_daemon_allows_loopback_only,
                                 runtime=traefik_runtime, existing_only=False, enroll=False,
-                                publish=publish_native_service_additions, excluded=frozenset()):
+                                publish=publish_native_service_additions, excluded=frozenset(), released=None):
     dashboard, aliases = native_service_routes(request)
     identity = native_node_identity(request)
     if identity is None:
@@ -3166,7 +3204,8 @@ def reconcile_protected_tailnet(root, context, *, request=local_request, daemon=
         outcome = reconcile_tailnet_file(root, desired, live, stable=stable, **options)
         if enroll and not existing_only:
             stage_native_app_services(root, context, state, identity, config, etag, plan,
-                                      request=request, runtime=runtime, daemon=daemon, publish=publish, excluded=excluded)
+                                      request=request, runtime=runtime, daemon=daemon, publish=publish, excluded=excluded,
+                                      released=released)
             plan = reported_service_actions(request, identity, plan, proxy[3])
             plan = [{**item, "action": "review-existing"} if item["service"] in excluded
                     and item["action"] == "define-and-register" else item for item in plan]
@@ -4241,6 +4280,7 @@ def prepare_native_tcp_services(root, context, dashboard_url, *, request=local_r
                 plan, _ = native_tcp_service_plan(final, inventory(root, context))
                 return pending_tcp_services(plan, excluded)
             deadline = time.monotonic() + 8
+            attempted = set()
             for service, mapping in additions.items():
                 if time.monotonic() >= deadline:
                     break
@@ -4255,14 +4295,18 @@ def prepare_native_tcp_services(root, context, dashboard_url, *, request=local_r
                         or current.node_ips != observation.node_ips):
                     continue
                 try:
+                    attempted.add(service)
                     advertise(service)
                     # Each successful append updates the expected preferences only for this service.
                     after, _ = request("/prefs")
                     expected = current.advertised | {service}
                     if isinstance(after, dict) and set(after.get("AdvertiseServices") or ()) == expected:
                         observation = observation._replace(advertised=expected)
+                except NativeAdvertisementNotStarted:
+                    attempted.remove(service)
                 except (OSError, subprocess.SubprocessError):
                     continue
+            discard_unstarted_services(request, identity, config, additions, attempted, released)
         if additions:
             final = native_tcp_setup_observation(request, dashboard_url)
             if final is None or final.identity != identity:
@@ -4340,6 +4384,9 @@ def prepare_native_udp_services(root, context, dashboard_url, *, request=local_r
             try:
                 attempted.add(service)
                 advertise(service)
+            except NativeAdvertisementNotStarted:
+                attempted.remove(service)
+                break
             except (OSError, subprocess.SubprocessError):
                 break
             expected_advertised = expected_advertised | {service}
@@ -4514,7 +4561,7 @@ class TailnetAppEnrollment:
             return committed
 
         protected = reconcile_protected_tailnet(self.root, self.context, request=bound_request, enroll=True,
-                                               publish=publish, excluded=known)
+                                               publish=publish, excluded=known, released=release)
         tcp = prepare_native_tcp_services(self.root, self.context, dashboard, request=bound_request,
                                           publish=publish, excluded=known, released=release)
         result = {"appEnrollment": "enabled", "protectedApps": protected}

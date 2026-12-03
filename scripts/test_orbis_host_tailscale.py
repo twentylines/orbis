@@ -1406,6 +1406,28 @@ services:
             action, = TAILSCALE.reported_service_actions(request, identity, existing, gateway[0].port)
             self.assertEqual(action["action"], "approve-host")
 
+    def test_enrollment_releases_only_mappings_that_never_started_advertising(self):
+        for cause, keep in ((TAILSCALE.NativeAdvertisementNotStarted(), False),
+                            (subprocess.TimeoutExpired("tailscale", 2), True)):
+            with self.subTest(cause=type(cause).__name__):
+                fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture()
+                original = copy.deepcopy(fixture.config)
+                released = Mock()
+
+                def request(path, **options):
+                    return ({"AdvertiseServices": ["svc:foreign"]}, None) if path == "/prefs" else fixture.request(path, **options)
+
+                with patch.object(TAILSCALE, "protected_gateway", return_value=gateway):
+                    TAILSCALE.stage_native_app_services(
+                        ROOT, "default", gateway, identity, original, fixture.etag, plan,
+                        request=request, runtime=Mock(), daemon=Mock(), advertise=Mock(side_effect=cause), released=released)
+                if keep:
+                    self.assertIn(service, fixture.config["Services"])
+                    released.assert_not_called()
+                else:
+                    self.assertEqual(fixture.config, original)
+                    released.assert_called_once_with({service})
+
     def test_enrollment_reconciles_lost_reply_and_leaves_concurrent_foreign_config_untouched(self):
         for committed in (True, False):
             with self.subTest(committed=committed):
@@ -1613,6 +1635,48 @@ class NativeTCPTests(unittest.TestCase):
             self.fixture.data["Self"]["ID"] = "replacement-node"
             self.assertEqual(manager().reconcile(), {"appEnrollment": "review-tailnet"})
             self.assertEqual(read(state)["node"], self.node[1])
+
+    def test_supervisor_retries_a_tcp_advertisement_that_never_started(self):
+        self.fixture.config.pop("Services")
+        self.advertise.clear()
+        self.fixture.services.clear()
+        saved = {}
+        attempts = Mock(side_effect=[TAILSCALE.NativeAdvertisementNotStarted(), None])
+        original = TAILSCALE.prepare_native_tcp_services
+
+        def request(path, **options):
+            if path == "/prefs":
+                return {"AdvertiseServices": list(self.advertise)}, None
+            return self.fixture.request(path, **options)
+
+        def advertise(service):
+            attempts(service)
+            self.advertise.append(service)
+
+        def prepare(*args, **kwargs):
+            return original(*args, inventory=lambda *_: {(self.urn, self.local): self.owned_id},
+                            advertise=advertise, **kwargs)
+
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(TAILSCALE, "prepare_native_tcp_services", side_effect=prepare),
+              patch.object(TAILSCALE, "reconcile_protected_tailnet", return_value={"state": "unavailable"})):
+            root = Path(folder).resolve()
+
+            def manager():
+                return TAILSCALE.TailnetAppEnrollment(root, "default", root, request=request,
+                                                      write=lambda path, value: saved.__setitem__(path, copy.deepcopy(value)),
+                                                      read=lambda path: copy.deepcopy(saved.get(path / TAILSCALE.TAILNET_APP_POLICY)))
+
+            first = manager().reconcile(requested=True)
+            self.assertEqual(first["pendingTcpServices"][0]["action"], "define-and-register")
+            self.assertNotIn("Services", self.fixture.config)
+            self.assertEqual(saved[root / TAILSCALE.TAILNET_APP_POLICY]["seen"], [])
+            manager().reconcile()
+            self.assertEqual(self.advertise, [self.service])
+            self.assertEqual(saved[root / TAILSCALE.TAILNET_APP_POLICY]["seen"], [self.service])
+            self.advertise.clear()
+            manager().reconcile()
+            self.assertEqual(attempts.call_count, 2)
 
     def test_guided_setup_delegates_one_consented_app_enrollment_to_the_host(self):
         state = TAILSCALE.result("connected", dashboard="ready", dashboard_url="https://" + HOST)
@@ -2081,6 +2145,14 @@ services:
         before["Services"][service] = {"Tun": True}
         self.assertEqual(self.fixture.config, before)
         self.assertEqual(self.advertise, [self.service, service])
+
+    def test_udp_enrollment_rolls_back_a_launch_that_never_started(self):
+        before = copy.deepcopy(self.fixture.config)
+        service, result = self.udp_enrollment(Mock(return_value=True),
+                                              advertise=Mock(side_effect=TAILSCALE.NativeAdvertisementNotStarted()))
+        self.assertEqual(result[0]["action"], "prepare-guard")
+        self.assertNotIn(service, self.fixture.config["Services"])
+        self.assertEqual(self.fixture.config, before)
 
     def test_udp_enrollment_refuses_failed_guard_and_refreshes_approval_before_writing(self):
         before = copy.deepcopy(self.fixture.config)
