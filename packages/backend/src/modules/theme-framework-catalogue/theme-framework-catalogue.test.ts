@@ -97,7 +97,7 @@ describe('catalogue reader', () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ schema: 'orbis.theme-framework-catalogue.v1', themes: [] }));
     vi.stubGlobal('fetch', fetcher);
     const result = await new ThemeFrameworkCatalogueService().read();
-    expect(result).toMatchObject({ status: 'ready', runtimeAvailable: false, catalogue: { themes: [] } });
+    expect(result).toMatchObject({ status: 'ready', runtimeAvailable: true, catalogue: { themes: [] } });
     expect(fetcher.mock.calls[0]?.[0]).toBe(THEME_CATALOGUE_URL);
     fetcher.mockRejectedValueOnce(new Error('private detail'));
     expect(await new ThemeFrameworkCatalogueService().read()).toMatchObject({ status: 'unavailable', catalogue: null });

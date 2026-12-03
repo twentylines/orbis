@@ -1,6 +1,6 @@
 # Theme framework contract v1
 
-The framework provides an operator catalogue, package review and account-scoped installation. Installed packages can render in the layout preview while `themeFrameworkRuntimeAvailable` gates application to the workspace. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. No package JavaScript, hooks, CSS, selectors, HTML, remote asset URLs or arbitrary action arguments are accepted.
+The framework provides an operator catalogue, package review and account-scoped installation. Operators can preview installed packages and apply a compatible package to the workspace. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. Framework packages contain declarative layouts, settings and verified local media.
 
 ## Entry points
 
@@ -9,7 +9,7 @@ Import the following modules from `@runtipi/common/schemas/`:
 | Module | Public contract |
 | --- | --- |
 | `theme-framework-contract` | `themeFrameworkDocumentSchema`, inferred `ThemeFrameworkDocument`, structural member schemas and `themeFrameworkJsonSchema()` |
-| `theme-framework-registry` | API version, registered components/slots/actions/sound events, viewport constraints, silent bindings and inactive runtime flag |
+| `theme-framework-registry` | API version, registered components/slots/actions/sound events, viewport constraints, silent bindings and renderer availability |
 | `theme-framework-validation` | `validateThemeFrameworkDocument()` and `frameworkSettingAllows()` |
 | `theme-framework-compatibility` | Hard host compatibility, installed-version UI support reconciliation/dismissal and gesture-aware sound resolution |
 | `theme-framework-resolution` | Pure mode/condition/token/icon resolution and protected core layout projection |
@@ -27,7 +27,7 @@ Structural validation enforces types, enums, field limits, fixed file syntax and
 
 The operator archive review checks a downloaded package against the current catalogue. It accepts gzip-compressed USTAR with `theme.json` first, and ZIP with stored or deflated members in any order. Each archive must include one regular file at the exact path of every declared asset. Directory entries are optional and must be parents of declared assets. The reader verifies package and asset lengths and SHA-256, plus ZIP entry names, compression metadata and checksums. It checks media headers and actual decoding. FFmpeg verifies raster dimensions and audio sample counts, and the WOFF2 decoder verifies font decompression. Both tools ship in the Core image. Decoding has time and output limits. Font scratch files are removed after review.
 
-Asset descriptors use local paths beneath `assets/` for PNG/JPEG/WebP raster images and icons, WOFF2 fonts and MP3/OGG/WAV audio. The limits are 128 assets, 8 MiB per asset and 64 MiB total. Fonts have a 4 MiB limit. Icons have a 1 MiB and 1024×1024 limit. Raster images may contain up to 33,554,432 pixels and audio may last up to 30 seconds. Actual decoded audio duration must be within 100 milliseconds of the manifest value. Archive review returns verification metadata. The renderer remains gated until runtime admission is available.
+Asset descriptors use local paths beneath `assets/` for PNG/JPEG/WebP raster images and icons, WOFF2 fonts and MP3/OGG/WAV audio. The limits are 128 assets, 8 MiB per asset and 64 MiB total. Fonts have a 4 MiB limit. Icons have a 1 MiB and 1024×1024 limit. Raster images may contain up to 33,554,432 pixels and audio may last up to 30 seconds. Actual decoded audio duration must be within 100 milliseconds of the manifest value. Archive review returns verification metadata.
 
 ## Installed versions
 
@@ -37,7 +37,7 @@ The operator session API installs a catalogue version at `POST /api/theme-framew
 
 `GET /api/theme-framework/installed` lists current and retained versions. Use `POST /api/theme-framework/installed/{id}/{version}/rollback` with the exact retained version. Use `DELETE /api/theme-framework/installed/{id}/{version}` with the current version. Repeating a completed rollback or removal leaves its outcome in place. Deferred cleanup retries on the next package mutation.
 
-Manifest and asset reads are restricted to the current installed version in the operator session's account. The server checks the stored manifest and declared hash before serving bytes. Installed package operations have no effect on the active appearance while the runtime is gated.
+Manifest and asset reads are restricted to the current installed version in the operator session's account. The server checks the stored manifest and declared hash before serving bytes.
 
 ## Stable registry and core behaviour
 
@@ -101,7 +101,7 @@ The account appearance API resolves an explicit framework selection, Default or 
 
 ## Hard host requirements and soft UI support
 
-`requires.api` is 1. `requires.releases` lists exact supported host releases, including explicit beta/RC releases when applicable. Leading `v` is equivalent; prerelease and stable releases remain distinct. Duplicate canonical releases are invalid. `evaluateThemeFrameworkCompatibility()` reports hard API/release checks separately from the inactive runtime flag. Passing these checks is not installation permission or runtime support.
+`requires.api` is 1. `requires.releases` lists exact supported host releases, including explicit beta/RC releases when applicable. Leading `v` is equivalent. Prerelease and stable releases have distinct identities, and each canonical release must appear at most once. `evaluateThemeFrameworkCompatibility()` reports both API/release compatibility and renderer availability. Installation separately checks operator credentials and package integrity.
 
 `supportsUiRevisions` declares numbered host UI revisions supported by the installed document. It is independent of exact release requirements. A host supplies a revision only when an explicit UI change requires theme optimisation; ordinary releases supply `null`. Reconciliation retains unresolved revisions through later ordinary updates. State is bound to the exact theme ID and installed package version, never the latest catalogue metadata. Other themes require separate state; crossing namespaces fails.
 
@@ -118,7 +118,3 @@ Live theme sound starts disabled. An operator can enable it for their account in
 `adaptLegacyThemeFramework()` accepts only identities already in the host's reviewed legacy registry. It returns a distinct presentation, never a framework manifest. Stable identity `orbis-builtin@1.0.0` displays as **Default** while the original stored ID, existing descriptor and runtime remain unchanged. Built-in UI support is host-maintained. Legacy cosmetic themes retain their exact IDs/versions and are marked as undeclared for the new UI contract rather than claiming support.
 
 Preferences and the entire existing namespace state are cloned unchanged, including inactive namespaces, explicit null/false/zero and settings versions. No new defaults are merged, no namespace is renamed, and no old theme is installed or activated. The adapter does not change current colour, wallpaper, layout or sound behaviour.
-
-## Remaining integration
-
-The live framework remains gated. Complete protected overlay placement and verify package updates, fallback and rollback together on the enabled build. Before release, check the resulting shell in native Chromium, Firefox, Safari and Ladybird at desktop and mobile sizes, including enlarged text.

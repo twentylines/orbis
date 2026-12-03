@@ -228,7 +228,7 @@ describe('framework structural contract', () => {
       'orbis-builtin',
     );
   });
-  test('registry IDs are unique, frozen, gesture bound and not runtime capability', () => {
+  test('registry IDs are unique, frozen and gesture bound with the live renderer available', () => {
     expect(new Set(frameworkComponentIds).size).toBe(frameworkComponentIds.length);
     expect(
       frameworkComponentIds.every((id) => {
@@ -239,7 +239,7 @@ describe('framework structural contract', () => {
     expect(Object.isFrozen(frameworkComponents['shell.navigation'].essentialSlots)).toBe(true);
     expect(Object.values(frameworkActions).every((action) => action.gesture)).toBe(true);
     expect(frameworkActions['session.logout'].confirmation).toBe('core');
-    expect(themeFrameworkRuntimeAvailable).toBe(false);
+    expect(themeFrameworkRuntimeAvailable).toBe(true);
   });
 });
 
@@ -412,7 +412,7 @@ describe('hard compatibility and installed-version soft support', () => {
     const value = document();
     expect(evaluateThemeFrameworkCompatibility(value, { api: 1, release: 'v0.5.0-beta.3' })).toEqual({
       hostRequirementsMet: true,
-      runtimeAvailable: false,
+      runtimeAvailable: true,
       reasons: [],
     });
     expect(evaluateThemeFrameworkCompatibility(value, { api: 2, release: '0.5.0' }).reasons).toEqual(['host-api', 'host-release']);

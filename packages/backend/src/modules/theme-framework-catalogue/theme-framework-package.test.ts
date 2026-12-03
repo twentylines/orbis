@@ -258,7 +258,7 @@ it('reviews a catalogue archive via the operator controller and cleans its tempo
   expect(await files()).toEqual(before);
   expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([THEME_CATALOGUE_URL, packageUrl, assetUrl]);
   expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ redirect: 'manual' });
-  expect((await service.read()).runtimeAvailable).toBe(false);
+  expect((await service.read()).runtimeAvailable).toBe(true);
 });
 
 it('mounts archive review behind an operator session and the same-origin guard', async () => {
@@ -458,10 +458,10 @@ it('installs, updates and rolls back actual archives, with versioned same-accoun
     expect(fetcher).not.toHaveBeenCalled();
 
     const first = { id: original.id, name: original.name, version: original.version, previousVersion: null };
-    await as(client.get(`${root}/installed`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.get(`${root}/installed`)).expect(200, { installed: [], runtimeAvailable: true });
     await as(client.get(`${root}/appearance`)).expect(200, { revision: 0, mode: 'inherit' });
-    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
-    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: false });
+    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: true });
+    await as(client.post(`${pkg}/1.2.3/install`)).expect(200, { installed: [first], runtimeAvailable: true });
     expect(fetcher).toHaveBeenCalledTimes(2);
     const asset = await as(client.get(`${installed}/1.2.3/assets/sample`))
       .expect('Cache-Control', 'private, no-store')
@@ -490,11 +490,11 @@ it('installs, updates and rolls back actual archives, with versioned same-accoun
     await as(client.get(`${installed}/1.2.3/assets/sample`), 'other-account').expect(404);
     await expect(new ThemeFrameworkInstallService(accountConfig(), new ThemeFrameworkCatalogueService()).list(7)).resolves.toEqual({
       installed: [first],
-      runtimeAvailable: false,
+      runtimeAvailable: true,
     });
     await as(client.post(`${pkg}/1.2.4/install`)).expect(200, {
       installed: [{ ...first, name: next.name, version: '1.2.4', previousVersion: '1.2.3' }],
-      runtimeAvailable: false,
+      runtimeAvailable: true,
     });
     await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(404);
     await as(client.delete(`${installed}/1.2.3`)).expect(409);
@@ -504,14 +504,14 @@ it('installs, updates and rolls back actual archives, with versioned same-accoun
     for (let retry = 0; retry < 2; retry++) {
       await as(client.post(`${installed}/1.2.3/rollback`)).expect(200, {
         installed: [{ ...first, previousVersion: '1.2.4' }],
-        runtimeAvailable: false,
+        runtimeAvailable: true,
       });
     }
     await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(200);
     const sibling = path.join(frameworkRoot(), '../legacy-sibling');
     await fs.writeFile(sibling, 'retain');
-    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: false });
-    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: false });
+    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: true });
+    await as(client.delete(`${installed}/1.2.3`)).expect(200, { installed: [], runtimeAvailable: true });
     await as(client.get(`${installed}/1.2.3/assets/sample`)).expect(404);
     await expect(fs.readdir(frameworkRoot())).resolves.toEqual(['registry.json']);
     await expect(fs.readFile(sibling, 'utf8')).resolves.toBe('retain');
@@ -609,6 +609,7 @@ it('keeps the current package when publication fails and collects the unpublishe
 });
 
 it('keeps typed settings by account, theme and settings version through updates, rollback and Default', async () => {
+  vi.stubEnv('ORBIS_VERSION', 'v0.9.14');
   const { original, next, originalBytes, updatedBytes } = configuredThemes();
   const fetcher = vi
     .fn()
@@ -649,18 +650,20 @@ it('keeps typed settings by account, theme and settings version through updates,
   await expect(service.settings(7, original.id, original.version)).resolves.toMatchObject({ revision: 2, values });
   await expect(
     service.selectAppearance(7, { expectedRevision: 2, selection: { kind: 'framework', theme: { id: original.id, version: original.version } } }),
-  ).rejects.toThrow('application is unavailable');
-  await expect(service.selectAppearance(7, { expectedRevision: 2, selection: { kind: 'default' } })).resolves.toEqual({
-    revision: 3,
+  ).resolves.toMatchObject({ revision: 3, mode: 'framework', values });
+  await expect(service.startupAppearance(7)).resolves.toBe('framework');
+  await expect(service.selectAppearance(7, { expectedRevision: 3, selection: { kind: 'default' } })).resolves.toEqual({
+    revision: 4,
     mode: 'default',
   });
-  await expect(service.settings(7, original.id, original.version)).resolves.toMatchObject({ revision: 3, values });
+  await expect(service.settings(7, original.id, original.version)).resolves.toMatchObject({ revision: 4, values });
   await service.rollback(7, next.id, next.version);
   await expect(service.settings(7, next.id, next.version)).resolves.toMatchObject({ values: [{ key: 'spacing', value: 10 }] });
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it('uses Default for a retained selection when the renderer is unavailable and clears the selection on removal', async () => {
+it('uses Default when a retained selection requires another release and clears the selection on removal', async () => {
+  vi.stubEnv('ORBIS_VERSION', 'v0.9.14');
   const { original, originalBytes } = configuredThemes();
   vi.stubGlobal(
     'fetch',
@@ -681,7 +684,9 @@ it('uses Default for a retained selection when the renderer is unavailable and c
   await fs.writeFile(file, JSON.stringify(registry));
   await expect(service.startupAppearance(7)).resolves.toBe('framework');
   await expect(service.startupAppearance(8)).resolves.toBe('inherit');
-  await expect(service.readAppearance(7)).resolves.toEqual({ revision: 2, mode: 'default', reason: 'renderer' });
+  await expect(service.readAppearance(7)).resolves.toMatchObject({ revision: 2, mode: 'framework', values: [{ key: 'spacing', value: 0 }] });
+  vi.stubEnv('ORBIS_VERSION', 'v0.9.16');
+  await expect(service.readAppearance(7)).resolves.toEqual({ revision: 2, mode: 'default', reason: 'compatibility' });
   await service.remove(7, original.id, original.version);
   await expect(service.startupAppearance(7)).resolves.toBe('default');
   await expect(service.readAppearance(7)).resolves.toEqual({ revision: 3, mode: 'default' });

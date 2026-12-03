@@ -1,5 +1,5 @@
 export const themeFrameworkApiVersion = 1 as const;
-export const themeFrameworkRuntimeAvailable = false as const;
+export const themeFrameworkRuntimeAvailable = true as const;
 export const frameworkSlotIds = [
   'shell.header',
   'shell.primary',
