@@ -31,6 +31,8 @@ Asset descriptors use local paths beneath `assets/` for PNG/JPEG/WebP raster ima
 
 ## Installed versions
 
+Open the Themes tab in the App Store to install and update packages or manage installed versions. Rollback and removal remain available during catalogue outages. The Store shows when this version of Orbis supports only package management.
+
 The operator session API installs a catalogue version at `POST /api/theme-framework/packages/{id}/{version}/install`. Orbis writes verified assets to private account storage and publishes the version only after the checked manifest and all asset files are in place. Installing a newer version retains one previous version for rollback. The account registry has room for up to 12 packages and 256 MiB of verified storage including retained versions.
 
 `GET /api/theme-framework/installed` lists current and retained versions. Use `POST /api/theme-framework/installed/{id}/{version}/rollback` with the exact retained version. Use `DELETE /api/theme-framework/installed/{id}/{version}` with the current version. Repeating a completed rollback or removal leaves its outcome in place. Deferred cleanup retries on the next package mutation.

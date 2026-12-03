@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { frameworkCatalogueNotice, readFrameworkCatalogue } from './framework-catalogue';
+import { frameworkStoreEntries, manageFrameworkPackage, readInstalledFrameworkThemes, type FrameworkPackageAction } from './framework-packages';
+import type { ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 const original = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = original;
@@ -47,4 +49,76 @@ test('catalogue status prioritizes the error while preserving the stale-data exp
   expect(frameworkCatalogueNotice(stale, 'Connection failed.')).toBe('Connection failed. Showing the last known catalogue.');
   expect(frameworkCatalogueNotice(stale, '')).toBe('Showing an older theme catalogue.');
   expect(frameworkCatalogueNotice(null, '')).toBe('Loading theme catalogue…');
+});
+
+const installedTheme = { id: 'surface-fixture', name: 'Surface Fixture', version: '1.2.1', previousVersion: '1.2.0' };
+const packages = { installed: [installedTheme], runtimeAvailable: false };
+
+test('installed themes validate account data and reject duplicate, malformed or unsupported version records', async () => {
+  respond(packages);
+  await expect(readInstalledFrameworkThemes(signal())).resolves.toEqual(packages);
+  for (const entry of [
+    [installedTheme, installedTheme],
+    [{ ...installedTheme, version: 'v1.2.1' }],
+    [{ ...installedTheme, previousVersion: installedTheme.version }],
+    [{ ...installedTheme, id: 'surface-fixture/assets' }],
+    [{ ...installedTheme, name: '  ' }],
+  ]) {
+    respond({ ...packages, installed: entry });
+    await expect(readInstalledFrameworkThemes(signal())).rejects.toThrow('unsupported');
+  }
+  respond({}, 403);
+  await expect(readInstalledFrameworkThemes(signal())).rejects.toThrow('operator');
+});
+
+test('package actions are private, version-specific and same-origin', async () => {
+  const seen: { path: string; init?: RequestInit }[] = [];
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    seen.push({ path, init });
+    return Response.json(packages);
+  }) as unknown as typeof fetch;
+  const actions: FrameworkPackageAction['kind'][] = ['install', 'update', 'rollback', 'remove'];
+  for (const kind of actions) {
+    await expect(manageFrameworkPackage({ kind, id: installedTheme.id, version: installedTheme.version }, signal())).resolves.toEqual(packages);
+  }
+  expect(seen.map(({ path, init }) => [path, init?.method])).toEqual([
+    ['/api/theme-framework/packages/surface-fixture/1.2.1/install', 'POST'],
+    ['/api/theme-framework/packages/surface-fixture/1.2.1/install', 'POST'],
+    ['/api/theme-framework/installed/surface-fixture/1.2.1/rollback', 'POST'],
+    ['/api/theme-framework/installed/surface-fixture/1.2.1', 'DELETE'],
+  ]);
+  for (const { init } of seen) expect(init).toMatchObject({ credentials: 'same-origin', redirect: 'error', cache: 'no-store' });
+  expect(() => manageFrameworkPackage({ kind: 'remove', id: '../themes', version: '1.2.1' }, signal())).toThrow('valid theme version');
+  expect(seen).toHaveLength(4);
+});
+
+test('package errors surface verification failures and uncertain requests without assuming the mutation completed', async () => {
+  const action = { kind: 'update', id: installedTheme.id, version: '1.2.2' } as const;
+  respond({}, 422);
+  await expect(manageFrameworkPackage(action, signal())).rejects.toThrow('did not pass verification');
+  respond({}, 409);
+  await expect(manageFrameworkPackage(action, signal())).rejects.toThrow('Refresh and try again');
+  globalThis.fetch = (async () => {
+    throw new Error('Transport fixture');
+  }) as unknown as typeof fetch;
+  await expect(manageFrameworkPackage(action, signal())).rejects.toThrow('Refresh to check the installed version');
+});
+
+test('store cards keep installed packages during catalogue outages and use the latest version when present', () => {
+  const catalogueItem = {
+    id: installedTheme.id,
+    name: 'Current Surface',
+    version: '1.10.0',
+    description: 'New tones',
+    author: 'Test author',
+  } as ThemeFrameworkCatalogue['themes'][number];
+  const catalogue: ThemeFrameworkCatalogue = {
+    schema: 'orbis.theme-framework-catalogue.v1',
+    themes: [{ ...catalogueItem, version: '1.3.0' }, catalogueItem, { ...catalogueItem, id: 'legacy-pack' }],
+  };
+  expect(frameworkStoreEntries(catalogue, packages, new Set(['legacy-pack']), '')).toEqual([
+    { id: installedTheme.id, installed: installedTheme, catalogue: catalogueItem },
+  ]);
+  expect(frameworkStoreEntries(null, packages, new Set(), 'fixture')).toEqual([{ id: installedTheme.id, installed: installedTheme }]);
+  expect(frameworkStoreEntries(null, packages, new Set(), 'missing')).toEqual([]);
 });
