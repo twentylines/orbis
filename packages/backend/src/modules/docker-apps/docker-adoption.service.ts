@@ -29,7 +29,7 @@ import {
   type AdoptionTargetBinding,
   pathContains,
 } from './docker-adoption-plan';
-import { dockerAppHash, dockerId } from './docker-apps.model';
+import { dockerAppHash, dockerId, orderedDockerMounts } from './docker-apps.model';
 import { DockerAppsService } from './docker-apps.service';
 
 type Container = Dockerode.ContainerInspectInfo;
@@ -525,7 +525,7 @@ export class DockerAdoptionService {
     const census = (items: Dockerode.ContainerInfo[]) =>
       dockerAppHash(
         items
-          .map((item) => [item.Id, item.ImageID, item.State, item.Labels, item.Mounts, networkNames(item).sort()])
+          .map((item) => [item.Id, item.ImageID, item.State, item.Labels, orderedDockerMounts(item.Mounts), networkNames(item).sort()])
           .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
       );
     if (census(all) !== census(current)) throw adoptionError('Docker workload membership or storage changed during review.');

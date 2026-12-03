@@ -18,6 +18,9 @@ export const dockerAppHash = (value: unknown) =>
     .update(JSON.stringify(canonicalValue(value)))
     .digest('hex');
 export const dockerId = /^[a-f0-9]{64}$/;
+export const orderedDockerMounts = <Mount extends { Destination: string }>(mounts: readonly Mount[] = []) =>
+  [...mounts].sort((a, b) => a.Destination.localeCompare(b.Destination));
+
 const coreNames = new Set([
   'runtipi',
   'runtipi-db',
@@ -59,7 +62,7 @@ export const dockerContainerDefinition = (value: Dockerode.ContainerInspectInfo)
     value.Image,
     value.Config,
     value.HostConfig,
-    [...value.Mounts].sort((a, b) => a.Destination.localeCompare(b.Destination)),
+    orderedDockerMounts(value.Mounts),
   ]);
 
 export function dockerAppSummary(id: string, containers: Dockerode.ContainerInspectInfo[]): DockerApp {
