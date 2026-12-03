@@ -42,10 +42,14 @@ STOCK_MIGRATION_MINIMUM = (0, 9, 5)
 DASHBOARD_RESET_MINIMUM = (0, 9, 14)
 COMPONENT_ORDER_MINIMUM = (0, 9, 14)
 RELOAD_DOCUMENT_MINIMUM = (0, 9, 14)
-# The reusable signed draft predates a correction to stock test registration.
-# Accept only the exact corrected fixture revision for this release source.
+# These signed drafts were rehearsed again with fixture-only corrections.
+# Require the reviewed fixture revision for each affected release and case.
 STOCK_REHEARSAL_SOURCES = {
     "cbc33b7c6e1b213a8ebb5ef35f513accb18b1929": "b0c77feac68f8e7fc211c470502910bf33ee9344",
+    "b85b21a9506e820487dc5036817a051e0d3ec223": "81fed3697ee8d34f1563f9ed59b18f6b7684c0f0",
+}
+STOCK_ROLLBACK_REHEARSAL_SOURCES = {
+    "b85b21a9506e820487dc5036817a051e0d3ec223": "7586d6815b016e35e3071fb606dcb5cebfa4e4b9",
 }
 ADOPTED_PROXY = "adopted-proxy-updates"
 LEGACY_START = ("v0.9.1", "sha256:fcd6ddadf52d19aedc428cae04aea98f0baf4e36c12edab9a1239fa75c8248d2")
@@ -328,13 +332,15 @@ def download_receipt(run_id, case, work):
 
 def download_stock_receipt(run_id, case, work, pair):
     state = workflow(run_id, REHEARSAL_WORKFLOW)
+    base = case.removesuffix("-arm64")
+    rollback = base == "stock-412-fresh-rollback"
     expected = STOCK_REHEARSAL_SOURCES.get(pair["commit"], pair["commit"])
+    if rollback:
+        expected = STOCK_ROLLBACK_REHEARSAL_SOURCES.get(pair["commit"], expected)
     need(state["head_sha"] == expected, "The stock rehearsal used different candidate source.")
     receipt = receipt_artifact(run_id, state, work)
-    base = case.removesuffix("-arm64")
     architecture = "amd64" if base == case else "arm64"
     mode = STOCK_MODES[base]
-    rollback = base == "stock-412-fresh-rollback"
     keys = {"schema", "mode", "architecture", "layout", "outcome", "upstream", "target"}
     if rollback:
         keys.add("interruptedIntentSha256")

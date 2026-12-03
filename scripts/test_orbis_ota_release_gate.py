@@ -513,6 +513,35 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                     gate.download_stock_receipt(801, case, Path("."), pair)
             artifact.assert_not_called()
 
+    def test_stable_stock_receipts_require_the_reviewed_source_for_each_case(self):
+        candidate = "b85b21a9506e820487dc5036817a051e0d3ec223"
+        installation = "81fed3697ee8d34f1563f9ed59b18f6b7684c0f0"
+        rollback = "7586d6815b016e35e3071fb606dcb5cebfa4e4b9"
+        pair = {"commit": candidate, "target": {"tag": "v0.9.14", "publisher": 40}}
+        base = {"schema": "orbis.stock-adoption-rehearsal.v1", "architecture": "arm64",
+                "upstream": {"tag": "v4.12.0", "imageIndex": "sha256:" + "9" * 64, "cliSha256": "8" * 64},
+                "target": {"commit": candidate, **pair["target"]}}
+        for case, mode, layout, outcome, expected, wrong in (
+            ("stock-412-keep-arm64", "keep", "stock-private", "orbis-installed", installation, rollback),
+            ("stock-412-fresh-arm64", "fresh", "shared-enrolled", "orbis-installed", installation, rollback),
+            ("stock-412-fresh-rollback-arm64", "fresh", "shared-enrolled", "original-restored", rollback, installation),
+        ):
+            with self.subTest(case=case):
+                receipt = {**base, "mode": mode, "layout": layout, "outcome": outcome}
+                if outcome == "original-restored":
+                    receipt["interruptedIntentSha256"] = "7" * 64
+                with (
+                    patch.object(gate, "workflow", return_value={"head_sha": expected}) as workflow,
+                    patch.object(gate, "receipt_artifact", return_value=receipt) as artifact,
+                ):
+                    gate.download_stock_receipt(801, case, Path("."), pair)
+                    artifact.assert_called_once()
+                    artifact.reset_mock()
+                    workflow.return_value = {"head_sha": wrong}
+                    with self.assertRaisesRegex(gate.Refused, "different candidate source"):
+                        gate.download_stock_receipt(801, case, Path("."), pair)
+                    artifact.assert_not_called()
+
     def test_stable_promotion_sets_latest_and_rejects_an_older_candidate(self):
         env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
         pair = seal(gate.SAME_RUNTIME, env=env)
