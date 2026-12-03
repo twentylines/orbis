@@ -305,6 +305,49 @@ class PreparationTests(unittest.TestCase):
                                     'ControlGroup': '/system.slice/orbis-host.service'}}
         return prepared, path, observed
 
+    def test_installed_inventory_accepts_only_the_known_recovery_template_name(self):
+        state = self.root / 'state'
+        root = self.root / 'sentinel'
+        base = root / 'releases' / self.release['version']
+        state.mkdir(mode=0o700)
+        base.mkdir(mode=0o755, parents=True)
+        (root / 'current').symlink_to('releases/' + self.release['version'])
+        members = ('bin/orbis-sentinel', 'src/orbis_sentinel/__init__.py',
+                   'src/orbis_sentinel/host_source_publication.py', 'src/orbis_sentinel/runtime.py')
+        template = 'packaging/systemd/orbis-sentinel-recovery-tailscale@.service'
+        files = {}
+
+        def member(name, body):
+            path = base / name
+            path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            path.write_bytes(body)
+            path.chmod(0o755 if name.startswith('bin/') else 0o644)
+            files[name] = {'bytes': len(body), 'sha256': digest(body)}
+
+        def receipts():
+            payload = {name: record for name, record in files.items() if name != 'release.json'}
+            manifest = {'format': 1, 'component': 'orbis-sentinel', 'version': self.release['version'],
+                        'python': '>=3.10', 'files': payload}
+            member('release.json', json.dumps(manifest).encode())
+            installation = {'schema': 'orbis-sentinel.installation.v1', **self.release, 'files': files}
+            activation = {'schema': 'orbis-sentinel.activation.v1', 'id': 'a' * 32, 'phase': 'complete',
+                          'candidate': installation, 'previous': None, 'previousUnits': {}}
+            for name, value in (('installed.json', installation), ('activation.json', activation),
+                                (f'admission-{"a"*32}.json', {**activation, 'phase': 'prepared'})):
+                path = state / name
+                path.write_text(json.dumps(value))
+                path.chmod(0o600)
+
+        for name in members:
+            member(name, b'fixture payload')
+        member(template, b'[Service]\n')
+        receipts()
+        self.assertEqual(INSTALL._installed_payload(state, root), base / 'bin/orbis-sentinel')
+        member('packaging/systemd/unreviewed@.service', b'[Service]\n')
+        receipts()
+        with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'Invalid installed Sentinel inventory'):
+            INSTALL._installed_payload(state, root)
+
     def test_skips_standalone_install_only_after_exact_live_attestation(self):
         prepared, path, full = self.installed_observation_fixture()
         observed = {'release': full['release'], 'inventorySha256': full['inventorySha256'], 'ready': True}

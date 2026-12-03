@@ -24,6 +24,7 @@ OWNER = 0
 PYTHON = Path('/usr/bin/python3')
 INSTALLED_ROOT = Path('/opt/orbis-sentinel')
 INSTALLED_STATE = Path('/var/lib/orbis-sentinel')
+RECOVERY_TAILSCALE_TEMPLATE = 'packaging/systemd/orbis-sentinel-recovery-tailscale@.service'
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
 TOOLKIT_COMMIT = '3149cf10713fb567fffa6b05a2c20e17efc2e4c0'
 TOOLKIT = {
@@ -1539,7 +1540,9 @@ def _installed_payload(state, root):
     total = 0
     for name, receipt in files.items():
         maximum = 256 * 1024 if name == 'release.json' else 16 * 1024 * 1024
-        if (len(name) > 512 or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*', name)
+        allowed_name = name == RECOVERY_TAILSCALE_TEMPLATE or re.fullmatch(
+            r'[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*', name)
+        if (len(name) > 512 or not allowed_name
                 or type(receipt) is not dict or set(receipt) != {'bytes', 'sha256'}
                 or type(receipt['bytes']) is not int or not 0 <= receipt['bytes'] <= maximum
                 or type(receipt['sha256']) is not str or not re.fullmatch(r'[a-f0-9]{64}', receipt['sha256'])):
