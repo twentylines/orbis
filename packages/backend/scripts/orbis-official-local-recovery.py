@@ -3,6 +3,9 @@
 import json
 import os
 import re
+import subprocess
+import traceback
+from pathlib import Path
 from types import SimpleNamespace
 
 RECOVERY_RESULT_FIELDS = {
@@ -37,6 +40,38 @@ def installer_recovery_status(log):
     return {}
 
 
+def retry_pending_registration(runtime, product, selection, selection_sha, root, result):
+    """On the disposable runner, inspect a failed installer registration separately."""
+    report = {'phase': 'host-copy', 'passed': False}
+    result['localRecoveryDiagnosticRetry'] = report
+    source = selection / 'scripts'
+    try:
+        inventory = [match[1] for path in (selection / 'host-copy-custody').iterdir()
+                     if (match := re.fullmatch(r'host-copy-([a-f0-9]{64})\.json', path.name))]
+        runtime.require(len(inventory) == 1, 'local-recovery-diagnostic-host-copy-refused')
+        report['phase'] = 'active-transport'
+        generation = product._active_edge_generation()
+        receipt = product._origin_read_file(product.ORIGIN_EDGE_ROOT / 'operations' / generation / 'complete.json', 65536)
+        report['phase'] = 'host-service'
+        service_module = runtime.load('orbis-host-service', source)
+        service = service_module.HostService(root, 'default', Path('/var/lib/orbis/snapshots'),
+                                             service_module.HOST.AUTHORITY.LAYOUT.STATE_ROOT,
+                                             recover_interrupted_job=False)
+        report['phase'] = 'host-custody'
+        with product._origin_retained_source(service, selection_sha, inventory[0]) as (custody, check):
+            report['phase'] = 'origin-registration'
+            transition = product.OriginTransition(product.Admission(service), product.OriginObservations(service))
+            registered = transition.register_local(generation, runtime.sha(receipt), custody=custody, source_check=check)
+        runtime.require(registered.get('phase') == 'ingress-registered', 'local-recovery-diagnostic-approval-pending')
+        report.update(phase='complete', passed=True)
+    except (OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        # Report code coordinates only. Installed exceptions and receipt paths can
+        # include private filesystem, configuration and authentication material.
+        report['sites'] = [f'{path.name}:{frame.lineno}'
+                           for frame in traceback.extract_tb(error.__traceback__)
+                           if (path := Path(frame.filename)).parent == source][-8:]
+
+
 def verify(runtime, release, target, baseline, result):
     result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
     result['localRecoveryReadback'] = 'installer-selection'
@@ -61,6 +96,8 @@ def verify(runtime, release, target, baseline, result):
     try:
         drafts = list((namespace / product.ORIGIN_LOCAL_REVIEWS).iterdir())
     except FileNotFoundError:
+        if result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'origin-preparation-pending':
+            retry_pending_registration(runtime, product, selection, selection_sha, root, result)
         raise runtime.Refused('local-recovery-review-missing') from None
     runtime.require(len(drafts) == 1 and product.valid_hash(drafts[0].name), 'local-recovery-review-count-refused')
     operation = drafts[0]

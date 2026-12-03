@@ -104,6 +104,18 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
                 'recoveryMaintenance': 'unavailable',
             })
 
+    def test_diagnostic_fails_closed_when_the_installed_copy_is_missing(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        with tempfile.TemporaryDirectory() as directory:
+            result = {}
+            selection = Path(directory)
+            product = Mock()
+            recovery.retry_pending_registration(runtime, product, selection, 'a' * 64, selection, result)
+            self.assertEqual(result['localRecoveryDiagnosticRetry'], {
+                'phase': 'host-copy', 'passed': False, 'sites': [],
+            })
+            product._active_edge_generation.assert_not_called()
+
 
 def terminal(case, arch="amd64", env=ENV):
     phase, *requirements = gate.CASES[case]
