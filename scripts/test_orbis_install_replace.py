@@ -168,6 +168,8 @@ class ReplacementTests(unittest.TestCase):
                     environment = dict(item.split('=', 1) for item in body['Env'])
                     self.assertEqual(environment.get('ORBIS_INSTALLER_READ_ONLY_CONFIG'), read_only)
                     self.assertEqual(environment.get('ORBIS_INSTALLER_PHASE'), phase if phase != 'normal' else None)
+                    self.assertEqual(environment.get('ORBIS_CONTROLLER_PRESERVE_NETWORK_ACCESS'),
+                                     '1' if phase == 'normal' else None)
 
     def test_stock_candidate_must_retain_the_reviewed_cli_volume(self):
         mount = {"Type": "volume", "Name": "fixture-cli", "Source": "/var/fixture-cli",

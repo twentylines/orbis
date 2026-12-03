@@ -373,6 +373,10 @@ def _controller_payload(record, reader, phase):
         environment["ORBIS_INSTALLER_READ_ONLY_CONFIG"] = "true"
     if phase != "normal":
         environment.update(ORBIS_INSTALLER_PHASE=phase, ORBIS_INSTALLER_TRANSACTION=record["id"])
+    else:
+        # The executor starts the reviewed app containers before normal activation.
+        # Dashboard bootstrap must preserve their identities and networks.
+        environment["ORBIS_CONTROLLER_PRESERVE_NETWORK_ACCESS"] = "1"
     body["Env"] = [key + "=" + item for key, item in sorted(environment.items())]
     labels = dict(incoming.get("Labels") or {})
     for key, item in (body.get("Labels") or {}).items():
