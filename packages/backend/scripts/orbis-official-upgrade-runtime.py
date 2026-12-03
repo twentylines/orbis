@@ -78,9 +78,10 @@ PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
 STABLE_FRESH = 'stable-fresh-install'
+LOCAL_RECOVERY_FRESH = 'local-recovery-install'
 UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, *STOCK_ADOPTION_CASES)
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -667,7 +668,7 @@ def launch(release, operation, timeout, *, channel='nightly', installed_pin=SOUR
         raise Refused(code, installerExitCode=result.returncode, **evidence)
 
 
-def executed_launcher(release, operation, pin):
+def executed_launcher(release, operation, pin, *, channel='nightly'):
     launcher = load('orbis-host-upgrade-launcher')
     path, _, _ = release
     custody = WORK / operation / 'custody'
@@ -683,13 +684,13 @@ def executed_launcher(release, operation, pin):
     source = launcher.read_file(directory / 'installer-source-launcher.py', ASSETS['install-orbis.py'])
     require(source == launcher.read_file(path, ASSETS['install-orbis.py'], private=False)
             and selection.get('schema') == 'orbis.installer-source-selection.v1'
-            and selection.get('mode') == 'release' and selection.get('channel') == 'nightly'
+            and selection.get('mode') == 'release' and selection.get('channel') == channel
             and selection.get('installer') == launcher.literal(source, 'EXPECTED_RELEASE')
             and selection.get('proofs', {}).get('installer-source-launcher.py') == {'bytes': len(source), 'sha256': sha(source)}
             and selection.get('proofs', {}).get('release-manifest.json') == {'bytes': len(core), 'sha256': sha(core)}
             and (expected.get('tag'), expected.get('commit'), expected.get('digest')) == pin[:3]
             and executed == {'schema': 'orbis.installer-source-execution.v1', 'selectionSha256': sha(selected_body),
-                             'launcherSha256': sha(source), 'channel': 'nightly'}, 'launcher-execution-receipt-refused')
+                             'launcherSha256': sha(source), 'channel': channel}, 'launcher-execution-receipt-refused')
     return sha(selected_body)
 
 
@@ -1872,6 +1873,8 @@ def fixture(environment, result, resources):
     )), 'ota-delivery-mode-refused')
     legacy_discovery = ota == 'legacy-discovery'
     stable_fresh = draft_case == STABLE_FRESH
+    local_recovery_fresh = draft_case == LOCAL_RECOVERY_FRESH
+    fresh = stable_fresh or local_recovery_fresh
     dashboard_reset = False
     component_order = False
     reload_documents = False
@@ -1887,7 +1890,7 @@ def fixture(environment, result, resources):
     if bridge or legacy_discovery:
         initial = STABLE
     else:
-        initial = target if stable_fresh else predecessor
+        initial = target if fresh else predecessor
     result['fixtureDefaultAclRemoved'], result['fixtureTimezoneProtected'] = preflight(environment)
     if app_restore == 'true':
         clean_app_host = load('orbis-official-clean-app-host', Path(__file__).parent)
@@ -1930,7 +1933,7 @@ def fixture(environment, result, resources):
     if initial == STABLE:
         bootstrap = publisher(STABLE, *modules, environment.get('GITHUB_TOKEN'))
     else:
-        bootstrap = candidate if stable_fresh else source
+        bootstrap = candidate if fresh else source
     result['phase'] = 'loopback-isolation'
     isolate_dashboard()
     if draft_case in STOCK_ADOPTION_CASES:
@@ -1960,6 +1963,12 @@ def fixture(environment, result, resources):
             time.sleep(0.5)
     context, _ = http('GET', '/api/user-context')
     require(isinstance(context, dict) and context.get('isConfigured') is False, 'fresh-fixture-account-refused')
+    if local_recovery_fresh:
+        result['phase'] = 'local-recovery-readback'
+        recovery = load('orbis-official-local-recovery', Path(__file__).parent)
+        recovery.verify(sys.modules[__name__], bootstrap, initial, baseline, result)
+        result.update(phase='complete', passed=True)
+        return
     result['phase'] = 'fixture-registration'
     credential = {'username': 'ota-fixture-' + secrets.token_hex(5), 'password': secrets.token_urlsafe(32)}
     started = time.monotonic()

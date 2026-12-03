@@ -57,6 +57,7 @@ on:
           - same-runtime-updates
           - public-same-runtime-updates
           - stable-fresh-install
+          - local-recovery-install
           - stock-412-keep
           - stock-412-fresh
           - stock-412-fresh-rollback
@@ -105,7 +106,7 @@ jobs:
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence
-        if: ${{ !startsWith(inputs.rehearsal, 'stock-412-') }}
+        if: ${{ inputs.rehearsal != 'local-recovery-install' && !startsWith(inputs.rehearsal, 'stock-412-') }}
         run: |
           python3 -B .github/scripts/orbis-ota-release-gate.py seal .orbis-upgrade-qualification/result.json .orbis-upgrade-qualification/rehearsal.json
 
@@ -113,6 +114,16 @@ jobs:
         if: ${{ startsWith(inputs.rehearsal, 'stock-412-') }}
         run: |
           python3 -I -B packages/backend/scripts/orbis-official-stock-adoption.py seal .orbis-upgrade-qualification/result.json .orbis-upgrade-qualification/rehearsal.json
+
+      - name: Retain verified first-local recovery evidence
+        if: ${{ inputs.rehearsal == 'local-recovery-install' }}
+        run: |
+          jq -e '
+            select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
+                   and .draftRehearsal == "local-recovery-install"
+                   and .localRecoveryRegistrationVerified == true and .localRecoveryTransportVerified == true)
+            | .schema = "orbis.local-recovery-install.v1"
+          ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 
       - name: Retain installed upgrade evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

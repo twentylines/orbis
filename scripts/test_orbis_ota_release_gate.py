@@ -795,6 +795,17 @@ class DraftSentinelReplayTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve() / "sentinel"
 
+    def test_local_recovery_fresh_rehearsal_accepts_beta_without_changing_stable_gates(self):
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.15-beta.1"}
+        case = self.pair.LOCAL_RECOVERY_FRESH
+        commit, selections = self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": case})
+        self.assertEqual(commit, SOURCE)
+        self.assertEqual(selections, (("v0.9.13", "4.12.0", 20), ("v0.9.15-beta.1", "4.12.0", 21)))
+        with self.assertRaisesRegex(ValueError, "draft-selection-refused"):
+            self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.STABLE_FRESH})
+        self.assertNotIn(case, gate.CASES)
+        self.assertNotIn(case, gate.STABLE_STOCK_REQUIRED)
+
     def test_only_the_two_exact_sentinel_assets_are_replayed_read_only(self):
         self.root.mkdir(mode=0o700)
         archive = self.transport.sentinel_asset_name(self.pin)
