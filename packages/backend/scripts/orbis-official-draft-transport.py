@@ -1,6 +1,7 @@
 """Exact release response replay for the disposable Linux upgrade fixture."""
 
 from contextlib import contextmanager
+from email.message import Message
 from io import BytesIO
 import json
 import os
@@ -142,7 +143,11 @@ def replay(original, values):
         if entry is None:
             raise HTTPError(address, 404, 'Draft fixture has no legacy manifest asset', {}, None)
         path, limit = entry
-        return addinfourl(BytesIO(read(path, limit)), {'Content-Type': 'application/octet-stream'}, address, 200)
+        body = read(path, limit)
+        headers = Message()
+        headers['Content-Type'] = 'application/octet-stream'
+        headers['Content-Length'] = str(len(body))
+        return addinfourl(BytesIO(body), headers, address, 200)
     return open_url
 
 

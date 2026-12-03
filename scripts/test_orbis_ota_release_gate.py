@@ -756,6 +756,28 @@ class DraftSentinelReplayTest(unittest.TestCase):
         command.assert_not_called()
         self.assertFalse(self.root.exists())
 
+    def test_reported_download_accepts_replayed_sentinel_response(self):
+        self.root.mkdir(mode=0o700)
+        archive = self.transport.sentinel_asset_name(self.pin)
+        body = b"signed package"
+        source = self.root / archive
+        source.write_bytes(body)
+        source.chmod(0o600)
+        address = f"https://github.com/twentylines/orbis-sentinel/releases/download/v{self.pin['version']}/{archive}"
+        origin = Mock(side_effect=AssertionError("The private draft should be served by the replay"))
+        replay = self.transport.replay(origin, {address: (source, len(body))})
+        reports = []
+        downloader = runtime.load("orbis-sentinel-install").DOWNLOAD
+        with tempfile.TemporaryFile(dir=self.root) as destination, patch("urllib.request.urlopen", replay), \
+                patch("sys.argv", ["download", address, str(destination.fileno()), str(len(body)), "0",
+                                   hashlib.sha256(body).hexdigest()]):
+            exec(downloader, {"_download_report": reports.append})
+            destination.seek(0)
+            self.assertEqual(destination.read(), body)
+        self.assertEqual(reports[0], [0, len(body)])
+        self.assertEqual(reports[-1], [len(body), len(body)])
+        origin.assert_not_called()
+
     def test_signed_bundle_must_be_from_the_accepted_run_attempt(self):
         invocation = "https://github.com/twentylines/orbis-sentinel/actions/runs/20/attempts/1"
         statement = {"predicate": {"runDetails": {"metadata": {"invocationId": invocation}}}}
