@@ -11,7 +11,7 @@ import {
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createFrameworkMeter, frameworkFontFamily } from './framework-layout-measure';
 import { frameworkAssetUrl, FrameworkLayoutView, type FrameworkLayoutBindings } from './framework-layout-view';
-import type { FrameworkShellPalette } from './framework-shell-palette';
+import { frameworkVariantTokens, type FrameworkShellPalette } from './framework-shell-palette';
 
 type Props = {
   document: ThemeFrameworkDocument;
@@ -166,9 +166,15 @@ export function FrameworkRenderer({
   const font = useVerifiedFont(document, computed?.tokens.typography.family);
   const palette = useMemo<FrameworkShellPalette | null>(() => {
     if (!computed) return null;
-    const { colours, backgroundInk, typography } = computed.tokens;
-    return { colours, backgroundInk, font: frameworkFontFamily(typography.family, font.name) };
-  }, [computed, font.name]);
+    const { colours, backgroundInk, typography, shape } = computed.tokens;
+    return {
+      colours,
+      backgroundInk,
+      shape,
+      variants: frameworkVariantTokens(document.components),
+      font: frameworkFontFamily(typography.family, font.name),
+    };
+  }, [computed, document.components, font.name]);
 
   useLayoutEffect(() => {
     const element = viewport.current;

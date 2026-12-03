@@ -192,6 +192,11 @@ describe('framework structural contract', () => {
       expect(validateThemeFrameworkDocument(input).valid).toBe(false);
   });
   test('requires registered variants, fixed tokens and bounded values', () => {
+    const framed = document();
+    for (const component of framed.components) {
+      if (frameworkComponents[component.id].variants.includes('framed')) component.variant = 'framed';
+    }
+    expect(validateThemeFrameworkDocument(framed).valid).toBe(true);
     reject((value) => {
       value.components[0]!.variant = 'unregistered';
     }, 'component-variant');
@@ -224,7 +229,12 @@ describe('framework structural contract', () => {
   });
   test('registry IDs are unique, frozen, gesture bound and not runtime capability', () => {
     expect(new Set(frameworkComponentIds).size).toBe(frameworkComponentIds.length);
-    expect(frameworkComponentIds.every((id) => frameworkComponents[id].variants.length <= 2)).toBe(true);
+    expect(
+      frameworkComponentIds.every((id) => {
+        const { variants } = frameworkComponents[id];
+        return variants[0] === 'standard' && variants.length <= 3 && new Set(variants).size === variants.length;
+      }),
+    ).toBe(true);
     expect(Object.isFrozen(frameworkComponents['shell.navigation'].essentialSlots)).toBe(true);
     expect(Object.values(frameworkActions).every((action) => action.gesture)).toBe(true);
     expect(frameworkActions['session.logout'].confirmation).toBe('core');

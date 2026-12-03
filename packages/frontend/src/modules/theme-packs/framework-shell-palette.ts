@@ -4,9 +4,18 @@ export type FrameworkShellPalette = {
   colours: ThemeFrameworkDocument['tokens']['colours'];
   font: string;
   backgroundInk: string;
+  shape: ThemeFrameworkDocument['tokens']['shape'];
+  variants: string;
 };
 export type FrameworkShellAppearance = { mode: 'inherit' | 'default' } | { mode: 'framework'; palette: FrameworkShellPalette };
 export const frameworkDefaultRequested = 'orbis-framework-default-requested';
+
+export function frameworkVariantTokens(components: ThemeFrameworkDocument['components']) {
+  return components
+    .filter(({ variant }) => variant !== 'standard')
+    .map(({ id, variant }) => `${id}:${variant}`)
+    .join(' ');
+}
 
 const properties = [
   '--desktop-base-ink',
@@ -30,6 +39,8 @@ const properties = [
   '--workspace-heading-shadow',
   '--orbis-framework-font',
   '--orbis-framework-background-ink',
+  '--orbis-framework-radius',
+  '--orbis-framework-border',
 ] as const;
 
 function channels(hex: string) {
@@ -41,6 +52,7 @@ export function applyFrameworkShellPalette(root: HTMLElement, palette: Framework
     if (root.dataset.orbisFramework !== 'true') return;
     for (const property of properties) root.style.removeProperty(property);
     delete root.dataset.orbisFramework;
+    delete root.dataset.frameworkVariants;
     return;
   }
   const { surface, ink, muted, background, accent, danger, focus } = palette.colours;
@@ -74,7 +86,10 @@ export function applyFrameworkShellPalette(root: HTMLElement, palette: Framework
     '--workspace-heading-shadow': `color-mix(in srgb, ${background} 88%, transparent)`,
     '--orbis-framework-font': palette.font,
     '--orbis-framework-background-ink': palette.backgroundInk,
+    '--orbis-framework-radius': `${palette.shape.radius}px`,
+    '--orbis-framework-border': `${palette.shape.borderWidth}px`,
   };
   for (const [name, value] of Object.entries(values)) root.style.setProperty(name, value);
   root.dataset.orbisFramework = 'true';
+  root.dataset.frameworkVariants = palette.variants;
 }

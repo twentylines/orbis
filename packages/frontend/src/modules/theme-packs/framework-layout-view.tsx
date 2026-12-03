@@ -19,6 +19,7 @@ import type {
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
 import { useId, type CSSProperties, type ReactNode } from 'react';
 import { frameworkFontFamily, frameworkLineHeight } from './framework-layout-measure';
+import { frameworkVariantTokens } from './framework-shell-palette';
 import './framework-layout-view.css';
 
 type Anchor = Extract<FrameworkNode, { kind: 'core' }>;
@@ -312,6 +313,7 @@ export function FrameworkLayoutView({ document, values, projection, tokens, bind
     <>
       <div
         className="framework-layout-theme"
+        data-framework-variants={frameworkVariantTokens(document.components)}
         style={{ ...themeStyle(tokens, verifiedFont), ...bounds(projection.viewport), visibility: staging ? 'hidden' : undefined }}
         data-framework-profile={projection.profile}
         data-framework-preparing={staging || undefined}

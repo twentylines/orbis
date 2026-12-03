@@ -1,0 +1,136 @@
+html[data-orbis-framework] {
+  --orbis-frame-outline: color-mix(in srgb, var(--desktop-ink) 28%, var(--desktop-line));
+  --orbis-frame-shadow: 0 var(--orbis-framework-border) 0 color-mix(in srgb, var(--desktop-wallpaper-base) 52%, #000);
+  --orbis-frame-heading: linear-gradient(180deg, color-mix(in srgb, var(--desktop-accent) 16%, transparent), transparent);
+}
+
+html[data-framework-variants~="shell.system-bar:framed"] .desktop .desktop-system-bar,
+html[data-framework-variants~="shell.navigation:framed"] .desktop-dock :is(.desktop-dock-main, .orbis-app-tray, .desktop-activity-trigger),
+html[data-framework-variants~="surface.window:framed"] :is(.desktop .desktop-view-app.desktop-route-window, .orbis-app-launcher),
+html[data-framework-variants~="surface.dialog:framed"] .modal-content.orbis-dialog-content[data-presentation="dialog"],
+html[data-framework-variants~="surface.notification:framed"] .orbis-notifications .orbis-notification {
+  border-color: var(--orbis-frame-outline);
+  border-radius: var(--orbis-framework-radius);
+  box-shadow: var(--orbis-frame-shadow);
+}
+
+html[data-framework-variants~="shell.system-bar:framed"] .desktop .desktop-system-bar,
+html[data-framework-variants~="surface.window:framed"] :is(.app-launcher-bar, .desktop-window-bar),
+html[data-framework-variants~="surface.dialog:framed"] .orbis-dialog-content[data-presentation="dialog"] .orbis-dialog-header {
+  background-image: var(--orbis-frame-heading);
+}
+
+html[data-framework-variants~="surface.window:framed"] .desktop-route-window .desktop-window-content {
+  border-bottom-left-radius: var(--orbis-framework-radius);
+  border-bottom-right-radius: var(--orbis-framework-radius);
+}
+
+html[data-framework-variants~="surface.dialog:framed"] .orbis-dialog-content[data-presentation="dialog"] .orbis-dialog-header {
+  border-bottom: 1px solid var(--desktop-line);
+}
+
+html[data-framework-variants~="surface.notification:framed"] .orbis-notifications .orbis-notification {
+  clip-path: inset(0 round var(--orbis-framework-radius));
+}
+
+html[data-framework-variants~="shell.navigation:framed"] .desktop-dock {
+  --orbis-dock-item-radius: min(12px, var(--orbis-framework-radius));
+}
+
+html[data-framework-variants~="control.button:framed"] :is(.app-launcher-bar, .desktop-window-bar) button,
+html[data-framework-variants~="control.colour:framed"] :is(.colour-picker-sample, .colour-picker-trigger, .colour-picker-popover),
+html[data-framework-variants~="shell.session:framed"] .desktop .desktop-system-actions > button,
+html[data-framework-variants~="control.button:framed"] :is(.desktop, .orbis-dialog-content, .orbis-notifications) .btn:not(.btn-link) {
+  border-radius: min(12px, var(--orbis-framework-radius));
+}
+
+html[data-framework-variants~="control.button:framed"] :is(.desktop, .orbis-dialog-content) .btn:not(.btn-link, :disabled):active {
+  box-shadow: none;
+}
+
+html[data-framework-variants~="control.dropdown:framed"] :is(.orbis-dropdown-menu, .orbis-popup-surface, .orbis-select-trigger, .form-select) {
+  --orbis-control-radius: min(12px, var(--orbis-framework-radius));
+  border-radius: var(--orbis-control-radius);
+  border-color: var(--orbis-frame-outline);
+}
+
+html[data-framework-variants~="control.slider:framed"] :is(.appearance-range-track, .appearance-range-fill, .appearance-range-thumb) {
+  border-radius: min(5px, var(--orbis-framework-radius));
+}
+
+html[data-framework-variants~="control.checkbox:framed"] :is(.orbis-checkbox.form-check > .form-check-input, .switch-root, .switch-thumb) {
+  border-radius: min(5px, var(--orbis-framework-radius));
+}
+
+html[data-framework-variants~="shell.workspace:framed"] .desktop :is(.desktop-route-page, .appearance-section, .workspace-card) {
+  border-radius: var(--orbis-framework-radius);
+}
+
+html[data-framework-variants~="shell.system-bar:compact"] .desktop .desktop-system-bar {
+  column-gap: 12px;
+}
+
+html[data-framework-variants~="shell.navigation:compact"] .desktop-dock {
+  --orbis-dock-item-radius: 10px;
+}
+
+html[data-framework-variants~="shell.session:compact"] .desktop .desktop-system-actions {
+  gap: 6px;
+}
+
+html[data-framework-variants~="control.button:compact"] :is(.desktop, .orbis-dialog-content) .btn:not(.btn-link, .btn-icon),
+html[data-framework-variants~="control.dropdown:compact"] .orbis-select-trigger.form-select {
+  padding-inline: 12px;
+}
+
+html[data-framework-variants~="control.checkbox:compact"] .switch-root,
+html[data-framework-variants~="control.slider:compact"] .appearance-range-thumb {
+  border-radius: 7px;
+}
+
+html[data-framework-variants~="surface.window:compact"] :is(.app-launcher-bar, .desktop-window-bar) {
+  column-gap: 12px;
+}
+
+html[data-framework-variants~="surface.notification:compact"] .orbis-notifications .orbis-notification {
+  column-gap: 8px;
+  padding-inline: 10px;
+}
+
+html[data-framework-variants~="surface.dialog:sheet"] .modal-content.orbis-dialog-content[data-presentation="dialog"] {
+  top: auto;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-bottom, 0px)) - max(16px, env(safe-area-inset-top, 0px)));
+  border-radius: var(--orbis-framework-radius);
+  transform: translateX(-50%);
+}
+
+html[data-framework-variants~="surface.dialog:sheet"] .orbis-dialog-content[data-presentation="dialog"][data-state="open"] {
+  animation-name: framework-sheet-enter;
+}
+
+html[data-framework-variants~="surface.dialog:sheet"] .orbis-dialog-content[data-presentation="dialog"][data-state="closed"] {
+  animation-name: framework-sheet-exit;
+}
+
+@keyframes framework-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes framework-sheet-exit {
+  from {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+}

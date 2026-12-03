@@ -39,21 +39,21 @@ function freeze<T>(value: T): T {
   return value;
 }
 export const frameworkComponents: Readonly<Record<FrameworkComponentId, ComponentRegistration>> = freeze({
-  'shell.system-bar': { variants: ['standard', 'compact'], host: true, essentialSlots: [] },
-  'shell.navigation': { variants: ['standard', 'compact'], host: true, essentialSlots: ['shell.header', 'shell.footer', 'shell.sidebar'] },
-  'shell.session': { variants: ['standard', 'compact'], host: true, essentialSlots: ['shell.header'] },
-  'shell.workspace': { variants: ['standard'], host: true, essentialSlots: [] },
+  'shell.system-bar': { variants: ['standard', 'compact', 'framed'], host: true, essentialSlots: [] },
+  'shell.navigation': { variants: ['standard', 'compact', 'framed'], host: true, essentialSlots: ['shell.header', 'shell.footer', 'shell.sidebar'] },
+  'shell.session': { variants: ['standard', 'compact', 'framed'], host: true, essentialSlots: ['shell.header'] },
+  'shell.workspace': { variants: ['standard', 'framed'], host: true, essentialSlots: [] },
   'layer.dialogs': { variants: ['standard'], host: true, essentialSlots: ['shell.overlay'] },
   'layer.notifications': { variants: ['standard'], host: true, essentialSlots: ['shell.overlay'] },
   'settings.recovery': { variants: ['standard'], host: true, essentialSlots: ['settings.header'] },
-  'control.button': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
-  'control.dropdown': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
-  'control.slider': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
-  'control.checkbox': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
-  'control.colour': { variants: ['standard'], host: false, essentialSlots: [] },
-  'surface.dialog': { variants: ['standard', 'sheet'], host: false, essentialSlots: [] },
-  'surface.window': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
-  'surface.notification': { variants: ['standard', 'compact'], host: false, essentialSlots: [] },
+  'control.button': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
+  'control.dropdown': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
+  'control.slider': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
+  'control.checkbox': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
+  'control.colour': { variants: ['standard', 'framed'], host: false, essentialSlots: [] },
+  'surface.dialog': { variants: ['standard', 'sheet', 'framed'], host: false, essentialSlots: [] },
+  'surface.window': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
+  'surface.notification': { variants: ['standard', 'compact', 'framed'], host: false, essentialSlots: [] },
 });
 export const essentialFrameworkComponents = freeze(frameworkComponentIds.filter((id) => frameworkComponents[id].essentialSlots.length > 0));
 export const frameworkActionIds = [

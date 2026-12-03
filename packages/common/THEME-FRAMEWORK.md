@@ -41,7 +41,7 @@ Manifest and asset reads are restricted to the current installed version in the 
 
 ## Stable registry and core behaviour
 
-API version 1 registers shell system bar/navigation/session/workspace, dialog/notification layers, settings recovery, button/dropdown/slider/checkbox/colour controls and dialog/window/notification surfaces. Each has one or two structural variants. Theme documents select registered variants; they cannot invent a component implementation. Missing selections mean the host's standard variant.
+API version 1 registers shell system bar/navigation/session/workspace, dialog/notification layers, settings recovery, button/dropdown/slider/checkbox/colour controls and dialog/window/notification surfaces. Theme documents choose from each component's registered variants. Missing selections use the standard variant. The optional `framed` variant applies theme shape tokens and a defined edge to native Orbis controls and frames. A pack can select framed styling for the whole shell or mix variants by component. It supplies data for these styles, and Orbis owns layout safety, focus and interaction. The contents of an embedded app retain that app's styling.
 
 Slots are `shell.header`, `shell.primary`, `shell.footer`, `shell.sidebar`, `shell.overlay`, `window.toolbar`, `settings.header`, `settings.content` and `notification.actions`. IDs are semantic integration points, never internal CSS selectors. The registry and its nested registrations are frozen. Future incompatible meanings require a new API version, not reuse of an existing ID.
 
@@ -115,4 +115,4 @@ Preferences and the entire existing namespace state are cloned unchanged, includ
 
 ## Remaining integration
 
-Before enabling framework packages: integrate the executable mode/condition/token/icon and protected-layout contracts with accessible core components and a constrained renderer; implement schema-driven Customisation and transactional namespace persistence; verify asset/package admission and rollback/recovery; implement a guarded sound engine; connect hard/soft compatibility at install/apply/update; build the independently refreshed remote catalogue and authoring/publishing documentation; verify native Chromium/Firefox/Safari, mobile and enlarged-text behaviour. No example packs, catalogue submissions, public repository or package publishing is supplied by this contract slice.
+The live framework remains gated. Complete protected overlay placement and verify package updates, fallback and rollback together on the enabled build. Before release, check the resulting shell in native Chromium, Firefox, Safari and Ladybird at desktop and mobile sizes, including enlarged text.

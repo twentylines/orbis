@@ -283,6 +283,25 @@
   background: color-mix(in srgb, var(--framework-accent) 18%, var(--framework-surface));
 }
 
+.framework-layout-theme[data-framework-variants~="shell.system-bar:framed"] .framework-preview-core,
+.framework-layout-theme[data-framework-variants~="shell.navigation:framed"] .framework-preview-navigation button,
+.framework-layout-theme[data-framework-variants~="shell.session:framed"] .framework-preview-core-action,
+.framework-layout-theme[data-framework-variants~="control.button:framed"] .framework-layout-action {
+  border: max(1px, var(--framework-border)) solid color-mix(in srgb, var(--framework-ink) 26%, var(--framework-surface));
+  border-radius: var(--framework-radius);
+}
+
+.framework-layout-theme[data-framework-variants~="shell.system-bar:framed"] [data-framework-component="shell.system-bar"] .framework-preview-core {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--framework-accent) 16%, transparent), transparent);
+}
+
+.framework-layout-theme[data-framework-variants~="control.dropdown:framed"] .framework-layout-field select,
+.framework-layout-theme[data-framework-variants~="control.colour:framed"] .framework-layout-field input[maxlength="7"] {
+  border: max(1px, var(--framework-border)) solid var(--framework-focus);
+  border-radius: var(--framework-radius);
+  padding-inline: 8px;
+}
+
 .framework-preview-navigation button,
 .framework-preview-panel button {
   min-width: 0;
