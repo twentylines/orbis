@@ -1,4 +1,4 @@
-import { assertExternalAdoptionSourceAvailable } from './docker-adoption-journal';
+import { readPendingDockerAdoption } from './docker-adoption-journal';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -183,9 +183,9 @@ export class DockerAppsService {
     let record: Record<string, unknown> | undefined;
     let started = false;
     try {
-      await assertExternalAdoptionSourceAvailable(this.configuration.get('directories').dataDir, id).catch(() => {
+      if (await readPendingDockerAdoption(this.configuration.get('directories').dataDir, id)) {
         throw new ConflictException('Finish or recover the pending Docker adoption before uninstalling the original.');
-      });
+      }
       const inventory = await this.inventory();
       const group = this.selected(inventory, id);
       const review = this.review(inventory, group);
