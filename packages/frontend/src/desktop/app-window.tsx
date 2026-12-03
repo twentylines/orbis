@@ -21,6 +21,7 @@ import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
+import { isComposingInput } from '@/lib/keyboard-input';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { useAppWindowGeometry } from './app-window-geometry';
 import { canSplitAppWindows, splitAppBounds, type AppWindowMode, type ResizeEdge } from './app-window-layout';
@@ -410,6 +411,7 @@ export function AppWindow({
         onPointerDownCapture={onFocus}
         onFocusCapture={onFocus}
         onKeyDown={(event) => {
+          if (isComposingInput(event.nativeEvent)) return;
           geometry.keyboard(event);
           if (event.defaultPrevented || event.key !== 'Escape' || !active) return;
           if ((event.target as Element).closest('[role="menu"],[role="listbox"],.react-tooltip')) return;
@@ -655,6 +657,7 @@ export function AppWindow({
                 aria-label={`Resize app window from ${edgeNames[edge]}`}
                 {...geometry.resize(edge)}
                 onKeyDown={(event) => {
+                  if (isComposingInput(event.nativeEvent)) return;
                   if (event.key === 'Enter' && !geometry.gestureKind) {
                     event.preventDefault();
                     geometry.beginKeyboard('resize', edge);
