@@ -47,13 +47,13 @@ class InstallerPresentationTests(unittest.TestCase):
                 ui = UI.Presentation(stream=output, environ=env, interactive=interactive)
                 with ui.step("Checking existing applications"):
                     pass
-                self.assertEqual(output.getvalue(), "Checking existing applications...\n")
+                self.assertRegex(output.getvalue(), r"^Checking existing applications\.\.\.\n\[ok\] [0-9.]+s\n$")
                 self.assertNotIn("\033", output.getvalue())
                 self.assertNotIn("\r", output.getvalue())
 
     def test_narrow_terminal_uses_compact_branding_and_frames_fit_available_columns(self):
         output = TerminalStream()
-        ui = UI.Presentation(stream=output, environ={"TERM": "xterm"}, color=False)
+        ui = UI.Presentation(stream=output, environ={"TERM": "xterm"}, color=False, animation=False)
         for width in (20, 39, 40, 63, 64, 80):
             with self.subTest(width=width), mock.patch.object(ui, "width", return_value=width):
                 for tick in range(24):
@@ -67,7 +67,7 @@ class InstallerPresentationTests(unittest.TestCase):
                     self.assertTrue(output.getvalue().startswith("Orbis  "))
                 else:
                     self.assertNotIn("Server installation", output.getvalue())
-                    self.assertIn(next(line for line in UI.ORBIS_MARK if line.strip()), output.getvalue())
+                    self.assertRegex(output.getvalue(), r"[+*].*[+*]")
                 self.assertTrue(all(len(line) <= width for line in output.getvalue().splitlines()))
 
     def test_active_completed_and_failed_frames_fit_very_narrow_and_resized_terminals(self):
@@ -284,7 +284,7 @@ class InstallerPresentationTests(unittest.TestCase):
             pass
         with ui.step("Starting Orbis"):
             pass
-        self.assertEqual(output.getvalue(), "[1/2] Verifying the release...\n[2/2] Starting Orbis...\n")
+        self.assertRegex(output.getvalue(), r"^\[1/2\] Verifying the release\.\.\.\n\[ok\] [0-9.]+s\n\[2/2\] Starting Orbis\.\.\.\n\[ok\] [0-9.]+s\n$")
 
 
 
@@ -338,7 +338,7 @@ class SpaceflightTests(unittest.TestCase):
                 for tick in (0, 20, 95):
                     for line in ui.scene(tick):
                         self.assertLessEqual(len(re.sub(r"\x1b\[\d+(?:;\d+)*m", "", line)), width - 1)
-                        self.assertLessEqual(set(re.findall(r"\x1b\[([0-9;]+)m", line)), {"0", "1", "90", "36", "37"})
+                        self.assertLessEqual(set(re.findall(r"\x1b\[([0-9;]+)m", line)), {"0", "1;96", "2;36", "90", "36", "37", "96"})
 
     def test_large_field_starts_at_the_terminal_gutter_and_colored_output_preserves_cells(self):
         plain = UI.Presentation(stream=TerminalStream(), environ={"TERM": "xterm"}, color=False)
@@ -365,7 +365,7 @@ class SpaceflightTests(unittest.TestCase):
             output = TerminalStream(); ui = UI.Presentation(stream=output, environ=env)
             with ui.step("Verifying release"):
                 pass
-            self.assertEqual(output.getvalue(), "Verifying release...\n")
+            self.assertRegex(output.getvalue(), r"^Verifying release\.\.\.\n\[ok\] [0-9.]+s\n$")
         ui = UI.Presentation(stream=TerminalStream(), environ={"TERM": "xterm"})
         with mock.patch.object(ui, "width", return_value=100), mock.patch.object(ui, "height", return_value=12):
             self.assertEqual(ui.scene(1), [])
@@ -420,7 +420,7 @@ class OrbisLogoTests(unittest.TestCase):
                     self.assertTrue(all(len(line) == min(width, 48) for line in rows))
                     self.assertNotIn("\x1b", "".join(rows))
                     if not unicode:
-                        self.assertTrue(set("".join(rows)) <= {" ", "*"})
+                        self.assertTrue(set("".join(rows)) <= {" ", ".", "+", "*"})
 
     def test_logo_completes_while_stars_wait_for_work_then_branch_without_replay(self):
         ui = UI.Presentation(stream=TerminalStream(), environ={"TERM": "xterm"}, color=False)
@@ -436,7 +436,7 @@ class OrbisLogoTests(unittest.TestCase):
             clock[0] += 2
             formed = ui.scene(0)
             self.assertNotEqual(mark(initial), mark(formed))
-            self.assertEqual(mark(formed), UI.logo_frame(27, 13, unicode=True))
+            self.assertEqual(mark(formed), UI.logo_frame(27, 13))
             self.assertEqual(field(initial), field(formed))
             ui.completed = 1
             ui.scene(0)

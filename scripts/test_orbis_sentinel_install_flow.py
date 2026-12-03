@@ -92,7 +92,8 @@ class SentinelFlowTests(unittest.TestCase):
                 confirm(root)
                 events.append((mode, backup_scope))
                 return {'result': 'orbis-installed'}
-            new = SimpleNamespace(IMAGES={}, choose_ports=lambda *_: (80, 443), install=install)
+            new = SimpleNamespace(IMAGES={}, choose_ports=lambda *_: (80, 443),
+                                  preflight=event('fresh-preflight'), install=install)
             enable = SimpleNamespace(available=event('helper-preflight'), require_scoped_cleanup=event('image-scope'),
                 enable=lambda *_args, **kwargs: event('enable-credentials' if kwargs.get('credentials_only') else 'enable-helper')())
             private = SimpleNamespace(private_directory=lambda _: state)
@@ -118,6 +119,8 @@ class SentinelFlowTests(unittest.TestCase):
                 argv.append('--yes')
                 if stock:
                     argv.extend(['--mode', 'fresh'])
+            display = mock.Mock(spec=GUIDE.UI.Presentation)
+            display.step.side_effect = lambda *_args, **_kwargs: contextlib.nullcontext()
             with contextlib.ExitStack() as stack:
                 verify_state = event('validate-recovered-state')
                 recovery_image = GUIDE.REPLACE.target_image(json.loads(manifest.read_text()))
@@ -141,8 +144,7 @@ class SentinelFlowTests(unittest.TestCase):
                     (GUIDE, 'prepare_backup_tools', event('backup-tools')),
                     (GUIDE.shutil, 'which', lambda _: '/usr/bin/rsync'),
                     (GUIDE.subprocess, 'run', event('pull-controller', subprocess.CompletedProcess([], 0))),
-                    (GUIDE.UI, 'Presentation', lambda **_: SimpleNamespace(banner=lambda *_: None,
-                        set_remaining_steps=lambda *_: None, step=lambda *_args, **_kwargs: contextlib.nullcontext())),
+                    (GUIDE.UI, 'Presentation', lambda **_: display),
                     (GUIDE.CHANNELS, 'read_channel', lambda *_: {'channel': 'stable', 'revision': 'owned'}),
                     (GUIDE, 'show_browser_address', event('show-dashboard') if recovered else lambda *_: None),
                 ]
@@ -206,6 +208,7 @@ class SentinelFlowTests(unittest.TestCase):
     def test_fresh_flow_prepares_before_confirmation_and_activates_before_controller_data(self):
         events = self.fresh()
         self.assertLess(events.index('host-preflight'), events.index('docker-preflight'))
+        self.assertLess(events.index('fresh-preflight'), events.index('verify-controller'))
         self.assertLess(events.index('prepare-sentinel'), events.index('confirm-user'))
         self.assertLess(events.index('confirm-user'), events.index('activate-sentinel'))
         self.assertLess(events.index('activate-sentinel'), events.index('write-controller'))
@@ -267,8 +270,9 @@ class SentinelFlowTests(unittest.TestCase):
                 mock.patch.object(GUIDE.SENTINEL, 'activate', side_effect=lambda *_: events.append('activate-sentinel')), \
                 mock.patch.object(GUIDE, 'host_request', return_value={'capabilities': ['restart.v1', 'packages.refresh.v1', 'release-channels.v1']}) as request, \
                 contextlib.redirect_stdout(io.StringIO()):
-            result = GUIDE.update_existing(Path('/unused'), SimpleNamespace(context='default'), MANIFEST,
-                SimpleNamespace(set_remaining_steps=lambda *_: None, step=lambda *_: contextlib.nullcontext()))
+            display = mock.Mock(spec=GUIDE.UI.Presentation)
+            display.step.side_effect = lambda *_args, **_kwargs: contextlib.nullcontext()
+            result = GUIDE.update_existing(Path('/unused'), SimpleNamespace(context='default'), MANIFEST, display)
         self.assertEqual(result['result'], 'up-to-date')
         request.assert_called_once_with(Path('/unused/host.sock'), '/v1/status')
         return events

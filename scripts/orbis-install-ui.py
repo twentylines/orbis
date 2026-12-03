@@ -2,6 +2,7 @@
 """Terminal presentation for the guided installer; never writes protocol output."""
 
 import contextlib
+import json
 import os
 import math
 import re
@@ -185,6 +186,23 @@ def _logo_points():
 
 
 _LOGO_POINTS = _logo_points()
+
+
+def _orbital_points():
+    for step in range(128):
+        angle = math.tau * step / 128
+        if 16 <= step <= 26 or 78 <= step <= 87:
+            continue
+        x, y = 30 * math.cos(angle), 26 * math.sin(angle)
+        yield (32 + x, 32 + y, 1.0, 2 if step < 64 else 1)
+    for x, y, radius in _LOGO_POINTS:
+        yield (32 + (x - 32) * 0.71, 32 + (y - 32) * 0.71, radius + 0.5, 3)
+    for step in (21, 83):
+        angle = math.tau * step / 128
+        yield (32 + 30 * math.cos(angle), 32 + 26 * math.sin(angle), 2.4, 3)
+
+
+_ORBITAL_POINTS = tuple(_orbital_points())
 _BRAILLE = ((1, 8), (2, 16), (4, 32), (64, 128))
 
 
@@ -201,18 +219,23 @@ def logo_frame(width, height, tick=12, unicode=False):
     amount = 1 - (1 - min(1, max(0, tick) / 12)) ** 3
     twist = (1 - amount) * 1.4
     dots = [[0] * columns for _ in range(rows)]
-    for x, y, radius in _LOGO_POINTS:
+    points = ((x, y, radius, 3) for x, y, radius in _LOGO_POINTS) if unicode else _ORBITAL_POINTS
+    for x, y, radius, strength in points:
         local_x, local_y = (x - 32) * amount, (y - 32) * amount
         centre_x = (columns - 1) / 2 + (local_x * math.cos(twist) - local_y * math.sin(twist)) * scale_x
         centre_y = (rows - 1) / 2 + (local_x * math.sin(twist) + local_y * math.cos(twist)) * scale_y
-        reach_x, reach_y = max(0.5, radius * scale_x), max(0.5, radius * scale_y)
-        dots[min(rows - 1, max(0, round(centre_y)))][min(columns - 1, max(0, round(centre_x)))] = 1
+        thickness = 1.5 if not unicode else 1
+        reach_x, reach_y = max(0.5, radius * scale_x * thickness), max(0.5, radius * scale_y * thickness)
+        rounded_y = min(rows - 1, max(0, round(centre_y)))
+        rounded_x = min(columns - 1, max(0, round(centre_x)))
+        dots[rounded_y][rounded_x] = max(dots[rounded_y][rounded_x], strength)
         for row in range(max(0, math.ceil(centre_y - reach_y)), min(rows, math.floor(centre_y + reach_y) + 1)):
             for column in range(max(0, math.ceil(centre_x - reach_x)), min(columns, math.floor(centre_x + reach_x) + 1)):
-                if ((column - centre_x) / reach_x) ** 2 + ((row - centre_y) / reach_y) ** 2 <= 1:
-                    dots[row][column] = 1
+                distance = ((column - centre_x) / reach_x) ** 2 + ((row - centre_y) / reach_y) ** 2
+                if distance <= 1:
+                    dots[row][column] = max(dots[row][column], 1 if distance > 0.5 else 2)
     if not unicode:
-        return ["".join("*" if dot else " " for dot in row) for row in dots]
+        return ["".join(" .+*"[dot] for dot in row) for row in dots]
     result = []
     for row in range(height):
         line = []
@@ -227,13 +250,14 @@ ORBIS_MARK = tuple(logo_frame(12, 6))
 
 
 class Presentation:
-    def __init__(self, *, stream=None, environ=None, interactive=True, color=True, animation=True):
+    def __init__(self, *, stream=None, environ=None, interactive=True, color=True, animation=True, emit=None):
         self.stream = stream if stream is not None else sys.stderr
         env = os.environ if environ is None else environ
         tty = interactive and self.stream.isatty() and env.get("TERM", "dumb") not in {"", "dumb", "unknown"} and not env.get("CI")
         self.color = bool(tty and color and "NO_COLOR" not in env)
         self.animation = bool(tty and animation and "NO_COLOR" not in env and not env.get("ORBIS_NO_ANIMATION"))
         self.tty = bool(tty)
+        self.emit = emit
         self.completed = 0
         self.total = None
         self._frame_lines = []
@@ -290,20 +314,37 @@ class Presentation:
         self.write("".join(output))
         return len(lines)
 
+    def paint_mark(self, mark, row, tick):
+        def shade(match):
+            column = match.start()
+            glint = (tick * 2 - column - row * 3) % max(32, len(mark) * 2)
+            if glint < 5:
+                color = "1;96"
+            elif match[0] in {".", "+"}:
+                color = "2;36"
+            else:
+                color = "36" if (column + row * 2) * 2 < len(mark) else "96"
+            return self.paint(match[0], color)
+        return re.sub(r"[^ ]", shade, mark)
+
     def banner(self, release):
         release = display_release(release)
-        if self.tty and self.width() < 32:
+        width, height = self.width(), self.height()
+        if self.tty and width < 32:
             self.write(self.paint("Orbis", "1;36") + f"\n{release}\n")
             return
-        if self.tty and self.width() >= 40:
-            available = max(1, self.width() - 1 - len(ORBIS_MARK[1]) - len("  Orbis  "))
-            release_lines = textwrap.wrap(release, width=available, break_long_words=True, break_on_hyphens=False) or [""]
-            mark = logo_frame(12, 6, unicode=self.unicode)
+        if self.tty and not self.animation and width >= 40:
+            large = width >= 64 and height >= 22
+            mark_width, mark_height = (32, 12) if large else (12, 6)
+            available = max(1, width - mark_width - 4)
+            title = f"Orbis  {release}"
+            mark = logo_frame(mark_width, mark_height)
+            titles = textwrap.wrap(title, width=available, break_long_words=True, break_on_hyphens=False)
+            first_title = (mark_height - len(titles)) // 2
             for index, line in enumerate(mark):
-                suffix = f"  Orbis  {release_lines[0]}" if index == 2 else ""
-                self.write(self.paint(line, "1") + suffix + "\n")
-            for line in release_lines[1:]:
-                self.write(" " * (len(ORBIS_MARK[1]) + len("  Orbis  ")) + line + "\n")
+                suffix_index = index - first_title
+                suffix = f"   {self.paint(titles[suffix_index], '1;36')}" if 0 <= suffix_index < len(titles) else ""
+                self.write(self.paint_mark(line, index, 16) + suffix + "\n")
             self.write("\n")
             return
         self.write(self.paint("Orbis", "1;36") + f"  {release}\n")
@@ -335,9 +376,9 @@ class Presentation:
         lines = [line.ljust(field_width) for line in branching_stars(field_width, position, field_height, self.unicode)]
         mark_width = min(field_width, field_height * 2 + field_width % 2)
         formation = min(12, tick)
-        key = (mark_width, field_height, self.unicode, formation)
+        key = (mark_width, field_height, formation)
         if self._scene_logo is None or self._scene_logo[0] != key:
-            self._scene_logo = (key, logo_frame(mark_width, field_height, formation, self.unicode))
+            self._scene_logo = (key, logo_frame(mark_width, field_height, formation))
         mark = self._scene_logo[1]
         inset = (field_width - mark_width) // 2
         def color_run(match):
@@ -345,7 +386,7 @@ class Presentation:
             return self.paint(value, "37" if value[0] in {"*", "•"} else "36" if value[0] == "·" else "90")
         def stars(line):
             return re.sub(r"([.*·•])\1*", color_run, line)
-        return [stars(line[:inset]) + self.paint(mark[index], "1") + stars(line[inset + mark_width:]).rstrip()
+        return [stars(line[:inset]) + self.paint_mark(mark[index], index, tick) + stars(line[inset + mark_width:]).rstrip()
                 for index, line in enumerate(lines)]
 
     def set_remaining_steps(self, count):
@@ -369,15 +410,33 @@ class Presentation:
         value = f"{pulse[(tick // 3) % len(pulse)]}  Working  /  {caption}"
         return self.paint(value, "90") if len(value) <= width else caption[:width]
 
+    def event(self, state, label, **data):
+        if self.emit is not None:
+            self.emit({
+                "event": "phase",
+                "phase": re.sub("[^a-z0-9]+", "-", label.lower()).strip("-"),
+                "label": label,
+                "state": state,
+                "timestamp": time.time(),
+                "completed": self.completed,
+                "total": self.total,
+                **data,
+            })
+
+    def result(self, result, *, dashboard=None):
+        if self.emit is not None:
+            self.emit({"event": "result", "dashboard": dashboard, **result})
+        else:
+            self.write(json.dumps(result, indent=2) + "\n")
+
+    def skip(self, label, reason):
+        self.event("skipped", label, reason=reason)
+        self.write(f"[skip] {label}. {reason}\n")
+
     @contextlib.contextmanager
-    def step(self, label, *, completed=None, detail=None):
+    def step(self, label, *, completed=None, detail=None, animate=True):
         heading = f"[{self.completed + 1}/{self.total}] {label}" if self.total else label
-        if not self.animation:
-            self.write(f"{heading}...\n")
-            yield
-            if completed is None or completed():
-                self.completed += 1
-            return
+        animated = self.animation and animate
         stopped = threading.Event()
         started = time.monotonic()
         rows = 0
@@ -389,23 +448,38 @@ class Presentation:
         def draw():
             nonlocal rows
             tick = 1
-            while not stopped.wait(0.1):
+            previous_detail = None
+            while not stopped.wait(0.1 if animated else 0.5):
                 summary = detail() if detail else None
-                scene = self.scene(tick, fraction=getattr(detail, "fraction", None))
-                rows = self.redraw(rows, [*scene, self.frame(label, tick, time.monotonic() - started, detail=summary, fraction=getattr(detail, "fraction", None))])
+                fraction = getattr(detail, "fraction", None)
+                if summary is not None and (summary, fraction) != previous_detail:
+                    self.event("progress", label, detail=summary, fraction=fraction)
+                    if not animated and self.emit is None:
+                        self.write(f"  {summary}\n")
+                    previous_detail = (summary, fraction)
+                if animated:
+                    scene = self.scene(tick, fraction=fraction)
+                    rows = self.redraw(rows, [*scene, self.frame(
+                        label, tick, time.monotonic() - started, detail=summary, fraction=fraction)])
                 tick += 1
 
         worker = threading.Thread(target=draw, name="orbis-installer-display", daemon=True)
         success = False
+        self.event("started", label)
         try:
-            if threading.current_thread() is threading.main_thread():
-                for signum in (signal.SIGTERM, signal.SIGHUP):
-                    previous_handlers[signum] = signal.signal(signum, terminate)
-            self.write(textwrap.fill(heading, width=max(16, self.width() - 1), subsequent_indent="  ", break_long_words=False, break_on_hyphens=False) + "\n")
-            self.write("\033[?25l")
-            scene = self.scene(0)
-            rows = self.redraw(0, [*scene, self.frame(label, 0)])
-            worker.start()
+            if animated:
+                if threading.current_thread() is threading.main_thread():
+                    for signum in (signal.SIGTERM, signal.SIGHUP):
+                        previous_handlers[signum] = signal.signal(signum, terminate)
+                self.write(textwrap.fill(heading, width=max(16, self.width() - 1), subsequent_indent="  ",
+                                         break_long_words=True, break_on_hyphens=False) + "\n")
+                self.write("\033[?25l")
+                scene = self.scene(0)
+                rows = self.redraw(0, [*scene, self.frame(label, 0)])
+            else:
+                self.write(f"{heading}...\n")
+            if animated or detail:
+                worker.start()
             yield
             success = completed is None or completed()
         finally:
@@ -416,8 +490,38 @@ class Presentation:
                 signal.signal(signum, previous)
             if success:
                 self.completed += 1
-            # Keep the cursor usable after failure, cancellation or interruption.
+            elapsed = time.monotonic() - started
             status = "[ok]" if success else "[stopped]"
-            final_scene = self.scene(0) if success and self.total and self.completed >= self.total else []
-            self.redraw(rows, [*final_scene, self.frame(label, 0, time.monotonic() - started, status)])
-            self.write("\033[?25h\n")
+            self.event("complete" if success else "stopped", label, duration=elapsed)
+            if animated:
+                final_scene = self.scene(0) if success and self.total and self.completed >= self.total else []
+                try:
+                    self.redraw(rows, [*final_scene, self.frame(label, 0, elapsed, status)])
+                finally:
+                    self.write("\033[?25h\n")
+            else:
+                self.write(f"{status} {elapsed:.1f}s\n")
+
+
+def demo(scenario, *, color=True, animation=True):
+    """Exercise the renderer with labelled fixtures. It has no host effects."""
+    display = Presentation(color=color, animation=animation)
+    phases = {
+        "install": ("Inspecting the Docker host", "Downloading PostgreSQL and Orbis", "Verifying dashboard health"),
+        "recovery": ("Finding the retained installation", "Verifying the original executor", "Recovering controller startup"),
+        "failure": ("Inspecting the Docker host", "Checking dashboard ports"),
+    }[scenario]
+    display.write("Orbis installer demo · simulated output\n")
+    display.banner("v0.9.0")
+    display.set_remaining_steps(len(phases))
+    for index, phase in enumerate(phases):
+        last = index == len(phases) - 1
+        with display.step(phase, completed=lambda: scenario != "failure" or not last):
+            if display.animation:
+                # The demonstration gives the animation time on screen; live steps only wait for real work.
+                time.sleep(1.3)
+    if scenario == "failure":
+        display.write("Installation stopped. The demonstration dashboard port is occupied.\n")
+    else:
+        display.write("Dashboard verified · http://orbis.example:8080\n")
+    return 0

@@ -18,7 +18,7 @@ export type AppMigrationImage = Readonly<{
   platform: string;
 }>;
 
-function reference(value: string) {
+export function parseDockerRegistryReference(value: string) {
   if (typeof value !== 'string' || value.length > 1024 || /^(?:sha256:)?[a-f0-9]{64}$/.test(value)) throw invalid();
   const parts = value.split('@');
   if (parts.length > 2 || (parts.length === 2 && !digest.test(parts[1] ?? ''))) throw invalid();
@@ -135,7 +135,7 @@ export async function prepareAppMigrationImage(
     )
       throw invalid();
     const definitionSha256 = hash(serialized);
-    const selected = reference(snapshot.image);
+    const selected = parseDockerRegistryReference(snapshot.image);
     const platform = snapshot.platform ?? `linux/${context.architecture}`;
     const [os, architecture, variant] = platform.split('/');
     if (
@@ -223,7 +223,7 @@ export async function prepareAppMigrationImage(
         !observation.RepoDigests.some((entry: unknown) => {
           if (typeof entry !== 'string') return false;
           try {
-            const parsed = reference(entry);
+            const parsed = parseDockerRegistryReference(entry);
             return parsed.repository === selected.repository && parsed.pinned === pinned;
           } catch {
             return false;

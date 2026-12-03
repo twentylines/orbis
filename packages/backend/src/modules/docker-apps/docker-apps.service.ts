@@ -1,3 +1,4 @@
+import { assertExternalAdoptionSourceAvailable } from './docker-adoption-journal';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -145,6 +146,25 @@ export class DockerAppsService {
     return group;
   }
 
+  async adoptionCandidate(id: string) {
+    const inventory = await this.inventory();
+    const group = this.selected(inventory, id);
+    return { daemon: inventory.daemon, containers: group.containers };
+  }
+
+  async withAdoptionSource<T>(id: string, operation: () => Promise<T>) {
+    if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
+    if (this.removing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
+    this.removing.add(id);
+    try {
+      return await operation();
+    } finally {
+      this.removing.delete(id);
+      this.epoch++;
+      this.cache = undefined;
+    }
+  }
+
   async removalReview(id: string): Promise<DockerAppRemoval> {
     const inventory = await this.inventory();
     return this.review(inventory, this.selected(inventory, id));
@@ -163,6 +183,9 @@ export class DockerAppsService {
     let record: Record<string, unknown> | undefined;
     let started = false;
     try {
+      await assertExternalAdoptionSourceAvailable(this.configuration.get('directories').dataDir, id).catch(() => {
+        throw new ConflictException('Finish or recover the pending Docker adoption before uninstalling the original.');
+      });
       const inventory = await this.inventory();
       const group = this.selected(inventory, id);
       const review = this.review(inventory, group);

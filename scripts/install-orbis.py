@@ -490,7 +490,7 @@ def _guided_arguments(destination, channel, remaining, selection=None):
 
 def _exec_guided(destination, channel, remaining, selection=None):
     status = "Checking this host…" if "--inspect" in remaining else f"Recovery files: {destination}"
-    print(f"Verified installer. {status}", flush=True)
+    print(f"Verified installer. {status}", file=sys.stderr, flush=True)
     os.execv(sys.executable, _guided_arguments(destination, channel, remaining, selection))
 
 
@@ -833,7 +833,7 @@ def run_published_installer(args, remaining):
             terminal.close()
         if writer:
             writer.close()
-    if channel == "nightly" and "--accept-nightly" not in remaining:
+    if channel == "nightly" and "--accept-nightly" not in remaining and "--inspect" not in remaining:
         if "--yes" in remaining:
             raise ValueError("Unattended Nightly installation requires --accept-nightly")
         if prompted:
@@ -845,7 +845,7 @@ def run_published_installer(args, remaining):
     if release.get("schema") != "orbis.release.v1" or release.get("image") != "ghcr.io/twentylines/orbis" or release.get("installationProtocol") != "orbis.installation-state.v1" or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(release.get("digest", ""))):
         raise ValueError("The selected release has an invalid installation manifest")
     base = INSTALLER_BASE_URL + INSTALLER["commit"] + "/"
-    print(f"Downloading Orbis {display_release(record['tag'])} installer…", flush=True)
+    print(f"Downloading Orbis {display_release(record['tag'])} installer…", file=sys.stderr, flush=True)
     manifest_data = fetch(base + MANIFEST, 64 * 1024)
     manifest = verify_installer_manifest(manifest_data, INSTALLER)
     archive = fetch(base + ARCHIVE, manifest["archiveBytes"])
@@ -856,14 +856,56 @@ def run_published_installer(args, remaining):
         files=files, remaining=remaining)
 
 
+def add_public_options(parser):
+    parser.add_argument("--docker-context", default="default", help="use a local Docker context (default: default)")
+    parser.add_argument("--root", type=Path, help="select an installation or recovery directory")
+    parser.add_argument("--mode", choices=("keep", "fresh"), help="choose how to migrate detected Runtipi accounts")
+    parser.add_argument("--backup-scope", choices=("controller", "full"), help="keep apps running or pause them for a full backup")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--inspect", action="store_true", help="write discovery JSON without changing the host")
+    output.add_argument("--json", action="store_true", help="write one JSON object per operation event")
+    output.add_argument("--demo", choices=("install", "recovery", "failure"), help="preview the CLI from a source checkout without touching Docker")
+    parser.add_argument("--yes", action="store_true", help="run unattended with an explicit root and release channel")
+    parser.add_argument("--accept-nightly", action="store_true", help="acknowledge Nightly risks and follow Nightly updates")
+    parser.add_argument("--channel", choices=("stable", "nightly"), help="select the release channel")
+    parser.add_argument("--host-writers-stopped", action="store_true", help="confirm native and remote writers are stopped for migration")
+    parser.add_argument("--without-host-service", action="store_true", help="skip optional host administration; account security and Sentinel remain enabled")
+    parser.add_argument("--tailscale", action="store_true", help="set up private Orbis access and install Tailscale on supported hosts if needed")
+    parser.add_argument("--no-animation", action="store_true", help="show static installation progress")
+    parser.add_argument("--no-color", action="store_true", help="disable terminal colours")
+    parser.add_argument("--http-port", type=int, default=80, help="set the dashboard HTTP port")
+    parser.add_argument("--https-port", type=int, default=443, help="set the dashboard HTTPS port")
+    parser.add_argument("--server-ip", help="provide the server's LAN or VPN address")
+    parser.add_argument("--approved-reset-plan-sha256", help="separately reviewed digest for installation in protected layout storage")
+
+
+def show_installer_demo(args):
+    import runpy
+    renderer = Path(__file__).resolve().with_name("orbis-install-ui.py")
+    if not renderer.is_file():
+        raise ValueError("Run --demo from an Orbis source checkout")
+    return runpy.run_path(str(renderer))["demo"](args.demo, color=not args.no_color, animation=not args.no_animation)
+
+
 def main():
     if sys.argv[1:2] == ["--continue-verified-installer"]:
         require_supported_host()
         return _continue_verified_installer(sys.argv[2:])
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--work-dir", type=Path, default=Path("/var/lib/orbis/installer"))
-    parser.add_argument("--channel", choices=("stable", "nightly"))
-    args, remaining = parser.parse_known_args()
+    bootstrap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    bootstrap.add_argument("--work-dir", type=Path, default=Path("/var/lib/orbis/installer"),
+                           help="store verified installer and private recovery files here")
+    parser = argparse.ArgumentParser(description=__doc__, parents=[bootstrap], allow_abbrev=False,
+                                     epilog="For a piped install with options, use: curl -fsSL "
+                                     "https://twentylines.github.io/orbis/install | sudo python3 - --inspect")
+    add_public_options(parser)
+    parser.add_argument("--verify-upgrade-source", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.demo is not None:
+        return show_installer_demo(args)
+    bootstrap.add_argument("--channel", choices=("stable", "nightly"))
+    _, remaining = bootstrap.parse_known_args()
+    if args.inspect and args.channel is None:
+        args.channel = "stable"
     require_supported_host()
     if any(arg.split("=", 1)[0] in {"--manifest", "--state-dir", "--installer-custody-sha256", "--continue-verified-installer",
                                    SELECTION_LOCK_ARGUMENT} for arg in remaining):
@@ -894,7 +936,7 @@ def main():
                 terminal.close()
             if writer:
                 writer.close()
-        if channel == "nightly" and "--accept-nightly" not in remaining:
+        if channel == "nightly" and "--accept-nightly" not in remaining and "--inspect" not in remaining:
             if "--yes" in remaining:
                 raise ValueError("Unattended Nightly installation requires --accept-nightly")
             if prompted:
@@ -917,7 +959,7 @@ def main():
     if channel == "stable" and release_channel(identity.get("tag")) != "stable":
         raise ValueError("This release is not available on Stable")
     base = f"https://github.com/twentylines/orbis/releases/download/{identity['tag']}/"
-    print(f"Downloading Orbis {display_release(identity['tag'])} installer…", flush=True)
+    print(f"Downloading Orbis {display_release(identity['tag'])} installer…", file=sys.stderr, flush=True)
     manifest_data = fetch(base + MANIFEST, 64 * 1024)
     manifest = verify_manifest(manifest_data, identity)
     release_data = fetch_release_manifest(base)

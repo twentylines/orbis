@@ -75,9 +75,25 @@
 .docker-app-copy .docker-app-origin {
   margin-top: 8px;
 }
-.docker-app-card > .btn {
+.docker-app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   grid-column: 1 / -1;
+  min-width: 0;
+}
+.docker-adoption-lookup {
+  display: grid;
+  gap: 12px;
+  margin: 20px 0;
+}
+.docker-adoption-lookup > .btn {
   justify-self: start;
+}
+.docker-adoption-confirmation {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
 }
 .docker-app-removal .modal-title {
   padding-right: 24px;

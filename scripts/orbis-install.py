@@ -3,7 +3,7 @@
 
 import argparse
 import ast
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
 import hashlib
 import ipaddress
 import json
@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import types
 import uuid
 from pathlib import Path
 
@@ -43,7 +44,7 @@ UPGRADE_SOURCE_CHECK_PROTOCOL = 'orbis.component-upgrade-source-check.v1'
 DOCKER_INSTALL_HELP = "Install Docker Engine and the Docker Compose plugin first, then rerun this installer. For 64-bit Raspberry Pi OS or Debian: https://docs.docker.com/engine/install/debian/ ; for Ubuntu: https://docs.docker.com/engine/install/ubuntu/ . Automatic setup supports the local default Docker context on 64-bit Debian 12/13 and Ubuntu 22.04/24.04; other layouts need a separate review."
 
 
-def require_docker_prerequisites(reader, *, state_dir=None, accepted=False, inspect_only=False, check_engine=False):
+def require_docker_prerequisites(reader, *, state_dir=None, accepted=False, inspect_only=False, check_engine=False, source_custody=None):
     terminal = None
     declined = False
 
@@ -63,7 +64,9 @@ def require_docker_prerequisites(reader, *, state_dir=None, accepted=False, insp
 
     def check():
         if state_dir is not None:
-            PREREQUISITES.prepare(reader.context, state_dir, accepted=accepted, ask=None if accepted else ask, inspect_only=inspect_only)
+            custody = {"source_custody": source_custody, "recover_source": recover_docker_setup} if source_custody else {}
+            PREREQUISITES.prepare(reader.context, state_dir, accepted=accepted, ask=None if accepted else ask,
+                                  inspect_only=inspect_only, **custody)
         if shutil.which("docker") is None:
             raise ValueError("Docker was not found. " + DOCKER_INSTALL_HELP)
         try:
@@ -366,6 +369,53 @@ def verified_fresh_executor(executor, marker, scope):
         yield
         core.verify()
         for pin in pins: pin.verify()
+
+
+def recover_docker_setup(directory, journal, progress):
+    source = journal.get("sourceSelection")
+    if source is None and directory.parent.parent.name == "transactions":
+        extraction = directory.parents[2]
+        receipt = OWNERSHIP.C.PinnedFile(extraction / BOOT.SOURCE_SELECTION, limit=16384)
+        try:
+            receipt.verify()
+            source = {"executor": str(extraction / "scripts" / "orbis-install-prerequisites.py"),
+                      "custodySha256": hashlib.sha256(receipt.body).hexdigest()}
+        finally:
+            receipt.close()
+    if not isinstance(source, dict) or set(source) != {"executor", "custodySha256"}:
+        raise ValueError(f"Docker setup requires its retained verified executor. Preserve {directory}")
+    executor = Path(source["executor"])
+    expected = source["custodySha256"]
+    if (not executor.is_absolute() or executor.name != "orbis-install-prerequisites.py"
+            or executor.parent.name != "scripts" or not isinstance(expected, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", expected)):
+        raise ValueError("The retained Docker setup executor reference is invalid")
+    setup = load("orbis-host-service-setup.py", "orbis_docker_executor_custody")
+    with setup.hold_source_selection(executor.parent, expected) as selection, ExitStack() as opened:
+        if selection is None or selection["directory"] != str(executor.parent.parent):
+            raise ValueError("Docker setup belongs to another installer extraction")
+        pins = {}
+        directories = {}
+        for relative, identity in selection["inventory"].items():
+            path = executor.parent.parent / relative
+            pin = OWNERSHIP.C.PinnedFile(path, limit=1024 * 1024,
+                                         same_directory_as=directories.get(path.parent))
+            opened.callback(pin.close)
+            if {"size": len(pin.body), "sha256": hashlib.sha256(pin.body).hexdigest()} != identity:
+                raise ValueError("The original Docker executor dependency changed")
+            pins[path] = pin
+            directories.setdefault(path.parent, pin)
+        if executor not in pins or hashlib.sha256(pins[executor].body).hexdigest() != journal.get("sourceSha256"):
+            raise ValueError("The original Docker setup executor changed")
+        for pin in pins.values():
+            pin.verify()
+        module = types.ModuleType("orbis_original_docker_setup")
+        module.__file__ = str(executor)
+        exec(compile(pins[executor].body, str(executor), "exec"), module.__dict__)
+        result = module.resume_transaction(directory, journal, progress)
+        for pin in pins.values():
+            pin.verify()
+        return result
 
 
 def replacement(root, reader, manifest, state, mode, confirm, display=None, *, backup_scope="controller", source_custody=None):
@@ -674,8 +724,10 @@ def update_existing(root, reader, target, display, *, without_host_service=False
                 or not isinstance(capabilities, list) or "runtipi-412-update.v1" not in capabilities):
             raise HostServiceCompatibilityError("Install and verify the same-base Orbis Host update before changing the compatibility base")
     requires_backup_tools = cross_base or target.get("installationProtocol") != HOST.PLAN.INSTALLATION_PROTOCOL
-    missing_backup_tools = requires_backup_tools and not shutil.which("rsync")
-    display.set_remaining_steps((3 if cross_base else 6) + int(missing_backup_tools))
+    # Resolve the permanent role after Host service installation. The next phases
+    # are planned when that role is known so credential-only runs have one update step.
+    display.set_remaining_steps((1 if cross_base else 4) + (
+        0 if current["digest"] == target["digest"] else 1 if without_host_service else 2))
     with display.step("Verifying the Orbis release"):
         REPLACE.UPDATE.verify_release(target)
     if requires_backup_tools:
@@ -708,10 +760,12 @@ def update_existing(root, reader, target, display, *, without_host_service=False
         host_request(socket_path, "/v1/channel", {"channel": "nightly", "revision": channel["revision"], "acknowledgeNightly": True})
         channel = upgrade.SERVICE.read_channel(root)
     if current["digest"] == target["digest"]:
+        display.skip("Updating Orbis", "The selected release is already installed")
         if channel["channel"] == "nightly" and not target_nightly:
             host_request(socket_path, "/v1/channel", {"channel": "stable", "revision": channel["revision"]})
         print(f"Orbis {UI.display_release(current['tag'])} is up to date at {root}.")
         return {"result": "up-to-date", "releaseTag": current["tag"]}
+    display.set_remaining_steps(1 if without_host_service else 2)
     if without_host_service:
         private = load("install-orbis.py", "orbis_guided_update_private")
         snapshots = private.private_directory(Path("/var/lib/orbis/snapshots"))
@@ -796,25 +850,24 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--installer-custody-sha256", help=argparse.SUPPRESS)
     parser.add_argument('--verify-upgrade-source', action='store_true', help=argparse.SUPPRESS)
-    parser.add_argument("--docker-context", default="default")
-    parser.add_argument("--root", type=Path)
-    parser.add_argument("--mode", choices=("keep", "fresh"))
-    parser.add_argument("--backup-scope", choices=("controller", "full"),
-                        help="back up control services while apps run, or pause apps for a full backup (default for Runtipi 4.12 Fresh)")
-    parser.add_argument("--inspect", action="store_true")
-    parser.add_argument("--yes", action="store_true")
-    parser.add_argument("--accept-nightly", action="store_true", help="acknowledge Nightly risks and follow Nightly updates")
-    parser.add_argument("--channel", choices=("stable", "nightly"), help="keep following the selected release channel")
-    parser.add_argument("--host-writers-stopped", action="store_true")
-    parser.add_argument("--without-host-service", action="store_true", help="skip optional host administration; account security and Sentinel remain enabled")
-    parser.add_argument('--tailscale', action='store_true', help='set up private Orbis access and install Tailscale on supported hosts if needed')
-    parser.add_argument("--no-animation", action="store_true", help="show static installation progress")
-    parser.add_argument("--no-color", action="store_true", help="disable terminal colours")
-    parser.add_argument("--http-port", type=int, default=80)
-    parser.add_argument("--https-port", type=int, default=443)
-    parser.add_argument("--server-ip")
-    parser.add_argument('--approved-reset-plan-sha256', help='separately reviewed reset storage digest for a new installation in protected layout storage')
+    BOOT.add_public_options(parser)
     args = parser.parse_args()
+    if not args.json:
+        return run(args)
+    stdout = sys.stdout
+
+    def emit(value):
+        print(json.dumps(value, ensure_ascii=True), file=stdout, flush=True)
+
+    with redirect_stdout(sys.stderr):
+        try:
+            return run(args, emit)
+        except (KeyboardInterrupt, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired):
+            emit({"event": "operation-stopped"})
+            raise
+
+
+def run(args, emit=None):
     custody = args.installer_custody_sha256
     if custody is not None:
         extraction = Path(__file__).resolve().parent.parent
@@ -825,13 +878,15 @@ def main():
     custody_options = {"source_custody": custody} if custody is not None else {}
 
     BOOT.require_supported_host()
+    if args.demo is not None:
+        return UI.demo(args.demo, color=not args.no_color, animation=not args.no_animation)
     if args.verify_upgrade_source:
         return verify_upgrade_source(args, custody)
     manifest = HOST.PLAN.require_installation_protocol(json.loads(args.manifest.read_text()))
     channel = args.channel or ("stable" if HOST.PLAN.POLICY.is_stable_release_tag(manifest["tag"]) else "nightly")
     if not HOST.PLAN.POLICY.release_allowed_on_channel(manifest["tag"], channel):
         raise ValueError("This release is not available on the selected update channel")
-    if channel == "nightly" and args.yes and not args.accept_nightly:
+    if channel == "nightly" and args.yes and not args.inspect and not args.accept_nightly:
         raise ValueError("Nightly installation was not approved. Use --accept-nightly only after reviewing this warning")
     if args.yes and not args.inspect and args.root is None:
         raise ValueError("Unattended installation requires an explicit --root")
@@ -839,13 +894,17 @@ def main():
     if not args.inspect:
         SENTINEL.require_host()
     reader = APPS.Docker(args.docker_context)
-    require_docker_prerequisites(reader, state_dir=args.state_dir, accepted=args.yes, inspect_only=args.inspect, check_engine=True)
     if args.inspect:
-        report = APPS.DETECT.discover(reader)
-        print(json.dumps(report, indent=2))
+        require_docker_prerequisites(reader, state_dir=args.state_dir, accepted=args.yes, inspect_only=True,
+                                     check_engine=True, source_custody=custody)
+        print(json.dumps(APPS.DETECT.discover(reader), indent=2))
         return 0
-    display = UI.Presentation(interactive=not args.yes, color=not args.no_color, animation=not args.no_animation)
+    display = UI.Presentation(interactive=not args.yes and emit is None, color=not args.no_color,
+                              animation=not args.no_animation, emit=emit)
     display.banner(manifest["tag"])
+    with display.step("Checking Docker prerequisites", animate=False):
+        require_docker_prerequisites(reader, state_dir=args.state_dir, accepted=args.yes, check_engine=True,
+                                     source_custody=custody)
     with display.step("Detecting existing installations"):
         report = APPS.DETECT.discover(reader, resolve_app_owners=APPS.local_app_owners, resolve_registered_app_owners=APPS.local_registered_app_owners)
     tty = None
@@ -876,33 +935,45 @@ def main():
             result = finish_tailscale_setup(result, root, reader.context, requested=args.tailscale,
                                            ask=tailscale_prompt, persist_apps=not args.without_host_service)
             print(f"\nOrbis {UI.display_release(manifest['tag'])} is installed at {root}.")
-            print(json.dumps(result, indent=2))
+            display.result(result, dashboard=browser_address(root))
             show_browser_address(root)
             return 0
 
         roots = {item["installRoot"] for item in report["installations"] if item.get("installRoot")}
         roots.update(item["root"] for item in report.get("recoveryTargets", []) if item.get("root"))
         possible_root = supplied_root or (safe_root(Path(next(iter(roots)))) if len(roots) == 1 else None)
-        if possible_root:
-            recovered = recover_pending(possible_root, reader, args.state_dir.expanduser(), None if args.yes else ask, writers_stopped=args.host_writers_stopped)
-            if recovered:
-                if recovered.get("result") == "orbis-installed" and recovered.get("releaseTag") == manifest["tag"]:
-                    expected = HOST.installation_fingerprint(possible_root, manifest, reader.context)
-                    HOST.require_current_state(possible_root, expected)
-                    core = HOST.current_core(possible_root, reader.context)
-                    if (core.get("state") != "running" or core.get("health") != "healthy"
-                            or core.get("image") != REPLACE.target_image(manifest)):
-                        raise ValueError("Recovery finished but the verified Orbis image is not healthy. Inspect the installation before retrying")
-                    enable = load("orbis-host-service-enable.py", "orbis_guided_recovered_enable")
-                    return finish_installation(recovered, possible_root, enable,
-                                               replacement_install=recovered.get("mode") in {"keep", "fresh"})
-                print(json.dumps(recovered, indent=2))
+        checked_roots = set()
+
+        def recover(root):
+            if root is None or root in checked_roots:
+                return False
+            checked_roots.add(root)
+            recovered = recover_pending(root, reader, args.state_dir.expanduser(), None if args.yes else ask,
+                                        writers_stopped=args.host_writers_stopped)
+            if not recovered:
+                return False
+            if recovered.get("result") == "orbis-installed" and recovered.get("releaseTag") == manifest["tag"]:
+                expected = HOST.installation_fingerprint(root, manifest, reader.context)
+                HOST.require_current_state(root, expected)
+                core = HOST.current_core(root, reader.context)
+                if (core.get("state") != "running" or core.get("health") != "healthy"
+                        or core.get("image") != REPLACE.target_image(manifest)):
+                    raise ValueError("Recovery finished but the verified Orbis image is not healthy. Inspect the installation before retrying")
+                enable = load("orbis-host-service-enable.py", "orbis_guided_recovered_enable")
+                finish_installation(recovered, root, enable, replacement_install=recovered.get("mode") in {"keep", "fresh"})
+            else:
+                display.result(recovered, dashboard=browser_address(root) if recovered.get("result") == "orbis-installed" else None)
                 print("Recovery completed. Run the installer again to continue setup.")
-                return 0
+            return True
+
+        if recover(possible_root):
+            return 0
         selected = select_installation(report, supplied_root, None if args.yes else ask)
         if selected is not None and args.approved_reset_plan_sha256 is not None:
             raise ValueError('A reset storage approval applies only to a new installation')
         root = safe_root(Path(selected["installRoot"])) if selected and selected.get("installRoot") else supplied_root
+        if recover(root):
+            return 0
         if selected:
             reasons = set(selected["reviewRequired"])
             if selected["product"] == "runtipi" and root and reasons <= {"runtipi-version-requires-review"}:
@@ -918,7 +989,7 @@ def main():
             result = finish_tailscale_setup(result, root, reader.context, requested=args.tailscale,
                                            ask=None if args.yes else ask, refresh_existing=True,
                                            persist_apps=not args.without_host_service)
-            print(json.dumps(result, indent=2))
+            display.result(result, dashboard=browser_address(root))
             show_browser_address(root)
             return 0
         if selected and selected["product"] != "runtipi":
@@ -926,9 +997,6 @@ def main():
         if selected or report.get("unassignedManagedContainers"):
             with display.step("Checking managed-container ownership"):
                 APPS.require_assigned(report)
-        if root is None:
-            answer = ask("Installation directory [/opt/orbis/server]: ").strip()
-            root = safe_root(Path(answer or "/opt/orbis/server"))
         mode = args.mode
         if selected and mode is None:
             if args.yes:
@@ -946,10 +1014,37 @@ def main():
             raise ValueError("No Runtipi installation matches the requested replacement mode")
         new = None if selected else load("orbis-install-new.py", "orbis_guided_new")
         if new:
-            args.http_port, args.https_port = new.choose_ports(root, reader, args.http_port, args.https_port, None if args.yes else ask)
+            while True:
+                if root is None:
+                    answer = ask("Installation directory [/opt/orbis/server]: ").strip()
+                    try:
+                        root = safe_root(Path(answer or "/opt/orbis/server"))
+                    except ValueError as error:
+                        print(error, file=sys.stderr)
+                        continue
+                if recover(root):
+                    return 0
+                try:
+                    args.http_port, args.https_port = new.choose_ports(
+                        root, reader, args.http_port, args.https_port, None if args.yes else ask)
+                    new.preflight(root, reader, args)
+                except new.InstallPathError as error:
+                    if args.yes or supplied_root is not None:
+                        raise
+                    print(error, file=sys.stderr)
+                    root = None
+                except new.ServerAddressError as error:
+                    if args.yes:
+                        raise
+                    print(error, file=sys.stderr)
+                    args.server_ip = ask("Server LAN or VPN IP address (Enter to cancel): ").strip()
+                    if not args.server_ip:
+                        raise ValueError("Installation cancelled; no controller was started") from error
+                else:
+                    break
             args.tailscale = choose_fresh_tailscale(args.tailscale, None if args.yes else ask)
         remaining = 4 if selected else 3 + len(new.IMAGES)
-        display.set_remaining_steps(remaining + 3 + (0 if shutil.which("rsync") else 1))
+        display.set_remaining_steps(remaining + 3)
         enable = load("orbis-host-service-enable.py", "orbis_guided_enable")
         enable.available(root, reader.context)
         with display.step("Verifying the Orbis release"):

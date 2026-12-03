@@ -1,3 +1,5 @@
+import { DockerAdoptionDialog } from './docker-adoption-dialog';
+import { useAppContext } from '@/context/app-context';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconBrandDocker, IconRefresh, IconTrash } from '@tabler/icons-react';
@@ -19,6 +21,8 @@ async function read<T>(url: string, signal: AbortSignal): Promise<T> {
 
 export function DockerAppsSection({ filters = { search: '', category: '', sort: 'az' } }: { filters?: LibraryFilters }) {
   const visible = useWindowVisible();
+  const { user } = useAppContext();
+  const [adoption, setAdoption] = useState<DockerApp | null>(null);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<DockerApp | null>(null);
   const section = useRef<HTMLElement>(null);
@@ -116,9 +120,16 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                       </p>
                       {app.source === 'runtipi' ? <p className="docker-app-origin">Runtipi configuration not imported</p> : null}
                     </div>
-                    <Button onClick={() => openReview(app)} aria-label={`Uninstall ${app.name}`} data-docker-app-id={app.id}>
-                      <IconTrash size={18} aria-hidden="true" /> Uninstall
-                    </Button>
+                    <div className="docker-app-card-actions">
+                      {user.operator && app.source === 'docker' ? (
+                        <Button onClick={() => setAdoption(app)} aria-label={`Adopt ${app.name}`}>
+                          Adopt
+                        </Button>
+                      ) : null}
+                      <Button onClick={() => openReview(app)} aria-label={`Uninstall ${app.name}`} data-docker-app-id={app.id}>
+                        <IconTrash size={18} aria-hidden="true" /> Uninstall
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -126,6 +137,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
           )}
         </>
       ) : null}
+      {adoption ? <DockerAdoptionDialog key={adoption.id} app={adoption} onClose={() => setAdoption(null)} /> : null}
       <Dialog
         open={selected !== null}
         onOpenChange={(open) => {

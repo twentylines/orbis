@@ -368,6 +368,61 @@ class InstallerTailscaleTests(unittest.TestCase):
             recover.assert_not_called()
 
 
+class InstallerRegressionTests(unittest.TestCase):
+    def test_interactive_root_is_checked_for_recovery_before_preflight(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder).resolve()
+            root = state / "partial"
+            root.mkdir()
+            (root / "docker-compose.yml").touch()
+            manifest = state / "release.json"
+            manifest.write_text(json.dumps(MANIFEST))
+            argv = ["orbis", "--manifest", str(manifest), "--state-dir", str(state)]
+            terminal = mock.Mock()
+            terminal.ask.return_value = str(root)
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(GUIDE.BOOT, "require_supported_host"), \
+                 mock.patch.object(GUIDE.SENTINEL, "require_host"), mock.patch.object(GUIDE, "Terminal", return_value=terminal), \
+                 mock.patch.object(GUIDE, "require_docker_prerequisites"), mock.patch.object(GUIDE.APPS, "Docker"), \
+                 mock.patch.object(GUIDE.APPS.DETECT, "discover", return_value={"installations": []}), \
+                 mock.patch.object(GUIDE, "recover_pending", return_value={"result": "recovered"}) as recover, \
+                 mock.patch.object(GUIDE, "load", return_value=mock.Mock()) as load, \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(GUIDE.main(), 0)
+            self.assertEqual(recover.call_args.args[0], root)
+            recover.assert_called_once()
+            load.return_value.choose_ports.assert_not_called()
+
+    def test_rejected_new_root_precedes_confirmation_and_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder).resolve()
+            args = SimpleNamespace(http_port=8080, https_port=8443, server_ip="192.0.2.2")
+            confirm = mock.Mock()
+            reader = mock.Mock(context="default")
+            with mock.patch.object(NEW, "require_empty"), \
+                 mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), \
+                 mock.patch.object(NEW.OWNERSHIP, "installer_storage", return_value=None), \
+                 mock.patch.object(NEW.RESET, "external_directory", return_value=state / "reset" / "data"), \
+                 mock.patch.object(NEW, "require_protected_parents", side_effect=NEW.InstallPathError("unsafe parent")), \
+                 mock.patch.object(NEW.subprocess, "run") as execute:
+                with self.assertRaisesRegex(NEW.InstallPathError, "unsafe parent"):
+                    NEW.install(state / "server", reader, MANIFEST, state, args, confirm)
+            execute.assert_not_called()
+            confirm.assert_not_called()
+
+    def test_startup_logs_are_private_and_summary_does_not_echo_secrets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            journal = state / "transaction.json"
+            error = NEW.startup_failure(Path("/opt/orbis/server"), "default", journal,
+                                        "exited", "address already in use; PASSWORD=fixture-secret")
+            [log] = state.glob("startup-*.log")
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertIn("fixture-secret", log.read_text())
+            self.assertNotIn("fixture-secret", str(error))
+            self.assertIn("port is already in use", str(error))
+            self.assertIn("sudo python3 - --root /opt/orbis/server --docker-context default", str(error))
+
+
 class DockerPrerequisiteTests(unittest.TestCase):
     def test_missing_docker_has_official_actionable_help_without_executing_any_command(self):
         reader = mock.Mock()
@@ -517,7 +572,7 @@ class GuidedTests(GuidedFixture):
                     return {"result": "orbis-installed"}
     
                 install.side_effect = finish_install
-                new = SimpleNamespace(IMAGES={}, choose_ports=lambda *args: (80, 443), install=install)
+                new = SimpleNamespace(IMAGES={}, choose_ports=lambda *args: (80, 443), preflight=lambda *args: None, install=install)
                 enable = SimpleNamespace(require_scoped_cleanup=mock.Mock(), available=mock.Mock(), enable=mock.Mock())
                 private = SimpleNamespace(private_directory=lambda _path: state)
                 modules = {
@@ -527,7 +582,7 @@ class GuidedTests(GuidedFixture):
                     "orbis-host-discovery.py": SimpleNamespace(tailscale_guided_setup=lambda *args, **kwargs: None),
                 }
                 display = SimpleNamespace(
-                    banner=mock.Mock(), set_remaining_steps=mock.Mock(),
+                    banner=mock.Mock(), set_remaining_steps=mock.Mock(), result=mock.Mock(),
                     step=lambda *_args, **_kwargs: contextlib.nullcontext(),
                 )
                 report = {"installations": [], "unassignedManagedContainers": []}
@@ -617,7 +672,7 @@ class GuidedTests(GuidedFixture):
                     (root / ".env").write_text("INTERNAL_IP=192.0.2.40\nNGINX_PORT=80\n")
                     return {"result": "orbis-installed"}
 
-                new = SimpleNamespace(IMAGES={}, choose_ports=lambda *args: (80, 443), install=mock.Mock(side_effect=install))
+                new = SimpleNamespace(IMAGES={}, choose_ports=lambda *args: (80, 443), preflight=lambda *args: None, install=mock.Mock(side_effect=install))
                 security = SimpleNamespace(require_scoped_cleanup=mock.Mock(), available=mock.Mock(), enable=mock.Mock())
                 modules = {"orbis-install-new.py": new, "orbis-host-service-enable.py": security,
                            "install-orbis.py": SimpleNamespace(private_directory=lambda path: path),
@@ -937,7 +992,7 @@ class NewInstallationTests(unittest.TestCase):
                 code = next(outcomes)
                 stdout.write(b"failed" if code else b"success")
                 return subprocess.CompletedProcess(command, code)
-            with mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", side_effect=execute_pull) as execute, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.object(NEW, "require_protected_parents"), mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", side_effect=execute_pull) as execute, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaisesRegex(ValueError, "cancelled"):
                     NEW.install(root, reader, MANIFEST, state, args, mock.Mock(), ask=ask)
             self.assertEqual(execute.call_count, 3)
@@ -1029,7 +1084,7 @@ class NewInstallationTests(unittest.TestCase):
                 confirm = mock.Mock(side_effect=ValueError("Installation cancelled") if failure == "cancel" else None)
                 result = subprocess.CompletedProcess([], 1)
                 timeout = subprocess.TimeoutExpired("docker pull", 900)
-                with mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", return_value=result, side_effect=timeout if failure == "pull-timeout" else None) as execute, contextlib.redirect_stdout(io.StringIO()):
+                with mock.patch.object(NEW, "require_protected_parents"), mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", return_value=result, side_effect=timeout if failure == "pull-timeout" else None) as execute, contextlib.redirect_stdout(io.StringIO()):
                     with self.assertRaises((ValueError, RuntimeError, subprocess.TimeoutExpired)):
                         NEW.install(root, reader, MANIFEST, state, args, confirm)
                     if failure == "cancel":
@@ -1510,7 +1565,7 @@ class ExplicitChannelTests(GuidedFixture):
         channel = {"channel": "stable", "revision": "initial"}
         upgrade = SimpleNamespace(SERVICE=SimpleNamespace(installed_manifest=lambda *_: current, read_channel=lambda *_: channel), SETUP=SimpleNamespace(SOCKET_FILE=Path("/unused/socket"), installed_credentials_only=lambda *_: False), upgrade=mock.Mock(), job_identity=lambda: None, HOST=UNLOCKED_HOST)
         enable = SimpleNamespace(enable=mock.Mock())
-        display = SimpleNamespace(set_remaining_steps=lambda _: None, step=lambda *_: contextlib.nullcontext())
+        display = SimpleNamespace(set_remaining_steps=lambda _: None, step=lambda *_: contextlib.nullcontext(), skip=mock.Mock())
         for capabilities in (None, [], ["restart.v1"], "restart.v1 packages.refresh.v1 release-channels.v1"):
             with self.subTest(capabilities=capabilities), mock.patch.object(GUIDE, "load", side_effect=lambda name, _: upgrade if name == "orbis-host-service-upgrade.py" else enable), mock.patch.object(GUIDE.REPLACE.UPDATE, "verify_release"), mock.patch.object(GUIDE, "prepare_backup_tools"), mock.patch.object(GUIDE.shutil, "which", return_value="/usr/bin/rsync"), mock.patch.object(GUIDE, "host_request", return_value={"capabilities": capabilities}) as request:
                 with self.assertRaises(GUIDE.HostServiceCompatibilityError) as failure:
@@ -1552,7 +1607,7 @@ class ExplicitChannelTests(GuidedFixture):
                 def step(label):
                     steps.append(label)
                     return contextlib.nullcontext()
-                display = SimpleNamespace(set_remaining_steps=mock.Mock(), step=step)
+                display = SimpleNamespace(set_remaining_steps=mock.Mock(), step=step, skip=mock.Mock())
                 with mock.patch.object(GUIDE, 'load', side_effect=lambda name, _: upgrade if name == 'orbis-host-service-upgrade.py' else enable), \
                         mock.patch.object(GUIDE.REPLACE.UPDATE, 'verify_release'), \
                         mock.patch.object(GUIDE, 'prepare_backup_tools') as packages, \
@@ -1561,7 +1616,7 @@ class ExplicitChannelTests(GuidedFixture):
                     result = GUIDE.update_existing(Path('/unused'), SimpleNamespace(context='test'), target, display)
                 self.assertEqual(result['result'], 'orbis-updated')
                 self.assertEqual(packages.call_count, int(legacy))
-                display.set_remaining_steps.assert_called_once_with(7 if legacy else 6)
+                self.assertEqual(display.set_remaining_steps.call_args_list, [mock.call(6), mock.call(2)])
                 upgrade.upgrade.assert_called_once()
                 self.assertEqual(calls, ['/v1/status', '/v1/plan', '/v1/apply', '/v1/status'])
                 self.assertIn('Checking the release and update readiness', steps)
@@ -1707,7 +1762,7 @@ class ExplicitChannelTests(GuidedFixture):
             if path == "/v1/status" and len(calls) == 1: return {"capabilities": ["restart.v1", "packages.refresh.v1", "release-channels.v1"], "currentDigest": current["digest"], "imageMatches": True, "coreHealth": "healthy", "job": None}
             if path == "/v1/status": return {"capabilities": ["restart.v1", "packages.refresh.v1", "release-channels.v1"], "job": {"id": identifier, "state": "complete"}, "currentDigest": MANIFEST["digest"], "imageMatches": True, "coreHealth": "healthy"}
             raise AssertionError("Unexpected channel mutation")
-        display = SimpleNamespace(set_remaining_steps=lambda _: None, step=lambda *_: contextlib.nullcontext())
+        display = SimpleNamespace(set_remaining_steps=lambda _: None, step=lambda *_: contextlib.nullcontext(), skip=mock.Mock())
         with mock.patch.object(GUIDE, "load", side_effect=lambda name, _: upgrade if name == "orbis-host-service-upgrade.py" else enable), mock.patch.object(GUIDE.REPLACE.UPDATE, "verify_release"), mock.patch.object(GUIDE, "prepare_backup_tools"), mock.patch.object(GUIDE.shutil, "which", return_value="/usr/bin/rsync"), mock.patch.object(GUIDE, "host_request", side_effect=request):
             result = GUIDE.update_existing(Path("/unused"), SimpleNamespace(context="test"), MANIFEST, display, selected_channel="nightly")
         self.assertEqual(result["result"], "orbis-updated")

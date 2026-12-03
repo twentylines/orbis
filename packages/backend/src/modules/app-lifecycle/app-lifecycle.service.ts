@@ -1,3 +1,5 @@
+import { hasPendingDockerAdoption } from '../docker-apps/docker-adoption-journal';
+import { DATA_DIR } from '@/common/constants';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BackupManager } from '@/modules/backups/backup.manager';
@@ -72,6 +74,11 @@ export class AppLifecycleService {
     let freshJob = false;
 
     try {
+      if (await hasPendingDockerAdoption(DATA_DIR, data.appUrn)) {
+        await this.tasks.finish(data, false);
+        await reply({ success: false, operationBlocked: true, statePreserved: true, message: 'Finish the pending Docker adoption first.' });
+        return;
+      }
       if (!('jobVersion' in data && data.jobVersion === 1)) {
         let blocked = true;
         try {
@@ -351,6 +358,7 @@ export class AppLifecycleService {
     try {
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before starting another app action.');
+      if (await hasPendingDockerAdoption(DATA_DIR, appUrn)) throw new ConflictException('Finish the pending Docker adoption first.');
       if (!allowInstallRecovery) await this.installAppHandler.requireNoInstallHold(appUrn);
       return await request();
     } finally {

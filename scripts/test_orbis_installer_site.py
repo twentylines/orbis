@@ -87,7 +87,7 @@ gh() {
 
     def test_coordinated_installer_requires_a_successful_final_rollout_on_main(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/installer-site.yml').read_text()
-        step = workflow.split('      - name: Require the completed OTA rollout\n', 1)[1].split('\n  verify:', 1)[0]
+        step = workflow.split('      - name: Require the completed OTA rollout\n', 1)[1].split('\n      - name:', 1)[0]
         admission = textwrap.dedent(step.split('        run: |\n', 1)[1])
         gh = '''
 gh() {
@@ -200,7 +200,7 @@ gh() {
         with mock.patch.object(SITE.BOOT, "fetch", side_effect=AssertionError("must not fetch a beta")):
             result = self.run_cli([self.record("v1.0.0-beta.1")], "--if-available", "--github-output", str(outputs))
         self.assertEqual(result["available"], False)
-        self.assertEqual(outputs.read_text(), "available=false\n")
+        self.assertEqual(outputs.read_text(), "available=false\nrollout=pending\n")
         self.assertEqual(launcher.read_bytes(), b"previous verified launcher")
         self.assertEqual({p.name for p in self.output.iterdir()}, {"install"})
 
@@ -223,7 +223,7 @@ gh() {
             result = self.run_cli([self.selected], "--if-available", "--github-output", str(outputs))
         publish.assert_called_once()
         self.assertTrue(result["available"])
-        self.assertEqual(outputs.read_text(), "available=true\n")
+        self.assertEqual(outputs.read_text(), "available=true\nrollout=ready\n")
 
     def test_serves_exact_release_launcher_and_only_explicit_public_outputs(self):
         (Path(self.temp.name) / "HANDOFF.md").write_text("private notes")
@@ -419,7 +419,7 @@ class CombinedChannelEndpointTests(unittest.TestCase):
             value = self.cli_with_verified_fixture("--if-available", "--github-output", str(outputs))
         self.assertFalse(value["available"])
         self.assertIn("predates channel-aware", value["reason"])
-        self.assertEqual(outputs.read_text(), "available=false\n")
+        self.assertEqual(outputs.read_text(), "available=false\nrollout=pending\n")
         self.assertEqual({p.name: p.read_bytes() for p in self.output.iterdir()}, before)
 
     def test_legacy_launcher_remains_an_error_without_explicit_optional_flag(self):
@@ -437,6 +437,25 @@ class CombinedChannelEndpointTests(unittest.TestCase):
                 self.cli_with_verified_fixture("--if-available")
             self.assertNotIsInstance(failure.exception, SITE.NoPublishedRelease)
             self.assertFalse(self.output.exists())
+
+    def test_served_endpoint_requires_exact_launcher_channels_and_bundle(self):
+        self.combined()
+        paths = []
+        def fetch(url, limit):
+            relative = url.removeprefix(SITE.PAGES)
+            paths.append(relative)
+            data = (self.output / relative).read_bytes()
+            self.assertLessEqual(len(data), limit)
+            return data
+        SITE.verify_served(self.output, fetch)
+        self.assertIn("install", paths)
+        self.assertIn("nightly/install", paths)
+        self.assertIn("channels.json", paths)
+        self.assertTrue(any(name.endswith(SITE.BUILD.ARCHIVE) for name in paths))
+        def stale(url, limit):
+            return b"stale" if url == SITE.PAGES + "install" else fetch(url, limit)
+        with self.assertRaisesRegex(ValueError, "Served install differs"):
+            SITE.verify_served(self.output, stale)
 
     def test_combined_endpoint_embeds_verified_available_channels_and_generic_source_only(self):
         result = self.combined()

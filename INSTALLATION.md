@@ -126,7 +126,18 @@ Apps launched by a separate maintenance tool can also be recognized when their C
 - Successful setup enables the restricted systemd helper and a read-only host-socket mount. The helper provides browser-managed core and host operations. `--without-host-service` explicitly omits those host operations.
 - Interrupted initialization records its original source and journal. Rerunning the installer for that root offers recovery. Replacement recovery restores the original installation before activation or finishes the cutover after activation; new-server and helper setup recover forward without restoring over accepted app writes.
 
-Private installer and recovery files remain under `/var/lib/orbis/installer` by default. Preserve them when an operation fails. A launcher never substitutes a different release silently. Use a release with the required external-network protection for a new controller start.
+Run the public installer with `--help` to see all supported options. Add Python's `-` argument when passing options through the pipe.
+
+```sh
+curl -fsSL https://twentylines.github.io/orbis/install | sudo python3 - --help
+curl -fsSL https://twentylines.github.io/orbis/install | sudo python3 - --inspect
+```
+
+`--inspect` selects Stable by default and writes a single JSON document to stdout. You can select Nightly explicitly. `--json` writes structured phase events and the installation result as JSON Lines. Human progress and diagnostics go to stderr. Use `--no-animation` for static progress and `--no-color` to disable colours. Redirected sessions show each phase and its outcome in plain text.
+
+Preview the terminal presentation locally with `python3 scripts/install-orbis.py --demo install`. The `recovery` and `failure` fixtures exercise their corresponding screens. The demo runs without root, network access or Docker changes.
+
+Private installer and recovery files remain under `/var/lib/orbis/installer` by default. The host-wide Docker setup lock and journal discovery live under `/var/lib/orbis/installer-state/docker-setup`. Preserve the original extraction and both locations when setup is interrupted. A failed controller startup reports its private log and a command to resume the original transaction. A launcher never substitutes a different release silently. Use a release with the required external-network protection for a new controller start.
 
 The default replacement checkpoint is not an application-data backup. Keep your normal app backups. Recovery protects excluded app data, including writes made after the checkpoint. Writable mounts covering both live app data and control-service metadata require review before replacement. For an explicitly requested full stopped-state backup, pass `--backup-scope full`; this also pauses managed app containers. Existing full-backup journals retain their original recovery scope.
 
@@ -334,3 +345,22 @@ Containers belonging to a Compose project are grouped using their project and co
 Uninstall opens a review of the exact containers and their persistent storage. The server requires authentication and the matching review fingerprint, rechecks container membership and definitions, stops the selected containers, and removes them without force or volume deletion. Bind-mounted files and named or anonymous Docker volumes are retained. Files stored only in a container's writable layer are removed with the container. Automatically removed containers are currently blocked because Docker may remove their anonymous volumes when stopped.
 
 Progress appears in Tasks with the app name. A private operation record is stored under `state/orbis-docker-apps/`; it includes container identities and retained storage, not environment values. Interrupted removals are not replayed automatically. Refresh the app list and review any remaining containers before retrying. Other tools can recreate a removed app, so disable any external deployment automation separately when retiring it.
+
+### Adopt a matching catalogue app
+
+From **Apps → Docker apps**, an operator can choose **Adopt** and explicitly select an available Runtipi-format app by its `app-id:store-id`. Enter the original settings and secrets in the catalogue install form and disable proxy exposure if the original uses a direct port. Orbis prepares the normal catalogue package with its containers stopped. Check Tasks for preparation to finish.
+
+| Source | Supported mapping |
+| --- | --- |
+| One Docker container | One catalogue service with the same registry repository, resolved image and runtime settings. Docker must attach the source to its own local bridge. |
+| A complete Compose project with up to eight services | A one-to-one service mapping in the selected catalogue package, including the database image and private DNS aliases. The original stack uses one dedicated local bridge. |
+| Writable local bind directory or standard Docker volume | One dedicated, empty bind directory in the installed catalogue app, at the same path in the container. The copy preserves file content, modes, numeric UID and GID, and modification times to the second. |
+| Unmatched or partly matched apps, incompatible databases, shared writers, writable-layer changes, external networks or proxy routing | Keep the workload external. Move the data into dedicated local storage or arrange a separate migration if compatibility cannot be established. |
+
+Supported copies contain regular files and directories. File binds, links, special files, remote volume drivers, privileged containers, and packages with install migration scripts require a separate migration. Use a rootful local Linux Docker Engine without user remapping. The operation accepts up to 16 independent directories.
+
+Before approving the review, take a restorable backup, save the original restart policies, stop the original app cleanly, disable its Docker restart policy, and stop all other writers and deployment automation. Compare the service, image and storage mappings with the original. Orbis rechecks the daemon, source definitions and selected package before publishing. Both deployments stay stopped while data is copied and verified.
+
+The original containers and persistent data are retained. If copying is interrupted, reopen **Adopt** on the same Docker app to resume the approved operation. A pending copy can be cancelled before data is published. Once publishing begins, keep both deployments stopped and retry the same review. Preserve the adoption record in `state/orbis-app-migrations/docker-adoptions/` and the verification files in the managed app's data directory.
+
+After verification, open **Installed apps** and start the catalogue app. Check its original accounts, settings and data before retiring the external deployment. Future releases use the catalogue app's normal update flow. Returning to the original after the managed app has accepted writes requires a separate transfer of that newer data.

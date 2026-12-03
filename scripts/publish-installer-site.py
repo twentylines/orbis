@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from urllib.error import HTTPError
 
 
@@ -297,10 +298,54 @@ def channel_site(repository, releases, output, fetch=BOOT.fetch, *, previous_fet
     return result
 
 
+def verify_served(staged, fetch=BOOT.fetch):
+    def read(relative, limit):
+        observed = fetch(PAGES + relative, limit)
+        if observed != (staged / relative).read_bytes():
+            raise ValueError(f"Served {relative} differs from the verified deployment")
+        return observed
+
+    launcher = read("install", LIMITS["install-orbis.py"])
+    channels = json.loads(read("channels.json", 16384))
+    for channel, record in channels["channels"].items():
+        if record is None:
+            continue
+        BOOT.select_channel(channels, requested=channel)
+        data = read(f"{channel}/install", LIMITS["install-orbis.py"])
+        metadata = json.loads(read(f"{channel}/latest.json", 16384))
+        if any(metadata.get(key) != record[key] for key in ("tag", "commit", "launcherSha256")):
+            raise ValueError(f"Served {channel} metadata differs from the catalogue")
+        BOOT.verify_selected_launcher(data, record)
+
+    installers = [ast.literal_eval(node.value) for node in ast.parse(launcher).body
+                  if isinstance(node, ast.Assign) and len(node.targets) == 1
+                  and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "INSTALLER"]
+    if len(installers) != 1 or not isinstance(installers[0], dict):
+        raise ValueError("The served launcher has no independent bundle identity")
+    identity = installers[0]
+    prefix = f"installer/{identity['commit']}/"
+    manifest = BOOT.verify_installer_manifest(read(prefix + BUILD.MANIFEST, LIMITS[BUILD.MANIFEST]), identity)
+    BOOT.verify_files(read(prefix + BUILD.ARCHIVE, manifest["archiveBytes"]), manifest)
+
+
+def wait_for_served(staged):
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            verify_served(staged)
+            return
+        except (HTTPError, OSError, ValueError) as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError(f"Installer deployment could not be verified: {error}") from error
+            time.sleep(min(5, remaining))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("releases", type=Path, help="GitHub release-list JSON, fetched with repository read access")
-    parser.add_argument("output", type=Path, help="new directory containing only the public installer endpoint")
+    parser.add_argument("--verify-served", type=Path, metavar="STAGED", help="verify public Pages against the staged endpoint")
+    parser.add_argument("releases", nargs="?", type=Path, help="GitHub release-list JSON, fetched with repository read access")
+    parser.add_argument("output", nargs="?", type=Path, help="new directory containing only the public installer endpoint")
     parser.add_argument("--channel", choices=("stable", "nightly"), default="stable", help="select Stable (default) or Nightly")
     parser.add_argument("--channels", action="store_true", help="publish one interactive installer and both verified channel endpoints")
     parser.add_argument("--preserve-installers", action="store_true", help="verify and retain URLs pinned by existing independent installers")
@@ -308,6 +353,14 @@ def main(argv=None):
     parser.add_argument("--qualified-approval", type=Path, help="exact coordinated release approved by rollout verification")
     parser.add_argument("--github-output", type=Path, help="append the verified availability flag to a workflow output file")
     args = parser.parse_args(argv)
+    if args.verify_served is not None:
+        if args.releases is not None or args.output is not None:
+            parser.error("Choose --verify-served or provide releases and output")
+        wait_for_served(args.verify_served)
+        print("Served launcher, catalogue and bundles match this deployment.")
+        return
+    if args.releases is None or args.output is None:
+        parser.error("Provide releases and output")
     try:
         repository = Path(__file__).resolve().parent.parent
         releases = json.loads(args.releases.read_text())
@@ -329,6 +382,7 @@ def main(argv=None):
     if args.github_output:
         with args.github_output.open("a") as output:
             output.write("available=" + str(result["available"]).lower() + "\n")
+            output.write("rollout=" + ("ready" if result["available"] else "pending") + "\n")
     print(json.dumps(result, indent=2))
 
 

@@ -1,3 +1,4 @@
+import { hasPendingDockerAdoption } from '../../docker-apps/docker-adoption-journal';
 import { readFreshInstallResult } from '../install-result';
 import { requestInputHash } from '../commands/update-app-command';
 import { randomUUID } from 'node:crypto';
@@ -112,6 +113,8 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
   }
 
   async requireNoInstallHold(appUrn: AppUrn) {
+    if (await hasPendingDockerAdoption(this.config.get('directories').dataDir, appUrn))
+      throw new ConflictException('Finish the pending Docker adoption first.');
     if (await hasInstallRequestHold(this.config.get('directories').dataDir, appUrn)) {
       throw new ConflictException('An app install is still running or needs review. Check its task before retrying.');
     }

@@ -258,7 +258,7 @@ class AuthorityTests(unittest.TestCase):
         pending = self.path / 'active.json'
         pending.write_bytes(b'preserved pending intent')
         def failed(*args):
-            return SimpleNamespace(returncode=1)
+            return SimpleNamespace(returncode=1, stdout='', stderr='failed to start')
         with self.assertRaises(RuntimeError):
             self.run_finish(record, journal, ownership, failed)
         self.assertEqual(json.loads(journal.read_bytes())['stage'], 'starting')
@@ -603,7 +603,7 @@ class ExternalAuthorityTests(unittest.TestCase):
             (self.path / 'active.json').write_bytes(b'pending')
             verify = NEW.RESET.verify
             mount = {'Type': 'bind', 'Source': str(self.path), 'Destination': RESET.TARGET, 'RW': True, 'Propagation': 'rprivate'}
-            docker = mock.Mock(return_value=SimpleNamespace(returncode=1))
+            docker = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr='failed to start'))
             with mock.patch.object(NEW.APPS, 'digest_daemon', return_value='daemon-a'), \
                  mock.patch.object(NEW.PROXY, 'owned', return_value=ownership), \
                  mock.patch.object(NEW.PROXY, 'observe_current', return_value={'mutableIdentity': {'ownershipSha256': ownership_hash}}), \

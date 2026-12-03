@@ -110,6 +110,10 @@ jobs:
           ' "$proof/approval.json")"
           printf 'approval=%s\npublish=true\n' "$approval" >> "$GITHUB_OUTPUT"
 
+      - name: Record when publication is not admitted
+        if: steps.public.outputs.publish != 'true' && steps.qualified.outputs.publish != 'true'
+        run: printf '## Installer publication pending\n\nAwaiting a verified public release or completed OTA rollout.\n' >> "$GITHUB_STEP_SUMMARY"
+
   verify:
     needs: release-admission
     if: needs.release-admission.outputs.publish == 'true'
@@ -166,6 +170,10 @@ jobs:
             approval+=(--qualified-approval "$INSTALLER_WORK/qualification.json")
           fi
           python3 scripts/publish-installer-site.py "$INSTALLER_WORK/releases.json" "$INSTALLER_WORK/public" --channels --preserve-installers --if-available --github-output "$GITHUB_OUTPUT" "${approval[@]}"
+      - name: Record pending installer rollout
+        if: steps.installer.outputs.rollout == 'pending'
+        run: |
+          printf '## Installer rollout pending\n\nThe release or its rollout evidence is not ready. The served installer was preserved.\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/configure-pages@v6
         if: steps.installer.outputs.available == 'true'
       - uses: actions/upload-pages-artifact@v5
@@ -228,3 +236,8 @@ jobs:
         uses: actions/deploy-pages@v5
         with:
           artifact_name: ${{ env.INSTALLER_ARTIFACT_NAME }}
+      - name: Verify the served launcher and bundles
+        if: steps.installer.outputs.available == 'true'
+        run: |
+          python3 scripts/publish-installer-site.py --verify-served "$INSTALLER_WORK/public"
+          printf '## Installer deployment verified\n\nThe live launcher, channel catalogue and pinned bundles match this deployment.\n' >> "$GITHUB_STEP_SUMMARY"

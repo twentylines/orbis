@@ -37,6 +37,8 @@ SYSTEMS = {('debian','12','bookworm'),('debian','13','trixie'),('ubuntu','22.04'
 SERVICES = ['/usr/bin/systemctl','/usr/bin/systemd-run','/usr/bin/deb-systemd-helper','/usr/bin/deb-systemd-invoke','/usr/sbin/invoke-rc.d','/usr/sbin/service','/usr/sbin/update-rc.d','/usr/sbin/start-stop-daemon']
 ENV = {'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','DEBIAN_FRONTEND':'noninteractive','NEEDRESTART_MODE':'l'}
 LOG_DIRECTORY = ContextVar('orbis_setup_log_directory',default=None)
+SOURCE_SELECTION = ContextVar('orbis_setup_source_selection', default=None)
+HOST_SETUP_ROOT = Path('/var/lib/orbis/installer-state/docker-setup')
 PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]*(?::(?:arm64|amd64|all))?')
 VERSION = re.compile(r'[0-9A-Za-z.+:~_-]{1,180}')
 CONTAINER = re.compile(r'[a-f0-9]{64}')
@@ -70,7 +72,7 @@ def private_directory(path):
     path=Path(path)
     if not path.is_absolute() or path!=path.resolve(strict=False):raise PrerequisiteError('Docker setup storage must be an absolute private directory without symlinks.')
     for parent in reversed([path,*path.parents]):
-        if not parent.exists():parent.mkdir(mode=0o700)
+        if not parent.exists():parent.mkdir(mode=0o700, exist_ok=True)
         info=parent.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022:raise PrerequisiteError('Docker setup storage has an unsafe parent.')
     if path.stat().st_mode&0o077:raise PrerequisiteError('Docker setup storage must be private.')
@@ -793,7 +795,7 @@ def stage(directory,journal,value,progress):
 
 def pending_transaction(root):
     pointer=root/'current.json'
-    if not pointer.exists():return None
+    if not os.path.lexists(pointer):return None
     value=read(pointer);identifier=value.get('id')
     if not isinstance(identifier,str) or str(uuid.UUID(identifier))!=identifier:raise PrerequisiteError('The Docker recovery pointer is invalid.')
     directory=private_directory(root/identifier);journal=read(directory/'journal.json')
@@ -893,6 +895,7 @@ def install_required(context,root,system,action,progress):
     identifier=str(uuid.uuid4());directory=private_directory(root/identifier)
     log_token=LOG_DIRECTORY.set(directory)
     journal={'schema':'orbis.docker-setup.v1','id':identifier,'context':context,'system':system,'action':action,'createdAt':time.time(),'sourceSha256':sha(__file__),'phase':'preparing','hadEngine':action['kind']!='install'}
+    if SOURCE_SELECTION.get() is not None:journal['sourceSelection']=SOURCE_SELECTION.get()
     save(directory/'journal.json',journal);save(pending,{'id':identifier})
     cache=public_directory(Path('/var/cache/orbis-installer')/identifier)
     journal['aptDirectory']=str(cache);save(directory/'journal.json',journal)
@@ -924,44 +927,119 @@ def install_required(context,root,system,action,progress):
     finally:LOG_DIRECTORY.reset(log_token)
 
 
-def prepare(context,state_dir,*,accepted=False,ask=None,progress=None,inspect_only=False):
-    host();progress=progress or (lambda value:print(value+'…',flush=True))
-    existing_root=Path(state_dir)/'docker-setup'
-    unfinished=pending_transaction(existing_root) if existing_root.exists() else None
-    action=unfinished[1]['action'] if unfinished else inspect(context)
-    if unfinished is None and action['kind']=='ready' and not tools_required():return {'result':'already-compatible','changed':False}
-    if inspect_only:raise PrerequisiteError('Required Docker or backup tools need setup. Inspection did not install or change anything.')
-    require_local_setup(context)
-    system=supported_system(platform.freedesktop_os_release(),run(['/usr/bin/dpkg','--print-architecture']))
-    notice='Orbis needs to install or update required Docker, Compose or backup tools. Docker services and apps may restart; Docker manages their container networking and firewall rules. Existing containers, configuration and data will be retained. Continue? [y/N]: '
-    if not accepted and (ask is None or ask(notice).strip().lower()!='y'):raise PrerequisiteError('Required setup was cancelled; no package or service was changed.')
-    if accepted:print(notice.removesuffix(' [y/N]: '),flush=True)
-    root=private_directory(Path(state_dir)/'docker-setup')
-    barrier=None
-    descriptor=os.open(root/'setup.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+@contextlib.contextmanager
+def setup_lock(root):
+    root = private_directory(root)
+    descriptor = os.open(root / 'setup.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        pending=root/'current.json'
-        barrier=host_barrier(root);barrier.__enter__()
-        unfinished=pending_transaction(root)
-        if unfinished is not None:
-            recovered=resume_transaction(*unfinished,progress)
-            if recovered.get('outcome')=='rolled-back':return recovered
-            action=inspect(context)
-            if action['kind']=='ready' and not tools_required():return recovered
-        if action['kind']=='start':
-            progress('Starting the existing Docker service')
-            run(['/usr/bin/systemctl','start','docker.service'],timeout=180)
-            action=inspect(context)
-        if action['kind'] in {'upgrade','compose'}:
-            if tools_required():install_required(context,root,system,{'kind':'tools','context':context},progress)
-            return upgrade_existing(context,root,system,action,progress)
-        if action['kind']=='install' and (Path('/var/lib/docker').exists() or Path('/var/lib/containerd').exists()):raise PrerequisiteError('Docker data already exists without an inspectable engine. Its files were preserved; repair the existing daemon before starting a new installation.')
-        return install_required(context,root,system,action,progress)
-    finally:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise PrerequisiteError('The Docker setup lock is not a private regular file.')
         try:
-            if barrier is not None:barrier.__exit__(*sys.exc_info())
-        finally:os.close(descriptor)
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise PrerequisiteError('Another Orbis installer is preparing Docker on this host.') from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def previous_setup_roots(state_dir):
+    """Find pre-registry transactions retained in this public installer's work directory."""
+    current = Path(state_dir).parent
+    if not current.is_dir():
+        return []
+    roots = []
+    for extraction in current.parent.iterdir():
+        if not re.fullmatch(r'(?:installer-[a-f0-9]{12}|v[0-9][a-z0-9.-]*)-[a-z0-9_]+', extraction.name):
+            continue
+        candidate = extraction / 'transactions' / 'docker-setup'
+        if os.path.lexists(candidate / 'current.json') and pending_transaction(private_directory(candidate)):
+            roots.append(candidate)
+    if len(roots) > 1:
+        raise PrerequisiteError('Several retained Docker setup transactions need review; their original files were preserved.')
+    return roots
+
+
+def prepare(context, state_dir, *, accepted=False, ask=None, progress=None, inspect_only=False,
+            source_custody=None, recover_source=None):
+    host()
+    progress = progress or (lambda value: print(value + '…', file=sys.stderr, flush=True))
+    legacy_root = Path(state_dir) / 'docker-setup'
+    if source_custody is None:
+        return prepare_locked(context, legacy_root, accepted, ask, progress, inspect_only,
+                              lock_held=False, recover_source=None)
+    if not re.fullmatch(r'[a-f0-9]{64}', source_custody) or recover_source is None:
+        raise PrerequisiteError('Verified Docker setup source custody is required.')
+    if inspect_only:
+        return prepare_locked(context, HOST_SETUP_ROOT, accepted, ask, progress, True,
+                              lock_held=False, recover_source=recover_source)
+    source = {'executor': str(Path(__file__).resolve(strict=True)), 'custodySha256': source_custody}
+    token = SOURCE_SELECTION.set(source)
+    try:
+        with setup_lock(HOST_SETUP_ROOT):
+            legacy = previous_setup_roots(state_dir)
+            if legacy:
+                if pending_transaction(HOST_SETUP_ROOT):
+                    raise PrerequisiteError('Both current and retained Docker transactions need review before recovery.')
+                with setup_lock(legacy[0]):
+                    recovered = prepare_locked(context, legacy[0], accepted, ask, progress, False,
+                                               lock_held=True, recover_source=recover_source, recovery_only=True)
+                if recovered is not None:
+                    return recovered
+            return prepare_locked(context, HOST_SETUP_ROOT, accepted, ask, progress, False,
+                                  lock_held=True, recover_source=recover_source)
+    finally:
+        SOURCE_SELECTION.reset(token)
+
+
+def prepare_locked(context, root, accepted, ask, progress, inspect_only, *, lock_held, recover_source, recovery_only=False):
+    unfinished = pending_transaction(root) if os.path.lexists(root) else None
+    if recovery_only and unfinished is None:
+        return None
+    action = unfinished[1]['action'] if unfinished else inspect(context)
+    if unfinished is None and action['kind'] == 'ready' and not tools_required():
+        return {'result': 'already-compatible', 'changed': False}
+    if inspect_only:
+        raise PrerequisiteError('Required Docker or backup tools need setup. Inspection did not install or change anything.')
+    require_local_setup(context)
+    system = supported_system(platform.freedesktop_os_release(), run(['/usr/bin/dpkg', '--print-architecture']))
+    notice = ('Orbis needs to prepare required Docker, Compose or backup tools. Docker services and apps may restart; '
+              'Docker manages their container networking and firewall rules. Existing containers, configuration and '
+              'data will be retained. Continue? [y/N]: ')
+    if not accepted and (ask is None or ask(notice).strip().lower() != 'y'):
+        raise PrerequisiteError('Required setup was cancelled; no package or service was changed.')
+    if accepted:
+        print(notice.removesuffix(' [y/N]: '), file=sys.stderr, flush=True)
+
+    with contextlib.nullcontext() if lock_held else setup_lock(root), host_barrier(root):
+        unfinished = pending_transaction(root)
+        if unfinished is not None:
+            if recover_source is not None:
+                recovered = recover_source(*unfinished, progress)
+            else:
+                recovered = resume_transaction(*unfinished, progress)
+            if recovery_only or recovered.get('outcome') == 'rolled-back':
+                return recovered
+            action = inspect(context)
+            if action['kind'] == 'ready' and not tools_required():
+                return recovered
+        if action['kind'] == 'start':
+            progress('Starting the existing Docker service')
+            run(['/usr/bin/systemctl', 'start', 'docker.service'], timeout=180)
+            action = inspect(context)
+            if action['kind'] == 'ready':
+                if not tools_required():
+                    return {'result': 'docker-started', 'changed': True}
+                action = {'kind': 'tools', 'context': context}
+        if action['kind'] in {'upgrade', 'compose'}:
+            if tools_required():
+                install_required(context, root, system, {'kind': 'tools', 'context': context}, progress)
+            return upgrade_existing(context, root, system, action, progress)
+        if action['kind'] == 'install' and (Path('/var/lib/docker').exists() or Path('/var/lib/containerd').exists()):
+            raise PrerequisiteError('Docker data already exists without an inspectable engine. Its files were preserved; '
+                                    'repair the existing daemon before starting a new installation.')
+        return install_required(context, root, system, action, progress)
 
 
 def package_direction(old,new):
@@ -1016,6 +1094,7 @@ def upgrade_existing(context,root,system,action,progress):
     identifier=str(uuid.uuid4());directory=private_directory(root/identifier);cache=public_directory(Path('/var/cache/orbis-installer')/identifier)
     token=LOG_DIRECTORY.set(directory)
     journal={'schema':'orbis.docker-setup.v1','id':identifier,'context':context,'system':system,'action':action,'inventory':snapshot,'createdAt':time.time(),'sourceSha256':sha(__file__),'phase':'preparing','hadEngine':True,'aptDirectory':str(cache)}
+    if SOURCE_SELECTION.get() is not None:journal['sourceSelection']=SOURCE_SELECTION.get()
     save(directory/'journal.json',journal);save(root/'current.json',{'id':identifier})
     stopped=False;package_started=False
     try:

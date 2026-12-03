@@ -23,13 +23,13 @@ def script_names():
 
 
 def installer_only_loads(path, tree):
-    """Prove that retained-origin source custody is reachable only from its CLI.
+    """Prove that origin preparation and terminal previews stay on their CLI paths.
 
     The daemon imports admission for its broker API. Origin preparation also
     lives in that module, but uses the retained installer selection rather than
     the daemon installation. Do not require installer entrypoints in the daemon.
     """
-    if path.name != 'orbis-host-recovery-admission.py':
+    if path.name not in {'orbis-host-recovery-admission.py', 'install-orbis.py'}:
         return set()
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
@@ -40,11 +40,23 @@ def installer_only_loads(path, tree):
                 return node.name
         return None
 
-    for name, caller in (('_origin_retained_source', '_origin_main'), ('_origin_main', 'main')):
+    def require_cli_reference(name, caller):
         references = [node for node in ast.walk(tree)
                       if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id == name]
         if len(references) != 1 or owner(references[0]) != caller:
-            raise ValueError('Retained installer source lookup escaped its CLI boundary')
+            raise ValueError('Installer source lookup escaped its CLI boundary')
+
+    if path.name == 'install-orbis.py':
+        require_cli_reference('show_installer_demo', 'main')
+        loads = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and node.args
+                 and isinstance(node.func, ast.Attribute) and node.func.attr == 'with_name'
+                 and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'orbis-install-ui.py']
+        if len(loads) != 1 or owner(loads[0]) != 'show_installer_demo':
+            raise ValueError('Terminal demo lookup escaped its CLI boundary')
+        return set(loads)
+
+    for name, caller in (('_origin_retained_source', '_origin_main'), ('_origin_main', 'main')):
+        require_cli_reference(name, caller)
     loads = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Name) and node.func.id == 'load' and node.args
              and isinstance(node.args[0], ast.Constant)
@@ -120,6 +132,17 @@ class HostDependencyClosure(unittest.TestCase):
         self.assertNotIn('orbis-host-service-setup.py', dependencies)
         for expression in ("_origin_retained_source(None, 'a', 'b')", "_origin_main([])",
                            "load('orbis-host-service-setup.py', 'unexpected_daemon_loader')"):
+            changed = ast.parse(path.read_text())
+            changed.body.append(ast.parse('def daemon_handler():\n    ' + expression).body[0])
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                installer_only_loads(path, changed)
+
+    def test_terminal_demo_stays_outside_the_host_daemon(self):
+        path = SCRIPTS_DIR / 'install-orbis.py'
+        tree = ast.parse(path.read_text())
+        self.assertEqual(len(installer_only_loads(path, tree)), 1)
+        self.assertNotIn('orbis-install-ui.py', literal_dependencies(path))
+        for expression in ("show_installer_demo(None)", "Path(__file__).with_name('orbis-install-ui.py')"):
             changed = ast.parse(path.read_text())
             changed.body.append(ast.parse('def daemon_handler():\n    ' + expression).body[0])
             with self.subTest(expression=expression), self.assertRaises(ValueError):

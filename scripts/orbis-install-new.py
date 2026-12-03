@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 import secrets
+import shlex
 import socket
 import stat
 import subprocess
@@ -39,6 +40,14 @@ NETWORK = "runtipi_tipi_main_network"
 CORE_NETWORK = "runtipi_tipi_core_network"
 
 
+class InstallPathError(ValueError):
+    pass
+
+
+class ServerAddressError(ValueError):
+    pass
+
+
 class PortInUseError(ValueError):
     def __init__(self, port, owner="a host service"):
         self.port = port
@@ -51,10 +60,13 @@ def server_ip(value=None):
         try:
             value = json.loads(route.stdout)[0]["prefsrc"]
         except (KeyError, IndexError, ValueError):
-            raise ValueError("Provide the server's LAN or VPN address with --server-ip") from None
-    address = ipaddress.ip_address(value)
+            raise ServerAddressError("Provide the server's LAN or VPN address with --server-ip") from None
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError as error:
+        raise ServerAddressError("Enter a valid LAN or VPN IP address") from error
     if address.is_unspecified or address.is_multicast or address.is_loopback:
-        raise ValueError("Use the server's LAN or VPN address, not a loopback or unspecified address")
+        raise ServerAddressError("Use the server's LAN or VPN address, not a loopback or unspecified address")
     return str(address)
 
 
@@ -91,9 +103,9 @@ def compose(root, image, endpoint, http, https, reset_binding=None, installer_st
 
 def require_empty(root, reader, http, https):
     if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
-        raise ValueError("New installations require an empty directory; existing files were preserved")
+        raise InstallPathError("New installations require an empty directory; existing files were preserved")
     if any(char in str(root) for char in "'\"\\$\r\n"):
-        raise ValueError("Choose an installation path without quotes, backslashes or variable characters")
+        raise InstallPathError("Choose an installation path without quotes, backslashes or variable characters")
     if any(type(port) is not int or not 1 <= port <= 65535 for port in (http, https)) or http == https:
         raise ValueError("Choose two different valid HTTP and HTTPS ports")
     if any(row["name"] in APPS.DETECT.CORE_SERVICES for row in reader.containers()):
@@ -169,6 +181,24 @@ def prepare_proxy_directory(root):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022:
         raise ValueError("The proxy configuration directory requires protected ownership and permissions")
+
+
+def startup_failure(root, context, journal, cause, output):
+    if "address already in use" in output.lower() or "port is already allocated" in output.lower():
+        cause = "A required dashboard port is already in use."
+    elif "unhealthy" in output.lower():
+        cause = "A controller service failed its health check."
+    log = journal.parent / ("startup-" + str(uuid.uuid4()) + ".log")
+    descriptor = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8", errors="backslashreplace") as writer:
+        writer.write(output)
+        writer.flush()
+        os.fsync(writer.fileno())
+    recovery = shlex.join(["sudo", "python3", "-", "--root", str(root), "--docker-context", context])
+    return RuntimeError(
+        f"{cause} Private diagnostic log: {log}. Preserve {journal}. "
+        f"After checking the cause, resume with: curl -fsSL https://twentylines.github.io/orbis/install | {recovery}"
+    )
 
 
 def finish(record, reader, journal):
@@ -253,9 +283,15 @@ def finish(record, reader, journal):
         RESET.require_compose(root, json.loads((root / "docker-compose.yml").read_bytes()), record["resetAuthority"])
         verify_reset(root, record, reader)
     OWNERSHIP.verify_installer_storage(HOST, root, storage, reader.context)
-    result = HOST.docker(reader.context, HOST.compose_args(root) + ["up", "--detach", "--pull", "never", "--no-build", "--wait", "--wait-timeout", "240"], root)
+    try:
+        result = HOST.docker(reader.context, HOST.compose_args(root) + ["up", "--detach", "--pull", "never", "--no-build", "--wait", "--wait-timeout", "240"], root)
+    except subprocess.TimeoutExpired as error:
+        output = "\n".join(value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+                           for value in (error.stdout, error.stderr))
+        raise startup_failure(root, reader.context, journal, "Controller startup timed out.", output) from error
     if result.returncode:
-        raise RuntimeError(f"Controller startup did not finish. Rerun the installer for {root} to resume; preserve {journal}")
+        raise startup_failure(root, reader.context, journal, f"Controller startup exited with status {result.returncode}.",
+                              "\n".join(value or "" for value in (result.stdout, result.stderr)))
     OWNERSHIP.verify_installer_storage(HOST, root, storage, reader.context)
     manifest = record["manifest"]
     core = HOST.current_core(root, reader.context)
@@ -278,8 +314,17 @@ def finish(record, reader, journal):
     return {"result": "orbis-installed", "mode": "new", "releaseTag": manifest["tag"], "journal": str(journal)}
 
 
-def install(root, reader, manifest, state, args, confirm, display=None, ask=None):
-    base = HOST.PLAN.require_installation_protocol(manifest)["runtipiCompatibility"].removeprefix("v")
+def require_protected_parents(root):
+    for parent in [root.parent, *root.parent.parents]:
+        try:
+            details = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(details.st_mode) or details.st_uid != 0 or stat.S_IMODE(details.st_mode) & 0o022:
+            raise InstallPathError("The installation parent must be root-owned and not writable by other users")
+
+
+def preflight(root, reader, args):
     require_empty(root, reader, args.http_port, args.https_port)
     address = server_ip(args.server_ip)
     endpoint = REPLACE.Engine(reader).endpoint
@@ -294,7 +339,15 @@ def install(root, reader, manifest, state, args, confirm, display=None, ask=None
     elif reset_approval is not None:
         raise ValueError('Reviewed reset storage requires the protected installation layout')
     if os.path.lexists(RESET.external_directory(root).parent):
-        raise ValueError('Reset enrollment already exists or is interrupted; preserve it for review')
+        raise InstallPathError('Reset enrollment already exists or is interrupted; preserve it for review')
+    if storage is None:
+        require_protected_parents(root)
+    return address, endpoint, storage, reset_approval
+
+
+def install(root, reader, manifest, state, args, confirm, display=None, ask=None):
+    base = HOST.PLAN.require_installation_protocol(manifest)["runtipiCompatibility"].removeprefix("v")
+    address, endpoint, storage, reset_approval = preflight(root, reader, args)
     run = state / ("new-" + str(uuid.uuid4())); run.mkdir(mode=0o700)
     print(f"\nNew installation: {root}\nServer: {address}\nDashboard ports: {args.http_port} / {args.https_port}\nRelease: {manifest['tag']}\n")
     confirm(root)
@@ -305,14 +358,12 @@ def install(root, reader, manifest, state, args, confirm, display=None, ask=None
             failure=f"A required image could not be downloaded. Installation directory is unchanged; logs: {run}",
         )
     if storage is None:
+        require_protected_parents(root)
         root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for parent in [root.parent, *root.parent.parents]:
-            details = parent.lstat()
-            if not stat.S_ISDIR(details.st_mode) or details.st_uid != 0 or stat.S_IMODE(details.st_mode) & 0o022:
-                raise ValueError("The installation parent must be root-owned and not writable by other users")
     with HOST.host_lock(root):
+        if preflight(root, reader, args) != (address, endpoint, storage, reset_approval):
+            raise ValueError("The reviewed installation settings changed. Review setup again")
         OWNERSHIP.verify_installer_storage(HOST, root, storage, reader.context)
-        require_empty(root, reader, args.http_port, args.https_port)
         values = {"ROOT_FOLDER_HOST": str(root), "INTERNAL_IP": address, "TIPI_VERSION": base, "JWT_SECRET": secrets.token_hex(64), "POSTGRES_PASSWORD": secrets.token_hex(32), "RABBITMQ_USERNAME": "tipi", "RABBITMQ_PASSWORD": secrets.token_hex(32), "RABBITMQ_HOST": "runtipi-queue", "NGINX_PORT": str(args.http_port), "NGINX_PORT_SSL": str(args.https_port), "TZ": "UTC", "LOCAL_DOMAIN": "orbis.lan", "DOMAIN": "orbis.invalid"}
         try:
             memory_match = re.search(r"^MemTotal:\s+(\d+)\s+kB$", Path("/proc/meminfo").read_text(), re.MULTILINE)

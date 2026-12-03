@@ -192,6 +192,68 @@ class PolicyTests(unittest.TestCase):
 
 
 class FreshFlowTests(unittest.TestCase):
+    def test_a_new_extraction_recovers_pending_setup_before_assuming_docker_is_ready(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scope = Path(folder)
+            shared = scope / 'host-setup'
+            identifier = '5fa50829-d94b-4323-ae1e-a7d8b41a5a09'
+            directory = shared / identifier
+            directory.mkdir(parents=True, mode=0o700)
+            P.save(directory / 'journal.json', {'schema': 'orbis.docker-setup.v1', 'id': identifier,
+                   'action': {'kind': 'upgrade'}, 'phase': 'checking-updated-docker'})
+            P.save(shared / 'current.json', {'id': identifier})
+
+            def recover(path, journal, _progress):
+                self.assertEqual(path, directory)
+                self.assertEqual(journal['id'], identifier)
+                P.save(path / 'journal.json', {**journal, 'phase': 'complete'})
+                return {'result': 'recovered'}
+
+            recovery = mock.Mock(side_effect=recover)
+            with mock.patch.object(P, 'HOST_SETUP_ROOT', shared), mock.patch.object(P, 'host'), \
+                 mock.patch.object(P, 'private_directory', side_effect=lambda path: Path(path)), \
+                 mock.patch.object(P, 'require_local_setup'), mock.patch.object(P, 'supported_system'), \
+                 mock.patch.object(P.platform, 'freedesktop_os_release', return_value={}), \
+                 mock.patch.object(P, 'host_barrier', return_value=contextlib.nullcontext()), \
+                 mock.patch.object(P, 'run'), mock.patch.object(P, 'inspect', return_value={'kind': 'ready'}), \
+                 mock.patch.object(P, 'tools_required', return_value=False):
+                first = P.prepare('default', scope / 'new-extraction', accepted=True,
+                                  source_custody='a' * 64, recover_source=recovery)
+                second = P.prepare('default', scope / 'later-extraction', accepted=True,
+                                   source_custody='b' * 64, recover_source=recovery)
+            recovery.assert_called_once()
+            self.assertEqual(first['result'], 'recovered')
+            self.assertEqual(second['result'], 'already-compatible')
+
+    def test_host_setup_lock_rejects_second_invocation_before_inspection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with mock.patch.object(P, 'HOST_SETUP_ROOT', root), mock.patch.object(P, 'host'), \
+                 mock.patch.object(P, 'private_directory', return_value=root), mock.patch.object(P, 'inspect') as inspect:
+                with P.setup_lock(root), self.assertRaisesRegex(P.PrerequisiteError, 'Another Orbis installer'):
+                    P.prepare('default', root / 'next', accepted=True, source_custody='a' * 64, recover_source=mock.Mock())
+                inspect.assert_not_called()
+
+    def test_compatible_docker_start_does_not_open_an_empty_package_plan(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def private(path):
+                path = Path(path)
+                path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                return path
+            with mock.patch.object(P, 'host'), mock.patch.object(P, 'require_local_setup'), \
+                 mock.patch.object(P, 'supported_system'), \
+                 mock.patch.object(P.platform, 'freedesktop_os_release', return_value={}), mock.patch.object(P, 'run') as command, \
+                 mock.patch.object(P, 'private_directory', side_effect=private), \
+                 mock.patch.object(P, 'host_barrier', return_value=contextlib.nullcontext()), \
+                 mock.patch.object(P, 'tools_required', return_value=False), \
+                 mock.patch.object(P, 'inspect', side_effect=[{'kind': 'start'}, {'kind': 'ready'}]), \
+                 mock.patch.object(P, 'install_required') as packages:
+                result = P.prepare('default', root, accepted=True)
+            self.assertEqual(result, {'result': 'docker-started', 'changed': True})
+            command.assert_any_call(['/usr/bin/systemctl', 'start', 'docker.service'], timeout=180)
+            packages.assert_not_called()
+
     def test_compatible_engine_and_tools_never_open_apt_or_private_transaction(self):
         with mock.patch.object(P,'host'),mock.patch.object(P,'inspect',return_value={'kind':'ready'}),mock.patch.object(P,'tools_required',return_value=False),mock.patch.object(P,'prepare_repository') as repository,mock.patch.object(P,'private_directory') as directory:
             self.assertEqual(P.prepare('default',Path('/unused'))['changed'],False)
