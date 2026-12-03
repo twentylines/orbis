@@ -57,8 +57,8 @@ export function assertPackageLinks(entries: readonly PackageLinkEntry[]) {
 const identity = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].join(':');
 const fileIdentity = (stat: fs.Stats) => [identity(stat), stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 
-/** Bounded asset read anchored to the package directory; Linux uses pinned directory descriptors for every component. */
-export async function readAppPackageAsset(root: string, selected: string, maximum = 8 * 1024 * 1024) {
+/** Bounded package read; Linux uses pinned directory descriptors for every component. */
+async function readAppPackageFile(root: string, selected: string, maximum: number, configuration = false) {
   if (
     !path.isAbsolute(root) ||
     path.normalize(root) !== root ||
@@ -137,7 +137,9 @@ export async function readAppPackageAsset(root: string, selected: string, maximu
       '.gif': 'image/gif',
       '.md': 'text/markdown',
     };
-    const contentType = types[path.posix.extname(name).toLowerCase()];
+    const contentType = configuration
+      ? links.length === 0 && name === path.join(root, 'config.json') && 'application/json'
+      : types[path.posix.extname(name).toLowerCase()];
     if (!input || !contentType || (path.posix.extname(selected).toLowerCase() === '.md') !== (contentType === 'text/markdown')) throw fail();
     const before = await input.stat();
     if (!before.isFile() || before.nlink !== 1 || before.size > maximum) throw fail();
@@ -158,4 +160,13 @@ export async function readAppPackageAsset(root: string, selected: string, maximu
   } finally {
     await close();
   }
+}
+
+export function readAppPackageAsset(root: string, selected: string, maximum = 8 * 1024 * 1024) {
+  return readAppPackageFile(root, selected, maximum);
+}
+
+export async function readAppPackageConfig(root: string) {
+  const file = await readAppPackageFile(root, 'config.json', 1024 * 1024, true);
+  return file.bytes;
 }

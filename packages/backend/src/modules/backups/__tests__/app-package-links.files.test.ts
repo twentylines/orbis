@@ -9,7 +9,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppStoreFilesManager } from '../../app-stores/app-store-files-manager';
-import { readAppPackageAsset } from '../../app-stores/app-package-links';
+import { readAppPackageAsset, readAppPackageConfig } from '../../app-stores/app-package-links';
 import { AppFilesManager } from '../../apps/app-files-manager';
 import { AppUpdateStage } from '../../docker/app-update-stage';
 import { appUpdateStorage } from '../../docker/app-image-pins';
@@ -213,6 +213,18 @@ it('restores original installed metadata if package publication fails after movi
   expect((await fs.promises.lstat(f.paths.appInstalledDir)).ino).toBe(original);
   expect(await fs.promises.readFile(path.join(f.paths.appInstalledDir, 'metadata/real.jpg'), 'utf8')).toBe('fixture-image');
 });
+it('reads the installed config for adoption while keeping JSON out of the asset reader', async () => {
+  const f = await fixture();
+  await f.store.copyAppFromRepoToInstalled(urn);
+  const directory = f.paths.appInstalledDir;
+  const configuration = path.join(directory, 'config.json');
+  expect(await readAppPackageConfig(directory)).toEqual(await fs.promises.readFile(configuration));
+  await expect(readAppPackageAsset(directory, 'config.json')).rejects.toThrow();
+  await fs.promises.rename(configuration, path.join(directory, 'other.json'));
+  await fs.promises.symlink('other.json', configuration);
+  await expect(readAppPackageConfig(directory)).rejects.toThrow();
+});
+
 it('reads portable directory aliases and returns the actual image format without reading host files', async () => {
   const f = await fixture();
   await fs.promises.mkdir(path.join(f.repository, 'assets'));

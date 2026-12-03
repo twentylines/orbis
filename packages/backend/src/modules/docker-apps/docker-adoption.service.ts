@@ -8,7 +8,7 @@ import { installationHeld } from '@/common/installation-mode';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { readFreshInstallResult } from '../app-lifecycle/install-result';
-import { readAppPackageAsset } from '../app-stores/app-package-links';
+import { readAppPackageConfig } from '../app-stores/app-package-links';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
@@ -337,7 +337,7 @@ export class DockerAdoptionService {
     const [app, receipt, installedConfig, selectedConfig, installedCompose, selectedCompose, migrations] = await Promise.all([
       this.applications.getAppByUrn(appUrn),
       readFreshInstallResult(this.dataDir, appUrn, installId),
-      readAppPackageAsset(appInstalledDir, 'config.json'),
+      readAppPackageConfig(appInstalledDir),
       this.marketplace.getConfigJson(appUrn),
       this.files.getSourceDockerComposeYaml(appUrn),
       this.marketplace.getSourceDockerComposeYaml(appUrn),
@@ -356,16 +356,14 @@ export class DockerAdoptionService {
       !(await this.applications.readCurrentFreshInstallCommit(receipt))
     )
       throw adoptionError('The selected app needs a verified stopped catalogue installation without migration scripts.');
-    const configBytes = installedConfig?.bytes;
     if (
-      !configBytes ||
       path.basename(selectedConfig.path) !== 'config.json' ||
       !selectedConfig.content ||
       !installedCompose.content ||
       !selectedCompose.content
     )
       throw adoptionError('Choose the matching installed Runtipi-format package from the selected catalogue.');
-    const metadata = JSON.parse(configBytes.toString('utf-8')) as { tipi_version?: number; version?: string };
+    const metadata = JSON.parse(installedConfig.toString('utf-8')) as { tipi_version?: number; version?: string };
     if (
       dockerAppHash(metadata) !== dockerAppHash(selectedConfig.content) ||
       dockerAppHash(installedCompose.content) !== dockerAppHash(selectedCompose.content) ||
