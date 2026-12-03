@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 import supertest from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ThemeFrameworkCatalogueController } from './theme-framework-catalogue.controller';
@@ -99,6 +99,7 @@ const manifest = (value: ThemeFrameworkDocument = document()) => member('theme.j
 const archive = (...members: Buffer[]) => gzipSync(Buffer.concat([...members, Buffer.alloc(1024)]));
 const normal = () => archive(manifest(), member('assets/', undefined, '5'), member(assetPath, png));
 const packageUrl = 'https://github.com/example/theme/releases/download/v1.2.3/example.tar.gz';
+const zipUrl = 'https://github.com/example/theme/releases/download/v1.2.3/example.zip';
 const assetUrl = 'https://release-assets.githubusercontent.com/github-production-release-asset/example';
 const input = (bytes: Buffer): CatalogueTheme => ({
   id: 'review-fixture',
@@ -115,6 +116,47 @@ const jsonCatalogue = (theme: CatalogueTheme) => Response.json({ schema: 'orbis.
 const body = (bytes: Buffer) => new Response(new Uint8Array(bytes), { headers: { 'Content-Length': String(bytes.length) } });
 const files = async () => (await fs.readdir(os.tmpdir())).filter((name) => name.startsWith('orbis-theme-')).sort();
 const operator = { authMethod: 'session', user: { operator: true } } as never;
+
+function zip(entries: { name: string; data: Buffer; deflate?: boolean; mode?: number; checksum?: number; localName?: string }[]) {
+  const files: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const { name, data, deflate, mode, checksum = crc32(data), localName = name } of entries) {
+    const filename = Buffer.from(name);
+    const compressed = deflate ? deflateRawSync(data) : data;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    const localFilename = Buffer.from(localName);
+    local.writeUInt16LE(localFilename.length, 26);
+    files.push(local, localFilename, compressed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50);
+    central.writeUInt16LE(0x0314, 4);
+    local.copy(central, 6, 4);
+    central.writeUInt16LE(filename.length, 28);
+    const attributes = mode ?? (name.endsWith('/') ? 0o040755 : 0o100644);
+    central.writeUInt32LE((attributes << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    directory.push(central, filename);
+    offset += local.length + localFilename.length + compressed.length;
+  }
+  const central = Buffer.concat(directory);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...files, central, end]);
+}
+
+const zipManifest = () => ({ name: 'theme.json', data: Buffer.from(JSON.stringify(document())), deflate: true });
+const zipAsset = { name: assetPath, data: png };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -194,6 +236,47 @@ it('mounts archive review behind an operator session and the same-origin guard',
       .expect(200, { state: 'archive-verified', id: 'review-fixture', version: '1.2.3', assets: 1 });
   } finally {
     await app.close();
+  }
+});
+
+it('reviews ZIP packages with stored and deflated members regardless of manifest order', async () => {
+  const before = await files();
+  const bytes = zip([{ name: 'assets/', data: Buffer.alloc(0) }, zipAsset, zipManifest()]);
+  const theme = input(bytes);
+  theme.package.url = zipUrl;
+  const fetcher = vi.fn().mockResolvedValueOnce(jsonCatalogue(theme)).mockResolvedValueOnce(body(bytes));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(new ThemeFrameworkCatalogueService().review(theme.id, theme.version)).resolves.toEqual({
+    state: 'archive-verified',
+    id: theme.id,
+    version: theme.version,
+    assets: 1,
+  });
+  expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([THEME_CATALOGUE_URL, zipUrl]);
+  expect(await files()).toEqual(before);
+});
+
+it('rejects ZIPs with undeclared, duplicate, missing, unsupported or damaged members', async () => {
+  const before = await files();
+  const malformed = [
+    zip([zipAsset]),
+    zip([zipManifest()]),
+    zip([zipManifest(), zipAsset, zipAsset]),
+    zip([zipManifest(), zipAsset, zipManifest()]),
+    zip([zipManifest(), zipAsset, { name: 'assets/unlisted.png', data: png }]),
+    zip([zipManifest(), { ...zipAsset, mode: 0o120777 }]),
+    zip([zipManifest(), { ...zipAsset, localName: 'assets/icons/other.png' }]),
+    zip([zipManifest(), { ...zipAsset, checksum: 0 }]),
+    zip([zipManifest(), { ...zipAsset, data: Buffer.alloc(png.length) }]),
+    zip([zipManifest(), { ...zipAsset, data: Buffer.alloc(png.length + 1), deflate: true }]),
+    normal(),
+  ];
+  for (const bytes of malformed) {
+    const theme = input(bytes);
+    theme.package.url = zipUrl;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonCatalogue(theme)).mockResolvedValueOnce(body(bytes)));
+    await expect(new ThemeFrameworkCatalogueService().review(theme.id, theme.version)).rejects.toThrow('could not be verified');
+    expect(await files()).toEqual(before);
   }
 });
 

@@ -44,10 +44,8 @@ export class ThemeFrameworkCatalogueService {
     if (snapshot.status !== 'ready' || !snapshot.catalogue) throw new ServiceUnavailableException('The theme catalogue is unavailable.');
     const theme = snapshot.catalogue.themes.find((item) => item.id === id && item.version === version);
     if (!theme) throw new NotFoundException('This theme version is not in the current catalogue.');
-    if (!theme.package.url.endsWith('.tar.gz')) throw new UnprocessableEntityException('Archive review currently requires a .tar.gz package.');
-
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-theme-'));
-    const file = path.join(directory, 'package.tar.gz');
+    const file = path.join(directory, 'package');
     const signal = AbortSignal.timeout(30_000);
     try {
       await downloadFrameworkPackage(theme, file, signal);
