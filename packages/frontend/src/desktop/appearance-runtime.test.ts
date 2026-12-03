@@ -62,11 +62,12 @@ function apply(
     tokens = {} as Record<string, string>,
     firstPaint = false,
     legacy = false,
+    framework = false,
   } = {},
 ) {
   const properties = new Map<string, string>([['--orbis-accent', 'stale']]);
   const root = {
-    dataset: {} as Record<string, string>,
+    dataset: (framework ? { orbisFramework: 'true' } : {}) as Record<string, string>,
     style: { setProperty: (key: string, value: string) => properties.set(key, value), removeProperty: (key: string) => properties.delete(key) },
   };
   const environment = {
@@ -122,6 +123,27 @@ const chromeBackdrop = (properties: Map<string, string>, wallpaper: number) =>
   wallpaper * (rgb(properties.get('--orbis-chrome-backdrop-brightness') ?? 'brightness(1)')[0] ?? 1);
 
 describe('saved appearance applied before hydration and to live materials', () => {
+  test('keeps framework labels readable with inverted palettes over black and white wallpaper', () => {
+    for (const [dark, surface, ink, tint] of [
+      [true, 'rgba(235, 249, 242, 0.96)', '#192c29', '#e4f4ed'],
+      [false, 'rgba(23, 31, 54, 0.96)', '#e5edfa', '#242c4a'],
+    ] as const) {
+      const { properties } = apply(
+        { materialMode: 'custom', surfaceOpacity: 0, transparency: 'glass' },
+        {
+          dark,
+          framework: true,
+          tokens: { '--desktop-base-surface': surface, '--desktop-base-ink': ink, '--desktop-base-preset-tint': tint },
+        },
+      );
+      const foreground = rgb(properties.get('--orbis-theme-ink') ?? '');
+      for (const name of ['surface', 'home-surface', 'pane-surface', 'menu-surface']) {
+        const background = rgb(properties.get(`--orbis-${name}`) ?? '');
+        for (const wallpaper of [0, 255]) expect(contrast(foreground, composite(background, wallpaper))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   test('keeps menu blur independent from panels and disables both for solid surfaces', () => {
     const result = apply({ glassBlur: 12, chromeBlur: 48 });
     expect(result.properties.get('--orbis-glass-filter')).toBe('blur(12px) saturate(1.2)');

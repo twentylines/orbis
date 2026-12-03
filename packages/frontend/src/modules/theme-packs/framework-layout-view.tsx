@@ -41,6 +41,7 @@ type Props = {
   verifiedFont?: string;
   textScale: number;
   deferImages?: boolean;
+  staging?: boolean;
 };
 type Entry = {
   node: FrameworkNode;
@@ -57,6 +58,7 @@ type FrameModel = {
   variants: Map<FrameworkComponentId, string>;
   bindings: FrameworkLayoutBindings;
   deferImages?: boolean;
+  staging?: boolean;
 };
 
 function bounds(rect: FrameworkRect): CSSProperties {
@@ -203,7 +205,7 @@ function ItemContent({ entry, model }: { entry: Entry; model: FrameModel }) {
   const { node, children, region } = entry;
   switch (node.kind) {
     case 'core':
-      return model.bindings.renderCore(node, model.variants.get(node.component) ?? 'standard');
+      return model.staging ? null : model.bindings.renderCore(node, model.variants.get(node.component) ?? 'standard');
     case 'group':
       return (
         <>
@@ -293,7 +295,7 @@ function themeStyle(tokens: RenderTokens, verifiedFont?: string) {
   } as CSSProperties;
 }
 
-export function FrameworkLayoutView({ document, values, projection, tokens, bindings, verifiedFont, textScale, deferImages }: Props) {
+export function FrameworkLayoutView({ document, values, projection, tokens, bindings, verifiedFont, textScale, deferImages, staging }: Props) {
   const layout = buildLayout(document, projection);
   if (!layout) return null;
   const model: FrameModel = {
@@ -304,17 +306,19 @@ export function FrameworkLayoutView({ document, values, projection, tokens, bind
     variants: new Map(document.components.map(({ id, variant }) => [id, variant])),
     bindings,
     deferImages,
+    staging,
   };
   return (
     <>
       <div
         className="framework-layout-theme"
-        style={{ ...themeStyle(tokens, verifiedFont), ...bounds(projection.viewport) }}
+        style={{ ...themeStyle(tokens, verifiedFont), ...bounds(projection.viewport), visibility: staging ? 'hidden' : undefined }}
         data-framework-profile={projection.profile}
+        data-framework-preparing={staging || undefined}
       >
         <FlowLayer {...layout} model={model} />
       </div>
-      <section className="framework-escape-layer" aria-label="Workspace controls">
+      <section className="framework-escape-layer" aria-label="Workspace controls" hidden={staging}>
         {projection.escapes.map(({ id, action, label, rect }) => (
           <button
             key={id}

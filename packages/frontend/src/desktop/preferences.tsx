@@ -1,6 +1,7 @@
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useThemePack } from '@/modules/theme-packs/use-theme-pack';
 import { applyThemePackRuntime, themePackAppearance } from '@/modules/theme-packs/theme-pack-runtime';
+import { applyFrameworkShellPalette, type FrameworkShellAppearance } from '@/modules/theme-packs/framework-shell-palette';
 import '@/modules/theme-packs/theme-pack-runtime.css';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { transitionAppearance } from './theme-motion';
@@ -224,6 +225,8 @@ export type PreferenceContext = {
   preferences: DesktopPreferences;
   resolvedMode: ResolvedColourMode;
   activeThemePack: { id: string; version: string; name: string } | null;
+  frameworkAppearanceMode: FrameworkShellAppearance['mode'];
+  setFrameworkAppearance: (appearance: FrameworkShellAppearance | null) => void;
   cacheAvailable: boolean;
   update: (value: Partial<DesktopPreferences>) => void;
   commit: (value: Partial<DesktopPreferences>) => Promise<void>;
@@ -284,7 +287,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const [requiresFreshRestore] = useState(
     () => startupOperation === 'restore' || (typeof document !== 'undefined' && document.documentElement.dataset.orbisOperationBoot === 'restore'),
   );
-  const themePack = useThemePack(isLoggedIn);
+  const legacyTheme = useThemePack(isLoggedIn);
   const [cache] = useState(readPreferenceCache);
   const [preferences, setPreferences] = useState(cache.preferences);
   const currentPreferences = useRef(preferences);
@@ -307,6 +310,26 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const [loadError, setLoadError] = useState(false);
   const [serverReady, setServerReady] = useState(false);
   const [capabilities, setCapabilities] = useState(unavailableWorkspaceCapabilities);
+  const [frameworkState, setFrameworkState] = useState<{ session: object; appearance: FrameworkShellAppearance } | null>(null);
+  const frameworkAppearance = isLoggedIn && frameworkState?.session === sessionEpoch ? frameworkState.appearance : null;
+  const frameworkAppearanceMode =
+    frameworkAppearance?.mode ?? (capabilities.frameworkSelected || capabilities.frameworkDefault ? 'default' : 'inherit');
+  const frameworkPalette = frameworkAppearance?.mode === 'framework' ? frameworkAppearance.palette : null;
+  const themePack = frameworkAppearanceMode === 'inherit' ? legacyTheme : null;
+  const setFrameworkAppearance = useCallback(
+    (appearance: FrameworkShellAppearance | null) => {
+      if (sessionAbortSignal.aborted) return;
+      setFrameworkState((current) => {
+        if (!appearance) return current?.session === sessionEpoch ? null : current;
+        if (current?.session === sessionEpoch && current.appearance.mode === appearance.mode) {
+          if (current.appearance.mode !== 'framework' || (appearance.mode === 'framework' && appearance.palette === current.appearance.palette))
+            return current;
+        }
+        return { session: sessionEpoch, appearance };
+      });
+    },
+    [sessionEpoch, sessionAbortSignal],
+  );
   const capabilityRef = useRef(capabilities);
   const acceptCapabilities = useCallback((header: string | null) => {
     capabilityRef.current = workspaceCapabilities(header);
@@ -314,7 +337,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       current.toolbarOrder === capabilityRef.current.toolbarOrder &&
       current.workspaceLayout === capabilityRef.current.workspaceLayout &&
       current.frameworkThemes === capabilityRef.current.frameworkThemes &&
-      current.frameworkSelected === capabilityRef.current.frameworkSelected
+      current.frameworkSelected === capabilityRef.current.frameworkSelected &&
+      current.frameworkDefault === capabilityRef.current.frameworkDefault
         ? current
         : capabilityRef.current,
     );
@@ -342,7 +366,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const presentation =
     presentedWallpaper?.session === sessionEpoch && presentedWallpaper.generation === onboardingGeneration ? presentedWallpaper : null;
   const displayedWallpaperColours = presentation?.colours ?? null;
-  const automaticColours = displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
+  const automaticColours = !frameworkPalette && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);
@@ -416,17 +440,20 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       root.dataset.desktopWallpaper = displayedWallpaper;
       root.dataset.desktopLocalWallpaper = String(displayed.wallpaperMode === 'custom' && Boolean(displayed.appearance.wallpaperImage));
       root.dataset.orbisAppearanceReady = 'true';
+      applyFrameworkShellPalette(root, null);
       applyThemePackRuntime(themePack, effectiveMode, displayed.wallpaperMode === 'theme', !automaticColours?.preset);
+      if (frameworkPalette) applyFrameworkShellPalette(root, frameworkPalette);
       const colours = wallpaperColourOverrides(automaticColours);
+      const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
       applyAppearanceRuntime(
-        themePackAppearance(themePack, { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours }),
+        frameworkPalette ? { ...personal, themeColour: null, accent: null } : themePackAppearance(themePack, personal),
         effectiveMode,
       );
     };
     transitionAppearance(
       apply,
       // The wallpaper already owns the crossfade. Commit its palette with the revealed frame.
-      appearancePainted.current && !automaticColours,
+      appearancePainted.current && !automaticColours && !frameworkPalette && root.dataset.orbisFramework !== 'true',
       JSON.stringify([
         effectiveMode,
         displayed.preset,
@@ -434,6 +461,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         displayedWallpaper,
         displayed.wallpaperMode,
         themePack,
+        frameworkPalette,
         automaticColours,
       ]),
     );
@@ -457,6 +485,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     displayed.wallpaperMode,
     resolvedMode,
     themePack,
+    frameworkPalette,
     automaticColours,
   ]);
 
@@ -874,6 +903,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         preferences,
         resolvedMode,
         activeThemePack: themePack ? { id: themePack.id, version: themePack.version, name: themePack.name } : null,
+        frameworkAppearanceMode,
+        setFrameworkAppearance,
         cacheAvailable,
         update,
         commit,

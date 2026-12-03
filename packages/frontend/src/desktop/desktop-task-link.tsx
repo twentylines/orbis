@@ -199,7 +199,7 @@ export function DesktopTaskLink() {
           aria-label={`Open task centre, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}`}
         >
           {saved.isError ? (
-            <IconAlertTriangle size={20} style={{ color: 'var(--desktop-warning)' }} aria-hidden="true" />
+            <IconAlertTriangle size={20} style={{ color: 'var(--orbis-chrome-warning, var(--desktop-warning))' }} aria-hidden="true" />
           ) : (
             <IconActivity size={20} aria-hidden="true" />
           )}

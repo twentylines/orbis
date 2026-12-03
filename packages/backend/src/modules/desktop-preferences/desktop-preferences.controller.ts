@@ -98,6 +98,7 @@ export class DesktopPreferencesController {
     const capabilities = ['workspace-layout-v1', 'toolbar-order-v1'];
     if (themesAvailable) capabilities.push('framework-themes-v1');
     if (appearance === 'framework') capabilities.push('framework-selected-v1');
+    if (appearance === 'default') capabilities.push('framework-default-v1');
     response.setHeader('X-Orbis-Preference-Capabilities', capabilities.join(' '));
     return snapshot.preferences;
   }

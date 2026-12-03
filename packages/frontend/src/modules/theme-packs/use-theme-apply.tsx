@@ -98,6 +98,8 @@ export function useThemeApply(fallbackFocusId?: string) {
     setPhase('checking');
     setGeneration((value) => value + 1);
     try {
+      const frameworkMode = action.frameworkMode;
+      let commitFrameworkAppearance: (() => Promise<void>) | undefined;
       await runThemeApply(action, {
         signal,
         current,
@@ -117,6 +119,20 @@ export function useThemeApply(fallbackFocusId?: string) {
                 signal,
               ),
         persist: persistThemeApply,
+        prepareAppearance: frameworkMode
+          ? async () => {
+              const { requestAppearance } = await import('./framework-workspace-appearance');
+              const currentAppearance = await requestAppearance(signal);
+              if (currentAppearance.mode === frameworkMode) return;
+              if (currentAppearance.revision === null) throw new Error('The current layout could not be read. Retry the theme change.');
+              const expectedRevision = currentAppearance.revision;
+              commitFrameworkAppearance = async () => {
+                const saved = await requestAppearance(signal, { expectedRevision, selection: { kind: frameworkMode } });
+                if (saved.mode !== frameworkMode) throw new Error('The appearance change could not be confirmed.');
+              };
+            }
+          : undefined,
+        confirmAppearance: async () => commitFrameworkAppearance?.(),
         stage: (next) => {
           if (current()) setPhase(next);
         },
@@ -141,7 +157,7 @@ export function useThemeApply(fallbackFocusId?: string) {
     }
   };
   const stage = (next: ThemeApplyAction) => {
-    if (phase !== 'idle' || (next.kind === 'select' && sameTheme(next.source, next.target))) return;
+    if (phase !== 'idle' || (next.kind === 'select' && !next.frameworkMode && sameTheme(next.source, next.target))) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setAction({ ...next, source: next.source ? { ...next.source } : null, target: next.target ? { ...next.target } : null });
     setPhase('review');

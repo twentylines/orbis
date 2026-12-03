@@ -14,6 +14,21 @@
   box-shadow: none;
 }
 
+html[data-orbis-framework] .framework-workspace-projection .workspace-heading .workspace-greeting :is(h1, .workspace-subline) {
+  color: var(--orbis-framework-background-ink);
+  text-shadow: none;
+}
+
+html[data-orbis-framework] .framework-workspace-projection .framework-escape-layer > button {
+  color: CanvasText;
+  background: Canvas;
+  border-color: color-mix(in srgb, CanvasText 24%, Canvas);
+}
+
+html[data-orbis-framework] .framework-workspace-projection .framework-escape-layer > button:focus-visible {
+  outline-color: Highlight;
+}
+
 .framework-workspace-projection [data-framework-component="shell.workspace"] {
   --orbis-bar-bottom: 0px;
   --orbis-dock-height: 0px;
@@ -25,7 +40,7 @@
   }
 }
 
-.desktop:has(.framework-workspace-projection .framework-layout-theme) {
+.desktop:has(.framework-workspace-projection .framework-layout-theme:not([data-framework-preparing])) {
   height: 100dvh;
   overflow: clip;
 }

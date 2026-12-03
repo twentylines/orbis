@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { ThemePackSnapshot } from '@runtipi/common/schemas/theme-pack';
+import type { ThemePackReference, ThemePackSnapshot } from '@runtipi/common/schemas/theme-pack';
 import { useAppContext } from '@/context/app-context';
+import { useDesktopPreferences } from '@/desktop/preferences';
 import { IconTrash } from '@tabler/icons-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { themePacksChanged, themePacksRequest } from './theme-packs-api';
@@ -15,6 +16,7 @@ import { useFrameworkCatalogue } from './use-framework-catalogue';
 import { FrameworkThemeStore } from './framework-theme-store';
 import { frameworkStoreEntries } from './framework-packages';
 import { useFrameworkPackages } from './use-framework-packages';
+import { frameworkDefaultRequested } from './framework-shell-palette';
 
 export function ThemePacksEmpty({ snapshot, search = '' }: { snapshot: ThemePackSnapshot | null; search?: string }) {
   const message = themeStoreEmptyMessage(snapshot, search);
@@ -23,6 +25,7 @@ export function ThemePacksEmpty({ snapshot, search = '' }: { snapshot: ThemePack
 
 export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { surface?: 'appearance' | 'store'; search?: string }) {
   const { user } = useAppContext();
+  const { frameworkAppearanceMode, workspaceCapabilities } = useDesktopPreferences();
   const visible = useWindowVisible();
   const frameworkEnabled = surface === 'store' && user.operator;
   const framework = useFrameworkCatalogue(frameworkEnabled && visible);
@@ -96,6 +99,21 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
   };
   const packs = themeStoreCatalogue(snapshot, search);
   const selected = snapshot?.state.selected;
+  const effectiveLegacy = frameworkAppearanceMode === 'inherit' ? selected : null;
+  const frameworkApplied = frameworkAppearanceMode === 'framework';
+  const chooseTheme = (target: ThemePackReference | null, name: string) => {
+    if (target === null && frameworkApplied) {
+      window.dispatchEvent(new Event(frameworkDefaultRequested));
+      return;
+    }
+    application.stage({
+      kind: 'select',
+      source: selected ?? null,
+      target,
+      name,
+      frameworkMode: user.operator && workspaceCapabilities?.frameworkThemes && frameworkAppearanceMode !== 'inherit' ? 'inherit' : undefined,
+    });
+  };
   const frameworkThemes = frameworkEnabled
     ? frameworkStoreEntries(
         framework.data?.catalogue,
@@ -124,23 +142,23 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
           </div>
           <div className="theme-packs-settings" aria-busy={busy}>
             <Select
-              value={selected?.id ?? 'orbis'}
+              value={frameworkApplied ? 'framework-layout' : (effectiveLegacy?.id ?? 'orbis')}
               disabled={busy || !snapshot}
               onValueChange={(value) => {
                 const choice = installed.find(({ manifest }) => manifest.id === value)?.manifest;
                 if (value !== 'orbis' && !choice) return;
-                application.stage({
-                  kind: 'select',
-                  source: selected ?? null,
-                  target: choice ? { id: choice.id, version: choice.version } : null,
-                  name: choice?.name ?? 'Default',
-                });
+                chooseTheme(choice ? { id: choice.id, version: choice.version } : null, choice?.name ?? 'Default');
               }}
             >
               <SelectTrigger id={`${id}-select`} aria-label="Theme">
                 <SelectValue placeholder="Loading themes…" />
               </SelectTrigger>
               <SelectContent>
+                {frameworkApplied ? (
+                  <SelectItem value="framework-layout" disabled>
+                    Framework layout
+                  </SelectItem>
+                ) : null}
                 <SelectItem value="orbis">Default</SelectItem>
                 {installed.map(({ manifest }) => (
                   <SelectItem key={manifest.id} value={manifest.id}>
@@ -190,7 +208,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
         )}
         <div className="theme-packs-content" aria-busy={busy}>
           <div className="theme-packs-toolbar">
-            <span>{snapshot ? (selected ? 'A theme is applied.' : 'Using Default.') : 'Loading theme catalogue…'}</span>
+            <span>{snapshot ? (effectiveLegacy || frameworkApplied ? 'A theme is applied.' : 'Using Default.') : 'Loading theme catalogue…'}</span>
             <Button
               id={`${id}-refresh`}
               type="button"
@@ -205,12 +223,8 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
             >
               Refresh
             </Button>
-            {selected ? (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => application.stage({ kind: 'select', source: selected ?? null, target: null, name: 'Default' })}
-              >
+            {effectiveLegacy || frameworkApplied ? (
+              <Button type="button" disabled={busy} onClick={() => chooseTheme(null, 'Default')}>
                 Use Default
               </Button>
             ) : null}
@@ -236,7 +250,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
             {packs.map((latest) => {
               const installed = snapshot?.state.installed.find((item) => item.manifest.id === latest.id);
               const pack = installed?.manifest ?? latest;
-              const active = selected?.id === pack.id;
+              const active = effectiveLegacy?.id === pack.id;
               const asset = pack.assets[0];
               const showingReview = review === pack.id;
               return (
@@ -276,14 +290,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() =>
-                            application.stage({
-                              kind: 'select',
-                              source: selected ?? null,
-                              target: { id: pack.id, version: installed.manifest.version },
-                              name: pack.name,
-                            })
-                          }
+                          onClick={() => chooseTheme({ id: pack.id, version: installed.manifest.version }, pack.name)}
                         >
                           Apply
                         </button>

@@ -84,7 +84,9 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
 }
 
 export const Appearance = () => {
-  const { preferences, activeThemePack, cacheAvailable, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
+  const { preferences, activeThemePack, frameworkAppearanceMode, cacheAvailable, update, commit, reset, syncState, updateAppearance } =
+    useDesktopPreferences();
+  const themed = Boolean(activeThemePack) || frameworkAppearanceMode === 'framework';
   const { sessionAbortSignal } = useUserContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
   const [nameEdit, setNameEdit] = useState<{ draft: string; signal: AbortSignal } | null>(null);
@@ -95,9 +97,7 @@ export const Appearance = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const changePreset = (preset: DesktopPreferences['preset']) => {
     setMessage('');
-    update(
-      activeThemePack ? { preset } : { preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } },
-    );
+    update(themed ? { preset } : { preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } });
   };
 
   const finishName = () => {
@@ -204,10 +204,10 @@ export const Appearance = () => {
       </div>
       <section className="appearance-section" aria-labelledby="appearance-preset">
         <div>
-          <h2 id="appearance-preset">{activeThemePack ? 'Fallback colour preset' : 'Colour presets'}</h2>
+          <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>
           <p>
-            {activeThemePack
-              ? `${activeThemePack.name} supplies the palette. This preset returns when you stop using the pack. Your custom colours stay in place.`
+            {themed
+              ? `${activeThemePack?.name ?? 'The current theme'} supplies the palette. This preset returns when you stop using the theme. Your custom colours stay in place.`
               : 'Applies to buttons, the logo, panels, menus and notifications. Each preset has light and dark colours.'}
           </p>
         </div>
@@ -220,7 +220,7 @@ export const Appearance = () => {
                 className={`appearance-preset appearance-preset-${value}`}
                 aria-pressed={
                   preferences.preset === value &&
-                  (Boolean(activeThemePack) || (preferences.appearance.themeColour === null && !preferences.appearance.wallpaperColours))
+                  (themed || (preferences.appearance.themeColour === null && !preferences.appearance.wallpaperColours))
                 }
                 onClick={() => changePreset(value)}
               >

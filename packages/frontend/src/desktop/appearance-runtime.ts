@@ -83,6 +83,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     'info',
     'focus',
     'chrome-focus',
+    'chrome-warning',
     'chrome-muted',
     'panel-dark',
     'oled-panel',
@@ -118,6 +119,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   };
 
   const dark = mode === 'dark';
+  const framework = root.dataset.orbisFramework === 'true';
   const low = options.lowEffects === true;
   const media = (query: string) => {
     try {
@@ -149,7 +151,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const tint = oled || !customMaterial ? 0 : (numeric('glassTint', 0, 30) ?? 0) / 100;
   const blur = customMaterial ? numeric('glassBlur', 0, 40) : null;
   const themeColour = typeof options.themeColour === 'string' && /^#[a-f0-9]{6}$/i.test(options.themeColour) ? colour(options.themeColour) : null;
-  const materialChanged = solid || opacity !== null || chromeOpacity !== null || tint > 0 || themeColour !== null;
+  const materialChanged = framework || solid || opacity !== null || chromeOpacity !== null || tint > 0 || themeColour !== null;
   const preset =
     themeColour ?? colour((source.getPropertyValue('--desktop-base-preset-tint') || source.getPropertyValue('--desktop-preset-tint')).trim());
   const surface = base('surface');
@@ -182,18 +184,25 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
   if (solid) surface[3] = chrome[3] = panel[3] = 1;
   const tintedSurface = [...mix(surface, preset, tint).slice(0, 3), surface[3]] as Rgba;
-  const homeSurface = [...tintedSurface] as Rgba;
-  if (!solid) homeSurface[3] = Math.min(homeSurface[3], dark ? 0.82 : 0.76);
   const paneBackgrounds = (value: Rgba) =>
     [value, mix(value, preset, 0.08), mix(value, preset, 0.2)].flatMap((background) => backgrounds(background));
   const inkValue = (source.getPropertyValue('--desktop-base-ink') || source.getPropertyValue('--desktop-ink')).trim();
-  const paneInk = themeColour ? colour(next.get('theme-ink') ?? '') : inkValue ? colour(inkValue) : mode === 'dark' ? white : black;
+  const sourceInk = themeColour ? colour(next.get('theme-ink') ?? '') : inkValue ? colour(inkValue) : mode === 'dark' ? white : black;
+  const paletteDark = framework ? contrast(white, tintedSurface) >= contrast(black, tintedSurface) : dark;
+  const paneInk = framework ? readable(sourceInk, paneBackgrounds([...tintedSurface.slice(0, 3), 1] as Rgba), paletteDark, 4.5) : sourceInk;
+  if (framework) {
+    set('theme-ink', css(paneInk));
+    while (tintedSurface[3] < 1 && !paneBackgrounds(tintedSurface).every((background) => contrast(paneInk, background) >= 4.5))
+      tintedSurface[3] = Math.min(1, Math.round((tintedSurface[3] + 0.01) * 100) / 100);
+  }
+  const homeSurface = [...tintedSurface] as Rgba;
+  if (!solid) homeSurface[3] = Math.min(homeSurface[3], paletteDark ? 0.82 : 0.76);
   while (!solid && homeSurface[3] < tintedSurface[3] && !paneBackgrounds(homeSurface).every((background) => contrast(paneInk, background) >= 4.65))
     homeSurface[3] = Math.min(tintedSurface[3], Math.round((homeSurface[3] + 0.01) * 100) / 100);
   set('home-surface', css(homeSurface));
   // Home apps and widgets share a lighter glass; full pages retain their denser fill.
   const paneSurface =
-    opacity === null && !solid
+    opacity === null && !solid && !framework
       ? ([...mix([...tintedSurface.slice(0, 3), 1] as Rgba, white, dark ? 0 : 0.45).slice(0, 3), 0.9] as Rgba)
       : ([...tintedSurface] as Rgba);
   while (opacity === null && paneSurface[3] < 1 && !paneBackgrounds(paneSurface).every((background) => contrast(paneInk, background) >= 4.65))
@@ -203,7 +212,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeTint = dark ? 0 : tint;
   // Dark navigation is a neutral smoked glass. Keep the palette on its logo,
   // selections and actions rather than washing the entire bar in that colour.
-  if (dark) {
+  if (dark && !framework) {
     chrome[0] = chrome[1] = chrome[2] = 8;
     set('chrome-rgb', '8, 8, 8');
   }
@@ -252,12 +261,16 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeBackgrounds = controlBackgrounds(tintedChrome, brightness, highlight);
   // Popups need their own glass: dark navigation's brightness guard erases
   // backdrop detail, and Bar and Dock controls should not disable menu blur.
-  const menuTint = dark ? mix(tintedSurface, black, 0.55) : tintedSurface;
+  const menuTint = dark && !framework ? mix(tintedSurface, black, 0.55) : tintedSurface;
   const menuSurface = [...menuTint.slice(0, 3), solid ? 1 : Math.max(0.74, Math.min(0.78, tintedSurface[3]))] as Rgba;
+  if (framework) {
+    while (menuSurface[3] < 1 && !paneBackgrounds(menuSurface).every((background) => contrast(paneInk, background) >= 4.5))
+      menuSurface[3] = Math.min(1, Math.round((menuSurface[3] + 0.01) * 100) / 100);
+  }
   set('menu-surface', css(menuSurface));
   set('menu-filter', solid ? 'none' : 'blur(24px) saturate(1.2)');
   const menuBackgrounds = [menuSurface, mix(menuSurface, preset, 0.2), mix(surface, paneInk, 0.12)].flatMap((background) => backgrounds(background));
-  set('menu-muted', css(readable(base('muted'), menuBackgrounds, dark)));
+  set('menu-muted', css(readable(base('muted'), menuBackgrounds, paletteDark)));
   if (materialChanged) {
     set('surface', css(tintedSurface));
     set('panel-dark', css([...mix(panel, preset, tint).slice(0, 3), panel[3]] as Rgba));
@@ -276,18 +289,19 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const accent = typeof options.accent === 'string' && /^#[a-f0-9]{6}$/i.test(options.accent) ? colour(options.accent) : themeColour;
   set('chrome-muted', css(readable(mix(chromeInk, originalChrome, 0.25), chromeBackgrounds, true)));
   set('chrome-focus', css(readable(accent ?? base('focus'), chromeBackgrounds, true, 3.1)));
+  if (framework) set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, true, 3.1)));
   root.dataset.orbisColourCustom = materialChanged || accent ? 'true' : 'false';
   if (!materialChanged && !accent && !paneChanged) {
     commit();
     return;
   }
   const behind = [...paneBackgrounds(tintedSurface), ...paneBackgrounds(paneSurface), ...paneBackgrounds(homeSurface)];
-  const foreground = readable(accent ?? base('accent'), behind, dark);
+  const foreground = readable(accent ?? base('accent'), behind, paletteDark);
   set('accent', css(foreground));
-  set('focus', css(foreground));
-  set('muted', css(readable(base('muted'), behind, dark)));
+  set('focus', css(framework ? readable(base('focus'), behind, paletteDark, 3.1) : foreground));
+  set('muted', css(readable(base('muted'), behind, paletteDark)));
   if (materialChanged || paneChanged) {
-    for (const name of ['positive', 'negative', 'warning', 'info']) set(name, css(readable(base(name), behind, dark)));
+    for (const name of ['positive', 'negative', 'warning', 'info']) set(name, css(readable(base(name), behind, paletteDark)));
   }
   if (accent) {
     // White control glyphs and hovered primary buttons share this contrast floor.

@@ -26,10 +26,9 @@ export function useFrameworkStartup(session: object, waitingForTheme: boolean) {
   }, [pending, session]);
 
   useLayoutEffect(() => {
-    if (state !== 'timed-out') return;
     window.addEventListener(frameworkAppearanceSelected, retry);
     return () => window.removeEventListener(frameworkAppearanceSelected, retry);
-  }, [state, retry]);
+  }, [retry]);
 
-  return { ready, retry, timedOut: state === 'timed-out' };
+  return { ready, retry, selected: state === 'ready', timedOut: state === 'timed-out' };
 }

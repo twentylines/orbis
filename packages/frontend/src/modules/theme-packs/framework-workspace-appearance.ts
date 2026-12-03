@@ -21,7 +21,7 @@ export type WorkspaceTheme = {
 type WorkspaceAppearance = WorkspaceTheme | { revision: number | null; mode: 'inherit' | 'default' };
 type AppearanceChange = { expectedRevision: number; selection: FrameworkThemePreferences['selection'] };
 
-async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
+export async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
   if (change && !frameworkSelectionUpdateSchema.allows(change)) throw new Error('Choose a supported workspace appearance.');
   const response = await fetch('/api/theme-framework/appearance', {
     method: change ? 'PUT' : 'GET',

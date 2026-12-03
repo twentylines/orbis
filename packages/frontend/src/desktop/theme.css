@@ -98,6 +98,11 @@
   color-scheme: light;
 }
 
+html[data-orbis-framework] body,
+html[data-orbis-framework] [data-bs-theme] {
+  --orbis-font-ui: var(--orbis-framework-font);
+}
+
 /* Compact pages share a type and spacing scale; text enlargement still reflows. */
 @media (max-width: 1099px), (max-height: 639px) {
   .orbis-theme,

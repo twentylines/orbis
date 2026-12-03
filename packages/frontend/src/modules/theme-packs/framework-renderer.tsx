@@ -9,8 +9,9 @@ import {
   type FrameworkProjectionHost,
 } from '@runtipi/common/schemas/theme-framework-resolution';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createFrameworkMeter } from './framework-layout-measure';
+import { createFrameworkMeter, frameworkFontFamily } from './framework-layout-measure';
 import { frameworkAssetUrl, FrameworkLayoutView, type FrameworkLayoutBindings } from './framework-layout-view';
+import type { FrameworkShellPalette } from './framework-shell-palette';
 
 type Props = {
   document: ThemeFrameworkDocument;
@@ -26,6 +27,7 @@ type Props = {
   requiredCore?: readonly string[];
   onReady?: () => void;
   deferImages?: boolean;
+  onPresentation?: (palette: FrameworkShellPalette | null) => void;
 };
 
 function luminance(hex: string) {
@@ -135,12 +137,16 @@ export function FrameworkRenderer({
   requiredCore,
   onReady,
   deferImages,
+  onPresentation,
 }: Props) {
   const viewport = useRef<HTMLDivElement | null>(null);
   const meter = useRef<HTMLDivElement | null>(null);
   const insets = useRef<HTMLDivElement | null>(null);
   const [layout, setLayout] = useState<{ document: ThemeFrameworkDocument; projection: FrameworkProjection | null } | null>(null);
   const [failedAsset, setFailedAsset] = useState<ThemeFrameworkDocument | null>(null);
+  const [paintedVersion, setPaintedVersion] = useState('');
+  const version = `${document.id}@${document.version}`;
+  const presented = useRef<FrameworkShellPalette | null>(null);
   const onAssetError = useCallback(() => setFailedAsset(document), [document]);
   const computed = useMemo(() => {
     try {
@@ -158,6 +164,11 @@ export function FrameworkRenderer({
     }
   }, [document, values, mode, textScale, reducedMotion]);
   const font = useVerifiedFont(document, computed?.tokens.typography.family);
+  const palette = useMemo<FrameworkShellPalette | null>(() => {
+    if (!computed) return null;
+    const { colours, backgroundInk, typography } = computed.tokens;
+    return { colours, backgroundInk, font: frameworkFontFamily(typography.family, font.name) };
+  }, [computed, font.name]);
 
   useLayoutEffect(() => {
     const element = viewport.current;
@@ -216,28 +227,42 @@ export function FrameworkRenderer({
   const waiting = !font.ready || !current;
   useLayoutEffect(() => {
     const target = viewport.current;
-    if (!onReady || !target) return;
+    if ((!onReady && !onPresentation) || !target) return;
     if (rejected) {
-      onReady();
+      presented.current = null;
+      onPresentation?.(null);
+      onReady?.();
       return;
     }
-    if (waiting || !projected) return;
+    if (waiting || !projected || !palette) return;
+    const publish = () => {
+      if (presented.current !== palette) {
+        presented.current = palette;
+        onPresentation?.(palette);
+        if (onPresentation) setPaintedVersion(version);
+      }
+      onReady?.();
+    };
+    if (presented.current === palette) {
+      publish();
+      return;
+    }
     const images = [...target.querySelectorAll<HTMLImageElement>('img[data-framework-asset]')].filter((image) => isVisibleImage(image, target));
     if (!images.length) {
-      onReady();
+      publish();
       return;
     }
     const controller = new AbortController();
     void Promise.all(images.map((image) => waitForImage(image, controller.signal))).then(
       () => {
-        if (!controller.signal.aborted) onReady();
+        if (!controller.signal.aborted) publish();
       },
       () => {
         if (!controller.signal.aborted) onAssetError();
       },
     );
     return () => controller.abort();
-  }, [onReady, rejected, waiting, projected, onAssetError]);
+  }, [onReady, onPresentation, rejected, waiting, projected, palette, onAssetError, version]);
   return (
     <div ref={viewport} className={className ? `framework-renderer ${className}` : 'framework-renderer'}>
       <div ref={meter} className="framework-layout-meter" aria-hidden="true" />
@@ -259,6 +284,7 @@ export function FrameworkRenderer({
           verifiedFont={font.name}
           textScale={textScale}
           deferImages={deferImages}
+          staging={Boolean(onPresentation && paintedVersion !== version)}
           bindings={{ ...bindings, icons: computed.icons, onAssetError }}
         />
       ) : (

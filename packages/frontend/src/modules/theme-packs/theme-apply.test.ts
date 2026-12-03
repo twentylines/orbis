@@ -101,6 +101,20 @@ test('already acknowledged target retries cache/reload without repeating a mutat
   expect(h.events).toEqual(['cover', 'checking', 'persist', 'reloading', 'reload']);
 });
 
+test('confirms the inherited appearance only after the installed legacy selection is verified', async () => {
+  const h = harness({
+    prepareAppearance: async () => {
+      h.events.push('read appearance');
+    },
+    confirmAppearance: async () => {
+      h.events.push('confirm appearance');
+      throw new Error('The current appearance changed.');
+    },
+  });
+  await expect(runThemeApply({ ...action, frameworkMode: 'inherit' }, h.dependencies)).rejects.toThrow('appearance changed');
+  expect(h.events).toEqual(['cover', 'checking', 'read appearance', 'read', 'applying', 'write', 'confirm appearance']);
+});
+
 test('ambiguous network failure or wrong ACK reconciles with exactly one read before reload', async () => {
   for (const execute of [
     async () => {

@@ -387,7 +387,9 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                 </nav>
               }
               theme={
-                themeWorkspace && (prepareTheme || startupComplete) && !themeStartup.timedOut ? (
+                themeWorkspace &&
+                (prepareTheme || (startupComplete && (workspaceCapabilities?.frameworkSelected || themeStartup.selected))) &&
+                !themeStartup.timedOut ? (
                   <ErrorBoundary fallback={null} onError={themeStartup.ready}>
                     <Suspense fallback={null}>
                       <FrameworkWorkspace accountId={user.id} onLogout={handleLogout} onReady={prepareTheme ? themeStartup.ready : undefined} />

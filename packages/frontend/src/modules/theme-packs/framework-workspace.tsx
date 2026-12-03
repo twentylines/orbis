@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router';
 import toast from 'react-hot-toast';
 import { FrameworkCoreMount } from './framework-core-slots';
 import { FrameworkRenderer } from './framework-renderer';
+import { frameworkDefaultRequested, type FrameworkShellPalette } from './framework-shell-palette';
 import { useFrameworkAppearance, type WorkspaceTheme } from './framework-workspace-appearance';
 import './framework-workspace.css';
 
@@ -69,6 +70,7 @@ type Props = {
   onLogout: () => Promise<unknown>;
   onSetting: (key: string, value: FrameworkSettingValue) => void;
   onReady?: () => void;
+  onPresentation: (palette: FrameworkShellPalette | null) => void;
 };
 
 export default function FrameworkWorkspace({
@@ -81,16 +83,26 @@ export default function FrameworkWorkspace({
   onReady?: () => void;
 }) {
   const framework = useFrameworkAppearance(accountId, true);
+  const { setFrameworkAppearance } = useDesktopPreferences();
   const theme = framework.appearance;
+  const present = useCallback(
+    (palette: FrameworkShellPalette | null) => setFrameworkAppearance(palette ? { mode: 'framework', palette } : { mode: 'default' }),
+    [setFrameworkAppearance],
+  );
+  const mode = theme?.mode;
   useLayoutEffect(() => {
-    if (!framework.loading && theme?.mode !== 'framework') onReady?.();
-  }, [framework.loading, theme?.mode, onReady]);
+    if (framework.loading || mode === 'framework') return;
+    setFrameworkAppearance(mode ? { mode } : null);
+    onReady?.();
+  }, [framework.loading, mode, onReady, setFrameworkAppearance]);
+  useLayoutEffect(() => () => setFrameworkAppearance(null), [setFrameworkAppearance]);
   if (theme?.mode !== 'framework') return null;
   return (
     <AppliedWorkspace
       theme={theme}
       pending={framework.pending}
       onReady={onReady}
+      onPresentation={present}
       onDefault={() => framework.change({ expectedRevision: theme.revision, selection: { kind: 'default' } })}
       onLogout={onLogout}
       onSetting={(key, value) => {
@@ -100,7 +112,7 @@ export default function FrameworkWorkspace({
   );
 }
 
-function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onReady }: Props) {
+function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onReady, onPresentation }: Props) {
   const { preferences, resolvedMode } = useDesktopPreferences();
   const reduced = useReducedMotion();
   const navigate = useNavigate();
@@ -112,6 +124,11 @@ function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onRe
     setStatus('');
     setPanel(next);
   }, []);
+  useLayoutEffect(() => {
+    const requestDefault = () => open('recovery');
+    window.addEventListener(frameworkDefaultRequested, requestDefault);
+    return () => window.removeEventListener(frameworkDefaultRequested, requestDefault);
+  }, [open]);
   const onAction = useCallback(
     (action: FrameworkActionId) => {
       const path = routes[action];
@@ -163,13 +180,14 @@ function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onRe
       <FrameworkRenderer
         document={document}
         values={theme.values}
-        mode={resolvedMode}
+        mode={resolvedMode === 'dark' && preferences.appearance.oledDark ? 'oled' : resolvedMode}
         textScale={preferences.appearance.textScale / 100}
         reducedMotion={Boolean(reduced)}
         measureCore={measureWorkspaceCore}
         requiredCore={placements}
         deferImages
         onReady={onReady}
+        onPresentation={onPresentation}
         bindings={bindings}
         className="framework-workspace-projection"
         pending={null}

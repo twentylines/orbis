@@ -6,6 +6,7 @@ export type ThemeApplyAction = {
   target: ThemePackReference | null;
   name: string;
   id?: string;
+  frameworkMode?: 'inherit';
 };
 export type ThemeApplyStage = 'checking' | 'applying' | 'reconciling' | 'reloading';
 export function sameTheme(left: ThemePackReference | null | undefined, right: ThemePackReference | null | undefined) {
@@ -40,6 +41,8 @@ export async function runThemeApply(
     persist: (snapshot: ThemePackSnapshot) => boolean;
     reload: () => void;
     stage: (stage: ThemeApplyStage) => void;
+    prepareAppearance?: () => Promise<void>;
+    confirmAppearance?: () => Promise<void>;
   },
 ) {
   const assert = () => {
@@ -50,6 +53,10 @@ export async function runThemeApply(
   await dependencies.cover();
   assert();
   dependencies.stage('checking');
+  if (dependencies.prepareAppearance) {
+    await dependencies.prepareAppearance();
+    assert();
+  }
   let snapshot = await dependencies.read();
   assert();
   if (!themeApplyAcknowledged(snapshot, action)) {
@@ -68,6 +75,10 @@ export async function runThemeApply(
     }
   }
   assert();
+  if (dependencies.confirmAppearance) {
+    await dependencies.confirmAppearance();
+    assert();
+  }
   if (!themeApplyAcknowledged(snapshot, action) || !dependencies.persist(snapshot))
     throw new Error('The theme is saved, but this browser could not prepare the reload. Retry or cancel.');
   assert();
