@@ -114,6 +114,10 @@ def requires_reload_document(case, target_tag):
             and stable_at_least(target_tag, RELOAD_DOCUMENT_MINIMUM))
 
 
+def requires_legacy_responder(case, source_tag, target_tag):
+    return source_tag == "v0.9.13" and requires_reload_document(case, target_tag)
+
+
 def release_assets(role):
     name = "release-manifest.json" if role == "bridge" else "qualified-release-manifest.json"
     return {name: 16 * 1024, **INSTALLER_ASSETS}
@@ -210,6 +214,10 @@ def rehearsal_receipt(result, environment):
              and result.get("reloadReturnVerified") is True,
              "The installed rehearsal did not verify dashboard and Updates reloads and return to Orbis.")
         approval["reloadDocumentVerified"] = True
+    if requires_legacy_responder(case, bridge_tag, target_tag):
+        need(progress.get("legacyResponderObserved") is True and result.get("legacyResponderRemoved") is True,
+             "The installed rehearsal did not verify temporary update responder cleanup.")
+        approval["legacyResponderCleanupVerified"] = True
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
@@ -247,6 +255,11 @@ def validate_receipt(receipt, case):
     if stable and requires_reload_document(case, receipt["target"]["tag"]):
         keys.add("reloadDocumentVerified")
         need(receipt.get("reloadDocumentVerified") is True, "The rehearsal receipt did not verify update document reloads.")
+        bridge = receipt.get("bridge")
+        if isinstance(bridge, dict) and requires_legacy_responder(case, bridge.get("tag"), receipt["target"]["tag"]):
+            keys.add("legacyResponderCleanupVerified")
+            need(receipt.get("legacyResponderCleanupVerified") is True,
+                 "The rehearsal receipt did not verify temporary update responder cleanup.")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -368,6 +381,7 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("dashboardResetVerified", None)
         item.pop("componentOrderVerified", None)
         item.pop("reloadDocumentVerified", None)
+        item.pop("legacyResponderCleanupVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")

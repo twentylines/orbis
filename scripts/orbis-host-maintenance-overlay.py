@@ -126,8 +126,8 @@ class CoreOverlay:
         routes = self.runtime.proxy_routers(record['responderId'], proxy, configuration['network'])
         # Leave other routers' existing precedence intact.
         successor_routes = {successor + '-' + router + '@docker' for router in configuration['routers']}
-        for name, route in routes.items():
-            if route.get('status') != 'enabled' or name in successor_routes:
+        for route_name, route in routes.items():
+            if route.get('status') != 'enabled' or route_name in successor_routes:
                 continue
             if any(
                 route.get('priority') == expected['priority'] + 1

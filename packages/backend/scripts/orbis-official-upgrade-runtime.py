@@ -852,14 +852,44 @@ def sample_reload_document(path, operation, target):
         connection.close()
 
 
+def update_handoff_name(operation):
+    identifier = uuid.UUID(operation)
+    require(str(identifier) == operation and identifier.version == 4, 'update-handoff-operation-refused')
+    return 'orbis-retained-' + operation + '-handoff'
+
+
+def sample_update_handoff(operation):
+    name = update_handoff_name(operation)
+    fields = ('{{.Id}} {{.State.Running}} {{.HostConfig.AutoRemove}} {{.HostConfig.RestartPolicy.Name}} '
+              '{{len .HostConfig.PortBindings}} {{index .Config.Labels "io.orbis.restore"}} '
+              '{{index .Config.Labels "io.orbis.restore.role"}}')
+    try:
+        value = run(DOCKER + ['inspect', '--format', fields, name], timeout=2)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return re.fullmatch(r'[a-f0-9]{64} true true no 0 ' + operation + ' handoff', value) is not None
+
+
+def verify_update_handoff_removed(operation):
+    name = update_handoff_name(operation)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if not run(DOCKER + ['ps', '--all', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}'], timeout=3):
+            return
+        time.sleep(0.25)
+    raise Refused('temporary-update-responder-still-present') from None
+
+
 @contextmanager
-def observe_progress(target, result, *, accepted_window=None):
+def observe_progress(target, result, *, accepted_window=None, legacy_handoff=False):
     stop = Event()
     samples = []
     route_gap = []
     documents = {name: dict.fromkeys(('application', 'maintenance', 'invalid'), 0) for name in UPDATE_RELOAD_PATHS}
     validate = load('orbis-host-sentinel-observer').validate_progress
+    handoff = False
     def collect():
+        nonlocal handoff
         last_operation = None
         while not stop.is_set() and len(samples) < 6000:
             started = time.monotonic()
@@ -869,9 +899,11 @@ def observe_progress(target, result, *, accepted_window=None):
                 last_operation = work[0]
                 if (accepted_window is not None and 'start' in accepted_window
                         and accepted_window['start'] <= started <= accepted_window.get('end', float('inf'))):
-                    for name, path in UPDATE_RELOAD_PATHS.items():
-                        kind = sample_reload_document(path, last_operation, target)
+                    kinds = {name: sample_reload_document(path, last_operation, target) for name, path in UPDATE_RELOAD_PATHS.items()}
+                    for name, kind in kinds.items():
                         documents[name][kind] += 1
+                    if legacy_handoff and not handoff and work[0] == accepted_window['operation'] and 'maintenance' in kinds.values():
+                        handoff = sample_update_handoff(work[0])
             elif missing_reason in ('http-502', 'http-503') and last_operation and not route_gap:
                 route_gap.append({'reason': missing_reason, **progress_route_readback(last_operation)})
             stop.wait(0.25)
@@ -904,6 +936,8 @@ def observe_progress(target, result, *, accepted_window=None):
             result['targetProgress']['firstUnavailableReadback'] = route_gap[0]
         if accepted_window is not None:
             result['targetProgress']['reloadDocuments'] = documents
+            if legacy_handoff:
+                result['targetProgress']['legacyResponderObserved'] = handoff
             if {'start', 'end', 'operation'} <= accepted_window.keys():
                 reads = [job for started, observed, _, job, _ in samples
                          if accepted_window['start'] <= started <= observed <= accepted_window['end']]
@@ -1838,11 +1872,13 @@ def fixture(environment, result, resources):
     dashboard_reset = False
     component_order = False
     reload_documents = False
+    legacy_handoff = False
     if draft_case in (STABLE_FRESH, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
         gate = load('orbis-ota-release-gate', SCRIPTS.parent / '.github' / 'scripts')
         dashboard_reset = gate.requires_dashboard_reset(draft_case, target[0])
         component_order = gate.requires_component_order(draft_case, target[0])
         reload_documents = gate.requires_reload_document(draft_case, target[0])
+        legacy_handoff = gate.requires_legacy_responder(draft_case, predecessor[0], target[0])
     stable_public = draft_case == SAME_RUNTIME_PUBLIC and '-' not in target[0]
     return_to_stable = stable_public and '-' in predecessor[0]
     if bridge or legacy_discovery:
@@ -2069,7 +2105,7 @@ def fixture(environment, result, resources):
         return
     ota_operation = None
     accepted_window = {} if reload_documents else None
-    with observe_progress(target[0], result, accepted_window=accepted_window):
+    with observe_progress(target[0], result, accepted_window=accepted_window, legacy_handoff=legacy_handoff):
         if committed_fault:
             try:
                 with interrupt_at_checkpoint(predecessor, target, result, committed=True):
@@ -2147,6 +2183,10 @@ def fixture(environment, result, resources):
             require(all(sample_reload_document(path, ota_operation, target[0]) == 'application'
                         for path in UPDATE_RELOAD_PATHS.values()), 'installed-update-reload-return-refused')
             result['reloadReturnVerified'] = True
+        if legacy_handoff:
+            require(result['targetProgress'].get('legacyResponderObserved') is True, 'temporary-update-responder-not-observed')
+            verify_update_handoff_removed(ota_operation)
+            result['legacyResponderRemoved'] = True
         if stable_public:
             channel = helper.get(runtime, helper.CHANNEL, cookie)
             require(channel.get('current') == 'stable'

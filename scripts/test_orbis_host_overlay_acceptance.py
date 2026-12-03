@@ -173,6 +173,9 @@ class OverlayAcceptanceTests(unittest.TestCase):
 
     def test_first_update_stages_exact_candidate_and_reuses_a_lost_allocation_reply(self):
         job, record, name, raw, digest, service = self.legacy_handoff()
+        self.runtime.proxy_routers.return_value = {
+            'installed-app@docker': {'status': 'enabled', 'entryPoints': ['web'], 'priority': 200},
+        }
         data = H.IDENTITY.PUBLICATION.canonical(raw)
         self.runtime.engine.side_effect = [None, OSError('response lost'), data, data]
         with mock.patch.object(self.overlay, 'unchanged_source'), mock.patch.object(self.overlay, 'verify_legacy_responder') as verify:

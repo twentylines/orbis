@@ -58,6 +58,9 @@ def terminal(case, arch="amd64", env=ENV):
         }
         result["targetProgress"]["acceptedReads"] = {"matched": 10, "missing": 0}
         result["reloadReturnVerified"] = True
+    if gate.requires_legacy_responder(case, env["DRAFT_BRIDGE_TAG"], env["DRAFT_TARGET_TAG"]):
+        result["targetProgress"]["legacyResponderObserved"] = True
+        result["legacyResponderRemoved"] = True
     return result
 
 
@@ -384,6 +387,23 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13")
         self.assertNotIn("reloadDocumentVerified", seal(gate.SAME_RUNTIME, env=prior))
 
+    def test_first_stable_update_requires_observed_responder_removal_on_both_architectures(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
+        for case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME + "-arm64", gate.SAME_RUNTIME_PUBLIC):
+            base = case.removesuffix("-arm64")
+            result = terminal(base, "amd64" if case == base else "arm64", env)
+            receipt = seal(case, result, env)
+            self.assertIs(receipt.pop("legacyResponderCleanupVerified"), True)
+            with self.assertRaisesRegex(gate.Refused, "temporary update responder cleanup"):
+                gate.validate_receipt(receipt, case)
+            with self.assertRaisesRegex(gate.Refused, "temporary update responder cleanup"):
+                seal(case, {**result, "legacyResponderRemoved": False}, env)
+            incomplete = {**result["targetProgress"], "legacyResponderObserved": False}
+            with self.assertRaisesRegex(gate.Refused, "temporary update responder cleanup"):
+                seal(case, {**result, "targetProgress": incomplete}, env)
+        newer = dict(env, DRAFT_BRIDGE_TAG="v0.9.14", DRAFT_TARGET_TAG="v0.9.15")
+        self.assertNotIn("legacyResponderCleanupVerified", seal(gate.SAME_RUNTIME, env=newer))
+
     def test_094_fresh_receipts_require_real_frozen_compose_ownership(self):
         env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.3", DRAFT_TARGET_TAG="v0.9.4")
         field = "frozenComposeOwnershipVerified"
@@ -597,6 +617,27 @@ class UpgradeReleaseGateTest(unittest.TestCase):
 
 
 class InstalledUpdateEvidenceTest(unittest.TestCase):
+    def test_handoff_probe_samples_only_the_bound_ephemeral_container_and_waits_for_absence(self):
+        job = "12345678-1234-4234-8234-123456789abc"
+        marker = "a" * 64 + " true true no 0 " + job + " handoff"
+        name = "orbis-retained-" + job + "-handoff"
+        with patch.object(runtime, "run", return_value=marker) as run:
+            self.assertTrue(runtime.sample_update_handoff(job))
+            self.assertEqual(run.call_args.args[0][-1], name)
+            self.assertNotIn(".Config.Env", run.call_args.args[0][-2])
+        for bad in (marker.replace("true true", "true false"), marker.replace("no 0", "no 1"),
+                    marker.replace(job, "elsewhere"), marker.replace("handoff", "responder")):
+            with patch.object(runtime, "run", return_value=bad):
+                self.assertFalse(runtime.sample_update_handoff(job))
+        with patch.object(runtime, "run", side_effect=["a" * 64, ""]) as run, patch.object(runtime.time, "sleep"):
+            runtime.verify_update_handoff_removed(job)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][-3], "name=^/" + name + "$")
+        with (patch.object(runtime, "run", return_value="a" * 64), patch.object(runtime.time, "sleep"),
+              patch.object(runtime.time, "monotonic", side_effect=[0, 1, 21])):
+            with self.assertRaisesRegex(runtime.Refused, "temporary-update-responder-still-present"):
+                runtime.verify_update_handoff_removed(job)
+
     def test_document_probe_rejects_error_pages_and_mismatched_update_operations(self):
         operation = "12345678-1234-4234-8234-123456789abc"
         target = "v0.9.14"
