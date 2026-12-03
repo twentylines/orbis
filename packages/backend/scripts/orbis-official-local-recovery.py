@@ -1,8 +1,11 @@
 """Verify first localhost recovery registration on an exact signed fresh install."""
 
+import errno
 import json
 import os
 import re
+import resource
+import stat
 import subprocess
 import traceback
 from pathlib import Path
@@ -14,6 +17,25 @@ RECOVERY_RESULT_FIELDS = {
     'recoveryWorker': {'origin-preparation-pending', 'awaits-origin-approval', 'ingress-registered'},
     'recoveryMaintenance': {'maintenance-setup-pending', 'runtime-current', 'runtime-verified'},
 }
+EDGE_RECORDS = ('request.json', 'review.json', 'approval.json', 'intent.json', 'complete.json')
+RECOVERY_ERRNOS = {errno.EACCES, errno.EINVAL, errno.EIO, errno.ELOOP, errno.EMFILE, errno.ENFILE, errno.ENOENT,
+                   errno.ENOTDIR, errno.EPERM, errno.ESTALE}
+
+
+def edge_record_kinds(directory):
+    kinds = {}
+    for name in EDGE_RECORDS:
+        try:
+            info = (directory / name).lstat()
+            if stat.S_ISREG(info.st_mode):
+                kinds[name] = 'private-regular' if stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1 else 'regular'
+            else:
+                kinds[name] = 'other'
+        except FileNotFoundError:
+            kinds[name] = 'missing'
+        except OSError:
+            kinds[name] = 'unreadable'
+    return kinds
 
 
 def installer_recovery_status(log):
@@ -51,7 +73,9 @@ def retry_pending_registration(runtime, product, selection, selection_sha, root,
         runtime.require(len(inventory) == 1, 'local-recovery-diagnostic-host-copy-refused')
         report['phase'] = 'active-transport'
         generation = product._active_edge_generation()
-        receipt = product._origin_read_file(product.ORIGIN_EDGE_ROOT / 'operations' / generation / 'complete.json', 65536)
+        edge = product.ORIGIN_EDGE_ROOT / 'operations' / generation
+        report['edgeRecords'] = edge_record_kinds(edge)
+        receipt = product._origin_read_file(edge / 'complete.json', 65536)
         report['phase'] = 'host-service'
         service_module = runtime.load('orbis-host-service', source)
         service = service_module.HostService(root, 'default', Path('/var/lib/orbis/snapshots'),
@@ -65,11 +89,15 @@ def retry_pending_registration(runtime, product, selection, selection_sha, root,
         runtime.require(registered.get('phase') == 'ingress-registered', 'local-recovery-diagnostic-approval-pending')
         report.update(phase='complete', passed=True)
     except (OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        # Report code coordinates only. Installed exceptions and receipt paths can
+        # Report code coordinates and fixed status labels only. Receipt paths can
         # include private filesystem, configuration and authentication material.
         report['sites'] = [f'{path.name}:{frame.lineno}'
                            for frame in traceback.extract_tb(error.__traceback__)
                            if (path := Path(frame.filename)).parent == source][-8:]
+        if isinstance(error, OSError):
+            report['osError'] = errno.errorcode[error.errno] if error.errno in RECOVERY_ERRNOS else 'other'
+            if error.errno in {errno.EMFILE, errno.ENFILE}:
+                report['descriptorLimit'] = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
 
 
 def verify(runtime, release, target, baseline, result):

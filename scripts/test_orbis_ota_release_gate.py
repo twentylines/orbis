@@ -112,9 +112,23 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
             product = Mock()
             recovery.retry_pending_registration(runtime, product, selection, 'a' * 64, selection, result)
             self.assertEqual(result['localRecoveryDiagnosticRetry'], {
-                'phase': 'host-copy', 'passed': False, 'sites': [],
+                'phase': 'host-copy', 'passed': False, 'sites': [], 'osError': 'ENOENT',
             })
             product._active_edge_generation.assert_not_called()
+
+    def test_diagnostic_reports_record_types_without_reading_private_data(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = root / 'request.json'
+            request.write_text('private test data')
+            request.chmod(0o600)
+            (root / 'review.json').symlink_to(request.name)
+            (root / 'intent.json').mkdir()
+            self.assertEqual(recovery.edge_record_kinds(root), {
+                'request.json': 'private-regular', 'review.json': 'other', 'approval.json': 'missing',
+                'intent.json': 'other', 'complete.json': 'missing',
+            })
 
 
 def terminal(case, arch="amd64", env=ENV):
