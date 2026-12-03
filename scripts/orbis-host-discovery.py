@@ -4435,9 +4435,12 @@ class TailnetAppEnrollment:
         if not (same_scope or requested):
             return {"appEnrollment": "review-tailnet"}
         dashboard, _ = native_service_routes(self.request)
-        if dashboard is None:
-            return {"appEnrollment": "unavailable"}
+        waiting = {"appEnrollment": "waiting-for-dashboard"}
+        if dashboard is None and not requested:
+            return waiting
         config, _ = self.request("/serve-config")
+        if config is None and dashboard is None:
+            config = {}
         prefs, _ = self.request("/prefs")
         advertised = prefs.get("AdvertiseServices") if isinstance(prefs, dict) else None
         if (not isinstance(config, dict) or not isinstance(config.get("Services", {}), dict)
@@ -4458,7 +4461,10 @@ class TailnetAppEnrollment:
                 self.write(self.state_dir / TAILNET_APP_POLICY, record)
                 saved = record
 
+        # Persist consent for this native identity before HTTPS or the service tag is ready.
         save(known)
+        if dashboard is None:
+            return waiting
         started = set()
 
         def bound_request(path, **changes):
@@ -4598,9 +4604,9 @@ def tailscale_guided_setup(root, context, *, requested=False, ask=None, enroll_a
         if current["dashboard"] == "conflict" or prepare_dashboard_ingress(root, context) == "conflict":
             return {**current, **consent, "dashboard": "conflict"}
         dashboard = configure_dashboard(root, context)
+    if enroll_apps is not None:
+        return {**dashboard, **consent, **enroll_apps(root, context)}
     if dashboard["dashboardUrl"]:
-        if enroll_apps is not None:
-            return {**dashboard, **consent, **enroll_apps(root, context)}
         result = {**dashboard, **consent, "protectedApps": reconcile_protected_tailnet(root, context, enroll=True)}
         tcp = prepare_native_tcp_services(root, context, dashboard["dashboardUrl"])
         if tcp:
@@ -4627,10 +4633,14 @@ def tailscale_setup_guidance(status):
     if status.get("nativeSetup") == "needs-attention" and not status["dashboardUrl"]:
         return (f"Native Tailscale setup requires attention. Check the host’s existing Tailscale and package configuration, "
                 f"then retry private access setup. See {INSTALL_HELP}")
+    waiting_for_apps = status.get("appEnrollment") == "waiting-for-dashboard"
+    waiting_message = "Private app enrollment will resume when the Dashboard route and Tailscale service host are ready."
     if status["dashboardUrl"]:
         output = ["Private Tailscale Dashboard: " + status["dashboardUrl"]]
         if status.get("appEnrollment") == "unavailable":
             output.append("Automatic app enrollment is paused. Verify the Host service and rerun Orbis setup with Tailscale enabled.")
+        elif waiting_for_apps:
+            output.append(waiting_message)
         apps = status.get("protectedApps")
         if isinstance(apps, dict):
             state, count = apps.get("state"), apps.get("count")
@@ -4706,6 +4716,8 @@ def tailscale_setup_guidance(status):
         return "An existing Tailscale Serve or Funnel route requires review. Its configuration was preserved."
     if status.get("dashboardSetup") == "enable-https":
         return f"Enable HTTPS certificates in Tailscale Admin → DNS, then rerun the Orbis installer with --tailscale. {HTTPS_HELP}"
+    if waiting_for_apps:
+        return f"Check the private Dashboard address in Orbis Settings once Tailscale HTTPS is ready. {waiting_message}"
     return (f"Private Dashboard access needs an isolated Orbis listener and Tailscale HTTPS certificates. {HTTPS_HELP}\n"
             "Review any existing Serve route on this host before retrying setup.")
 

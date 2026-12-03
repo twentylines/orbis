@@ -1628,6 +1628,52 @@ class NativeTCPTests(unittest.TestCase):
             direct.assert_not_called()
             tcp.assert_not_called()
 
+    def test_guided_opt_in_resumes_when_the_private_dashboard_and_tag_are_ready(self):
+        self.fixture.config = None
+        self.advertise.clear()
+        self.fixture.data["Self"].pop("Tags")
+        status = TAILSCALE.result("connected", dashboard="unavailable")
+        saved = {}
+
+        def record(path, value):
+            saved[path] = copy.deepcopy(value)
+
+        def read(directory):
+            return copy.deepcopy(saved.get(directory / TAILSCALE.TAILNET_APP_POLICY))
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(TAILSCALE, "tailscale_status", return_value=status),
+              patch.object(TAILSCALE, "configure_dashboard", return_value=status),
+              patch.object(TAILSCALE, "prepare_dashboard_ingress", return_value="ready"),
+              patch.object(TAILSCALE, "reconcile_protected_tailnet", return_value={"state": "current"}) as protected,
+              patch.object(TAILSCALE, "prepare_native_tcp_services", return_value=[]) as tcp,
+              patch.object(TAILSCALE, "prepare_native_udp_services", return_value=[]) as udp):
+            root = Path(directory).resolve()
+            state = root / "host"
+
+            def manager():
+                return TAILSCALE.TailnetAppEnrollment(root, "default", state, request=self.request,
+                                                      write=record, read=read)
+
+            report = TAILSCALE.tailscale_guided_setup(
+                root, "default", requested=True, enroll_apps=lambda *_: manager().reconcile(requested=True))
+            self.assertEqual(report, {**status, "setupRequested": True, "appEnrollment": "waiting-for-dashboard"})
+            self.assertEqual(read(state)["node"], self.node[1])
+            self.assertEqual(read(state)["seen"], [])
+            self.assertIn("app enrollment will resume", TAILSCALE.tailscale_setup_guidance(report))
+            self.assertEqual(manager().reconcile(), {"appEnrollment": "waiting-for-dashboard"})
+            protected.assert_not_called()
+            tcp.assert_not_called()
+            udp.assert_not_called()
+
+            self.fixture.data["Self"]["Tags"] = ["tag:apps"]
+            self.fixture.config = private_serve()
+            self.assertEqual(manager().reconcile()["appEnrollment"], "enabled")
+            protected.assert_called_once()
+            tcp.assert_called_once()
+            udp.assert_called_once()
+            self.assertFalse(any(payload is not None for _, payload, _ in self.fixture.calls))
+
     def test_malformed_policy_is_distinct_from_absent_opt_in(self):
         directory = ROOT / "host-state"
         with (patch.object(TAILSCALE, "ingress_directory_descriptor", return_value=9),
