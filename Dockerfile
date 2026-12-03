@@ -41,7 +41,7 @@ FROM ${ALPINE_IMAGE} AS runner_base
 COPY --from=node_base /usr/local/bin/node /usr/local/bin/node
 COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
 # apk.log records build-time package installation and includes the wall clock.
-RUN apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ && \
+RUN apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
     node /usr/local/lib/orbis/verify-node-security.cjs && \
     rm -f /var/log/apk.log
 COPY --from=builder_base /deps/docker-binary /usr/local/bin/docker-compose

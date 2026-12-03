@@ -322,6 +322,27 @@ it('rejects unverifiable content and cleans up each failed review', async () => 
   }
 });
 
+it.each(['zip', 'ustar'] as const)('rejects a %s PNG whose header and digest pass but whose pixels cannot decode', async (format) => {
+  const malformed = png.subarray(0, 33);
+  const value = document();
+  const asset = value.assets[0];
+  if (!asset) throw new Error('Missing fixture asset');
+  Object.assign(asset, { bytes: malformed.length, sha256: hash(malformed) });
+  const bytes =
+    format === 'zip'
+      ? zip([
+          { name: 'theme.json', data: Buffer.from(JSON.stringify(value)) },
+          { name: assetPath, data: malformed },
+        ])
+      : archive(manifest(value), member(assetPath, malformed));
+  const theme = input(bytes);
+  if (format === 'zip') theme.package.url = zipUrl;
+  const before = await files();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonCatalogue(theme)).mockResolvedValueOnce(body(bytes)));
+  await expect(new ThemeFrameworkCatalogueService().review(theme.id, theme.version)).rejects.toThrow('could not be verified');
+  expect(await files()).toEqual(before);
+});
+
 it('limits archive download to the exact catalogue identity and approved provider', async () => {
   const bytes = normal();
   const theme = input(bytes);

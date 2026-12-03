@@ -58,6 +58,11 @@ jobs:
             bunx biome ci . --changed --since=origin/main --error-on-warnings --no-errors-on-unmatched
           fi
 
+      - name: Install theme media decoders
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg woff2
+
       - name: Run tests
         run: |
           TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"

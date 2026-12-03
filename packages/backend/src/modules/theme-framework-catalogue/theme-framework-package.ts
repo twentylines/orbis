@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import { openPromise } from 'yauzl';
+import { verifyFrameworkMedia } from './theme-framework-media';
 
 export type CatalogueTheme = ThemeFrameworkCatalogue['themes'][number];
 const MANIFEST = 'theme.json';
@@ -112,7 +113,6 @@ function verifyAssetEnvelope(asset: FrameworkAsset, data: Buffer) {
       throw invalid();
     return;
   }
-  // Container checks are separate from runtime media decoding and duration checks.
   const signature = (start: number, end: number) => data.toString('latin1', start, end);
   let matches: boolean;
   switch (asset.mime) {
@@ -137,7 +137,7 @@ async function inspectZip(
   signal: AbortSignal,
   onEntry: (entry: TarEntry) => void,
   onData: (chunk: Buffer) => void,
-  onEntryEnd: () => void,
+  onEntryEnd: () => Promise<void>,
 ) {
   signal.throwIfAborted();
   const archive = await openPromise(file, { autoClose: false, strictFileNames: true });
@@ -186,7 +186,7 @@ async function inspectZip(
         { signal },
       );
       if (item.crc32 !== checksum) throw invalid();
-      onEntryEnd();
+      await onEntryEnd();
     }
   } finally {
     const closed = once(archive, 'close');
@@ -219,11 +219,12 @@ export async function inspectFrameworkArchive(file: string, theme: CatalogueThem
     if (!entry || entry.offset + chunk.length > entry.data.length) throw invalid();
     entry.offset += chunk.copy(entry.data, entry.offset);
   };
-  const onEntryEnd = () => {
+  const onEntryEnd = async () => {
     if (!entry) return;
     if (entry.offset !== entry.data.length) throw invalid();
     if (entry.asset) {
       verifyAssetEnvelope(entry.asset, entry.data);
+      await verifyFrameworkMedia(entry.asset, entry.data, signal);
     } else {
       document = readManifest(entry.data, theme);
       directories = expectedDirectories(document.assets);
@@ -242,7 +243,7 @@ export async function inspectFrameworkArchive(file: string, theme: CatalogueThem
       collectEntries: false,
       onEntry: async (item) => onEntry(item),
       onData: async (chunk) => onData(chunk),
-      onEntryEnd: async () => onEntryEnd(),
+      onEntryEnd,
     });
   }
   if (!document || assets.size) throw invalid();

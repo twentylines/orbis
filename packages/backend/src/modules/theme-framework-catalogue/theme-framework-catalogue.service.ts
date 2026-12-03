@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { downloadFrameworkPackage, inspectFrameworkArchive } from './theme-framework-package';
+import { ThemeDecoderUnavailable } from './theme-framework-media';
 
 export const THEME_CATALOGUE_URL = 'https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json';
 export const THEME_AUTHORING_URL = 'https://github.com/twentylines/orbis-themes/blob/main/docs/README.md';
@@ -51,7 +52,8 @@ export class ThemeFrameworkCatalogueService {
       await downloadFrameworkPackage(theme, file, signal);
       const document = await inspectFrameworkArchive(file, theme, signal);
       return { state: 'archive-verified', id: document.id, version: document.version, assets: document.assets.length } as const;
-    } catch {
+    } catch (error) {
+      if (error instanceof ThemeDecoderUnavailable) throw new ServiceUnavailableException('Theme media verification is unavailable on this server.');
       throw new UnprocessableEntityException('The theme archive could not be verified against the catalogue and its manifest.');
     } finally {
       await fs.rm(directory, { recursive: true });
