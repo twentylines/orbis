@@ -27,6 +27,10 @@ on:
         description: Optional successful Sentinel package run for a draft-only rehearsal
         required: false
         type: string
+      verify_app_restore:
+        description: Verify file and PostgreSQL restore during a Stable fresh-install rehearsal
+        type: boolean
+        default: false
       architecture:
         description: Architecture of the installed upgrade rehearsal
         type: choice
@@ -75,6 +79,7 @@ jobs:
       DRAFT_TARGET_RUN: ${{ inputs.target_run }}
       DRAFT_RELEASE_COMMIT: ${{ inputs.release_commit }}
       DRAFT_SENTINEL_PACKAGE_RUN: ${{ inputs.sentinel_package_run }}
+      DRAFT_VERIFY_APP_RESTORE: ${{ inputs.verify_app_restore }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -96,7 +101,7 @@ jobs:
         run: |
           umask 077
           mkdir .orbis-upgrade-qualification
-          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT \
+          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_VERIFY_APP_RESTORE \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence

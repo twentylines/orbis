@@ -1823,6 +1823,9 @@ def legacy_bridge_updates(credential, predecessor, result):
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
+    app_restore = environment.get('DRAFT_VERIFY_APP_RESTORE', 'false')
+    require(app_restore in ('true', 'false') and (app_restore == 'false' or draft_case == STABLE_FRESH),
+            'installed-app-restore-rehearsal-scope-refused')
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
                            'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
                            PUBLIC_DISCOVERY_CASE, *SAME_RUNTIME_CASES, *LEGACY_UPDATES_CASES),
@@ -1983,6 +1986,11 @@ def fixture(environment, result, resources):
                 verify_frozen_compose_ownership(fresh_identity, target)
                 result['frozenComposeOwnershipVerified'] = True
             verify_internal_network()
+            if app_restore == 'true':
+                original = app_data(fresh_identity)
+                app_data_restore = load('orbis-official-app-data-restore', Path(__file__).parent)
+                app_data_restore.verify(sys.modules[__name__], cookie, initial, result)
+                require(app_data(fresh_identity) == original, 'installed-app-restore-disturbed-unrelated-app')
             if dashboard_reset:
                 result['phase'] = 'stable-fresh-dashboard-reset'
                 verify_dashboard_reset(cookie, credential, fresh_identity, target)
