@@ -41,10 +41,21 @@ def verify_extraction(runtime, target, release, workdir, channel):
     except (IndexError, ValueError):
         raise runtime.Refused('stock-rollback-source-proof-refused') from None
     reader = runtime.load('orbis-host-upgrade-launcher')
-    extracted = list((workdir / 'custody').iterdir())
-    runtime.require(len(extracted) == 1 and re.fullmatch(re.escape(target[0]) + r'-[a-z0-9_]{8}', extracted[0].name),
-                    'stock-rollback-extraction-refused')
-    root = extracted[0]
+    fingerprint = result.get('selectionSha256') if isinstance(result, dict) else None
+    runtime.require(isinstance(fingerprint, str) and re.fullmatch(r'[0-9a-f]{64}', fingerprint),
+                    'stock-rollback-source-proof-refused')
+    custody = workdir / 'custody'
+    with reader.directory(custody) as descriptor:
+        entries = os.listdir(descriptor)
+    runtime.require(len(entries) == 1, 'stock-rollback-extraction-refused')
+    root = custody / entries[0]
+    if root.name == f'release-{fingerprint}':
+        with reader.directory(root) as descriptor:
+            runtime.require(os.listdir(descriptor) == ['selection'], 'stock-rollback-extraction-refused')
+        root = root / 'selection'
+    else:
+        runtime.require(re.fullmatch(re.escape(target[0]) + r'-[a-z0-9_]{8}', root.name),
+                        'stock-rollback-extraction-refused')
     selection = reader.read_file(root / 'installer-source-selection.json', 16384)
     execution = reader.read_file(root / 'installer-source-execution.json', 16384)
     manifest = reader.read_file(root / 'release-manifest.json', 16384)

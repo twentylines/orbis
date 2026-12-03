@@ -1,4 +1,5 @@
 from base64 import b64encode
+from contextlib import nullcontext
 import hashlib
 import importlib.util
 from io import BytesIO
@@ -712,6 +713,47 @@ class InstalledUpdateEvidenceTest(unittest.TestCase):
                                            previous, target)
         with self.assertRaisesRegex(runtime.Refused, "installed-component-release-refused"):
             runtime.verify_component_order(journal, target, target)
+
+
+class StockRollbackExtractionTest(unittest.TestCase):
+    def test_signed_extraction_accepts_both_installer_workspace_layouts(self):
+        rollback = runtime.load("orbis-official-stock-rollback", Path(runtime.__file__).parent)
+        target = ("v0.9.14", SOURCE, "sha256:" + "b" * 64)
+        selection = b"verified selection"
+        execution = b"verified execution"
+        core = dict(zip(("tag", "commit", "digest"), target))
+        manifest = json.dumps(core).encode()
+        fingerprint = runtime.sha(selection)
+        result = {"schema": rollback.EXPECTED_GUIDED, "selectionSha256": fingerprint,
+                  "executionSha256": runtime.sha(execution), "coreSha256": runtime.sha(manifest), "core": core}
+        reader = Mock(directory=nullcontext, read_file=lambda path, *args, **kwargs: path.read_bytes(), decoded=json.loads)
+        fixture = Mock(run=Mock(return_value=json.dumps(result)), load=Mock(return_value=reader), sha=runtime.sha,
+                       require=runtime.require, Refused=runtime.Refused)
+        source = b"authenticated installer source"
+        source_name = "scripts/orbis-install-replace.py"
+        release = ("install-orbis.py", [], {source_name: (len(source), runtime.sha(source))})
+        verified_slot = f"release-{fingerprint}"
+        for workspace, nesting, extra, accepted in (
+            (f"{target[0]}-abcd1234", (), False, True),
+            (verified_slot, ("selection",), False, True),
+            ("release-" + "0" * 64, ("selection",), False, False),
+            (verified_slot, ("selection",), True, False),
+        ):
+            with self.subTest(workspace=workspace, extra=extra), tempfile.TemporaryDirectory() as temporary:
+                workdir = Path(temporary)
+                slot = workdir / "custody" / workspace
+                root = slot.joinpath(*nesting)
+                (root / "scripts").mkdir(parents=True)
+                for name, data in (("installer-source-selection.json", selection), ("installer-source-execution.json", execution),
+                                   ("release-manifest.json", manifest), (source_name, source)):
+                    (root / name).write_bytes(data)
+                if extra:
+                    (slot / "unexpected").mkdir()
+                if accepted:
+                    self.assertEqual(rollback.verify_extraction(fixture, target, release, workdir, "stable"), root)
+                else:
+                    with self.assertRaisesRegex(runtime.Refused, "stock-rollback-extraction-refused"):
+                        rollback.verify_extraction(fixture, target, release, workdir, "stable")
 
 
 class DraftSentinelReplayTest(unittest.TestCase):
