@@ -8,6 +8,8 @@ export type InstalledFrameworkThemes = { installed: InstalledFrameworkTheme[]; r
 export type FrameworkPackageAction = { kind: 'install' | 'update' | 'rollback' | 'remove'; id: string; version: string };
 type StoreEntry = { id: string; catalogue?: CatalogueTheme; installed?: InstalledFrameworkTheme };
 
+export const frameworkAppearanceKey = (accountId: number) => ['framework-workspace-appearance', accountId] as const;
+
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 const isVersion = (value: unknown): value is string => typeof value === 'string' && versionPattern.test(value);
 const unsupported = () => new Error('The server returned an unsupported installed theme list.');

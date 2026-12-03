@@ -1,0 +1,78 @@
+.framework-workspace-projection {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  pointer-events: none;
+}
+
+.framework-workspace-projection :is(.framework-layout-theme, .framework-workspace-fallback) {
+  pointer-events: auto;
+}
+
+.framework-workspace-projection .framework-layout-frame[data-framework-kind="core"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.framework-workspace-projection [data-framework-component="shell.workspace"] {
+  --orbis-bar-bottom: 0px;
+  --orbis-dock-height: 0px;
+}
+
+@media (max-width: 1099px), (max-height: 639px) {
+  .framework-workspace-projection .desktop-route-page .desktop-page-heading {
+    background: linear-gradient(180deg, var(--desktop-pane-surface), var(--desktop-pane-surface)), var(--desktop-wallpaper-base);
+  }
+}
+
+.desktop:has(.framework-workspace-projection .framework-layout-theme) {
+  height: 100dvh;
+  overflow: clip;
+}
+
+.desktop .framework-core-mount[data-framework-core-placement="theme"] .desktop-system-bar {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  animation: none;
+}
+
+.desktop .framework-core-mount[data-framework-core-placement="theme"] .desktop-main {
+  padding: 0;
+  min-height: 0;
+  max-width: none;
+}
+
+.desktop .framework-core-mount[data-framework-core-placement="theme"] .desktop-dock {
+  position: relative;
+  inset: auto;
+  translate: none;
+  max-width: 100%;
+  animation: none;
+  transition: none;
+}
+
+.framework-workspace-control,
+.framework-workspace-fallback {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 12px;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface);
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+}
+
+.framework-workspace-fallback {
+  position: absolute;
+  bottom: calc(var(--orbis-dock-height, 78px) + 40px + env(safe-area-inset-bottom, 0px));
+  right: var(--desktop-inset, 16px);
+}
+
+.framework-workspace-navigation {
+  display: grid;
+  gap: 8px;
+  padding: 0 var(--orbis-dialog-gutter) var(--orbis-dialog-gutter);
+}

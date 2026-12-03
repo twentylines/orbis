@@ -519,13 +519,13 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   'workspace-capability-downgrade': async () => {
-    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: true, workspaceLayout: true });
+    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: true, workspaceLayout: true, frameworkThemes: false });
     layoutCapability = false;
     server = structuredClone(defaultDesktopPreferences);
     await act(async () => {
       window.dispatchEvent(new Event('orbis-desktop-preferences-changed'));
     });
-    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: false, workspaceLayout: false });
+    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: false, workspaceLayout: false, frameworkThemes: false });
     await act(async () => {
       await controls.commit({ serverName: 'Downgraded server' });
     });
@@ -534,7 +534,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(payload.workspace).not.toHaveProperty('layout');
   },
   'workspace-old-backend': async () => {
-    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: false, workspaceLayout: false });
+    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: false, workspaceLayout: false, frameworkThemes: false });
     await act(async () => {
       await controls.commit({ serverName: 'Old server compatible' });
     });
@@ -544,7 +544,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(server.serverName).toBe('Old server compatible');
   },
   'workspace-capable-backend': async () => {
-    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: true, workspaceLayout: true });
+    expect(controls.workspaceCapabilities).toEqual({ toolbarOrder: true, workspaceLayout: true, frameworkThemes: false });
     const toolbarOrder = ['search', 'mode', 'tasks', 'battery', 'logout', 'connection'] as const;
     const workspace = {
       ...controls.preferences.workspace,

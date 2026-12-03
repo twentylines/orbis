@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiResponse } from '@nestjs/swagger';
+import { themeFrameworkRuntimeAvailable } from '@runtipi/common/schemas/theme-framework-registry';
 import type { Request, Response } from 'express';
 import { DesktopPreferencesDto } from './desktop-preferences.dto';
 import { DesktopPreferencesService } from './desktop-preferences.service';
@@ -88,7 +89,10 @@ export class DesktopPreferencesController {
     const snapshot = await this.preferences.clientSnapshot(request.user.id);
     response.setHeader('X-Orbis-Reset-Generation', snapshot.generation ?? 'none');
     response.setHeader('Cache-Control', 'private, no-store');
-    response.setHeader('X-Orbis-Preference-Capabilities', 'workspace-layout-v1 toolbar-order-v1');
+    const capabilities = ['workspace-layout-v1', 'toolbar-order-v1'];
+    if (themeFrameworkRuntimeAvailable && request.authMethod === 'session' && request.user.operator === true)
+      capabilities.push('framework-themes-v1');
+    response.setHeader('X-Orbis-Preference-Capabilities', capabilities.join(' '));
     return snapshot.preferences;
   }
 

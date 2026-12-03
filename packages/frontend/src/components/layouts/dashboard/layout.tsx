@@ -8,6 +8,8 @@ import toast from 'react-hot-toast';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { logout, userContext } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
+import { useAppContext } from '@/context/app-context';
+import { FrameworkCoreSlots } from '@/modules/theme-packs/framework-core-slots';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { SetupCaptureNotice } from '@/components/welcome/setup-capture-notice';
@@ -47,6 +49,7 @@ import '@/desktop/category-styles.css';
 import './layout.css';
 import '@/desktop/density.css';
 
+const FrameworkWorkspace = lazy(() => import('@/modules/theme-packs/framework-workspace'));
 const Welcome = lazy(() => import('@/components/welcome/welcome').then((module) => ({ default: module.Welcome })));
 
 export const DashboardLayoutSuspense = () => {
@@ -60,9 +63,10 @@ export const DashboardLayoutSuspense = () => {
 
 export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const { isLoggedIn, isGuestDashboardEnabled, endSession } = useUserContext();
+  const { user } = useAppContext();
   const startupSession = useStartupSession();
   const navigate = useNavigate();
-  const { preferences, resolvedMode, update, requiresOnboarding } = useDesktopPreferences();
+  const { preferences, resolvedMode, update, requiresOnboarding, workspaceCapabilities } = useDesktopPreferences();
   const location = useLocation();
   const matches = useMatches();
   const routeNavigation = useNavigation();
@@ -99,6 +103,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   }, []);
   useDockStartupReveal(desktop, !requiresOnboarding);
   const startupComplete = useStartupComplete();
+  const themeWorkspace = startupComplete && isLoggedIn && user.operator === true && workspaceCapabilities?.frameworkThemes === true && !loggingOff;
   const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
   const warmNavigation = useNavigationWarmup(preloadNavigation);
   useLayoutEffect(() => {
@@ -246,132 +251,145 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
             data-desktop-wallpaper={preferences.wallpaper}
           >
             <DesktopWallpaper />
-            <header className="desktop-system-bar">
-              <Link
-                to="/dashboard"
-                state={{ workspaceEntrance: true }}
-                className="desktop-brand"
-                aria-label="Orbis workspace"
-                onClick={(event) => {
-                  if (location.pathname === '/dashboard' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
-                    event.preventDefault();
-                }}
-              >
-                <OrbisLogo size={28} />
-                <span className="desktop-product">Orbis</span>
-                <span className="desktop-server-name">
-                  <ClusterServerLabel />
-                </span>
-              </Link>
-              <span className="desktop-current" aria-current="page">
-                <span className="desktop-current-label">{sectionLabel}</span>
-              </span>
-              <SystemToolbar
-                actions={{
-                  mode: (
-                    <button
-                      type="button"
-                      className="desktop-mode-toggle"
-                      aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
-                      aria-pressed={resolvedMode === 'dark'}
-                      onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
-                    >
-                      {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
-                    </button>
-                  ),
-                  tasks: <DesktopTaskLink />,
-                  battery: <HostBatteryIndicator />,
-                  search: <CommandSearch />,
-                  connection: (
-                    <>
-                      <ClusterConnection />
-                      <ClusterSwitcher />
-                      <TailscaleAccessControl />
-                    </>
-                  ),
-                  logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
-                }}
-              >
-                <OrbisUpdateNotice />
-              </SystemToolbar>
-            </header>
-
-            <main
-              className="desktop-main"
-              id="desktop-content"
-              aria-busy={Boolean(pendingPath && pendingPath !== location.pathname)}
-              onFocusCapture={(event) => {
-                if (event.target.matches(':focus-visible')) revealPageFocus(event.target);
-              }}
-            >
-              {isTool ? (
-                <RouteSurface section={location.pathname} label={current.label} icon={<current.Icon size={19} stroke={1.8} />}>
-                  {!hasPageHeading && location.pathname.split('/').filter(Boolean).length > 1 ? (
-                    <div className="desktop-route-title">
-                      <PageTitle />
-                    </div>
-                  ) : null}
-                  {routeContent}
-                </RouteSurface>
-              ) : (
-                <div className="desktop-view desktop-view-home">{routeContent}</div>
-              )}
-            </main>
-
-            <nav
-              ref={dock}
-              className="desktop-dock"
-              aria-label="Main navigation"
-              data-scroll-collapsed={dockScroll.collapsed || undefined}
-              data-scroll-top={dockScroll.canScrollToTop || undefined}
-            >
-              <DockGlass collapsed={dockScroll.collapsed} reduced={Boolean(reduceMotion)} />
-              <DockActivity />
-              <div className="desktop-dock-main" inert={dockScroll.collapsed || undefined}>
-                <DockSelection path={dockSection?.path} reduced={Boolean(reduceMotion)} />
-                {navigation
-                  .filter((item) => item.path !== '/tasks')
-                  .map(({ path, label, Icon, ...item }) => (
-                    <Link
-                      key={path}
-                      to={path}
-                      onClick={(event) => {
-                        if (
-                          event.defaultPrevented ||
-                          event.button !== 0 ||
-                          event.metaKey ||
-                          event.ctrlKey ||
-                          event.shiftKey ||
-                          event.altKey ||
-                          current?.path !== path
-                        )
-                          return;
-                        if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
-                      }}
-                      prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
-                      onPointerEnter={() => warmNavigation(path)}
-                      onTouchStart={() => warmNavigation(path)}
-                      onFocus={(event) => {
-                        warmNavigation(path);
-                        event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-                      }}
-                      className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
-                      aria-label={label}
-                      aria-current={current?.path === path ? 'page' : undefined}
-                      aria-busy={pendingSection?.path === path || undefined}
-                    >
-                      <span className="desktop-dock-content">
-                        <span className="desktop-dock-icon">
-                          {path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={22} stroke={1.7} aria-hidden="true" />}
-                        </span>
-                        <span className="desktop-dock-label">{'dockLabel' in item ? item.dockLabel : label}</span>
-                      </span>
-                    </Link>
-                  ))}
-              </div>
-              <DockScrollReveal {...dockScroll} />
-              <MinimizedApps />
-            </nav>
+            <FrameworkCoreSlots
+              systemBar={
+                <header className="desktop-system-bar">
+                  <Link
+                    to="/dashboard"
+                    state={{ workspaceEntrance: true }}
+                    className="desktop-brand"
+                    aria-label="Orbis workspace"
+                    onClick={(event) => {
+                      if (location.pathname === '/dashboard' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                        event.preventDefault();
+                    }}
+                  >
+                    <OrbisLogo size={28} />
+                    <span className="desktop-product">Orbis</span>
+                    <span className="desktop-server-name">
+                      <ClusterServerLabel />
+                    </span>
+                  </Link>
+                  <span className="desktop-current" aria-current="page">
+                    <span className="desktop-current-label">{sectionLabel}</span>
+                  </span>
+                  <SystemToolbar
+                    actions={{
+                      mode: (
+                        <button
+                          type="button"
+                          className="desktop-mode-toggle"
+                          aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
+                          aria-pressed={resolvedMode === 'dark'}
+                          onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
+                        >
+                          {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
+                        </button>
+                      ),
+                      tasks: <DesktopTaskLink />,
+                      battery: <HostBatteryIndicator />,
+                      search: <CommandSearch />,
+                      connection: (
+                        <>
+                          <ClusterConnection />
+                          <ClusterSwitcher />
+                          <TailscaleAccessControl />
+                        </>
+                      ),
+                      logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
+                    }}
+                  >
+                    <OrbisUpdateNotice />
+                  </SystemToolbar>
+                </header>
+              }
+              workspace={
+                <main
+                  className="desktop-main"
+                  id="desktop-content"
+                  aria-busy={Boolean(pendingPath && pendingPath !== location.pathname)}
+                  onFocusCapture={(event) => {
+                    if (event.target.matches(':focus-visible')) revealPageFocus(event.target);
+                  }}
+                >
+                  {isTool ? (
+                    <RouteSurface section={location.pathname} label={current.label} icon={<current.Icon size={19} stroke={1.8} />}>
+                      {!hasPageHeading && location.pathname.split('/').filter(Boolean).length > 1 ? (
+                        <div className="desktop-route-title">
+                          <PageTitle />
+                        </div>
+                      ) : null}
+                      {routeContent}
+                    </RouteSurface>
+                  ) : (
+                    <div className="desktop-view desktop-view-home">{routeContent}</div>
+                  )}
+                </main>
+              }
+              navigation={
+                <nav
+                  ref={dock}
+                  className="desktop-dock"
+                  aria-label="Main navigation"
+                  data-scroll-collapsed={dockScroll.collapsed || undefined}
+                  data-scroll-top={dockScroll.canScrollToTop || undefined}
+                >
+                  <DockGlass collapsed={dockScroll.collapsed} reduced={Boolean(reduceMotion)} />
+                  <DockActivity />
+                  <div className="desktop-dock-main" inert={dockScroll.collapsed || undefined}>
+                    <DockSelection path={dockSection?.path} reduced={Boolean(reduceMotion)} />
+                    {navigation
+                      .filter((item) => item.path !== '/tasks')
+                      .map(({ path, label, Icon, ...item }) => (
+                        <Link
+                          key={path}
+                          to={path}
+                          onClick={(event) => {
+                            if (
+                              event.defaultPrevented ||
+                              event.button !== 0 ||
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey ||
+                              current?.path !== path
+                            )
+                              return;
+                            if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
+                          }}
+                          prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
+                          onPointerEnter={() => warmNavigation(path)}
+                          onTouchStart={() => warmNavigation(path)}
+                          onFocus={(event) => {
+                            warmNavigation(path);
+                            event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+                          }}
+                          className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
+                          aria-label={label}
+                          aria-current={current?.path === path ? 'page' : undefined}
+                          aria-busy={pendingSection?.path === path || undefined}
+                        >
+                          <span className="desktop-dock-content">
+                            <span className="desktop-dock-icon">
+                              {path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={22} stroke={1.7} aria-hidden="true" />}
+                            </span>
+                            <span className="desktop-dock-label">{'dockLabel' in item ? item.dockLabel : label}</span>
+                          </span>
+                        </Link>
+                      ))}
+                  </div>
+                  <DockScrollReveal {...dockScroll} />
+                  <MinimizedApps />
+                </nav>
+              }
+              theme={
+                themeWorkspace ? (
+                  <Suspense fallback={null}>
+                    <FrameworkWorkspace accountId={user.id} onLogout={handleLogout} />
+                  </Suspense>
+                ) : null
+              }
+            />
             {loggingOff ? null : <RestartUpdateCover />}
           </div>
         </AppLauncherProvider>

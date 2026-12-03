@@ -23,6 +23,7 @@ type Props = {
   fallback: ReactNode;
   pending?: ReactNode;
   className?: string;
+  requiredCore?: readonly string[];
 };
 
 function luminance(hex: string) {
@@ -95,7 +96,19 @@ function useVerifiedFont(document: ThemeFrameworkDocument, family: string | unde
   return { ready: settled?.key === key && settled.ready, failed: settled?.key === key && !settled.ready, name };
 }
 
-export function FrameworkRenderer({ document, values, mode, textScale, reducedMotion, measureCore, bindings, fallback, pending, className }: Props) {
+export function FrameworkRenderer({
+  document,
+  values,
+  mode,
+  textScale,
+  reducedMotion,
+  measureCore,
+  bindings,
+  fallback,
+  pending,
+  className,
+  requiredCore,
+}: Props) {
   const viewport = useRef<HTMLDivElement | null>(null);
   const meter = useRef<HTMLDivElement | null>(null);
   const insets = useRef<HTMLDivElement | null>(null);
@@ -170,7 +183,9 @@ export function FrameworkRenderer({ document, values, mode, textScale, reducedMo
   }, [document, values, textScale, mode, computed, font.ready, font.name, measureCore, failedAsset]);
 
   const current = layout?.document === document ? layout : null;
-  const rejected = !computed || font.failed || failedAsset === document || (current && current.projection?.status !== 'resolved');
+  const projected = current?.projection;
+  const missingCore = projected && requiredCore?.some((id) => !projected.nodes.some((node) => node.id === id));
+  const rejected = !computed || font.failed || failedAsset === document || (current && projected?.status !== 'resolved') || missingCore;
   const waiting = !font.ready || !current;
   return (
     <div ref={viewport} className={className ? `framework-renderer ${className}` : 'framework-renderer'}>
@@ -179,7 +194,11 @@ export function FrameworkRenderer({ document, values, mode, textScale, reducedMo
       {rejected ? (
         fallback
       ) : waiting ? (
-        (pending ?? fallback)
+        pending === undefined ? (
+          fallback
+        ) : (
+          pending
+        )
       ) : computed && current.projection ? (
         <FrameworkLayoutView
           document={document}

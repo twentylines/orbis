@@ -311,7 +311,9 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const acceptCapabilities = useCallback((header: string | null) => {
     capabilityRef.current = workspaceCapabilities(header);
     setCapabilities((current) =>
-      current.toolbarOrder === capabilityRef.current.toolbarOrder && current.workspaceLayout === capabilityRef.current.workspaceLayout
+      current.toolbarOrder === capabilityRef.current.toolbarOrder &&
+      current.workspaceLayout === capabilityRef.current.workspaceLayout &&
+      current.frameworkThemes === capabilityRef.current.frameworkThemes
         ? current
         : capabilityRef.current,
     );

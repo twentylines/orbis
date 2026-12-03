@@ -15,9 +15,11 @@ import {
 import type { FrameworkMode } from '@runtipi/common/schemas/theme-framework-registry';
 import { resolveThemeFrameworkTokens } from '@runtipi/common/schemas/theme-framework-resolution';
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useId, useRef, useState } from 'react';
 import { frameworkCustomisationRequest, type FrameworkCustomisationSnapshot } from './framework-customisation-api';
+import { frameworkAppearanceKey } from './framework-packages';
+import { useFrameworkAppearance } from './framework-workspace-appearance';
 import './framework-customisation.css';
 
 const FrameworkLayoutPreview = lazy(() => import('./framework-layout-preview'));
@@ -139,17 +141,23 @@ function PreferencesForm({
   theme,
   signal,
   onClose,
+  accountId,
 }: {
   initial: FrameworkCustomisationSnapshot;
   theme: FrameworkThemeReference;
   signal: AbortSignal;
   onClose: () => void;
+  accountId: number;
 }) {
-  const { preferences } = useDesktopPreferences();
+  const { preferences, workspaceCapabilities } = useDesktopPreferences();
+  const client = useQueryClient();
+  const canApply = workspaceCapabilities?.frameworkThemes === true;
+  const framework = useFrameworkAppearance(accountId, canApply);
   const [snapshot, setSnapshot] = useState(initial);
   const presetId = useId();
   const [draft, setDraft] = useState(initial.values);
   const [status, setStatus] = useState('');
+  const [applyError, setApplyError] = useState('');
   const [showLayout, setShowLayout] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const { document } = snapshot;
@@ -168,6 +176,10 @@ function PreferencesForm({
       })
       .map(({ key }) => key),
   );
+  const isApplied =
+    framework.appearance?.mode === 'framework' &&
+    framework.appearance.document.id === theme.id &&
+    framework.appearance.document.version === theme.version;
 
   const mutation = useMutation({
     mutationFn: (kind: 'save' | 'reload') =>
@@ -178,6 +190,7 @@ function PreferencesForm({
       setSnapshot(next);
       setDraft(next.values);
       setStatus(kind === 'save' ? 'Theme settings saved.' : 'Saved settings loaded.');
+      if (canApply && kind === 'save') void client.invalidateQueries({ queryKey: frameworkAppearanceKey(accountId), exact: true });
     },
   });
 
@@ -276,6 +289,7 @@ function PreferencesForm({
           </Button>
         </div>
       ) : null}
+      {applyError ? <InlineFeedback>{applyError}</InlineFeedback> : null}
       <output aria-live="polite">
         {mutation.isPending ? (mutation.variables === 'reload' ? 'Loading saved settings…' : 'Saving settings…') : status}
       </output>
@@ -283,6 +297,27 @@ function PreferencesForm({
         <Button type="button" variant="outline" onClick={onClose}>
           Close
         </Button>
+        {canApply ? (
+          <Button
+            type="button"
+            loading={framework.pending}
+            disabled={isApplied || dirty || mutation.isPending || framework.appearance?.revision == null}
+            onClick={() => {
+              const expectedRevision = framework.appearance?.revision;
+              if (expectedRevision == null || dirty) return;
+              setApplyError('');
+              void framework.change({ expectedRevision, selection: { kind: 'framework', theme } }).then(
+                (appearance) => {
+                  if (appearance.mode === 'framework') onClose();
+                  else setApplyError('This layout could not be applied.');
+                },
+                (error: unknown) => setApplyError(error instanceof Error ? error.message : 'This layout could not be applied.'),
+              );
+            }}
+          >
+            {isApplied ? 'Layout active' : 'Use layout'}
+          </Button>
+        ) : null}
         {document.settings.length ? (
           <>
             <Button
@@ -339,5 +374,5 @@ export default function FrameworkCustomisation({
       </div>
     );
   if (sessionAbortSignal.aborted) return null;
-  return <PreferencesForm initial={query.data} theme={theme} signal={sessionAbortSignal} onClose={onClose} />;
+  return <PreferencesForm initial={query.data} theme={theme} signal={sessionAbortSignal} onClose={onClose} accountId={accountId} />;
 }

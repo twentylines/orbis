@@ -18,6 +18,8 @@ test('old and unknown backend capabilities never send new fields or mutate the c
   expect(preferencePayload(value, workspaceCapabilities(null))).toEqual({ workspace: { order: ['activity'] } });
   expect(preferencePayload(value, workspaceCapabilities('workspace-layout-v1 unknown'))).toEqual({ workspace: value.workspace });
   expect(preferencePayload(value, workspaceCapabilities('workspace-layout-v1 toolbar-order-v1'))).toEqual(value);
+  expect(workspaceCapabilities('framework-themes-v1').frameworkThemes).toBe(true);
+  expect(workspaceCapabilities('framework-themes-v2').frameworkThemes).toBe(false);
   expect(JSON.stringify(value)).toBe(before);
 });
 test('toolbar order accepts exactly the six movable actions, preserving the fixed brand outside its contract', () => {

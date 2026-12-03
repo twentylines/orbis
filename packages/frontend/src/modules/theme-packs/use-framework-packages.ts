@@ -1,6 +1,6 @@
 import { useUserContext } from '@/context/user-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { manageFrameworkPackage, readInstalledFrameworkThemes, type FrameworkPackageAction } from './framework-packages';
+import { frameworkAppearanceKey, manageFrameworkPackage, readInstalledFrameworkThemes, type FrameworkPackageAction } from './framework-packages';
 
 export function useFrameworkPackages(accountId: number, active: boolean) {
   const { sessionAbortSignal } = useUserContext();
@@ -13,6 +13,7 @@ export function useFrameworkPackages(accountId: number, active: boolean) {
     onSuccess: (data) => {
       if (sessionAbortSignal.aborted) return;
       client.setQueryData(queryKey, data);
+      if (data.runtimeAvailable) void client.invalidateQueries({ queryKey: frameworkAppearanceKey(accountId), exact: true });
     },
     onError: () => {
       if (!sessionAbortSignal.aborted) void client.invalidateQueries({ queryKey, exact: true });
