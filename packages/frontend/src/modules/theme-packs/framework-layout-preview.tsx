@@ -2,12 +2,12 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Switch } from '@/components/ui/Switch';
 import { useReducedMotion } from '@/desktop/motion-preferences';
-import { ThemeSoundEngine, createBrowserSoundTransport, type BrowserDecodedSound } from '@/modules/interface-theme/theme-sound-engine';
+import type { ThemeSoundEngine, BrowserDecodedSound } from '@/modules/interface-theme/theme-sound-engine';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import type { FrameworkSettingValue, FrameworkSettingValues } from '@runtipi/common/schemas/theme-framework-preferences';
 import type { FrameworkActionId } from '@runtipi/common/schemas/theme-framework-registry';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { frameworkAssetUrl } from './framework-layout-view';
+import { createFrameworkThemeSound } from './framework-theme-sound';
 import { FrameworkRenderer } from './framework-renderer';
 
 const destinations = [
@@ -28,17 +28,7 @@ function usePreviewSound(document: ThemeFrameworkDocument, audible: boolean) {
   }, [audible]);
   useEffect(() => {
     if (!document.sounds.some(({ asset, gain }) => asset && gain > 0)) return;
-    const sound = new ThemeSoundEngine(async (asset, signal) => {
-      const response = await fetch(frameworkAssetUrl(document, asset.id), {
-        credentials: 'same-origin',
-        redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      });
-      if (!response.ok || response.headers.get('Content-Type') !== asset.mime || response.headers.get('Content-Length') !== String(asset.bytes))
-        throw new Error('Theme audio is unavailable');
-      return response.arrayBuffer();
-    }, createBrowserSoundTransport);
-    sound.setTheme(document);
+    const sound = createFrameworkThemeSound(document);
     sound.setPreferences(!audibleSetting.current, 0.25);
     engine.current = sound;
     const sync = () => {
@@ -171,6 +161,7 @@ export default function FrameworkLayoutPreview({
     >
       <DialogContent
         presentation="scene"
+        data-theme-sound-preview=""
         className="framework-preview-dialog"
         onCloseAutoFocus={(event) => {
           const opener = restoreFocusTo.current;

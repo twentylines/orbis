@@ -103,7 +103,9 @@ Dismissal copies pending revisions into a dismissed set but never clears underly
 
 ## Sounds
 
-Versioned semantic events cover login/logout, control activation, navigation, notification levels, window actions and dialog open/close. Omitted bindings and built-in adapter bindings are silent. Bindings may select a declared local audio asset or explicitly silence an event; silence requires gain 0. Resolution requires prior host gesture unlock, no host mute and a valid host volume, and multiplies package gain by host volume. It does not play audio or fetch bytes. The future engine must own user gesture/autoplay handling, verified asset loading, mute/volume, privacy/accessibility and rate limiting; packages cannot override them. Login must remain silent until audio has legitimately been unlocked.
+Versioned semantic events cover login, logout, control activation, navigation, notification levels, window actions and dialog open and close. Omitted bindings and built-in adapter bindings are silent. A binding selects a declared local audio asset or explicitly silences the event with gain 0.
+
+Live theme sound starts disabled. An operator can enable it for their account in the current browser and adjust its volume under Customisation. The host unlocks audio on an eligible trusted interaction, limits requests and playback, and multiplies the theme gain by the selected volume. The host stops sound on mute, when the page is hidden, when the theme changes, and when the session ends. Login is silent whenever the browser lacks an audio unlock. The preview has its own temporary sound setting.
 
 ## Legacy preservation
 

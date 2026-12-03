@@ -6,6 +6,7 @@ import { waitForStartupWallpapers } from './wallpaper-ready';
 import { waitForWorkspaceReady } from './workspace-ready';
 import { startupPhaseDelay, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
 import { useThemeApplyStartup } from '@/modules/theme-packs/use-theme-apply-startup';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { ThemeApplyCover } from '@/modules/theme-packs/theme-apply-cover';
 import { showSetupSpace } from './sign-in-onboarding';
 import { completeResetStartup } from './reset-startup';
@@ -246,6 +247,9 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     else delete root.dataset.orbisWorkspaceEntrance;
     if (phase === 'revealing') window.dispatchEvent(new Event('orbis-startup-reveal'));
   }, [phase, homeLanding, workspaceEntrance]);
+  useLayoutEffect(() => {
+    if (phase === 'revealing' && sessionTransition === 'signing-in') publishThemeSound('session.login');
+  }, [phase, sessionTransition]);
   useLayoutEffect(() => {
     if (phase === 'complete') {
       completeResetStartup();

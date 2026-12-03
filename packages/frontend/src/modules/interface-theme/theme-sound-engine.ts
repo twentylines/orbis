@@ -1,6 +1,5 @@
-import { resolveThemeFrameworkSound } from '@runtipi/common/schemas/theme-framework-compatibility';
-import { frameworkSoundEventIds, type FrameworkSoundEventId } from '@runtipi/common/schemas/theme-framework-registry';
-import type { FrameworkAsset, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
+import type { FrameworkSoundEventId } from '@runtipi/common/schemas/theme-framework-registry';
+import type { FrameworkAsset } from '@runtipi/common/schemas/theme-framework-contract';
 import { validateThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-validation';
 
 type AudioAsset = Extract<FrameworkAsset, { kind: 'audio' }>;
@@ -22,7 +21,7 @@ const MAX_ACTIVE = 3;
 const MIN_INTERVAL_MS = 100;
 
 export class ThemeSoundEngine<T extends Decoded> {
-  private document: ThemeFrameworkDocument | null = null;
+  private sounds = new Map<FrameworkSoundEventId, { asset: AudioAsset; gain: number }>();
   private transport: SoundTransport<T> | null = null;
   private cache = new Map<string, T>();
   private active = new Set<() => void>();
@@ -46,7 +45,12 @@ export class ThemeSoundEngine<T extends Decoded> {
     const result = validateThemeFrameworkDocument(value);
     if (!result.valid) throw new TypeError('Invalid theme framework document');
     this.reset();
-    this.document = structuredClone(result.document);
+    const { assets, sounds } = structuredClone(result.document);
+    for (const { event, asset: id, gain } of sounds) {
+      if (!id || gain === 0) continue;
+      const asset = assets.find((entry) => entry.id === id);
+      if (asset?.kind === 'audio') this.sounds.set(event, { asset, gain });
+    }
   }
 
   private reset(): void {
@@ -54,6 +58,7 @@ export class ThemeSoundEngine<T extends Decoded> {
     this.controller.abort();
     this.controller = new AbortController();
     this.unlocked = false;
+    this.sounds.clear();
     this.cache.clear();
     for (const stop of this.active) stop();
     this.active.clear();
@@ -93,8 +98,7 @@ export class ThemeSoundEngine<T extends Decoded> {
 
   // Call synchronously from a trusted user gesture. Browser policy can still refuse it.
   async unlock(): Promise<boolean> {
-    if (this.disposed || !this.visible || this.muted || this.volume <= 0 || !this.document?.sounds.some((sound) => sound.asset && sound.gain > 0))
-      return false;
+    if (this.disposed || !this.visible || this.muted || this.volume <= 0 || this.sounds.size === 0) return false;
     const generation = this.generation;
     this.unlocked = false;
     try {
@@ -113,13 +117,9 @@ export class ThemeSoundEngine<T extends Decoded> {
   }
 
   async emit(event: FrameworkSoundEventId): Promise<Result> {
-    if (!frameworkSoundEventIds.includes(event) || !this.document || this.disposed) return 'silent';
-    const resolved = resolveThemeFrameworkSound(this.document, event, {
-      gestureUnlocked: this.unlocked && this.visible,
-      muted: this.muted,
-      volume: this.volume,
-    });
-    if (!resolved || resolved.asset.kind !== 'audio') return 'silent';
+    if (this.disposed || !this.unlocked || !this.visible || this.muted || this.volume <= 0) return 'silent';
+    const resolved = this.sounds.get(event);
+    if (!resolved) return 'silent';
     const transport = this.transport;
     if (!transport || !this.unlocked) return 'blocked';
     const time = this.now();
@@ -158,11 +158,9 @@ export class ThemeSoundEngine<T extends Decoded> {
       if (stale()) return 'stale';
       const startTime = this.now();
       if (!Number.isFinite(startTime) || startTime - this.lastStart < MIN_INTERVAL_MS || this.active.size >= MAX_ACTIVE) return 'limited';
-      const current = resolveThemeFrameworkSound(this.document, event, { gestureUnlocked: true, muted: this.muted, volume: this.volume });
-      if (!current) return 'stale';
       let stop: (() => void) | undefined;
       let ended = false;
-      stop = transport.play(buffer, current.gain, () => {
+      stop = transport.play(buffer, resolved.gain * this.volume, () => {
         ended = true;
         if (stop) this.active.delete(stop);
       });
@@ -180,7 +178,6 @@ export class ThemeSoundEngine<T extends Decoded> {
     if (this.disposed) return;
     this.disposed = true;
     this.reset();
-    this.document = null;
   }
 }
 

@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import toast, { resolveValue, useToaster, type Toast } from 'react-hot-toast';
 import { IconCheck, IconInfoCircle, IconLoader2, IconX } from '@tabler/icons-react';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import './orbis-toaster.css';
 
 export function OrbisToaster() {
@@ -90,6 +91,13 @@ export function OrbisToaster() {
 function NotificationCard({ item, reducedMotion, onDismiss }: { item: Toast; reducedMotion: boolean; onDismiss: (id: string) => void }) {
   const present = useIsPresent();
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
+  const kind = item.type;
+  useEffect(() => {
+    if (!present || kind === 'loading') return;
+    if (kind === 'error') publishThemeSound('notification.error');
+    else if (kind === 'success') publishThemeSound('notification.success');
+    else publishThemeSound(alert ? 'notification.warning' : 'notification.info');
+  }, [alert, kind, present]);
   const Icon = item.type === 'success' ? IconCheck : item.type === 'loading' ? IconLoader2 : IconInfoCircle;
   return (
     <motion.div

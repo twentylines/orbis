@@ -1,4 +1,5 @@
 import { endDesktopSessionEvent } from '@/components/startup/auth-session-navigation';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import {
   createContext,
   useCallback,
@@ -160,6 +161,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
       } else {
         const existing = latestState.current.windows.find((item) => item.request.urn === request.urn);
         if (existing && !permitsFrame(existing.request)) dispatch({ type: 'remove', urn: request.urn });
+        if (existing?.status !== 'visible' || !permitsFrame(existing.request)) publishThemeSound('window.open');
         for (const member of plan.requests) {
           if (member.urn !== request.urn) remember(member);
           captureOpener(member.urn);
@@ -382,6 +384,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                           return button?.querySelector<HTMLElement>(trayMemberSelector(item.request.urn)) ?? button;
                         }}
                         onPlace={(mode) => {
+                          if (mode === 'maximized' && item.mode !== mode) publishThemeSound('window.maximize');
                           const partner = [...launchableWindows]
                             .reverse()
                             .find(
@@ -404,12 +407,18 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                         onDetachChange={(detached) =>
                           setDetachedWindow((current) => (detached ? item.request.urn : current === item.request.urn ? null : current))
                         }
-                        onMinimize={() => dispatch({ type: 'minimize', urn: item.request.urn })}
+                        onMinimize={() => {
+                          publishThemeSound('window.minimize');
+                          dispatch({ type: 'minimize', urn: item.request.urn });
+                        }}
                         onMinimized={() => {
                           dispatch({ type: 'minimized', urn: item.request.urn });
                           if (!item.automatic && !parkedAppLayout(state, item.request.urn)) restoreFocus(item.request.urn, true);
                         }}
-                        onClose={() => dispatch({ type: 'close', urn: item.request.urn })}
+                        onClose={() => {
+                          publishThemeSound('window.close');
+                          dispatch({ type: 'close', urn: item.request.urn });
+                        }}
                         onRemoved={() => remove(item.request.urn, true)}
                         onAddressChange={(url) => dispatch({ type: 'address', urn: item.request.urn, previous: item.request.launchUrl, url })}
                         onTab={() => {

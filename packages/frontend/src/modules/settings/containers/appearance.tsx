@@ -16,11 +16,14 @@ import { AppOpeningSettings } from '@/desktop/app-opening-settings';
 import { presetLabels, visibleThemePresets } from '@/desktop/wallpaper-presets';
 import { AppearanceRange } from './appearance-controls';
 import { Button } from '@/components/ui/Button';
+import { Switch } from '@/components/ui/Switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import './appearance.css';
 import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-save';
 import { useUserContext } from '@/context/user-context';
+import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
+import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 
 const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> = {
   frost: 'Pale green',
@@ -83,11 +86,28 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
   );
 }
 
+function ThemeSoundSettings({ accountId }: { accountId: number }) {
+  const { enabled, volume, save } = useThemeSoundPreferences(accountId);
+  return (
+    <section className="appearance-section" aria-labelledby="appearance-theme-sounds" data-theme-sound-settings="">
+      <div>
+        <h2 id="appearance-theme-sounds">Theme sounds</h2>
+        <p>Allow supported themes to play sounds for this account in this browser.</p>
+      </div>
+      <div className="appearance-material-controls">
+        <Switch label="Play theme sounds" checked={enabled} onCheckedChange={(checked) => save(checked, volume)} />
+        {enabled ? <AppearanceRange label="Theme sound volume" value={volume} max={100} onChange={(next) => save(true, next)} /> : null}
+      </div>
+    </section>
+  );
+}
+
 export const Appearance = () => {
   const { preferences, activeThemePack, frameworkAppearanceMode, cacheAvailable, update, commit, reset, syncState, updateAppearance } =
     useDesktopPreferences();
   const themed = Boolean(activeThemePack) || frameworkAppearanceMode === 'framework';
   const { sessionAbortSignal } = useUserContext();
+  const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
   const [nameEdit, setNameEdit] = useState<{ draft: string; signal: AbortSignal } | null>(null);
   const [nameInvalid, setNameInvalid] = useState(false);
@@ -202,6 +222,7 @@ export const Appearance = () => {
       <div id="setting-theme-packs">
         <ThemePacksCatalogue />
       </div>
+      {frameworkAppearanceMode === 'framework' ? <ThemeSoundSettings accountId={user.id} /> : null}
       <section className="appearance-section" aria-labelledby="appearance-preset">
         <div>
           <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>

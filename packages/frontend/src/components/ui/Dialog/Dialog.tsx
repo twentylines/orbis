@@ -9,6 +9,7 @@ import { Button } from '../Button';
 import { InlineFeedback, type AlertProps } from '../Alert/Alert';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import './Dialog.css';
 
 export type Sizes = 'sm' | 'md' | 'lg' | 'xl';
@@ -150,6 +151,12 @@ const DialogContent = ({
   const opener = useRef<HTMLElement | null>(null);
   const focusFallback = useRef<HTMLElement | null>(null);
   const hasHeader = containsDialogHeader(children);
+  const audible = presentation !== 'anchored' && !('data-theme-sound-preview' in props);
+  useLayoutEffect(() => {
+    if (!visible || !open || !audible) return;
+    publishThemeSound('dialog.open');
+    return () => publishThemeSound('dialog.close');
+  }, [audible, open, visible]);
   if (!visible) return null;
   return (
     <DialogPortal>

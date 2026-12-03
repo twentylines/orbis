@@ -13,6 +13,7 @@ import { FrameworkCoreMount } from './framework-core-slots';
 import { FrameworkRenderer } from './framework-renderer';
 import { frameworkDefaultRequested, type FrameworkShellPalette } from './framework-shell-palette';
 import { useFrameworkAppearance, type WorkspaceTheme } from './framework-workspace-appearance';
+import { useLiveThemeSound } from './use-live-theme-sound';
 import './framework-workspace.css';
 
 const placements = ['shell.system-bar', 'shell.navigation', 'shell.workspace'] as const;
@@ -99,7 +100,9 @@ export default function FrameworkWorkspace({
   if (theme?.mode !== 'framework') return null;
   return (
     <AppliedWorkspace
+      key={accountId}
       theme={theme}
+      accountId={accountId}
       pending={framework.pending}
       onReady={onReady}
       onPresentation={present}
@@ -112,13 +115,22 @@ export default function FrameworkWorkspace({
   );
 }
 
-function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onReady, onPresentation }: Props) {
+function AppliedWorkspace({ theme, accountId, pending, onDefault, onLogout, onSetting, onReady, onPresentation }: Props & { accountId: number }) {
   const { preferences, resolvedMode } = useDesktopPreferences();
   const reduced = useReducedMotion();
   const navigate = useNavigate();
   const [panel, setPanel] = useState<'navigation' | 'session' | 'recovery' | 'logout' | null>(null);
   const [status, setStatus] = useState('');
   const document = useMemo(() => workspaceLayout(theme.document), [theme.document]);
+  const [presented, setPresented] = useState<ThemeFrameworkDocument | null>(null);
+  const present = useCallback(
+    (palette: FrameworkShellPalette | null) => {
+      setPresented(palette ? theme.document : null);
+      onPresentation(palette);
+    },
+    [onPresentation, theme.document],
+  );
+  useLiveThemeSound(theme.document, presented === theme.document, accountId);
 
   const open = useCallback((next: typeof panel) => {
     setStatus('');
@@ -187,7 +199,7 @@ function AppliedWorkspace({ theme, pending, onDefault, onLogout, onSetting, onRe
         requiredCore={placements}
         deferImages
         onReady={onReady}
-        onPresentation={onPresentation}
+        onPresentation={present}
         bindings={bindings}
         className="framework-workspace-projection"
         pending={null}

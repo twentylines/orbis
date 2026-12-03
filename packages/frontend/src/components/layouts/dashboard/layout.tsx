@@ -11,6 +11,7 @@ import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { FrameworkCoreSlots } from '@/modules/theme-packs/framework-core-slots';
 import { useFrameworkStartup } from '@/modules/theme-packs/framework-startup';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { SetupCaptureNotice } from '@/components/welcome/setup-capture-notice';
@@ -104,9 +105,8 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   }, []);
   useDockStartupReveal(desktop, !requiresOnboarding);
   const startupComplete = useStartupComplete();
-  const themeWorkspace =
-    isLoggedIn && user.operator === true && workspaceCapabilities?.frameworkThemes === true && !requiresOnboarding && !loggingOff;
-  const prepareTheme = themeWorkspace && workspaceCapabilities?.frameworkSelected === true && !startupComplete;
+  const themeWorkspace = isLoggedIn && user.operator === true && workspaceCapabilities?.frameworkThemes === true && !requiresOnboarding;
+  const prepareTheme = themeWorkspace && workspaceCapabilities?.frameworkSelected === true && !startupComplete && !loggingOff;
   const themeStartup = useFrameworkStartup(sessionEpoch, prepareTheme);
   const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
   const warmNavigation = useNavigationWarmup(preloadNavigation);
@@ -190,6 +190,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const handleLogout = async () => {
     if (leaving.current) return;
     leaving.current = true;
+    publishThemeSound('session.logout');
     toast.dismiss();
     setLoggingOff(true);
     rememberLogout(true);
@@ -388,7 +389,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
               }
               theme={
                 themeWorkspace &&
-                (prepareTheme || (startupComplete && (workspaceCapabilities?.frameworkSelected || themeStartup.selected))) &&
+                (prepareTheme || ((startupComplete || loggingOff) && (workspaceCapabilities?.frameworkSelected || themeStartup.selected))) &&
                 !themeStartup.timedOut ? (
                   <ErrorBoundary fallback={null} onError={themeStartup.ready}>
                     <Suspense fallback={null}>
