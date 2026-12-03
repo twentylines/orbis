@@ -178,6 +178,45 @@ export type FrameworkProjection = {
   revealFocus: true;
   wrap: 'words';
 };
+
+export function frameworkVisibleFrame(projection: FrameworkProjection, id: string): FrameworkRect | null {
+  if (projection.status !== 'resolved') return null;
+  const nodes = new Map(projection.nodes.map((node) => [node.id, node]));
+  const regions = new Map(projection.regions.map((region) => [region.parent, region]));
+  const path: FrameworkProjectedNode[] = [];
+  for (let node = nodes.get(id); node; node = node.parent === null ? undefined : nodes.get(node.parent)) {
+    if (path.length >= nodes.size) return null;
+    path.push(node);
+  }
+  if (path.at(-1)?.parent !== null) return null;
+
+  let parent = projection.viewport;
+  let visible = projection.viewport;
+  for (const node of path.reverse()) {
+    if (node.space === 'flow-content') {
+      const region = regions.get(node.parent);
+      if (!region) return null;
+      parent = { ...region.rect, x: parent.x + region.rect.x, y: parent.y + region.rect.y };
+      const clipped = intersectFrameworkRects(visible, parent);
+      if (!clipped) return null;
+      visible = clipped;
+    }
+    parent = { ...node.rect, x: parent.x + node.rect.x, y: parent.y + node.rect.y };
+    const clipped = intersectFrameworkRects(visible, parent);
+    if (!clipped) return null;
+    visible = clipped;
+  }
+  return visible;
+}
+
+function intersectFrameworkRects(left: FrameworkRect, right: FrameworkRect): FrameworkRect | null {
+  const x = Math.max(left.x, right.x);
+  const y = Math.max(left.y, right.y);
+  const width = Math.min(left.x + left.width, right.x + right.width) - x;
+  const height = Math.min(left.y + left.height, right.y + right.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
 function finite(value: number, min: number, max: number): boolean {
   return Number.isFinite(value) && value >= min && value <= max;
 }

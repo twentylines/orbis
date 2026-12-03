@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createFrameworkMeter, frameworkFontFamily } from './framework-layout-measure';
 import { frameworkAssetUrl, FrameworkLayoutView, type FrameworkLayoutBindings } from './framework-layout-view';
+import { applyFrameworkOverlayRegions, frameworkOverlayRegions } from './framework-overlay-placement';
 import { frameworkVariantTokens, type FrameworkShellPalette } from './framework-shell-palette';
 
 type Props = {
@@ -231,6 +232,12 @@ export function FrameworkRenderer({
   const missingCore = projected && requiredCore?.some((id) => !projected.nodes.some((node) => node.id === id));
   const rejected = Boolean(!computed || font.failed || failedAsset === document || (current && projected?.status !== 'resolved') || missingCore);
   const waiting = !font.ready || !current;
+  useLayoutEffect(() => {
+    if (!onPresentation || !projected || waiting || rejected || paintedVersion !== version) return;
+    const root = window.document.documentElement;
+    applyFrameworkOverlayRegions(root, frameworkOverlayRegions(projected));
+    return () => applyFrameworkOverlayRegions(root);
+  }, [onPresentation, projected, waiting, rejected, paintedVersion, version]);
   useLayoutEffect(() => {
     const target = viewport.current;
     if ((!onReady && !onPresentation) || !target) return;

@@ -29,6 +29,7 @@ import {
 } from './theme-framework-registry.js';
 import { validateThemeFrameworkDocument } from './theme-framework-validation.js';
 import {
+  frameworkVisibleFrame,
   resolveThemeFrameworkTokens,
   resolveThemeFrameworkIcon,
   resolveThemeFrameworkLayout,
@@ -773,6 +774,30 @@ describe('executable mode, condition, token and icon resolution', () => {
 });
 
 describe('protected core layout projection', () => {
+  test('placed overlay frames respect the reserved viewport and ancestor scroll clips', () => {
+    const original = resolveThemeFrameworkLayout(document(), [], host());
+    const dialog = original.nodes.find(({ id }) => id === 'layer.dialogs')!;
+    const notice = original.nodes.find(({ id }) => id === 'layer.notifications')!;
+    const projection = {
+      ...original,
+      viewport: { x: 18, y: 22, width: 900, height: 500 },
+      nodes: [
+        { ...dialog, id: 'theme.overlay-group', rect: { x: 80, y: 250, width: 500, height: 220 } },
+        { ...dialog, parent: 'theme.overlay-group', rect: { x: 15, y: 30, width: 450, height: 170 } },
+        { ...dialog, id: 'theme.hidden-frame', parent: 'theme.overlay-group', rect: { x: 15, y: 210, width: 450, height: 170 } },
+        { ...notice, space: 'anchor' as const, rect: { x: 700, y: 40, width: 150, height: 200 } },
+      ],
+      regions: [
+        { ...original.regions[0]!, parent: null, rect: { x: 20, y: 40, width: 780, height: 380 } },
+        { ...original.regions[0]!, parent: 'theme.overlay-group', rect: { x: 8, y: 28, width: 484, height: 180 } },
+      ],
+    };
+    expect(frameworkVisibleFrame(projection, 'layer.dialogs')).toEqual({ x: 141, y: 370, width: 450, height: 72 });
+    expect(frameworkVisibleFrame(projection, 'layer.notifications')).toEqual({ x: 718, y: 62, width: 150, height: 200 });
+    expect(frameworkVisibleFrame(projection, 'theme.hidden-frame')).toBeNull();
+    expect(frameworkVisibleFrame(projection, 'unknown')).toBeNull();
+  });
+
   test('core order, resize, flow and grouping produce actual declarative geometry', () => {
     const value = document();
     const layout = value.layouts[2]!;

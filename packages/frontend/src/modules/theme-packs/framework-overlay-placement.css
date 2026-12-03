@@ -1,0 +1,69 @@
+/* The dialog remains in the native portal and keeps its modal focus scope. */
+html[data-orbis-framework][data-framework-dialog-region]
+.modal-content.orbis-dialog-content[data-presentation="dialog"]:not([data-theme-sound-preview]) {
+  top: var(--orbis-overlay-dialog-y);
+  right: calc(100% - var(--orbis-overlay-dialog-x) - var(--orbis-overlay-dialog-width));
+  bottom: calc(100% - var(--orbis-overlay-dialog-y) - var(--orbis-overlay-dialog-height));
+  left: var(--orbis-overlay-dialog-x);
+  width: var(--orbis-overlay-dialog-width);
+  min-width: 0;
+  height: fit-content;
+  max-height: var(--orbis-overlay-dialog-height);
+  margin: auto;
+  transform: none;
+}
+
+html[data-orbis-framework][data-framework-dialog-region][data-framework-variants~="surface.dialog:sheet"]
+  .modal-content.orbis-dialog-content[data-presentation="dialog"]:not([data-theme-sound-preview]) {
+  margin-bottom: 0;
+  transform-origin: center bottom;
+}
+
+html[data-orbis-framework][data-framework-dialog-region]
+  .orbis-dialog-content[data-presentation="dialog"]:not([data-theme-sound-preview])[data-state="open"] {
+  animation-name: framework-placed-dialog-in;
+}
+
+html[data-orbis-framework][data-framework-dialog-region]
+  .orbis-dialog-content[data-presentation="dialog"]:not([data-theme-sound-preview])[data-state="closed"] {
+  animation-name: framework-placed-dialog-out;
+}
+
+@keyframes framework-placed-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes framework-placed-dialog-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+}
+
+html[data-orbis-framework][data-framework-notice-region] .orbis-notifications {
+  top: var(--orbis-overlay-notice-y);
+  right: auto;
+  left: var(--orbis-overlay-notice-x);
+  width: min(420px, var(--orbis-overlay-notice-width));
+  max-height: var(--orbis-overlay-notice-height);
+  margin: 0;
+}
+
+html[data-orbis-framework][data-framework-notice-region] .orbis-notification-message {
+  max-height: max(44px, calc(var(--orbis-overlay-notice-height) - 48px));
+}
+
+html[data-orbis-framework]:is([data-framework-dialog-region], [data-framework-notice-region]) .orbis-notifications {
+  z-index: 1099;
+}

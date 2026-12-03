@@ -257,7 +257,8 @@ export class CapsulesService {
     });
     const active = { id, abort, done };
     this.active = active;
-    const cancelled = () => input.destroy(new Error('Capture upload cancelled.'));
+    // Cancellation can arrive before the async iterator starts listening to the stream.
+    const cancelled = () => input.destroy();
     combined.addEventListener('abort', cancelled, { once: true });
     let release: (() => void) | undefined;
     let disk: (() => void) | undefined;
@@ -273,6 +274,7 @@ export class CapsulesService {
       file = await fs.open(destination, 'wx', 0o600);
       job.status = 'running';
       await this.save(job);
+      combined.throwIfAborted();
       job.totalBytes = total;
       const digest = createHash('sha256');
       for await (const raw of input) {
@@ -290,6 +292,7 @@ export class CapsulesService {
       }
       if (job.completedBytes !== total) throw fail();
       await file.sync();
+      combined.throwIfAborted();
       job.bytes = total;
       job.sha256 = digest.digest('hex');
       job.status = 'uploaded';
@@ -299,14 +302,18 @@ export class CapsulesService {
       job.status = combined.aborted ? 'cancelled' : 'failed';
       await fs.rm(destination, { force: true });
       await this.save(job).catch(() => undefined);
+      if (combined.aborted) throw new Error('Capture upload cancelled.', { cause: combined.reason });
       throw error;
     } finally {
-      await file?.close();
       combined.removeEventListener('abort', cancelled);
-      disk?.();
-      release?.();
-      if (this.active === active) this.active = undefined;
-      finish();
+      try {
+        await file?.close();
+      } finally {
+        disk?.();
+        release?.();
+        if (this.active === active) this.active = undefined;
+        finish();
+      }
     }
   }
   async review(id: string, ownerId: number, request: Request, credentials: Credentials, passphrase: string) {

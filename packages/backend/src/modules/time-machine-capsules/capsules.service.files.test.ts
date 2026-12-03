@@ -71,6 +71,41 @@ it('cancels an in-flight upload on shutdown and removes its incomplete cipher', 
   expect((await service.list(7)).jobs[0]?.status).toBe('cancelled');
   await expect(fs.stat(path.join(root, 'backups/capsules', job.id, 'capsule.orbis-tm'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
+it('cancels during job publication before the stream iterator starts', async () => {
+  const job = await service.createImport(7, request, credentials);
+  const dir = path.join(root, 'backups/capsules', job.id);
+  const input = new PassThrough();
+  const iterator = vi.spyOn(input, Symbol.asyncIterator);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const rename = fs.rename.bind(fs);
+  let paused = false;
+  const publication = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+    if (!paused && destination === path.join(dir, 'job.json')) {
+      paused = true;
+      entered.resolve();
+      await resume.promise;
+    }
+    await rename(source, destination);
+  });
+  const upload = service.upload(job.id, 7, input, '1024', new AbortController().signal).catch((error: unknown) => error);
+  try {
+    await entered.promise;
+    const stopped = service.onModuleDestroy();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(input.destroyed).toBe(true);
+    expect(iterator).not.toHaveBeenCalled();
+    resume.resolve();
+    await stopped;
+    expect(await upload).toMatchObject({ message: 'Capture upload cancelled.' });
+    expect((await service.list(7)).jobs[0]?.status).toBe('cancelled');
+    await expect(fs.stat(path.join(dir, 'capsule.orbis-tm'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    resume.resolve();
+    await upload;
+    publication.mockRestore();
+  }
+});
 it('holds interrupted verification and clears only its recognized private plaintext staging after restart', async () => {
   const job = await service.createImport(7, request, credentials);
   const dir = path.join(root, 'backups/capsules', job.id);

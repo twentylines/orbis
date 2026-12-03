@@ -73,6 +73,12 @@ The result contains `viewport`, immutable `escapes`, projected `nodes` and per-p
 
 Callers must implement this coordinate/scroll hierarchy exactly. Painting flow-content coordinates directly into the viewport would violate the contract. The host retains word wrapping, logical reading order, keyboard reveal, protected-layer order, accessible targets and non-overlap. Unreflowable words/core content, impossible group headings, oversized content or projection work beyond 8,192 node measurements produce `status: "host-fallback"` with no accepted themed nodes/regions. Existing escape reservations remain available when they were measurable; invalid trusted measurements throw. A fallback result is not successful themed layout support for that input.
 
+### Dialog and notification placement
+
+A root `host` placement keeps the ordinary Orbis location for dialogs or notifications. A placed layer uses its visible projected frame after the layout resolves. Group and flow clips constrain that frame. Orbis can expand a small frame within the safe viewport to give actual content room to wrap and scroll. If the frame has no visible area after reflow, dialogs use the safe viewport and notices move to its top right. Overlay placement updates with the responsive layout and stays fixed while the theme's content scrolls.
+
+Ordinary dialogs and notification cards keep their native portals, focus behavior and actions. A dialog sheet sits at the bottom of its usable region. Full-screen scenes and pointer-anchored action confirmations use their own presentation. A modal takes precedence over placed notifications, and the projected region stays clear of the permanent escape controls.
+
 The algorithm is renderer-independent. Its synthetic measurement tests do not establish browser font layout, live component integration, focus behaviour, screen-reader order, contrast, animation or native accessibility. Runtime integration must verify these independently before enabling packages.
 
 ## Tokens, modes and Customisation

@@ -16,6 +16,7 @@ import { useFrameworkAppearance, type WorkspaceTheme } from './framework-workspa
 import { useLiveThemeSound } from './use-live-theme-sound';
 import './framework-workspace.css';
 import './framework-native-chrome.css';
+import './framework-overlay-placement.css';
 
 const placements = ['shell.system-bar', 'shell.navigation', 'shell.workspace'] as const;
 const routes: Partial<Record<FrameworkActionId, string>> = {
