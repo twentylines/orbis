@@ -14,7 +14,7 @@ const hasHeader = (request: Request, header: string) => request.headers[header] 
 const hasCloudflareHeaders = (request: Request) =>
   hasHeader(request, 'cf-ray') || hasHeader(request, 'cf-connecting-ip') || hasHeader(request, 'cf-visitor');
 
-const getRequestOrigin = (request: Request) => {
+export const getRequestOrigin = (request: Request) => {
   const host = firstHeaderValue((request.headers['x-forwarded-host'] as string) ?? request.headers.host)?.toLowerCase();
   const proto = firstHeaderValue(request.headers['x-forwarded-proto'] as string)?.toLowerCase() ?? request.protocol;
 

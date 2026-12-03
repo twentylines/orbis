@@ -46,7 +46,21 @@ export function decodeOperationContinuity(raw: string | null, now = Date.now()):
       return null;
     if (
       value.corePhase !== undefined &&
-      (!value.targetTag || !['downloading', 'updating', 'offline', 'checking', 'failed', 'ready', 'returned'].includes(value.corePhase))
+      (!value.targetTag ||
+        ![
+          'preparing',
+          'downloading',
+          'updating-sentinel',
+          'updating-host',
+          'updating',
+          'offline',
+          'starting',
+          'checking',
+          'recovering',
+          'failed',
+          'ready',
+          'returned',
+        ].includes(value.corePhase))
     )
       return null;
     if (!['restore', 'update', 'downgrade'].includes(value.operation)) return null;

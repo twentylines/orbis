@@ -1,7 +1,5 @@
 import { SystemToolbar } from '@/desktop/system-toolbar';
 import { workspaceEditingEvent } from '@/desktop/workspace-layout';
-import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
-import { UpdateDownloadProgress } from '@/components/recovery-progress/update-download-progress';
 import { StartupSurface } from '@/components/startup/startup-surface';
 import { useStartupComplete, useStartupSession } from '@/components/startup/startup-boundary';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
@@ -40,6 +38,7 @@ import { OrbisUpdateIcon, OrbisUpdateNotice } from '@/desktop/orbis-update-notic
 import { revealPageFocus } from '@/desktop/window-viewport';
 import { ClusterConnection, ClusterProvider, ClusterServerLabel, ClusterSwitcher } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
+import { TailscaleAccessControl } from '@/desktop/tailscale-access';
 import { IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
@@ -137,17 +136,29 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
       if (active instanceof HTMLElement && active.closest('#desktop-content')) revealPageFocus(active);
     };
     measure();
+    let resizeFrame = 0;
+    let observedDockHeight: number | undefined;
+    const scheduleMeasure = () => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        const height = observedDockHeight;
+        observedDockHeight = undefined;
+        measure(height);
+      });
+    };
     const observer = new ResizeObserver((entries) => {
       const dockEntry = entries.find((entry) => entry.target === element);
-      measure(dockEntry ? (dockEntry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight) : dockHeight);
+      if (dockEntry) observedDockHeight = dockEntry.borderBoxSize?.[0]?.blockSize;
+      scheduleMeasure();
     });
     observer.observe(element, { box: 'border-box' });
     if (bar) observer.observe(bar);
-    const onResize = () => measure(dockHeight);
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', scheduleMeasure);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(resizeFrame);
+      window.removeEventListener('resize', scheduleMeasure);
       if (previous) root.style.setProperty(property, previous);
       else root.style.removeProperty(property);
       if (previousBar) root.style.setProperty(barProperty, previousBar);
@@ -275,6 +286,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                     <>
                       <ClusterConnection />
                       <ClusterSwitcher />
+                      <TailscaleAccessControl />
                     </>
                   ),
                   logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
@@ -336,7 +348,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                           return;
                         if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
                       }}
-                      prefetch={preloadNavigation ? 'render' : 'intent'}
+                      prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
                       onPointerEnter={() => warmNavigation(path)}
                       onTouchStart={() => warmNavigation(path)}
                       onFocus={(event) => {
@@ -377,7 +389,7 @@ function DesktopLogoutButton({ disabled, onClick }: { disabled: boolean; onClick
 }
 
 function RestartUpdateCover() {
-  const { watch, departing, packageJob, unavailable, restart } = useHostUpdateWatch();
+  const { packageJob, unavailable, restart } = useHostUpdateWatch();
   const { preferences } = useDesktopPreferences();
   const [restartId, setRestartId] = useState<string | null>(null);
   const restartActive = restart?.job?.state === 'restarting';
@@ -404,30 +416,6 @@ function RestartUpdateCover() {
         completing={finished}
         revealing={finished}
         overlay
-      />
-    );
-  }
-  if (coreWatchIsActive(watch) && watch) {
-    const stage =
-      watch.phase === 'downloading'
-        ? 'Downloading files'
-        : watch.phase === 'offline'
-          ? 'Restarting Orbis'
-          : watch.phase === 'checking'
-            ? 'Starting Orbis'
-            : watch.phase === 'ready' || watch.phase === 'returned'
-              ? 'Starting Orbis'
-              : 'Installing update';
-    return (
-      <RecoveryScene
-        title={`Orbis ${watch.phase === 'returned' ? watch.returnedTag : watch.targetTag}`}
-        status={watch.phase === 'downloading' && watch.download ? undefined : stage}
-        progressContent={watch.phase === 'downloading' && watch.download ? <UpdateDownloadProgress value={watch.download} /> : undefined}
-        active={watch.phase !== 'ready' && watch.phase !== 'returned'}
-        departing={departing}
-        variant={watch.operation ?? 'update'}
-        indicator={['offline', 'checking', 'ready', 'returned'].includes(watch.phase) ? 'restart' : 'progress'}
-        footer="Applications keep running during this Orbis operation."
       />
     );
   }

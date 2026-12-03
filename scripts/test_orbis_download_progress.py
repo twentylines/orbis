@@ -43,7 +43,7 @@ class DownloadProgressTests(unittest.TestCase):
         self.event(layer("a", "Downloading", 25, 100))
         self.assertIsNone(self.output[-1]["totalBytes"])
         self.event(layer("b", "Downloading", 10, 50))
-        self.assertEqual((self.output[-1]["currentBytes"], self.output[-1]["totalBytes"]), (35, 150))
+        self.assertEqual((self.output[-1]["currentBytes"], self.output[-1]["totalBytes"]), (35, None))
         self.event(layer("a", "Downloading", 20, 100))
         self.assertEqual(self.output[-1]["currentBytes"], 35)
         self.event(layer("a", "Download complete"))
@@ -61,6 +61,24 @@ class DownloadProgressTests(unittest.TestCase):
         self.assertFalse(final["alreadyCached"])
         self.assertEqual((final["layersComplete"], final["layersTotal"]), (3, 3))
         self.assertEqual([p["currentBytes"] for p in self.output], sorted(p["currentBytes"] for p in self.output))
+
+    def test_late_layer_announcements_do_not_publish_a_partial_denominator(self):
+        self.event(layer("a", "Downloading", 5, 5))
+        self.event(layer("a", "Download complete"))
+        self.assertEqual(self.output[-1]["phase"], "downloading")
+        self.event(layer("a", "Extracting", 30, 40))
+        self.assertEqual(self.output[-1]["phase"], "extracting")
+        self.event(layer("b", "Pulling fs layer"))
+        self.assertEqual(self.output[-1]["phase"], "downloading")
+        self.event(layer("b", "Downloading", 8, 20))
+        self.event(layer("a", "Pull complete"))
+        self.event(layer("b", "Pull complete"))
+        self.assertTrue(all(not item["totalKnown"] for item in self.output))
+
+        self.event(SUCCESS)
+        self.tracker.finish()
+        self.assertEqual((self.output[-1]["currentBytes"], self.output[-1]["totalBytes"]), (25, 25))
+        self.assertTrue(self.output[-1]["totalKnown"])
 
     def test_total_remains_unknown_when_a_download_size_is_missing(self):
         self.event(layer("a", "Downloading", 17))

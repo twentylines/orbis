@@ -3,7 +3,7 @@ import { installRecoveryReviewSchema } from '@runtipi/common/schemas/install-rec
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppInstallRecoveryNotice } from './app-operations';
 
-const base = { appUrn: 'demo:store', sampledAt: '2026-11-21T00:00:00Z' };
+const base = { appUrn: 'demo:store', sampledAt: '2026-11-21T00:00:00.000Z' };
 
 test('keeps regular operations free of an install recovery notice when no hold is observed', () => {
   const review = installRecoveryReviewSchema.assert({ ...base, state: 'clear', hold: null });

@@ -15,6 +15,7 @@ import { stringify, parse } from 'yaml';
 import { withAppRepositoryCustody } from '../app-store-lock';
 import { AppStoreFilesManager } from '../app-store-files-manager';
 import { assertUmbrelRuntimeAccess, parseUmbrelYaml, translateUmbrelApp } from '../umbrel-catalog';
+import { loadUmbrelPackage, readUmbrelFile } from '../umbrel-package';
 
 const urn = 'recipe:umbrel' as AppUrn;
 const manifest = {
@@ -262,6 +263,67 @@ async function packageFiles(directory: string) {
   await write(path.join(directory, 'data', 'initial.txt'), 'first-run scaffold');
 }
 describe('Umbrel catalog integration', () => {
+  it('reserves only the size of a small package file plus the growth check', async () => {
+    const { repository } = managers();
+    const file = path.join(repository, 'data', 'initial.txt');
+    const bytes = 'first-run scaffold';
+    await write(file, bytes);
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      expect((await readUmbrelFile(file, 4 * 1024 * 1024)).toString()).toBe(bytes);
+      expect(alloc).toHaveBeenCalledWith(Buffer.byteLength(bytes) + 1);
+      expect(alloc).not.toHaveBeenCalledWith(4 * 1024 * 1024 + 1);
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+
+  it('rejects a package file that changes size during capture', async () => {
+    const { repository } = managers();
+    const file = path.join(repository, 'data', 'initial.txt');
+    await write(file, 'a');
+    const open = fs.promises.open.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await open(...args);
+      const read = handle.read.bind(handle);
+      vi.spyOn(handle, 'read').mockImplementationOnce(async (...readArgs) => {
+        await write(file, 'became larger');
+        return read(...readArgs);
+      });
+      return handle;
+    });
+    try {
+      await expect(readUmbrelFile(file, 1024)).rejects.toThrow('changed during capture');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reads identical catalogue metadata and hashes without retaining the install payload', async () => {
+    const { store, repository } = managers();
+    const details = 'The full catalogue description.';
+    await packageFiles(repository);
+    await write(path.join(repository, 'umbrel-app.yml'), stringify({ ...manifest, description: details }));
+    for (let index = 0; index < 64; index++) {
+      await write(path.join(repository, 'data', `fixture-${index}.txt`), 'a'.repeat(64));
+    }
+    const captured = await loadUmbrelPackage(repository, urn);
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      const metadata = await loadUmbrelPackage(repository, urn, undefined, false, { retainAssets: false });
+      expect(alloc.mock.calls.filter(([size]) => size === 65)).toHaveLength(64);
+      expect(alloc).not.toHaveBeenCalledWith(4 * 1024 * 1024 + 1);
+      expect(captured.assets.size).toBe(65);
+      expect(metadata.assets.size).toBe(0);
+      expect(metadata.info).toEqual(captured.info);
+      expect(metadata.compose).toEqual(captured.compose);
+    } finally {
+      alloc.mockRestore();
+    }
+    expect((await store.getAppInfoFromAppStore(urn))?.description).toBe(details);
+    expect(await store.getAppInfoFromAppStore(urn, { includeDescription: false })).toEqual({ ...captured.info, description: '' });
+  });
+
   it('detects root catalogs and installs Orbis config/Compose/data while preserving source and revisions', async () => {
     const { store, installed, repository } = managers();
     await packageFiles(repository);

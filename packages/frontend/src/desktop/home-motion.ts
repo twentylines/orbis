@@ -2,17 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { prefersReducedMotion } from './motion-setting';
 import { dockMotionDuration, sectionMotionEasing } from './section-motion-geometry';
 
-const tileSelector = [
-  '.workspace-heading',
-  '.workspace-widget',
-  '.workspace-apps > .workspace-section-heading',
-  '.workspace-app-entry',
-  '.workspace-apps .workspace-message',
-  '.workspace-editor',
-  '.workspace-all-hidden',
-  '.cluster-home > *',
-].join(', ');
-const openingSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
+const tileSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
 
 export function useHomeMotion(key: string, active: boolean, startupStyle: boolean, direction: number) {
   const entrance = useRef({ key, direction });
@@ -32,15 +22,10 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       const view = root.querySelector<HTMLElement>('.desktop-view-home');
       if (!view) return;
       view.dataset.homeEntry = key;
-      const tiles = [...view.querySelectorAll<HTMLElement>(openingSelector)].filter((tile) => {
-        const parent = tile.parentElement?.closest(openingSelector);
+      const tiles = [...view.querySelectorAll<HTMLElement>(tileSelector)].filter((tile) => {
+        const parent = tile.parentElement?.closest(tileSelector);
         return !entered.has(tile) && (!parent || !view.contains(parent));
       });
-      if (opening) {
-        for (const entry of view.querySelectorAll<HTMLElement>('.workspace-app-entry')) {
-          if (!entered.has(entry)) tiles.push(entry);
-        }
-      }
       if (!tiles.length) return;
       const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
       const now = document.timeline?.currentTime;
@@ -49,14 +34,11 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       const viewBounds = opening ? view.getBoundingClientRect() : null;
       const positions = tiles.map((tile) => {
         const bounds = viewBounds ? tile.getBoundingClientRect() : null;
-        const app = tile.classList.contains('workspace-app-entry');
         return {
           tile,
-          app,
           delay:
             bounds && viewBounds
-              ? (app ? 95 : 0) +
-                Math.min(
+              ? Math.min(
                   140,
                   Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
                     Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
@@ -64,24 +46,24 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
               : 0,
         };
       });
-      for (const { tile, app, delay } of positions) {
+      for (const { tile, delay } of positions) {
         entered.add(tile);
         if (typeof tile.animate !== 'function') continue;
         // Opacity on a widget ancestor clips its children's backdrop sampling
         // until the animation ends. Keep the glass at full opacity while moving.
-        const fade = app || tile.classList.contains('workspace-heading');
+        const fade = tile.classList.contains('workspace-heading');
         const animation = tile.animate(
           opening
             ? [
                 {
                   ...(fade ? { opacity: 0 } : {}),
-                  transform: `perspective(1100px) translate3d(${app ? distance * 0.55 : distance}px, 12px, -32px) rotateY(-6deg)`,
+                  transform: `perspective(1100px) translate3d(${distance}px, 12px, -32px) rotateY(-6deg)`,
                 },
                 { ...(fade ? { opacity: 1 } : {}), transform: 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' },
               ]
             : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
           {
-            duration: opening ? (app ? 780 : 920) : dockMotionDuration,
+            duration: opening ? 920 : dockMotionDuration,
             delay,
             easing: opening ? 'cubic-bezier(.18, .72, .24, 1)' : sectionMotionEasing,
             fill: 'backwards',

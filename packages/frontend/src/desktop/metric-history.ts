@@ -3,11 +3,11 @@ import type { MetricHistory, MetricHistoryRange } from '@runtipi/common/schemas'
 import { useWindowVisible } from './window-visibility';
 import { useServerPath } from './cluster-data';
 
-export const useMetricHistory = (range: MetricHistoryRange) => {
+export const useMetricHistory = (range: MetricHistoryRange, enabled: boolean) => {
   const visible = useWindowVisible();
   const path = useServerPath()(`/api/system/history?range=${range}`);
   return useQuery<MetricHistory>({
-    enabled: visible,
+    enabled: visible && enabled,
     queryKey: ['metric-history', path],
     queryFn: async ({ signal }) => {
       const response = await fetch(path, { credentials: 'include', signal });

@@ -25,17 +25,35 @@ PYTHON = Path('/usr/bin/python3')
 INSTALLED_ROOT = Path('/opt/orbis-sentinel')
 INSTALLED_STATE = Path('/var/lib/orbis-sentinel')
 RECOVERY_TAILSCALE_TEMPLATE = 'packaging/systemd/orbis-sentinel-recovery-tailscale@.service'
+RECOVERY_HTTPS_INPUT = Path('/etc/orbis/recovery-https')
+RECOVERY_HTTPS_COMMAND = '--prepare-recovery-https'
+LOCAL_RECOVERY_HTTPS_COMMAND = '--prepare-local-recovery-https'
+LOCAL_RECOVERY_ACTIVATE_COMMAND = '--activate-local-recovery-https'
+RECOVERY_MAINTENANCE_COMMAND = '--enable-recovery-certificate-maintenance'
+RECOVERY_LAYOUT_COMMAND = '--migrate-recovery-credential-layout'
+RECOVERY_RUNTIME_COMMAND = '--adopt-recovery-runtime'
+LOCAL_RECOVERY_HTTPS_REQUEST = 'orbis.sentinel-recovery-https-request.v4'
+LOCAL_RECOVERY_HTTPS_PROFILE = {'schema': 'orbis.sentinel-recovery-https-edge.v1', 'origin': 'https://localhost:9443',
+                                'bind': '127.0.0.1', 'allow': '127.0.0.0/8', 'upstreamPort': 9444}
+RECOVERY_HTTPS_APPROVAL = 'orbis.sentinel-recovery-https-approval.v1'
+TAILSCALE_RECOVERY_HTTPS_INPUT = Path('/etc/orbis-sentinel/recovery-tailscale-https')
+TAILSCALE_RECOVERY_HTTPS_COMMAND = '--prepare-tailscale-recovery-https'
+RECOVERY_TAILSCALE_INPUT = Path('/etc/orbis-sentinel/recovery-tailscale')
+RECOVERY_TAILSCALE_COMMAND = '--apply-recovery-tailscale-relay'
+RECOVERY_TAILSCALE_RESULT = 'orbis.sentinel-recovery-tailscale-relay-result.v1'
+RECOVERY_TAILSCALE_BOOT_COMMAND = '--enable-recovery-tailscale-boot'
+RECOVERY_TAILSCALE_BOOT_RESULT = 'orbis.sentinel-recovery-tailscale-boot-result.v1'
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
-TOOLKIT_COMMIT = '3149cf10713fb567fffa6b05a2c20e17efc2e4c0'
+TOOLKIT_COMMIT = 'a3a9563ed4c9db58df0da8939d42ff72492053d8'
 TOOLKIT = {
     'activate_release.py': (74801, 'd14e979d3fa7ead73ca836472e72d58c1cda573b38a1e371ff69fb5b781d4772'),
     'verify_release.py': (14462, '9461fb041d055bbae13cc3ce48f3daf09ff8835ceedb8a77c4bf15c237137629'),
-    'stage_release.py': (23385, '4d4d52bfbfcc5891d6b1d17da9e14c7ff6c1559aa59e19db7aec5ae28adc50b2'),
+    'stage_release.py': (25866, '4955cf2efd71f36667e8f861565441574b31af8acbf953dfdfecae3f8c7c9c8a'),
     'bootstrap_verifier.py': (13977, '965002f855e940446951d27a2bd44a37043efa692d3e4ba56473bd5525de6e6c'),
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
 # The coordinated updater reads this identity without importing the target script.
-RELEASE = {'version': '0.1.0-dev.27', 'sha256': 'c4e242be43d7adffb311191950aa6a565ffcc183791e52fcad354264c8e8c0a8', 'sourceCommit': '3149cf10713fb567fffa6b05a2c20e17efc2e4c0'}
+RELEASE = {'version': '0.1.0-dev.30', 'sha256': 'b215a18fb07381b4bd2fd086820afeaf4d795ad5e5fad4d44d7690a77304397a', 'sourceCommit': 'a3a9563ed4c9db58df0da8939d42ff72492053d8'}
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
 _RETENTIONS = weakref.WeakKeyDictionary()
@@ -1617,6 +1635,245 @@ def review_host_source(operation, selection_directory, copy_sha):
             or not re.fullmatch(r'[a-f0-9]{64}', review['planSha256'])):
         raise SentinelInstallError(f'Sentinel returned an invalid review for operation {operation}; inspect the retained plan')
     return review
+
+
+def _recovery_command_available(launcher, command):
+    runtime = launcher.parent.parent / 'src/orbis_sentinel/runtime.py'
+    body = _file(runtime, None, None, mode=0o644, maximum=1024 * 1024, read_body=True)
+    return any(isinstance(node, ast.Constant) and node.value == command for node in ast.walk(ast.parse(body)))
+
+
+def supports_local_recovery_preparation():
+    with _installed_review_launcher() as launcher:
+        return _recovery_command_available(launcher, LOCAL_RECOVERY_HTTPS_COMMAND)
+
+
+def _installed_recovery_command(command, input_path, arguments, *, timeout, allowed_exits=(0,)):
+    with _installed_review_launcher() as launcher, Directory(input_path, private=True) as inputs:
+        if not _recovery_command_available(launcher, command):
+            return None
+        interpreter, identity = _python()
+        result = subprocess.run(
+            [str(interpreter), '-I', '-B', str(launcher), command, *arguments],
+            cwd='/', env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'HOME': '/'},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        inputs.check()
+        if _seal(interpreter.lstat()) != identity or result.returncode not in allowed_exits or len(result.stdout) > 4096:
+            raise SentinelInstallError('The installed Sentinel could not confirm the recovery operation')
+        return result.returncode, result.stdout
+
+
+def enable_recovery_certificate_maintenance():
+    """Retry enrollment's timer setup using only the verified installed Sentinel."""
+    state = INSTALLED_STATE/'recovery-https'
+    if not os.path.lexists(state/'backend-attachment.json'):
+        return None
+    adoption = _installed_recovery_command(RECOVERY_RUNTIME_COMMAND,state,(),timeout=90,allowed_exits=(0,1))
+    if adoption is not None:
+        code,body = adoption
+        if code == 1 and not body:
+            return {'phase':'maintenance-setup-pending'}
+        receipt = _json(body)
+        if type(receipt) is not dict or set(receipt) != {'phase'}:
+            raise SentinelInstallError('Sentinel returned an invalid recovery runtime status')
+        phase = receipt['phase']
+        if code == 1 and phase in ('runtime-renewal-pending','runtime-rolled-back','runtime-upgrade-required'):
+            return receipt
+        if code != 0 or phase not in ('runtime-inactive','runtime-current','runtime-verified'):
+            raise SentinelInstallError('Sentinel returned an invalid recovery runtime status')
+    migration = _installed_recovery_command(RECOVERY_LAYOUT_COMMAND,state,(),timeout=90,allowed_exits=(0,1))
+    if migration is not None:
+        code,body = migration
+        if code == 1 and not body:
+            return {'phase':'maintenance-setup-pending'}
+        receipt = _json(body)
+        if type(receipt) is not dict or set(receipt) != {'phase'}:
+            raise SentinelInstallError('Sentinel returned an invalid recovery migration status')
+        phase = receipt['phase']
+        if (code,phase) in ((0,'layout-runtime-upgrade-required'),(1,'layout-renewal-pending'),(1,'layout-rolled-back')):
+            return receipt
+        if code != 0 or phase not in ('layout-inactive','layout-current','layout-verified'):
+            raise SentinelInstallError('Sentinel returned an invalid recovery migration status')
+    result = _installed_recovery_command(RECOVERY_MAINTENANCE_COMMAND,state,(),timeout=90,allowed_exits=(0,1))
+    if result is None:
+        return None
+    code,body = result
+    if code == 1 and not body:
+        return {'phase':'maintenance-setup-pending'}
+    receipt = _json(body)
+    if type(receipt) is not dict or set(receipt) != {'phase'}:
+        raise SentinelInstallError('Sentinel returned an invalid recovery maintenance status')
+    phase = receipt['phase']
+    if code == 0 and phase in ('maintenance-inactive','maintenance-incompatible'):
+        return None
+    if (code,phase) in ((0,'maintenance-scheduled'),(1,'maintenance-renewal-pending')):
+        return receipt
+    raise SentinelInstallError('Sentinel returned an invalid recovery maintenance status')
+
+
+def prepare_recovery_https(selection_directory, copy_sha):
+    """Ask the verified installed package to prepare a review for configured recovery HTTPS."""
+    return _prepare_https_review(selection_directory, copy_sha, RECOVERY_HTTPS_COMMAND, RECOVERY_HTTPS_INPUT)
+
+
+def prepare_local_recovery_https(selection_directory, copy_sha):
+    """Prepare the fixed previously unconfigured local recovery transport."""
+    return _prepare_https_review(selection_directory, copy_sha, LOCAL_RECOVERY_HTTPS_COMMAND)
+
+
+def activate_local_recovery_https(selection_directory, copy_sha):
+    """Configure localhost HTTPS with a compatible installed Sentinel."""
+    result = _prepare_https_review(selection_directory, copy_sha, LOCAL_RECOVERY_ACTIVATE_COMMAND, timeout=150)
+    if result is None:
+        return resume_local_recovery_https(selection_directory, copy_sha)
+    if result['phase'] not in ('https-transport-configured', 'https-existing-configuration'):
+        raise SentinelInstallError('Sentinel did not confirm default localhost HTTPS setup')
+    return result
+
+
+def _recovery_https_json(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
+
+
+def resume_local_recovery_https(selection_directory, copy_sha):
+    """Finish the exact already approved localhost transport or prepare its review."""
+    selection = Path(selection_directory)
+    if not selection.is_absolute() or not isinstance(copy_sha, str) or not re.fullmatch(r'[a-f0-9]{64}', copy_sha):
+        raise SentinelInstallError('Local recovery requires a verified installer selection')
+    source = {'selectionDirectory': str(selection), 'hostCopySha256': copy_sha}
+    request_identity = (LOCAL_RECOVERY_HTTPS_REQUEST, LOCAL_RECOVERY_HTTPS_PROFILE, source, None)
+    operation = hashlib.sha256(_recovery_https_json(request_identity)).hexdigest()
+    state_path = INSTALLED_STATE / 'recovery-https'
+    operation_path = state_path / 'operations' / operation
+    approval_path = operation_path / 'approval.json'
+    try:
+        approved = _file(approval_path, None, None, maximum=4096, read_body=True)
+    except FileNotFoundError:
+        return prepare_local_recovery_https(selection, copy_sha)
+
+    require_host()
+    approval = _json(approved)
+    if type(approval) is not dict:
+        raise SentinelInstallError('The retained local recovery approval is invalid')
+    review_sha = approval.get('reviewSha256')
+    approval_id = approval.get('approvalId')
+    if not all(isinstance(item, str) and re.fullmatch(r'[a-f0-9]{64}', item) for item in (review_sha, approval_id)):
+        raise SentinelInstallError('The local recovery approval has an invalid review identity')
+    with Directory(state_path, private=True) as state, Directory(operation_path, private=True) as directory:
+        fcntl.flock(state.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        reviewed = _json(_file(operation_path / 'review.json', None, review_sha, maximum=65536, read_body=True))
+        requested = _file(operation_path / 'request.json', None, None, maximum=16384, read_body=True)
+        request = _json(requested)
+        if type(request) is not dict or type(reviewed) is not dict:
+            raise SentinelInstallError('The reviewed local recovery transport is invalid')
+        installation = request.get('installationId')
+        expected = {'schema': LOCAL_RECOVERY_HTTPS_REQUEST, 'operationId': operation, 'mode': 'local', 'previous': None,
+                    'profile': LOCAL_RECOVERY_HTTPS_PROFILE, 'provisioning': source}
+        binding = {'schema': RECOVERY_HTTPS_APPROVAL, 'operationId': operation, 'installationId': installation,
+                   'reviewSha256': review_sha, 'approvalId': approval_id}
+        if (not isinstance(installation, str) or not re.fullmatch(r'[a-f0-9]{64}', installation)
+                or not expected.keys() <= request.keys()
+                or any(request.get(key) != value for key, value in expected.items())
+                or reviewed.get('schema') != 'orbis.sentinel-recovery-https-review.v1'
+                or reviewed.get('operationId') != operation or reviewed.get('installationId') != installation
+                or reviewed.get('requestSha256') != hashlib.sha256(requested).hexdigest()
+                or approval != binding or _file(approval_path, None, None, maximum=4096, read_body=True) != approved):
+            raise SentinelInstallError('The retained approval does not match this first localhost recovery transport')
+        state.check()
+        directory.check()
+
+    approval_sha = hashlib.sha256(approved).hexdigest()
+    result = _installed_recovery_command('--apply-recovery-https', selection,
+        (operation, '--https-review-sha256', review_sha, '--https-approval-sha256', approval_sha), timeout=90)
+    receipt = _json(result[1]) if result is not None else None
+    if (type(receipt) is not dict or set(receipt) != {'phase', 'operationId', 'receiptSha256'}
+            or receipt['phase'] != 'https-transport-verified' or receipt['operationId'] != operation
+            or not isinstance(receipt['receiptSha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', receipt['receiptSha256'])):
+        raise SentinelInstallError('Sentinel did not confirm the selected localhost HTTPS transport')
+    return {**receipt, 'phase': 'https-transport-configured'}
+
+
+def prepare_tailscale_recovery_https(selection_directory, copy_sha):
+    """Prepare an independent certificate review using the dedicated native node."""
+    return _prepare_https_review(
+        selection_directory, copy_sha, TAILSCALE_RECOVERY_HTTPS_COMMAND, TAILSCALE_RECOVERY_HTTPS_INPUT, timeout=150)
+
+
+def _prepare_https_review(selection_directory, copy_sha, command, input_path=None, *, timeout=60):
+    if (type(copy_sha) is not str or not re.fullmatch(r'[a-f0-9]{64}', copy_sha)
+            or not Path(selection_directory).is_absolute()):
+        raise SentinelInstallError('Recovery preparation requires exact installer and Host copy custody')
+    arguments = ('--installer-selection', str(selection_directory), '--host-copy-sha256', copy_sha)
+    if input_path is not None:
+        arguments = (str(input_path), *arguments)
+    result = _installed_recovery_command(command, input_path or Path(selection_directory), arguments, timeout=timeout)
+    if result is None:
+        return None
+    receipt = _json(result[1])
+    if type(receipt) is not dict or type(receipt.get('phase')) is not str:
+        raise SentinelInstallError('Sentinel returned an invalid recovery HTTPS review')
+    if command != RECOVERY_HTTPS_COMMAND and receipt == {'phase': 'https-existing-configuration'}:
+        return receipt
+    hash_field = {'https-awaits-approval': 'reviewSha256',
+                  'https-transport-configured': 'receiptSha256'}.get(receipt['phase'])
+    if (hash_field is None or set(receipt) != {'operationId', hash_field, 'phase'}
+            or any(type(receipt[key]) is not str or not re.fullmatch(r'[a-f0-9]{64}', receipt[key])
+                   for key in ('operationId', hash_field))):
+        raise SentinelInstallError('Sentinel returned an invalid recovery HTTPS review')
+    return receipt
+
+
+def apply_recovery_tailscale():
+    """Resume an approved relay with the current verified package and protected profile."""
+    result = _installed_recovery_command(
+        RECOVERY_TAILSCALE_COMMAND, RECOVERY_TAILSCALE_INPUT, (), timeout=120, allowed_exits=(0, 1))
+    if result is None:
+        return None
+    exit_code, body = result
+    receipt = _json(body)
+    if (type(receipt) is not dict or receipt.get('schema') != RECOVERY_TAILSCALE_RESULT
+            or receipt.get('persistent') is not False):
+        raise SentinelInstallError('Sentinel returned an invalid Tailscale recovery status')
+    required = {'schema', 'phase', 'persistent'}
+    if exit_code == 0 and receipt.get('phase') == 'relay-socket-active':
+        hashes = ('planSha256', 'policySha256', 'edgeReceiptSha256')
+        if set(receipt) == required | set(hashes) and all(
+                type(receipt[key]) is str and re.fullmatch(r'[a-f0-9]{64}', receipt[key]) for key in hashes):
+            return receipt
+    if (exit_code == 1 and receipt.get('phase') == 'relay-inactive' and set(receipt) == required | {'reason'}
+            and receipt['reason'] in ('policy-or-companion-unverified', 'route-apply-rolled-back')):
+        return receipt
+    raise SentinelInstallError('Sentinel returned an invalid Tailscale recovery status')
+
+
+def enable_recovery_tailscale_boot(applied):
+    """Resume a separately approved boot plan for the exact active relay."""
+    result = _installed_recovery_command(
+        RECOVERY_TAILSCALE_BOOT_COMMAND, RECOVERY_TAILSCALE_INPUT, (), timeout=120, allowed_exits=(0, 1))
+    if result is None:
+        return None
+    exit_code, body = result
+    receipt = _json(body)
+    if type(receipt) is not dict or receipt.get('schema') != RECOVERY_TAILSCALE_BOOT_RESULT:
+        raise SentinelInstallError('Sentinel returned an invalid Tailscale recovery boot status')
+    required = {'schema', 'phase', 'persistent'}
+    phase = receipt.get('phase')
+    if exit_code == 0 and phase == 'relay-boot-not-requested' and set(receipt) == required and receipt['persistent'] is False:
+        return None
+    if exit_code == 0 and phase == 'relay-boot-enabled' and receipt.get('persistent') is True:
+        hashes = ('planSha256', 'policySha256', 'edgeReceiptSha256')
+        matches_applied = all(receipt.get(key) == applied.get(key) for key in ('planSha256', 'edgeReceiptSha256'))
+        expected = required | set(hashes)
+        if 'renewalEnabled' in receipt and type(receipt['renewalEnabled']) is bool:
+            expected.add('renewalEnabled')
+        if matches_applied and set(receipt) == expected and all(
+                type(receipt[key]) is str and re.fullmatch(r'[a-f0-9]{64}', receipt[key]) for key in hashes):
+            return receipt
+    if (exit_code == 1 and phase == 'relay-boot-inactive' and receipt.get('persistent') is False
+            and set(receipt) == required | {'reason'}
+            and receipt['reason'] in ('current-relay-inactive', 'policy-or-companion-unverified', 'boot-enable-rolled-back')):
+        return receipt
+    raise SentinelInstallError('Sentinel returned an invalid Tailscale recovery boot status')
 
 
 def main():

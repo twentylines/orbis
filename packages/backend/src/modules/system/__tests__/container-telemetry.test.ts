@@ -129,6 +129,34 @@ describe('Docker telemetry', () => {
     const metrics = await service.read();
     expect(metrics.containers[0]).toMatchObject({ health: 'healthy', statsAvailable: true, cpuPercent: 5 });
     expect(stats).toHaveBeenCalledOnce();
+    expect(docker.listContainers).toHaveBeenCalledOnce();
+    expect(apps.getApps).toHaveBeenCalledOnce();
+    expect(inspect).toHaveBeenCalledOnce();
+  });
+
+  it('shares inspection across concurrent views and publishes health while stats are still pending', async () => {
+    const docker = mock<Dockerode>();
+    const apps = mock<AppsRepository>();
+    apps.getApps.mockResolvedValue([]);
+    docker.listContainers.mockResolvedValue([{ Id: 'container-a', Names: ['/demo'], State: 'running', Labels: {} }] as never);
+    const inspect = vi.fn().mockResolvedValue({ State: { Status: 'running', Health: { Status: 'healthy' } } });
+    const usage = Promise.withResolvers<Dockerode.ContainerStats>();
+    const stats = vi.fn().mockReturnValue(usage.promise);
+    docker.getContainer.mockReturnValue({ inspect, stats } as never);
+    const service = new ContainerTelemetryService(docker, apps);
+
+    const metrics = service.read();
+    try {
+      const health = await service.read('health');
+      expect(health.containers[0]).toMatchObject({ health: 'healthy', statsAvailable: false });
+      expect(docker.listContainers).toHaveBeenCalledOnce();
+      expect(apps.getApps).toHaveBeenCalledOnce();
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(stats).toHaveBeenCalledOnce();
+    } finally {
+      usage.resolve(statistics());
+    }
+    expect((await metrics).containers[0]).toMatchObject({ health: 'healthy', statsAvailable: true, cpuPercent: 5 });
   });
 
   it('preserves zero readiness counts, converts nanoseconds, and only reports the latest check', () => {

@@ -204,13 +204,19 @@ try {
     const onChange = input()?.props.onChange as (event: { target: { value: string } }) => void;
     await flush(() => onChange({ target: { value } }));
   };
-  const escapeSearch = async (element: ReactElement<Record<string, unknown>> | undefined) => {
+  const escapeSearch = async (element: ReactElement<Record<string, unknown>> | undefined, keyCode = 27) => {
     let prevented = false;
     let stopped = false;
-    const onKeyDown = element?.props.onKeyDown as (event: { key: string; preventDefault: () => void; stopPropagation: () => void }) => void;
+    const onKeyDown = element?.props.onKeyDown as (event: {
+      key: string;
+      nativeEvent: { isComposing: boolean; keyCode: number };
+      preventDefault: () => void;
+      stopPropagation: () => void;
+    }) => void;
     await flush(() =>
       onKeyDown({
         key: 'Escape',
+        nativeEvent: { isComposing: false, keyCode },
         preventDefault: () => {
           prevented = true;
         },
@@ -222,6 +228,7 @@ try {
     return { prevented, stopped };
   };
   await typeSearch('server name');
+  expect(await escapeSearch(input(), 229)).toEqual({ prevented: false, stopped: false });
   expect(await escapeSearch(input())).toEqual({ prevented: true, stopped: true });
   expect(input()?.props.value).toBe('');
   expect(await escapeSearch(input())).toEqual({ prevented: false, stopped: false });

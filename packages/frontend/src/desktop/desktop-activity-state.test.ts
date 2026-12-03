@@ -94,12 +94,12 @@ describe('dock activity describes actual active work', () => {
     expect(value).toMatchObject({ title: 'Installing', detail: 'Drive health tools', kind: 'packages', count: 1 });
     expect(value?.items[0]?.title).toBe('Installing drive health tools');
   });
-  test('accepted Orbis restart remains visible when ordinary app task reads stop', () => {
+  test('an accepted Orbis update remains visible when its progress connection is interrupted', () => {
     const id = 'd8b4a1ec-f912-4e14-8e20-58d2754a0130';
     const watch = advanceCoreUpdate(advanceCoreUpdate(null, { type: 'accepted', id, targetTag: 'v0.1.0-beta.79' }), { type: 'unavailable' });
     const activity = desktopActivity([], names, watch, null);
-    expect(activity).toMatchObject({ title: 'Restarting', detail: 'Orbis 0.1 beta 79', kind: 'core', count: 1 });
-    expect(activity?.items[0]).toMatchObject({ title: 'Restarting Orbis', detail: `0.1 beta 79 · ${watch?.message}` });
+    expect(activity).toMatchObject({ title: 'Reconnecting', detail: 'Orbis 0.1 beta 79', kind: 'core', count: 1 });
+    expect(activity?.items[0]).toMatchObject({ title: 'Reconnecting', detail: '0.1 beta 79 · Last reported: Preparing update' });
   });
 });
 
@@ -114,8 +114,8 @@ test('compatibility reviews appear in the tasks pill without creating an app ope
 test('the compact Orbis pill keeps the exact target release while the flyout retains progress', () => {
   const watch = advanceCoreUpdate(null, { type: 'accepted', id: 'd8b4a1ec-f912-4e14-8e20-58d2754a0130', targetTag: 'v1.1.3' });
   const activity = desktopActivity([], names, watch, null);
-  expect(activity).toMatchObject({ title: 'Updating', detail: 'Orbis 1.1.3' });
-  expect(activity?.items[0]?.detail).toBe('1.1.3 · Starting the Orbis update.');
+  expect(activity).toMatchObject({ title: 'Preparing update', detail: 'Orbis 1.1.3' });
+  expect(activity?.items[0]?.detail).toBe(`1.1.3 · ${watch?.message}`);
 });
 
 test('one Orbis activity pill covers review, preflight, accepted progress and failed request cleanup', () => {
@@ -129,7 +129,7 @@ test('one Orbis activity pill covers review, preflight, accepted progress and fa
     { category: 'orbis', title: 'Initialising update', items: [{ id: apply.id, detail: 'Checking the release and update readiness' }] },
   ]);
   expect(desktopActivityGroups([], names, active, null, [apply])).toMatchObject([
-    { category: 'orbis', title: 'Updating', items: [{ id: active?.id, detail: '1.1.3 · Starting the Orbis update.' }] },
+    { category: 'orbis', title: 'Preparing update', items: [{ id: active?.id, detail: `1.1.3 · ${active?.message}` }] },
   ]);
   expect(desktopActivityGroups([], names, null, null)).toEqual([]);
 });

@@ -6,11 +6,7 @@ import type { NextFunction, Request, Response } from 'express';
 import jsonwebtoken from 'jsonwebtoken';
 import { installationHeld } from '@/common/installation-mode';
 import { UserRepository } from '../user/user.repository';
-
-type ForwardAuthSession = {
-  sessionId: string;
-  host: string;
-};
+import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
@@ -24,23 +20,6 @@ export class AuthMiddleware implements NestMiddleware {
     return [req.path, req.originalUrl, req.url].some((url) => url?.split('?')[0]?.endsWith('/auth/traefik'));
   }
 
-  private getForwardedHost(req: Request) {
-    return (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim().split(':')[0]?.toLowerCase();
-  }
-
-  private getForwardAuthSession(token: string): ForwardAuthSession | null {
-    try {
-      const session = JSON.parse(token) as ForwardAuthSession;
-      if (!session.sessionId || !session.host) {
-        return null;
-      }
-
-      return { sessionId: session.sessionId, host: session.host.toLowerCase() };
-    } catch {
-      return null;
-    }
-  }
-
   async use(req: Request, _: Response, next: NextFunction) {
     if (installationHeld()) return next();
     const sessionId = req.cookies[SESSION_COOKIE_NAME];
@@ -49,10 +28,10 @@ export class AuthMiddleware implements NestMiddleware {
     const isTraefikAuthRequest = this.isTraefikAuthRequest(req);
 
     if (forwardAuthSessionId && isTraefikAuthRequest) {
-      const forwardAuthSession = this.getForwardAuthSession(this.cache.get(`forward-auth-session:${forwardAuthSessionId}`) ?? '');
-      const forwardedHost = this.getForwardedHost(req);
+      const forwardAuthSession = parseForwardAuthSession(this.cache.get(`forward-auth-session:${forwardAuthSessionId}`));
+      const target = forwardedAuthOrigin(req.headers['x-forwarded-host'], req.headers['x-forwarded-proto']);
       const userId =
-        forwardAuthSession && forwardedHost && forwardAuthSession.host === forwardedHost
+        forwardAuthSession && target && forwardAuthSessionMatches(forwardAuthSession, target)
           ? this.cache.get(`session:${forwardAuthSession.sessionId}`)
           : undefined;
       const numericUserId = Number(userId);

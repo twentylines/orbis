@@ -157,6 +157,8 @@ it('serves only read-only sanitized progress independently of ordinary operation
   };
   expect(parseCoreUpdateProgress({ ...coreProgress, job: { ...coreProgress.job, download } }).job?.download).toEqual(download);
   expect(parseCoreUpdateProgress({ ...coreProgress, job: { ...coreProgress.job, state: 'complete', phase: null } }).job?.phase).toBeNull();
+  for (const phase of ['preparing', 'updating-sentinel', 'updating-host', 'starting'])
+    expect(parseCoreUpdateProgress({ ...coreProgress, job: { ...coreProgress.job, phase } }).job?.phase).toBe(phase);
   for (const invalid of [
     { ...download, currentBytes: 11 },
     { ...download, updatedAt: Number.POSITIVE_INFINITY },
@@ -204,8 +206,18 @@ it('bounds progress socket responses and treats missing/bad authority as unavail
   const socket = path.join(directory, 'host.sock');
   expect(await readRootCoreProgress(socket)).toBeNull();
   let mode = 'valid';
+  const routes: (string | undefined)[] = [];
+  const starting = { ...coreProgress, job: { ...coreProgress.job, phase: 'starting' } };
   const server = http.createServer((req, res) => {
-    expect(req.url).toBe('/v1/core-operation/progress');
+    routes.push(req.url);
+    if (req.url === '/v2/core-operation/progress' && mode === 'legacy') {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.url === '/v2/core-operation/progress' && mode === 'unavailable') {
+      res.writeHead(503).end();
+      return;
+    }
     if (mode === 'oversized') {
       res.end(' '.repeat(16385));
       return;
@@ -224,13 +236,20 @@ it('bounds progress socket responses and treats missing/bad authority as unavail
       res.on('close', () => clearInterval(timer));
       return;
     }
-    res.end(JSON.stringify(coreProgress));
+    res.end(JSON.stringify(req.url === '/v2/core-operation/progress' ? starting : coreProgress));
   });
   server.listen(socket);
   await once(server, 'listening');
   await fs.chmod(socket, 0o600);
   try {
+    expect(await readRootCoreProgress(socket)).toEqual(starting);
+    expect(routes.splice(0)).toEqual(['/v2/core-operation/progress']);
+    mode = 'legacy';
     expect(await readRootCoreProgress(socket)).toEqual(coreProgress);
+    expect(routes.splice(0)).toEqual(['/v2/core-operation/progress', '/v1/core-operation/progress']);
+    mode = 'unavailable';
+    expect(await readRootCoreProgress(socket)).toBeNull();
+    expect(routes.splice(0)).toEqual(['/v2/core-operation/progress']);
     for (mode of ['oversized', 'private', 'changed']) expect(await readRootCoreProgress(socket)).toBeNull();
     await fs.chmod(socket, 0o600);
     mode = 'trickle';

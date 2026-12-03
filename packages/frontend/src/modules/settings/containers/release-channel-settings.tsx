@@ -17,7 +17,8 @@ import {
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { prepareDesktopForCoreUpdate, rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
+import { rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
+import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
 import { validCoreUpdate } from '@/desktop/core-update-state';
 import { formatOrbisVersion } from '@/desktop/orbis-version';
 import {
@@ -195,17 +196,22 @@ export function ReleaseChannelSettings() {
     setError('');
     const currentPlan = plan;
     try {
-      await prepareDesktopForCoreUpdate();
-      const result = await applyStableChannelInstall(currentPlan.planId, currentPlan.forced);
-      if (
-        !result ||
-        typeof result.jobId !== 'string' ||
-        !validCoreUpdate(result.jobId, currentPlan.targetTag) ||
-        !['queued', 'running'].includes(result.state)
-      ) {
-        throw new Error('The stable installation was not accepted by the host.');
-      }
-      rememberAcceptedCoreUpdate(result.jobId, currentPlan.targetTag, currentPlan.operation);
+      await duringCoreUpdateRequest(
+        async (submitted) => {
+          submitted(currentPlan.planId);
+          const result = await applyStableChannelInstall(currentPlan.planId, currentPlan.forced);
+          if (
+            !result ||
+            typeof result.jobId !== 'string' ||
+            !validCoreUpdate(result.jobId, currentPlan.targetTag) ||
+            !['queued', 'running'].includes(result.state)
+          ) {
+            throw new Error('The stable installation was not accepted by the host.');
+          }
+          rememberAcceptedCoreUpdate(result.jobId, currentPlan.targetTag, currentPlan.operation);
+        },
+        { targetTag: currentPlan.targetTag, operation: currentPlan.operation },
+      );
       if (!mounted.current) return;
       setPlan(null);
       setDialog(null);

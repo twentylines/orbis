@@ -1,13 +1,18 @@
 import type { GetAppDto } from '@/api-client';
+import type { AppAccessScope } from './platform-access';
 
 type ServerAddresses = { internalIp?: string; localDomain?: string; sslPort?: number };
 export type AppDestinationData = {
   app?: Pick<NonNullable<GetAppDto['app']>, 'status' | 'openPort' | 'port' | 'exposedLocal' | 'exposed' | 'domain'> | null;
-  info: Pick<GetAppDto['info'], 'no_gui' | 'url_suffix' | 'https' | 'dynamic_config' | 'port'>;
+  info: Pick<GetAppDto['info'], 'no_gui' | 'url_suffix' | 'https' | 'dynamic_config' | 'port'> & Partial<Pick<GetAppDto['info'], 'urn'>>;
   metadata: Pick<GetAppDto['metadata'], 'localSubdomain'>;
 };
-export function appDestinations({ app, info, metadata }: AppDestinationData, settings: ServerAddresses, hostname: string) {
+export function appDestinations({ app, info, metadata }: AppDestinationData, settings: ServerAddresses, hostname: string, access?: AppAccessScope) {
   if (!app || app.status !== 'running' || info.no_gui) return [];
+  if (access?.restricted) {
+    const privateAccess = info.urn ? access.apps?.get(info.urn) : undefined;
+    return privateAccess?.state === 'ready' ? [{ label: 'Tailscale', url: privateAccess.url }] : [];
+  }
   const result: { label: string; url: string }[] = [];
   const tlsPort = settings.sslPort && settings.sslPort !== 443 ? `:${settings.sslPort}` : '';
   const suffix = info.url_suffix || '';
@@ -32,5 +37,9 @@ export function appDestinations({ app, info, metadata }: AppDestinationData, set
   if (app.exposedLocal && metadata.localSubdomain && settings.localDomain)
     add('Local domain', `https://${metadata.localSubdomain}.${settings.localDomain}${tlsPort}${suffix}`);
   if (app.exposed && app.domain) add('Domain', `https://${app.domain}${tlsPort}${suffix}`);
+  if (access?.status?.mode === 'custom-domain') {
+    const publicIndex = result.findIndex(({ label }) => label === 'Domain');
+    if (publicIndex > 0) result.unshift(...result.splice(publicIndex, 1));
+  }
   return result;
 }

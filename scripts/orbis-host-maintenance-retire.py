@@ -151,6 +151,11 @@ class Retirement:
             if raw['State']['Running'] or raw['HostConfig']['RestartPolicy'] != {'Name': 'no', 'MaximumRetryCount': 0}:
                 raise fail()
             return receipt
+        record = self.overlay.read(identifier)
+        if digest(self.P, record) != plan['overlaySha256']:
+            raise fail()
+        if record.get('tailnetDashboard') is not None:
+            self.overlay.private_dashboard(record, raw, release=True)
         self.runtime.change(['update', '--restart', 'no', plan['responderId']])
         if raw['State']['Running']:
             self.runtime.change(['stop', plan['responderId']])

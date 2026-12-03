@@ -115,15 +115,49 @@ export function containerUsage(stats: Dockerode.ContainerStats, previous?: Pick<
   };
 }
 
+type ContainerIdentity = Pick<ContainerReading, 'id' | 'name' | 'appUrn' | 'service' | 'state'>;
+
+type ContainerInventory = {
+  selected: ContainerIdentity[];
+  runningIds: Set<string>;
+  omitted: number;
+};
+
+type HealthSample = {
+  expiresAt: number;
+  inventory: Promise<ContainerInventory>;
+  readings: Promise<ContainerTelemetry>;
+};
+
+const unavailable = (): ContainerTelemetry => ({ sampledAt: new Date().toISOString(), available: false, containers: [], omitted: 0 });
+const emptyUsage = {
+  cpuPercent: null,
+  memoryBytes: null,
+  memoryLimitBytes: null,
+  receivedBytes: null,
+  transmittedBytes: null,
+  blockReadBytes: null,
+  blockWriteBytes: null,
+  statsAvailable: false,
+};
+
+async function sampleContainers(containers: ContainerIdentity[], read: (info: ContainerIdentity) => Promise<void>) {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, containers.length) }, async () => {
+      while (next < containers.length) {
+        const info = containers[next++];
+        if (info) await read(info);
+      }
+    }),
+  );
+}
+
 @Injectable()
 export class ContainerTelemetryService {
-  private readonly views: Record<
-    'health' | 'metrics',
-    {
-      cache?: { expiresAt: number; value: ContainerTelemetry };
-      pending?: Promise<ContainerTelemetry>;
-    }
-  > = { health: {}, metrics: {} };
+  private health?: HealthSample;
+  private metrics?: { expiresAt: number; value: ContainerTelemetry };
+  private pendingMetrics?: Promise<ContainerTelemetry>;
   private previous = new Map<string, Pick<Dockerode.ContainerStats, 'cpu_stats'>>();
 
   constructor(
@@ -132,88 +166,129 @@ export class ContainerTelemetryService {
   ) {}
 
   async read(view: 'health' | 'metrics' = 'metrics'): Promise<ContainerTelemetry> {
-    const state = this.views[view];
-    if (state.cache && state.cache.expiresAt > Date.now()) return state.cache.value;
-    state.pending ??= this.sample(view === 'metrics')
+    if (view === 'health') return this.healthSample().readings;
+    if (this.metrics && this.metrics.expiresAt > Date.now()) return this.metrics.value;
+    this.pendingMetrics ??= this.sampleMetrics(this.healthSample(), AbortSignal.timeout(4000))
       .then((value) => {
-        state.cache = { value, expiresAt: Date.now() + 5000 };
+        this.metrics = { value, expiresAt: Date.now() + 5000 };
         return value;
       })
       .finally(() => {
-        state.pending = undefined;
+        this.pendingMetrics = undefined;
       });
-    return state.pending;
+    return this.pendingMetrics;
   }
 
-  private async sample(includeMetrics: boolean): Promise<ContainerTelemetry> {
+  private healthSample(): HealthSample {
+    if (this.health && this.health.expiresAt > Date.now()) return this.health;
     const signal = AbortSignal.timeout(4000);
+    const inventory = this.readInventory(signal);
+    const sample: HealthSample = {
+      inventory,
+      expiresAt: Number.POSITIVE_INFINITY,
+      readings: this.sampleHealth(inventory, signal).then((value) => {
+        sample.expiresAt = Date.now() + 5000;
+        return value;
+      }),
+    };
+    this.health = sample;
+    return sample;
+  }
+
+  private async readInventory(signal: AbortSignal): Promise<ContainerInventory> {
+    const listOptions = { all: true, abortSignal: signal };
+    const [all, apps] = await Promise.all([this.docker.listContainers(listOptions), this.apps.getApps()]);
+    const projects = new Map(apps.map((app) => [`${app.appName}_${app.appStoreSlug}`, `${app.appName}:${app.appStoreSlug}`]));
+    const selected = all.slice(0, 200).map((info) => ({
+      id: info.Id,
+      name: info.Names[0]?.replace(/^\//, '') ?? info.Id.slice(0, 12),
+      appUrn: info.Labels['runtipi.appurn'] ?? projects.get(info.Labels['com.docker.compose.project'] ?? '') ?? null,
+      service: info.Labels['com.docker.compose.service'] ?? null,
+      state: info.State,
+    }));
+    return {
+      selected,
+      runningIds: new Set(all.filter((item) => item.State === 'running').map((item) => item.Id)),
+      omitted: all.length - selected.length,
+    };
+  }
+
+  private async sampleHealth(inventory: Promise<ContainerInventory>, signal: AbortSignal): Promise<ContainerTelemetry> {
     try {
-      const listOptions = { all: true, abortSignal: signal };
-      const [all, apps] = await Promise.all([this.docker.listContainers(listOptions), this.apps.getApps()]);
-      const projects = new Map(apps.map((app) => [`${app.appName}_${app.appStoreSlug}`, `${app.appName}:${app.appStoreSlug}`]));
-      if (includeMetrics) {
-        const liveIds = new Set(all.filter((item) => item.State === 'running').map((item) => item.Id));
-        for (const id of this.previous.keys()) if (!liveIds.has(id)) this.previous.delete(id);
-      }
-      const selected = all.slice(0, 200);
+      const { selected, omitted } = await inventory;
       const readings: ContainerReading[] = [];
-      let next = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(4, selected.length) }, async () => {
-          while (next < selected.length) {
-            const info = selected[next++];
-            if (!info) break;
-            const container = this.docker.getContainer(info.Id);
-            const inspectOptions = { size: false, abortSignal: signal };
-            const statsOptions = { stream: false as const, 'one-shot': true, abortSignal: signal };
-            const [inspection, statistics] = await Promise.allSettled([
-              container.inspect(inspectOptions),
-              includeMetrics && info.State === 'running' ? container.stats(statsOptions) : Promise.resolve(null),
-            ]);
-            const state = inspection.status === 'fulfilled' ? inspection.value.State.Status : info.State;
-            const dockerHealth = inspection.status === 'fulfilled' ? inspection.value.State.Health?.Status : undefined;
-            const health: ContainerReading['health'] =
-              dockerHealth === 'healthy' || dockerHealth === 'unhealthy' || dockerHealth === 'starting'
-                ? dockerHealth
-                : inspection.status === 'fulfilled'
-                  ? 'not-configured'
-                  : 'unknown';
-            const stats = statistics.status === 'fulfilled' ? statistics.value : null;
-            const metrics = stats
-              ? containerUsage(stats, this.previous.get(info.Id))
-              : {
-                  cpuPercent: null,
-                  memoryBytes: null,
-                  memoryLimitBytes: null,
-                  receivedBytes: null,
-                  transmittedBytes: null,
-                  blockReadBytes: null,
-                  blockWriteBytes: null,
-                };
-            if (stats) this.previous.set(info.Id, { cpu_stats: stats.cpu_stats });
-            readings.push({
-              id: info.Id,
-              name: info.Names[0]?.replace(/^\//, '') ?? info.Id.slice(0, 12),
-              appUrn: info.Labels['runtipi.appurn'] ?? projects.get(info.Labels['com.docker.compose.project'] ?? '') ?? null,
-              service: info.Labels['com.docker.compose.service'] ?? null,
-              state,
-              health,
-              readiness: inspection.status === 'fulfilled' ? containerReadiness(inspection.value) : null,
-              ...metrics,
-              statsAvailable: stats !== null,
-            });
-          }
-        }),
-      );
+      const inspectOptions = { size: false, abortSignal: signal };
+      await sampleContainers(selected, async (info) => {
+        const inspection = signal.aborted
+          ? null
+          : await this.docker
+              .getContainer(info.id)
+              .inspect(inspectOptions)
+              .catch(() => null);
+        const dockerHealth = inspection?.State.Health?.Status;
+        const health =
+          dockerHealth === 'healthy' || dockerHealth === 'unhealthy' || dockerHealth === 'starting'
+            ? dockerHealth
+            : inspection
+              ? 'not-configured'
+              : 'unknown';
+        readings.push({
+          ...info,
+          state: inspection?.State.Status ?? info.state,
+          health,
+          readiness: inspection ? containerReadiness(inspection) : null,
+          ...emptyUsage,
+        });
+      });
       return {
         sampledAt: new Date().toISOString(),
         available: true,
         containers: readings.sort((left, right) => left.name.localeCompare(right.name)),
-        omitted: all.length - selected.length,
+        omitted,
       };
     } catch {
-      if (includeMetrics) this.previous.clear();
-      return { sampledAt: new Date().toISOString(), available: false, containers: [], omitted: 0 };
+      return unavailable();
     }
+  }
+
+  private async sampleMetrics(health: HealthSample, signal: AbortSignal): Promise<ContainerTelemetry> {
+    const [base, usage] = await Promise.all([health.readings, this.sampleUsage(health.inventory, signal)]);
+    if (!base.available) {
+      this.previous.clear();
+      return base;
+    }
+    return {
+      ...base,
+      sampledAt: new Date().toISOString(),
+      containers: base.containers.map((container) => {
+        const reading = usage.get(container.id);
+        return reading ? { ...container, ...reading, statsAvailable: true } : container;
+      }),
+    };
+  }
+
+  private async sampleUsage(inventory: Promise<ContainerInventory>, signal: AbortSignal) {
+    const usage = new Map<string, ReturnType<typeof containerUsage>>();
+    try {
+      const { runningIds, selected } = await inventory;
+      for (const id of this.previous.keys()) if (!runningIds.has(id)) this.previous.delete(id);
+      const statsOptions = { stream: false as const, 'one-shot': true, abortSignal: signal };
+      await sampleContainers(
+        selected.filter((item) => item.state === 'running'),
+        async (info) => {
+          if (signal.aborted) return;
+          const stats = await this.docker
+            .getContainer(info.id)
+            .stats(statsOptions)
+            .catch(() => null);
+          if (!stats) return;
+          usage.set(info.id, containerUsage(stats, this.previous.get(info.id)));
+          this.previous.set(info.id, { cpu_stats: stats.cpu_stats });
+        },
+      );
+    } catch {
+      this.previous.clear();
+    }
+    return usage;
   }
 }

@@ -406,23 +406,7 @@ export function ClusterSettings() {
     setBusy(false);
   }, [visible]);
   const expiresIn = invitation ? Math.max(0, Math.ceil((new Date(invitation.expiresAt).getTime() - now) / 1000)) : 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Invitation text and text scaling change measured height without changing the textarea ref.
-  useLayoutEffect(() => {
-    const field = invitationField.current;
-    if (!field) return;
-    const resize = () => {
-      field.style.height = 'auto';
-      field.style.height = `${field.scrollHeight + 2}px`;
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    if (field.parentElement) observer.observe(field.parentElement);
-    window.addEventListener('resize', resize);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
-    };
-  }, [invitation, preferences.appearance.textScale, expiresIn > 0]);
+  const displayedInvitation = invitation && expiresIn > 0 ? invitation.code : 'Expired';
   const copyInvitation = async () => {
     if (!invitation || expiresIn <= 0) return;
     const copied = await copyText(invitation.code);
@@ -697,17 +681,22 @@ export function ClusterSettings() {
             {invitation ? (
               <div className="cluster-invitation">
                 <label htmlFor="cluster-invitation-code">Pairing code</label>
-                <textarea
-                  id="cluster-invitation-code"
-                  ref={invitationField}
-                  readOnly
-                  rows={1}
-                  value={expiresIn > 0 ? invitation.code : 'Expired'}
-                  onFocus={(event) => event.currentTarget.select()}
-                  aria-describedby="cluster-invitation-expiry"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
+                <div className="cluster-invitation-field">
+                  <textarea
+                    id="cluster-invitation-code"
+                    ref={invitationField}
+                    readOnly
+                    rows={1}
+                    value={displayedInvitation}
+                    onFocus={(event) => event.currentTarget.select()}
+                    aria-describedby="cluster-invitation-expiry"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <span className="cluster-invitation-sizing" aria-hidden="true">
+                    {displayedInvitation}
+                  </span>
+                </div>
                 <span id="cluster-invitation-expiry">
                   {expiresIn > 0
                     ? `Expires in ${Math.floor(expiresIn / 60)}:${String(expiresIn % 60).padStart(2, '0')}`

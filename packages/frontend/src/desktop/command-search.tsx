@@ -1,5 +1,6 @@
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useAppContext } from '@/context/app-context';
+import { isComposingInput } from '@/lib/keyboard-input';
 import {
   searchSettings,
   settingsReviewPath,
@@ -34,6 +35,8 @@ import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
 import { useAppLauncher } from './app-launcher';
 import { appDestinations } from './app-destinations';
+import { usePlatformAccess } from './platform-access-context';
+import { privateAppAccessMessage } from './platform-access';
 import { primaryAppAddress } from './app-opening';
 import { activateSearchResult, defaultSearchResult, type SearchAction } from './command-search-actions';
 import { commandSearchSuggestion } from './command-search-suggestion';
@@ -103,14 +106,17 @@ const reducedMotion = () => prefersReducedMotion();
 export function CommandSearch() {
   const { user, userSettings } = useAppContext();
   const openApp = useAppLauncher();
+  const access = usePlatformAccess();
+  const tailscale = access.detected;
   const http = typeof window !== 'undefined' && window.location.protocol === 'http:';
   const settingsAccess = useMemo(
     () => ({
       operator: user.operator === true,
       advanced: userSettings.advancedSettings === true,
       http,
+      tailscale,
     }),
-    [user.operator, userSettings.advancedSettings, http],
+    [user.operator, userSettings.advancedSettings, http, tailscale],
   );
   const [suggestion, setSuggestion] = useState<string | null>(null);
   const open = suggestion !== null;
@@ -468,13 +474,19 @@ export function CommandSearch() {
     .sort((a, b) => appMatch(b.info.name, b.info.short_desc) - appMatch(a.info.name, a.info.short_desc))
     .slice(0, query || scope === 'apps' ? 24 : 6);
   const installedResults: SearchResult[] = matchedApps.map(({ info, app, metadata }) => {
-    const launchUrl = primaryAppAddress(appDestinations({ info, app, metadata }, userSettings, window.location.hostname), window.location.origin);
+    const launchUrl = primaryAppAddress(
+      appDestinations({ info, app, metadata }, userSettings, window.location.hostname, access),
+      window.location.origin,
+    );
+    const privateAccessUnavailable = access.restricted && app.status === 'running' && !info.no_gui && !launchUrl && intent?.action !== 'manage';
     return {
       id: info.urn,
       path: appPath(info.urn),
       managePath: appPath(info.urn),
       label: info.name,
-      detail: info.short_desc,
+      detail: privateAccessUnavailable
+        ? privateAppAccessMessage(access.apps?.get(info.urn), access.appsPending, access.appsFailed, access.status)
+        : info.short_desc,
       icon: <AppLogo urn={info.urn} size={32} alt="" />,
       launch:
         launchUrl && intent?.action !== 'manage'
@@ -629,12 +641,13 @@ export function CommandSearch() {
                       aria-label="Search Orbis"
                       aria-controls="desktop-search-results"
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter' && !event.nativeEvent.isComposing && calculator) {
+                        if (isComposingInput(event.nativeEvent)) return;
+                        if (event.key === 'Enter' && calculator) {
                           event.preventDefault();
                           void copyCalculation();
                           return;
                         }
-                        if (event.key === 'Enter' && !event.nativeEvent.isComposing && firstResult) {
+                        if (event.key === 'Enter' && firstResult) {
                           event.preventDefault();
                           activateResult(firstResult);
                         }

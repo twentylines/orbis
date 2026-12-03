@@ -64,7 +64,8 @@ class SentinelFlowTests(unittest.TestCase):
                         GUIDE.load.assert_not_called()
                         self.assertFalse(state.exists())
 
-    def fresh(self, *, fail=None, cancel=False, without_host_service=False, stock_choice=None, unattended=False):
+    def fresh(self, *, fail=None, cancel=False, without_host_service=False, stock_choice=None, unattended=False,
+              recovered=None, recovered_image=None, opt_in=True):
         with tempfile.TemporaryDirectory() as folder:
             parent = Path(folder).resolve()
             state = parent / 'state'; state.mkdir(mode=0o700)
@@ -83,6 +84,7 @@ class SentinelFlowTests(unittest.TestCase):
                     return result
                 return action
             def install(_root, _reader, _manifest, _state, _args, confirm, **_kwargs):
+                self.assertEqual(_args.tailscale, opt_in and not unattended)
                 confirm(root)
                 events.append('write-controller')
                 return {'result': 'orbis-installed'}
@@ -94,12 +96,17 @@ class SentinelFlowTests(unittest.TestCase):
             enable = SimpleNamespace(available=event('helper-preflight'), require_scoped_cleanup=event('image-scope'),
                 enable=lambda *_args, **kwargs: event('enable-credentials' if kwargs.get('credentials_only') else 'enable-helper')())
             private = SimpleNamespace(private_directory=lambda _: state)
-            modules = {'orbis-install-new.py': new, 'orbis-host-service-enable.py': enable, 'install-orbis.py': private}
+            check_tailscale = mock.Mock(side_effect=event('tailscale-check'))
+            modules = {'orbis-install-new.py': new, 'orbis-host-service-enable.py': enable, 'install-orbis.py': private,
+                       'orbis-host-discovery.py': SimpleNamespace(native_installed=event('tailscale-detected', True),
+                                                                 tailscale_guided_setup=check_tailscale)}
             terminal = mock.Mock()
             def answer(question):
                 if question == 'Replacement choice [1]: ':
                     events.append('stock-choice')
                     return stock_choice
+                if question.startswith('Set up private Tailscale access'):
+                    return event('tailscale-selected', 'yes' if opt_in else '')()
                 return event('confirm-user', 'cancel' if cancel else str(root))()
             terminal.ask.side_effect = answer
             argv = ['installer', '--manifest', str(manifest), '--state-dir', str(state), '--root', str(root)]
@@ -108,8 +115,12 @@ class SentinelFlowTests(unittest.TestCase):
             if stock:
                 argv.append('--host-writers-stopped')
             if unattended:
-                argv.extend(['--yes', '--mode', 'fresh'])
+                argv.append('--yes')
+                if stock:
+                    argv.extend(['--mode', 'fresh'])
             with contextlib.ExitStack() as stack:
+                verify_state = event('validate-recovered-state')
+                recovery_image = GUIDE.REPLACE.target_image(json.loads(manifest.read_text()))
                 patches = [
                     (sys, 'argv', argv), (GUIDE.BOOT, 'require_supported_host', lambda: None),
                     (GUIDE.SENTINEL, 'require_host', event('host-preflight')),
@@ -117,7 +128,11 @@ class SentinelFlowTests(unittest.TestCase):
                     (GUIDE.APPS, 'Docker', mock.Mock()),
                     (GUIDE.APPS.DETECT, 'discover', lambda *_args, **_kwargs:
                         {'installations': installations, 'unassignedManagedContainers': []}),
-                    (GUIDE, 'replacement', replacement), (GUIDE, 'recover_pending', lambda *_args, **_kwargs: None),
+                    (GUIDE, 'replacement', replacement), (GUIDE, 'recover_pending', lambda *_args, **_kwargs: recovered),
+                    (GUIDE.HOST, 'installation_fingerprint', event('fingerprint-recovered-state', {})),
+                    (GUIDE.HOST, 'require_current_state', verify_state),
+                    (GUIDE.HOST, 'current_core', event('verify-recovered-image',
+                        {'state': 'running', 'health': 'healthy', 'image': recovered_image or recovery_image})),
                     (GUIDE.REPLACE.UPDATE, 'verify_release', event('verify-controller')),
                     (GUIDE, 'load', lambda name, _: modules[name]), (GUIDE, 'Terminal', lambda: terminal),
                     (GUIDE.BOOT, 'private_directory', lambda _: state),
@@ -129,7 +144,7 @@ class SentinelFlowTests(unittest.TestCase):
                     (GUIDE.UI, 'Presentation', lambda **_: SimpleNamespace(banner=lambda *_: None,
                         set_remaining_steps=lambda *_: None, step=lambda *_args, **_kwargs: contextlib.nullcontext())),
                     (GUIDE.CHANNELS, 'read_channel', lambda *_: {'channel': 'stable', 'revision': 'owned'}),
-                    (GUIDE, 'show_browser_address', lambda *_: None),
+                    (GUIDE, 'show_browser_address', event('show-dashboard') if recovered else lambda *_: None),
                 ]
                 for target, name, value in patches:
                     stack.enter_context(mock.patch.object(target, name, value))
@@ -137,14 +152,42 @@ class SentinelFlowTests(unittest.TestCase):
                 if fail or cancel:
                     with self.assertRaises(ValueError):
                         GUIDE.main()
+                elif recovered_image is not None:
+                    with self.assertRaisesRegex(ValueError, 'verified Orbis image is not healthy'):
+                        GUIDE.main()
                 else:
                     self.assertEqual(GUIDE.main(), 0)
+                    self.assertFalse(list(state.glob('image-pull-*.log')))
+                    if not stock and not recovered and not opt_in:
+                        check_tailscale.assert_called_once_with(root, mock.ANY, requested=False, ask=None, enroll_apps=mock.ANY)
             self.assertFalse(root.exists(), 'The controlled flow must not write a real controller')
             if unattended:
                 terminal.close.assert_not_called()
             else:
                 terminal.close.assert_called_once()
             return events
+
+    def test_forward_recovery_finishes_setup_without_reinstalling(self):
+        for mode in ('new', 'fresh', 'keep'):
+            with self.subTest(mode=mode):
+                result = {'result': 'orbis-installed', 'mode': mode, 'releaseTag': MANIFEST['tag']}
+                events = self.fresh(recovered=result)
+                self.assertEqual(events, [
+                    'host-preflight', 'docker-preflight', 'fingerprint-recovered-state',
+                    'validate-recovered-state', 'verify-recovered-image', 'enable-helper',
+                    'tailscale-check', 'show-dashboard',
+                ])
+
+    def test_recovery_leaves_a_rolled_back_other_release_or_changed_image_untouched(self):
+        for result in ({'result': 'original-runtipi-recovered'},
+                       {'result': 'orbis-installed', 'releaseTag': 'v1.0.0'}):
+            with self.subTest(result=result):
+                self.assertEqual(self.fresh(recovered=result), ['host-preflight', 'docker-preflight'])
+        result = {'result': 'orbis-installed', 'releaseTag': MANIFEST['tag']}
+        self.assertEqual(self.fresh(recovered=result, recovered_image='changed'), [
+            'host-preflight', 'docker-preflight', 'fingerprint-recovered-state',
+            'validate-recovered-state', 'verify-recovered-image',
+        ])
 
     def test_stock_412_guided_fresh_uses_full_backup_without_an_extra_flag(self):
         events = self.fresh(stock_choice='2')
@@ -167,13 +210,23 @@ class SentinelFlowTests(unittest.TestCase):
         self.assertLess(events.index('confirm-user'), events.index('activate-sentinel'))
         self.assertLess(events.index('activate-sentinel'), events.index('write-controller'))
         self.assertLess(events.index('write-controller'), events.index('enable-helper'))
+        self.assertLess(events.index('enable-helper'), events.index('tailscale-check'))
         self.assertEqual(events.count('activate-sentinel'), 1)
+
+    def test_fresh_installer_checks_native_status_after_opt_out_or_unattended_setup(self):
+        for unattended in (False, True):
+            with self.subTest(unattended=unattended):
+                events = self.fresh(opt_in=False, unattended=unattended)
+                self.assertEqual(events.count('tailscale-selected'), 0 if unattended else 1)
+                self.assertEqual(events.count('tailscale-check'), 1)
+                self.assertLess(events.index('enable-helper'), events.index('tailscale-check'))
 
     def test_cancellation_never_activates_or_changes_controller_data(self):
         events = self.fresh(cancel=True)
         self.assertIn('prepare-sentinel', events)
         self.assertNotIn('activate-sentinel', events)
         self.assertNotIn('write-controller', events)
+        self.assertNotIn('tailscale-check', events)
 
     def test_failed_signature_preparation_stops_before_confirmation_or_controller_changes(self):
         events = self.fresh(fail='prepare-sentinel')

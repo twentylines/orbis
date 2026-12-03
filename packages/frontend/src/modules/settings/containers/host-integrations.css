@@ -1,0 +1,66 @@
+.host-integrations {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.host-integrations > :is(.tailscale-access-settings, .docker-integration) {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--desktop-line);
+  border-radius: 1rem;
+}
+
+.docker-integration > *,
+.docker-tailscale-inventory > * {
+  margin: 0;
+}
+
+.host-integrations dd,
+.docker-tailscale-list :is(strong, small) {
+  overflow-wrap: anywhere;
+}
+
+.host-integrations dd a {
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.docker-tailscale-inventory {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.docker-tailscale-inventory h3 {
+  font-size: 1em;
+}
+
+.docker-tailscale-list {
+  padding: 0;
+  list-style: none;
+}
+
+.docker-tailscale-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.5rem 1.25rem;
+  padding-block: 0.75rem;
+  border-block-start: 1px solid var(--desktop-line);
+}
+
+.docker-tailscale-list li > div {
+  display: grid;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  gap: 0.2rem;
+}
+
+.docker-tailscale-list small {
+  color: var(--desktop-muted);
+}

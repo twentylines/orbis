@@ -12,6 +12,8 @@ type Gesture = {
   pointer?: { id: number; x: number; y: number };
 };
 
+type SnapTarget = Exclude<AppWindowMode, 'floating'> | null;
+
 export function useAppWindowGeometry({
   area,
   mode,
@@ -36,10 +38,10 @@ export function useAppWindowGeometry({
   const [floating, setFloating] = useState(() => initialAppBounds(area, saved, categories));
   const [draft, setDraft] = useState<DesktopWindowBounds | null>(null);
   const [gestureKind, setGestureKind] = useState<Gesture['kind'] | null>(null);
-  const [preview, setPreview] = useState<Exclude<AppWindowMode, 'floating'> | null>(null);
+  const [preview, setPreview] = useState<SnapTarget>(null);
   const gesture = useRef<Gesture | null>(null);
   const latest = useRef<DesktopWindowBounds | null>(null);
-  const target = useRef<Exclude<AppWindowMode, 'floating'> | null>(null);
+  const target = useRef<SnapTarget>(null);
   const pending = useRef(0);
   const detached = useRef(false);
   const detachChanged = useRef(onDetachChange);
@@ -84,13 +86,24 @@ export function useAppWindowGeometry({
     }
     cancel();
   };
-  const change = (next: DesktopWindowBounds) => {
+  const change = (next: DesktopWindowBounds, nextTarget: SnapTarget = null) => {
     if (gesture.current?.kind === 'move' && mode !== 'floating' && !detached.current) {
       detached.current = true;
       detachChanged.current(true);
     }
     if (gesture.current) gesture.current.changed = true;
-    latest.current = clampAppBounds(next, area);
+    const clamped = clampAppBounds(next, area);
+    const previous = latest.current;
+    if (
+      target.current === nextTarget &&
+      previous?.x === clamped.x &&
+      previous.y === clamped.y &&
+      previous.width === clamped.width &&
+      previous.height === clamped.height
+    )
+      return;
+    latest.current = clamped;
+    target.current = nextTarget;
     if (!pending.current)
       pending.current = requestAnimationFrame(() => {
         pending.current = 0;
@@ -131,8 +144,7 @@ export function useAppWindowGeometry({
         active.kind === 'move'
           ? { ...active.bounds, x: active.bounds.x + dx, y: active.bounds.y + dy }
           : resizeAppBounds(active.bounds, active.edge, dx, dy, area);
-      target.current = canSnap && active.kind === 'move' ? appSnapTarget(next, { x: dx, y: dy }, area) : null;
-      change(next);
+      change(next, canSnap && active.kind === 'move' ? appSnapTarget(next, { x: dx, y: dy }, area) : null);
     },
     onPointerUp: (event: PointerEvent<HTMLElement>) => {
       if (gesture.current?.pointer?.id !== event.pointerId) return;

@@ -37,9 +37,8 @@ export function publicSecureAccessOrigin(hostname: unknown, sslPort: unknown = 4
   const origin = secureAccessOrigin(hostname, sslPort);
   if (!origin) return null;
   const host = new URL(origin).hostname;
-  return /(?:^|\.)(?:local|localhost|lan|home|internal|test|invalid|example|onion)$/.test(host) || host === 'home.arpa' || host.endsWith('.home.arpa')
-    ? null
-    : origin;
+  const localOrReservedHost = /(?:^|\.)(?:local|localhost|lan|home|internal|test|invalid|example|onion|home\.arpa|example\.(?:com|net|org))$/;
+  return localOrReservedHost.test(host) ? null : origin;
 }
 
 export async function readLocalCertificate(signal: AbortSignal): Promise<Blob> {

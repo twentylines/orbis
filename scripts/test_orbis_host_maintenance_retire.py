@@ -105,6 +105,22 @@ class RetirementTests(unittest.TestCase):
         self.assertEqual(self.retirement.apply(self.identifier, approval), receipt)
         self.runtime.change.assert_not_called()
 
+    def test_private_dashboard_must_return_before_retirement(self):
+        self.record['tailnetDashboard'] = {'kind': 'dedicated', 'responderPort': 731}
+        approval = self.approval()
+        self.overlay.private_dashboard = mock.Mock(side_effect=ValueError('waiting for the private dashboard'))
+        with self.assertRaisesRegex(ValueError, 'waiting for the private dashboard'):
+            self.retirement.apply(self.identifier, approval)
+        self.assertEqual(self.retirement.receipt(self.identifier)['phase'], 'approved')
+        self.assertTrue(self.raw['State']['Running'])
+        self.runtime.change.assert_not_called()
+        self.overlay.private_dashboard.side_effect = None
+        self.assertEqual(self.retirement.apply(self.identifier, approval)['phase'], 'complete')
+        held = self.overlay.private_dashboard.call_args
+        self.assertEqual(held.args[0], self.record)
+        self.assertEqual(held.args[1]['Id'], self.raw['Id'])
+        self.assertEqual(held.kwargs, {'release': True})
+
     def test_stop_failure_preserves_approval_and_resumes_after_restart_policy_change(self):
         approval = self.approval()
         def fail_stop(arguments):

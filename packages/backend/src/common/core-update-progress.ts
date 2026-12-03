@@ -26,7 +26,8 @@ const job = type({
   id: type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)),
   state: "'queued' | 'running' | 'recovering' | 'complete' | 'failed' | 'interrupted'",
   targetTag: type('string <= 100').narrow((value) => /^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(value)),
-  phase: "null | 'downloading' | 'installing' | 'restarting' | 'verifying' | 'recovering'",
+  phase:
+    "null | 'preparing' | 'downloading' | 'updating-sentinel' | 'updating-host' | 'installing' | 'restarting' | 'starting' | 'verifying' | 'recovering'",
   'download?': download,
 }).onUndeclaredKey('reject');
 const schema = type({ version: '1', job: job.or('null') }).onUndeclaredKey('reject');

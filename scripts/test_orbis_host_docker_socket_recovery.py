@@ -192,23 +192,34 @@ class ServiceLifecycleTests(unittest.TestCase):
                 root = Path(directory)
                 socket_file = root / 'host.sock'
                 service = SimpleNamespace(HOST=Mock(), root=root, context='fixture', state_dir=root,
-                    discovery=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
-                    credentials_only=False)
-                server, worker = Mock(), Mock()
-                worker.ident = 1
+                    discovery=Mock(), tailscale_probes=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
+                    tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False)
+                server, worker, relay, enrollment = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3)
                 observed = {}
                 def create_server(*args):
                     socket_file.touch(mode=0o600)
                     return server
                 def create_worker(*, target, name, daemon, args):
-                    self.assertIs(target, R.supervise)
-                    self.assertEqual(name, 'orbis-docker-socket-recovery')
                     self.assertTrue(daemon)
+                    if name == 'orbis-tailscale-apps':
+                        self.assertIs(target, service.tailscale_tcp.supervise)
+                        self.assertEqual(args, (root, 'fixture', observed['stop']))
+                        self.assertFalse(args[2].is_set())
+                        return relay
+                    if name == 'orbis-tailscale-enrollment':
+                        self.assertIs(target, service.tailscale_enrollment.supervise)
+                        self.assertEqual(args, (observed['stop'],))
+                        self.assertFalse(args[0].is_set())
+                        return enrollment
+                    self.assertEqual(name, 'orbis-docker-socket-recovery')
+                    self.assertIs(target, R.supervise)
                     observed['stop'] = args[1]
                     self.assertFalse(args[1].is_set())
                     return worker
                 def serving(**kwargs):
                     worker.start.assert_called_once()
+                    relay.start.assert_called_once()
+                    enrollment.start.assert_called_once()
                     if interrupted:
                         raise KeyboardInterrupt()
                 def joined(**kwargs):
@@ -222,8 +233,11 @@ class ServiceLifecycleTests(unittest.TestCase):
                         patch.object(service_module, 'load_script', side_effect=[R, resolver]):
                     service_module.serve(socket_file, service)
                 worker.join.assert_called_once_with(timeout=2)
+                relay.join.assert_called_once_with(timeout=3)
+                enrollment.join.assert_called_once_with(timeout=2)
                 service.resume_pending_retained_restore.assert_called_once()
                 service.discovery.disable.assert_called_once()
+                service.tailscale_probes.close.assert_called_once()
                 server.server_close.assert_called_once()
                 self.assertFalse(socket_file.exists())
 

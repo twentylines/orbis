@@ -7,6 +7,11 @@ import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluste
 import { serverPath, type ClusterManagedApp } from '@/desktop/cluster-views';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
+import { isTailscaleAddress } from '@/desktop/platform-access';
+import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
+import { pairedPrivateAccessMessage, usePairedPlatformAccess } from '@/desktop/cluster-platform-access';
+import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -33,6 +38,8 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const visible = useWindowVisible();
   const preview = useStorePreview();
   const openApp = useAppLauncher();
+  const access = usePlatformAccess();
+  const privateAccess = usePairedPlatformAccess(visible);
   const inventory = useSuspenseQuery({
     queryKey: ['cluster-server', server.id, 'apps'],
     queryFn: () => clusterRequest<ServerApps>(`/servers/${encodeURIComponent(server.id)}/read/apps`),
@@ -51,15 +58,28 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
     retry: false,
   });
   const entry = inventory.data.installed.find((app) => app.info.urn === urn);
+  const appKey = `${server.id}/${urn}`;
+  const privateApp = privateAccess.apps.get(appKey);
+  const tcpEndpoints = privateAccess.tcpEndpoints.get(appKey);
+  const udpEndpoints = privateAccess.udpEndpoints.get(appKey);
+  const dashboard = privateAccess.dashboards.get(server.id);
   const [appId, storeId] = urn.split(':');
   const manageUrl = serverPath(
     server,
     `/apps/${storeId === '_user' ? '' : `${encodeURIComponent(storeId ?? '')}/`}${encodeURIComponent(appId ?? '')}`,
+    dashboard,
   );
   const logoUrl = `/api/cluster/servers/${encodeURIComponent(server.id)}/icon?urn=${encodeURIComponent(urn)}`;
   const hostname = manageUrl ? new URL(manageUrl).hostname : '';
+  const privateServer = access.restricted || isTailscaleAddress(hostname);
   const launchUrl =
-    entry && manageUrl && !inventory.isError && entry.info.available ? appDestinations(entry, inventory.data.addresses, hostname)[0]?.url : undefined;
+    entry && !inventory.isError && entry.info.available && entry.app.status === 'running' && !entry.info.no_gui
+      ? privateServer
+        ? (privateApp?.url ?? undefined)
+        : manageUrl
+          ? appDestinations(entry, inventory.data.addresses, hostname)[0]?.url
+          : undefined
+      : undefined;
   if (!entry) return <UnavailablePreview>This app is no longer installed on {server.name}.</UnavailablePreview>;
   return (
     <div className="app-workspace" data-testid="paired-app-details">
@@ -86,7 +106,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
             <DockerHealth appUrn={urn} telemetry={containers.data} stale={containers.isError || inventory.isError} />
           </div>
         </div>
-        <div className="app-workspace-controls">
+        <div className="app-workspace-controls app-workspace-controls-paired">
           {launchUrl ? (
             <Button asChild>
               <a
@@ -115,8 +135,22 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
               </a>
             </Button>
           ) : null}
+          {access.restricted &&
+          !inventory.isError &&
+          entry.info.available &&
+          entry.app.status === 'running' &&
+          (entry.info.no_gui || tcpEndpoints || udpEndpoints) ? (
+            <AppClientConnection
+              urn={urn}
+              name={entry.info.name}
+              connection={{ tcpEndpoints, udpEndpoints, reason: privateApp?.reason, pending: privateAccess.pending, failed: privateAccess.failed }}
+            />
+          ) : null}
         </div>
       </header>
+      {privateServer && !launchUrl && !inventory.isError && entry.info.available && entry.app.status === 'running' && !entry.info.no_gui ? (
+        <PrivateAppLaunchNotice message={pairedPrivateAccessMessage(privateApp, privateAccess.pending, privateAccess.failed, access.status)} />
+      ) : null}
       <dl className="app-workspace-facts">
         <div>
           <dt>Server</dt>
@@ -137,7 +171,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
       </dl>
       {inventory.isError ? <p role="alert">The paired server is unavailable. Showing the previous app inventory.</p> : null}
       <p>App settings and additional details are available on {server.name}.</p>
-      {manageUrl ? (
+      {manageUrl && (!privateServer || dashboard) ? (
         <Button asChild>
           <a href={manageUrl} target="_blank" rel="noopener noreferrer">
             Manage on {server.name}

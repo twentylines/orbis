@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import textwrap
+import uuid
 
 
 def retry_download(action, ask=None):
@@ -29,6 +30,28 @@ def retry_download(action, ask=None):
                 if answer in {"", "n", "no"}:
                     raise ValueError("Installation cancelled; private download logs were preserved") from error
                 print("Enter y to retry or n to cancel.", file=sys.stderr)
+
+
+def pull_image(image, context, *, directory, log_prefix, label, failure, display, ask):
+    def download():
+        pull_log = directory / f"{log_prefix}-{uuid.uuid4()}.log"
+        if display is None:
+            print(f"{label}…", flush=True)
+        step = display.step(label, detail=PullProgress(pull_log)) if display else contextlib.nullcontext()
+        with step:
+            with pull_log.open("xb") as log:
+                result = subprocess.run(
+                    ["docker", "--context", context, "pull", image],
+                    stdout=log, stderr=subprocess.STDOUT, check=False, timeout=900,
+                )
+            if result.returncode:
+                raise RuntimeError(failure)
+        try:
+            pull_log.unlink(missing_ok=True)
+        except OSError:
+            print(f"Could not remove the completed download log at {pull_log}", file=sys.stderr)
+
+    retry_download(download, ask)
 
 
 def display_release(tag):

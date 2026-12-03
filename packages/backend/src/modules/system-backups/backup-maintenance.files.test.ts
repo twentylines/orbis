@@ -255,6 +255,9 @@ it('drains a real mutation while an authenticated monitor request is still sampl
   const waiting = acquireBackupMaintenance(AbortSignal.timeout(1000));
   try {
     expect(monitor('GET', '/api/system/containers?view=health').next).toHaveBeenCalledOnce();
+    expect(monitor('GET', '/api/system/platform-access').next).toHaveBeenCalledOnce();
+    expect(monitor('GET', '/api/system/platform-access/apps').next).toHaveBeenCalledOnce();
+    expect(monitor('POST', '/api/system/platform-access/apps').next).not.toHaveBeenCalled();
     expect(monitor('POST', '/api/system/containers').next).not.toHaveBeenCalled();
     expect(monitor('GET', '/api/system/containers/modify').next).not.toHaveBeenCalled();
     expect(backupMaintenanceLeaseHeld()).toBe(false);
@@ -266,6 +269,7 @@ it('drains a real mutation while an authenticated monitor request is still sampl
     expect(backupMaintenanceLeaseHeld()).toBe(true);
     expect(subscription.closed).toBe(false);
     expect(monitor('GET', '/api/system/telemetry').next).not.toHaveBeenCalled();
+    expect(monitor('GET', '/api/system/platform-access/apps').next).not.toHaveBeenCalled();
   } finally {
     release();
     subscription.unsubscribe();

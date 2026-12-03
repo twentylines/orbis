@@ -32,7 +32,7 @@ describe('safety checkpoint progress', () => {
         type: 'status',
         status: status('running', { coreState: 'exited', coreHealth: undefined, job: { id, targetTag, state: 'running', phase } }),
       });
-      expect(watch?.phase).toBe('updating');
+      expect(watch?.phase).toBe(phase === 'preparing' ? 'preparing' : 'updating');
       expect(watch?.message).toBe(coreUpdatePhaseMessage(phase));
       expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
     },
@@ -70,9 +70,9 @@ test('an interrupted unbacked cutover stops observation without promising restor
 describe('reviewed downgrade lifecycle', () => {
   test('keeps the downgrade identity through restart and refreshes only the healthy target', () => {
     let watch = advanceCoreUpdate(null, { type: 'accepted', id, targetTag, operation: 'downgrade' });
-    expect(coreUpdateTitle(watch?.phase ?? 'failed', watch?.operation)).toBe('Downgrading Orbis');
+    expect(coreUpdateTitle(watch?.phase ?? 'failed', watch?.operation)).toBe('Preparing downgrade');
     watch = advanceCoreUpdate(watch, { type: 'unavailable' });
-    expect(coreUpdateTitle(watch?.phase ?? 'failed', watch?.operation)).toBe('Restarting Orbis');
+    expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     expect(watch?.operation).toBe('downgrade');
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: 'v0.1.0-beta.99' });
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
@@ -94,7 +94,7 @@ describe('observing a single accepted Orbis update', () => {
   test('accepted update survives downtime and refreshes only after exact healthy target build', () => {
     let watch = accepted();
     watch = advanceCoreUpdate(watch, { type: 'unavailable' });
-    expect(watch?.phase).toBe('offline');
+    expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: 'v0.1.0-beta.78' });
     expect(watch?.phase).toBe('checking');
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
@@ -130,7 +130,7 @@ describe('observing a single accepted Orbis update', () => {
       buildTag: targetTag,
     });
     expect(watch?.id).toBe(id);
-    expect(watch?.phase).toBe('updating');
+    expect(watch?.phase).toBe('preparing');
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
   });
   test('session refresh guard suppresses repeat reloads after returning to the updated site', () => {
@@ -145,14 +145,14 @@ describe('observing a single accepted Orbis update', () => {
   });
   test('a disconnected helper retains the accepted operation without accepting an unrelated completion', () => {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: { available: false, job: null } });
-    expect(watch?.phase).toBe('offline');
+    expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     expect(watch?.id).toBe(id);
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
   });
   test('normal disconnected browsing does not become an update', () => {
     expect(advanceCoreUpdate(null, { type: 'unavailable' })).toBeNull();
   });
-  test('restart states explain reconnection instead of repeating an obsolete installation message', () => {
+  test('an unreachable or unhealthy helper cannot invent a restart phase', () => {
     for (const event of [
       { type: 'unavailable' } as const,
       { type: 'status', status: status('running', { available: false, reason: 'Host service unavailable' }) } as const,
@@ -163,9 +163,7 @@ describe('observing a single accepted Orbis update', () => {
     ]) {
       const watch = advanceCoreUpdate(accepted(), event);
       if (!watch) throw new Error('The accepted update must remain visible while restarting.');
-      expect(watch?.phase).toBe('offline');
-      expect(watch?.message).toBe('The page will reload automatically when Orbis is ready.');
-      expect(coreUpdateTitle(watch.phase)).toBe('Restarting Orbis');
+      expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
       expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
     }
   });
@@ -185,14 +183,16 @@ test('the actual image-pull stage appears as a download and preserves the target
 test('durable restart and healthcheck phases replace installation copy without claiming completion', () => {
   for (const [phase, expected] of [
     ['restarting', 'offline'],
+    ['starting', 'starting'],
     ['verifying', 'checking'],
   ] as const) {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: status('running', { job: { id, targetTag, state: 'running', phase } }) });
     expect(watch?.phase).toBe(expected);
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
   }
-  expect(coreUpdateTitle('checking')).toBe('Starting Orbis');
-  expect(coreUpdateTitle('ready')).toBe('Starting Orbis');
+  expect(coreUpdateTitle('starting')).toBe('Starting Orbis');
+  expect(coreUpdateTitle('checking')).toBe('Verifying Orbis');
+  expect(coreUpdateTitle('ready')).toBe('Orbis is ready');
   expect(
     advanceCoreUpdate(accepted(), {
       type: 'status',
@@ -247,7 +247,7 @@ test.each(['rolled-back', 'aborted'] as const)(
     expect(watch?.returnedTag).toBe(restoredTag);
     expect(watch?.message).toContain(outcome === 'rolled-back' ? 'was restored' : 'stopped before restart');
     expect(watch?.message).not.toContain('update is ready');
-    expect(coreUpdateTitle('returned')).toBe('Starting Orbis');
+    expect(coreUpdateTitle('returned')).toBe('Orbis is ready');
     expect(observed.job?.state).toBe(outcome === 'aborted' ? 'failed' : 'rolled-back');
     expect(observed.job?.message).toBe('The requested update failed.');
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(true);

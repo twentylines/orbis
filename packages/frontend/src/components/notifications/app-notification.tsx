@@ -2,6 +2,7 @@ import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { appDestinations } from '@/desktop/app-destinations';
 import { requestAppLaunch } from '@/desktop/app-launch-event';
 import { primaryAppAddress } from '@/desktop/app-opening';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 
@@ -19,8 +20,9 @@ export function AppNotification({ message, event, urn, path, addresses, onDismis
   const openable = ['install_success', 'start_success', 'restart_success', 'update_success', 'reset_success', 'restore_success'].includes(event);
   const app = useQuery({ ...getAppOptions({ path: { urn } }), enabled: failed || openable, retry: false, staleTime: 0 });
   const navigate = useNavigate();
+  const access = usePlatformAccess();
   const entry = app.data?.app && app.data.info && app.data.metadata ? app.data : undefined;
-  const url = entry ? primaryAppAddress(appDestinations(entry, addresses, window.location.hostname), window.location.origin) : undefined;
+  const url = entry ? primaryAppAddress(appDestinations(entry, addresses, window.location.hostname, access), window.location.origin) : undefined;
   const installed = entry?.app && entry.app.status !== 'missing';
   const destination = failed ? (installed ? `${path}?tab=logs` : '/tasks') : event === 'backup_success' ? `${path}?tab=backups` : path;
   const label = failed ? (installed ? 'View logs' : 'View tasks') : event === 'backup_success' ? 'View backups' : 'View app';

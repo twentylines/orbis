@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { type } from 'arktype';
 import { dynamicComposeSchemaArk, type serviceSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
-import { convertYamlToLegacy } from '@runtipi/common/schemas/utils/convert-legacy-schema';
+import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
+import { composeExtras, structuredComposeFromYaml } from '@/components/multi-service-form/compose-form-source';
 import toast from 'react-hot-toast';
 import { deepClean } from '@/utils/objects';
 import { confirmDiscard } from '@/desktop/confirmation';
@@ -28,7 +29,7 @@ interface MultiServiceState {
   removeService: (index: number) => Promise<void>;
   updateService: (index: number, serviceData: ServiceFormData) => void;
   updateFromJson: (services: MultiServiceFormData['services']) => void;
-  updateFromYaml: (yamlData: unknown) => void;
+  updateFromYaml: (yamlData: unknown) => 'applied' | 'yaml-only' | 'invalid';
   resetToDefaults: () => void;
   setIsDirty: (dirty: boolean) => void;
   setServices: (services: ServiceWithId[]) => void;
@@ -193,33 +194,28 @@ export const useMultiServiceStore = create<MultiServiceState>()((set, get) => ({
   },
 
   updateFromYaml: (yamlData: unknown) => {
-    try {
-      const legacy = convertYamlToLegacy(yamlData);
-      const composeExtras =
-        yamlData && typeof yamlData === 'object'
-          ? Object.fromEntries(Object.entries(yamlData).filter(([key]) => key !== 'services' && key !== 'x-runtipi'))
-          : {};
-      const servicesWithIds = deepClean(
-        legacy.services.map((service, index) => ({
-          ...service,
-          _id: get().services[index]?._id || generateId(),
-        })),
-      ) as ServiceWithId[];
-
-      get().validate({ schemaVersion: 2, services: servicesWithIds });
-
-      const error = get().error;
-      if (error) {
-        toast.error(error);
-        return;
-      }
-
-      set({ services: servicesWithIds, composeExtras, isDirty: false });
-      toast.success('Services updated from YAML');
-    } catch (err) {
-      console.error(err);
+    const source = dynamicComposeSchemaYaml(yamlData);
+    if (source instanceof type.errors) {
       toast.error('Failed to update services from YAML');
+      return 'invalid';
     }
+    const legacy = structuredComposeFromYaml(source);
+    if (!legacy) {
+      return 'yaml-only';
+    }
+    const servicesWithIds = deepClean(
+      legacy.services.map((service, index) => ({
+        ...service,
+        _id: get().services[index]?._id || generateId(),
+      })),
+    ) as ServiceWithId[];
+    if (!get().validate({ schemaVersion: 2, services: servicesWithIds })) {
+      toast.error(get().error);
+      return 'invalid';
+    }
+    set({ services: servicesWithIds, composeExtras: composeExtras(source), isDirty: false });
+    toast.success('Services updated from YAML');
+    return 'applied';
   },
 
   resetToDefaults: () =>

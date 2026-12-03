@@ -23,6 +23,61 @@ class OrbisHostServiceUpgradeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
 
+    def test_recovery_attests_a_healthy_identical_host_without_replacing_it(self):
+        root = self.base.resolve() / 'installation'
+        extraction = self.base.resolve() / 'verified'
+        source = extraction / 'scripts'
+        receipts = extraction / 'host-copy-custody'
+        installed = self.base.resolve() / 'installed'
+        for directory in (root, extraction, source, receipts, installed):
+            directory.mkdir(mode=0o700, parents=True)
+        service = source / 'orbis-host-service.py'
+        drivers = [source / name for name in ('orbis-host-service-setup.py',
+            'orbis-host-service-enable.py', 'orbis-host-service-upgrade.py')]
+        unit = extraction / 'packaging/systemd/orbis-host.service'
+        unit.parent.mkdir(parents=True)
+        for file in [service, *drivers, unit]:
+            file.write_text('# selected ' + file.name + '\n')
+        (installed / service.name).write_bytes(service.read_bytes())
+        (installed / service.name).chmod(0o600)
+        installed_unit = self.base.resolve() / 'orbis-host.service'
+        installed_unit.write_bytes(unit.read_bytes())
+        identity = {'mode': 'release', 'directory': str(extraction), 'selectionSha256': 'a' * 64}
+        selection = {**identity, 'inventory': {file.relative_to(extraction).as_posix():
+            {'size': file.stat().st_size, 'sha256': UPGRADE.SETUP._hash(file.read_bytes())}
+            for file in [service, *drivers, unit]}}
+        environment = self.base.resolve() / 'host-service.env'
+        digest = 'sha256:' + 'c' * 64
+        with (mock.patch.object(UPGRADE.HOST.AUTHORITY, 'OWNER', os.geteuid()),
+              mock.patch.object(UPGRADE.os, 'geteuid', return_value=0),
+              mock.patch.object(UPGRADE.HOST, 'host_lock', side_effect=lambda _: nullcontext()),
+              mock.patch.object(UPGRADE, 'preflight', return_value={'digest': digest}),
+              mock.patch.object(UPGRADE, 'verify_service') as healthy,
+              mock.patch.object(UPGRADE, 'stop_service') as stop,
+              mock.patch.object(UPGRADE.SETUP, 'source_files', return_value=([service], unit)),
+              mock.patch.object(UPGRADE.SETUP, 'hold_source_selection', side_effect=lambda *_: nullcontext(selection)),
+              mock.patch.multiple(UPGRADE.SETUP, INSTALL_DIR=installed, UNIT_FILE=installed_unit, ENV_FILE=environment)):
+            environment.write_bytes(UPGRADE.SETUP.service_environment(root, 'default'))
+            environment.chmod(0o600)
+
+            def attest(expected=digest):
+                return UPGRADE.attest_recovery_host_copy(root, 'default', source, 'a' * 64, expected)
+
+            with self.assertRaisesRegex(ValueError, 'differs from the selected recovery source'):
+                attest('sha256:' + 'd' * 64)
+            receipt = attest()
+            self.assertEqual(attest(), receipt)
+            record = json.loads((receipts / ('host-copy-' + receipt + '.json')).read_bytes())
+            self.assertEqual(record['selection'], identity)
+            self.assertEqual(record['installed']['inventory'],
+                             {service.name: UPGRADE.SETUP._hash(service.read_bytes())})
+            (installed / service.name).write_text('# changed\n')
+            with self.assertRaisesRegex(ValueError, 'differs from the verified candidate'):
+                attest()
+            self.assertEqual(len(list(receipts.iterdir())), 1)
+            self.assertEqual(healthy.call_args_list, [mock.call(digest, root, 'default')] * 3)
+            stop.assert_not_called()
+
     def test_legacy_bytecode_is_staged_outside_the_bound_helper_copy(self):
         installed, workspace = self.base.resolve() / 'installed', self.base.resolve() / 'workspace'
         installed.mkdir(mode=0o700)

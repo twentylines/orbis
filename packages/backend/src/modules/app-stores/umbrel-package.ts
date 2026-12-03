@@ -11,16 +11,16 @@ export async function readUmbrelFile(file: string, limit: number): Promise<Buffe
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > limit) throw new Error('Umbrel package file exceeds its limit or is not a regular file.');
-    const buffer = Buffer.alloc(Math.max(0, limit) + 1);
+    // The extra byte detects growth during capture without reserving the whole size limit per file.
+    const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
       if (!bytesRead) break;
       length += bytesRead;
     }
-    const result = buffer.subarray(0, length);
-    if (result.length > limit) throw new Error('Umbrel package file exceeds its size limit.');
-    return result;
+    if (length !== stat.size) throw new Error('Umbrel package file changed during capture.');
+    return buffer.subarray(0, length);
   } finally {
     await handle.close();
   }
@@ -31,6 +31,7 @@ export async function loadUmbrelPackage(
   urn: AppUrn,
   previous?: { catalog_revision?: string; tipi_version?: number },
   official = false,
+  { retainAssets = true }: { retainAssets?: boolean } = {},
 ) {
   if (!(await fs.promises.lstat(directory)).isDirectory()) throw new Error('Invalid Umbrel application directory.');
   const manifest = (await readUmbrelFile(path.join(directory, 'umbrel-app.yml'), UMBREL_TEXT_LIMIT)).toString('utf8');
@@ -55,7 +56,7 @@ export async function loadUmbrelPackage(
         const data = await readUmbrelFile(absolute, Math.min(4 * 1024 * 1024, UMBREL_ASSET_LIMIT - total));
         total += data.length;
         digest.update(rel).update('\0').update(data).update('\0');
-        assets.set(rel, data);
+        if (retainAssets) assets.set(rel, data);
       } else throw new Error('Umbrel package contains symbolic links or special files.');
     }
   };
@@ -71,7 +72,7 @@ export async function loadUmbrelPackage(
       if (top.includes(icon)) {
         const bytes = await readUmbrelFile(path.join(directory, icon), 1024 * 1024);
         digest.update(icon).update('\0').update(bytes);
-        assets.set(icon, bytes);
+        if (retainAssets) assets.set(icon, bytes);
       }
   } catch (error) {
     issues.push(error instanceof Error ? error.message : 'Invalid Umbrel package assets.');

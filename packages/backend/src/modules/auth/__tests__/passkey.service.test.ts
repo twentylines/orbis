@@ -21,6 +21,7 @@ import { passkeyAuthenticator } from './passkey.fixture';
 import { credentialChangeFixture } from './credential-change.fixture';
 import { MainPasskeySynchronization } from '../../sentinel-recovery/main-passkey-synchronization.service';
 import { HostCredentialRecoveryBroker } from '../../sentinel-recovery/host-broker';
+import { PlatformAccessService } from '../../platform-access/platform-access.service';
 
 describe('audited WebAuthn passkey ceremonies', () => {
   let directory: string;
@@ -478,7 +479,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
       req.headers['x-forwarded-proto'] = 'https';
       await expect(service.loginOptions(req, {})).rejects.toThrow();
     }
-    expect(service.availability(request('http://localhost:3000')).available).toBe(true);
+    expect((await service.availability(request('http://localhost:3000'))).available).toBe(true);
     await expect(service.loginOptions(request(), { origin: 'https://evil.test' })).rejects.toThrow();
     await enroll();
     await fs.chmod(path.join(directory, 'state/auth/passkeys.json'), 0o644);
@@ -499,6 +500,38 @@ describe('audited WebAuthn passkey ceremonies', () => {
         (key === 'demoMode' ? true : key === 'userSettings' ? { domain: 'orbis.example.test', sslPort: 443 } : { dataDir: directory }) as never,
     );
     await expect(service.loginOptions(request(), {})).rejects.toThrow();
+  });
+
+  it('admits only the exact verified HTTPS Dashboard origin for a tailnet passkey', async () => {
+    const origin = 'https://orbis.example-tailnet.ts.net:8443';
+    const access = mock<PlatformAccessService>();
+    access.isVerifiedDashboardOrigin.mockImplementation(async (value) => value === origin);
+    const privateService = new PasskeyService(
+      config,
+      store,
+      auth,
+      users,
+      sessions,
+      undefined,
+      new MainPasskeySynchronization(users, store, config, encryption),
+      access,
+    );
+    const req = request(origin);
+    req.headers['x-forwarded-proto'] = 'https';
+    const { options } = await privateService.loginOptions(req, {});
+    expect(options.rpId).toBe('orbis.example-tailnet.ts.net');
+    const withoutOrigin = { ...req, headers: { ...req.headers, origin: undefined } } as Request;
+    expect((await privateService.availability(withoutOrigin)).available).toBe(true);
+
+    req.headers['x-forwarded-proto'] = 'http';
+    await expect(privateService.loginOptions(req, {})).rejects.toThrow();
+    req.headers['x-forwarded-proto'] = 'https';
+    req.headers['x-forwarded-host'] = new URL(origin).host;
+    req.headers.host = 'other.example-tailnet.ts.net:8443';
+    await expect(privateService.loginOptions(req, {})).rejects.toThrow();
+    const wrongPort = request('https://orbis.example-tailnet.ts.net');
+    wrongPort.headers['x-forwarded-proto'] = 'https';
+    await expect(privateService.loginOptions(wrongPort, {})).rejects.toThrow();
   });
   describe('account-bound sensitive action assertions', () => {
     const binding = 'a'.repeat(64);

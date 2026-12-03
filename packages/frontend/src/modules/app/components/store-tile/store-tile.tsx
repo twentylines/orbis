@@ -56,17 +56,19 @@ export function StoreTile({
         aria-expanded={preview?.split ? preview.selectedUrn === app.urn : undefined}
       >
         <div className="orbis-store-tile-art">
-          <div className="orbis-store-tile-art-backdrop" aria-hidden="true">
-            <img
-              src={`/api/marketplace/apps/${encodeURIComponent(app.urn)}/image`}
-              width={160}
-              height={160}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-            />
-          </div>
+          {catalogueRow ? null : (
+            <div className="orbis-store-tile-art-backdrop" aria-hidden="true">
+              <img
+                src={`/api/marketplace/apps/${encodeURIComponent(app.urn)}/image`}
+                width={160}
+                height={160}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+              />
+            </div>
+          )}
           <Skeleton loading={isLoading}>
             <AppLogo className="orbis-store-logo" urn={app.urn} size={72} placeholder={isLoading} />
           </Skeleton>

@@ -9,7 +9,7 @@ import type { OrbisRelease } from './orbis-release';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
 import { useWindowVisible } from './window-visibility';
-import { rememberAcceptedCoreUpdate, prepareDesktopForCoreUpdate } from './host-update-watch';
+import { rememberAcceptedCoreUpdate } from './host-update-watch';
 import './cluster-updates.css';
 
 type AppUpdates = {
@@ -133,13 +133,13 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
           continue;
         }
         try {
-          const start = async () => {
+          const start = async (submitted?: (planId: string) => void) => {
             const plan = await command<Plan>(entry.server.id, 'plan-orbis', { tag: entry.data.release?.tag });
-            if (entry.server.local) await prepareDesktopForCoreUpdate();
+            if (plan.targetTag === entry.data.release?.tag) submitted?.(plan.planId);
             const accepted = await command<{ jobId: string }>(entry.server.id, 'apply-orbis', { planId: plan.planId });
             if (entry.server.local) rememberAcceptedCoreUpdate(accepted.jobId, plan.targetTag);
           };
-          if (entry.server.local) await duringCoreUpdateRequest(start);
+          if (entry.server.local) await duringCoreUpdateRequest(start, entry.data.release ? { targetTag: entry.data.release.tag } : undefined);
           else await start();
           setOutcomes((current) => [
             ...current,

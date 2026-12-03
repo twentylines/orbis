@@ -1511,6 +1511,8 @@ class ControllerUpdate:
             raise ValueError('The stopped controller or candidate changed')
         record['phase'] = 'replacing'
         self.save(record)
+        if progress is not None:
+            progress('restarting')
         if original is not None:
             if original['Name'] == '/runtipi':
                 self.runtime.change(['rename', original['Id'], record['originalName']])
@@ -1534,7 +1536,7 @@ class ControllerUpdate:
             COMPAT.require_compatible(database['ledger'], review['image']['ledger'])
             COMPAT.idle_app_queue(reader, record['peers']['runtipi-queue']['Id'], stopped_controller=True)
         if progress is not None:
-            progress('restarting')
+            progress('starting')
         self.runtime.change(['start', candidate['Id']])
         if progress is not None:
             progress('verifying')

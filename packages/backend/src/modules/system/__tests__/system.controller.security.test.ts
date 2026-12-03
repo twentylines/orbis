@@ -337,6 +337,20 @@ describe('SystemController certificate security', () => {
     expect(installedSoftware.read).toHaveBeenCalledExactlyOnceWith();
   });
 
+  it('limits Docker integration inventory to the operator and forbids caching', async () => {
+    const endpoint = '/system/docker-integrations?path=unrelated';
+    expect((await request(app.getHttpServer()).get(endpoint)).status).toBe(401);
+    expect((await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer cli-token')).status).toBe(403);
+    expect(installedSoftware.readIntegrations).not.toHaveBeenCalled();
+    const snapshot = { dockerVersion: null, dockerReachable: false, containers: null };
+    installedSoftware.readIntegrations.mockResolvedValue(snapshot);
+    const response = await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer synthetic-operator-session');
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.body).toEqual(snapshot);
+    expect(installedSoftware.readIntegrations).toHaveBeenCalledExactlyOnceWith();
+  });
+
   it('authenticates host history before validating bounded logical lookups', async () => {
     expect((await request(app.getHttpServer()).get('/system/host-history?device=disk:../../etc/passwd')).status).toBe(401);
     expect(hostHistory.read).not.toHaveBeenCalled();

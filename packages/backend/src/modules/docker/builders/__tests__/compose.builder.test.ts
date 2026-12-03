@@ -111,6 +111,40 @@ services:
   });
 
   describe('Architecture overrides', () => {
+    it('preserves advanced service options and external resources after applying the selected override', () => {
+      const source: DynamicComposeSchemaYaml = {
+        services: {
+          web: {
+            image: 'nginx:alpine',
+            profiles: ['web'],
+            env_file: [{ path: './settings.env', required: false }],
+            networks: { private: { aliases: ['fixture-web'] } },
+            ports: [{ target: 80, published: 18080, protocol: 'tcp' }],
+            volumes: [{ type: 'volume', source: 'appdata', target: '/data', volume: { nocopy: true } }],
+            'x-runtipi': { is_main: true, internal_port: 80 },
+          },
+        },
+        networks: { private: { external: true } },
+        volumes: { appdata: { external: true } },
+        'x-runtipi': {
+          schema_version: 2,
+          overrides: [{ architecture: 'arm64', services: { web: { image: 'nginx:stable', profiles: ['arm'] } } }],
+        },
+      };
+      const result = yaml.parse(composeBuilder.getDockerCompose(source, {}, urn, subnet, 'arm64'));
+      expect(result.services.web).toMatchObject({
+        image: 'nginx:stable',
+        profiles: ['arm'],
+        env_file: source.services.web?.env_file,
+        networks: source.services.web?.networks,
+        ports: source.services.web?.ports,
+        volumes: source.services.web?.volumes,
+      });
+      expect(result.volumes).toEqual(source.volumes);
+      expect(result.networks.private).toEqual({ external: true });
+      expect(source.services.web?.profiles).toEqual(['web']);
+    });
+
     it('should merge architecture-specific overrides', () => {
       const doc = `
 services:

@@ -1,23 +1,9 @@
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { TranslatableError } from '@/common/error/translatable-error';
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Delete,
-  Get,
-  NotFoundException,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-  Res,
-  UseGuards,
-} from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { ApiResponse } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import { AppStoreService } from '../app-stores/app-store.service';
 import { AuthGuard } from '../auth/auth.guard';
 import {
@@ -56,31 +42,20 @@ export class MarketplaceController {
 
   @Get('apps/:urn/image')
   @SkipThrottle()
-  async getImage(@Param('urn') urn: string, @Res() res: Response, @Req() req: Request) {
+  async getImage(@Param('urn') urn: string, @Res() res: Response) {
     const { image, etag, contentType, remoteUrl } = await this.marketplaceService.getAppImage(castAppUrn(urn));
 
+    if (!image && !remoteUrl) throw new NotFoundException('App image not found');
+
+    res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400');
     if (remoteUrl) return res.redirect(302, remoteUrl);
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
-
-    if (!image) {
-      throw new NotFoundException('App image not found');
-    }
-
-    if (req.headers['if-none-match'] === etag) {
-      res.set({
-        'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400',
-        'Content-Type': contentType ?? 'image/jpeg',
-        ETag: etag,
-      });
-      return res.status(304).end();
-    }
 
     res.set({
-      'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400',
       'Content-Type': contentType ?? 'image/jpeg',
-      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
     });
-
+    if (etag) res.set('ETag', etag);
     return res.send(image);
   }
 

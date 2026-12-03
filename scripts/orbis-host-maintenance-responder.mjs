@@ -1,13 +1,25 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 const socketPath = '/run/orbis/host.sock';
 const upgradeProgressPath = '/run/orbis/upgrade-progress';
 const assets = '/app/assets/frontend';
 const states = new Set(['idle', 'restoring', 'updating', 'downgrading', 'recovery', 'checking']);
 const progressStates = new Set(['queued', 'running', 'recovering', 'complete', 'failed', 'interrupted']);
-const progressPhases = new Set([null, 'downloading', 'installing', 'restarting', 'verifying', 'recovering']);
+const progressPhases = new Set([
+  null,
+  'preparing',
+  'downloading',
+  'updating-sentinel',
+  'updating-host',
+  'installing',
+  'restarting',
+  'starting',
+  'verifying',
+  'recovering',
+]);
 const sentinelSocket = '/run/orbis-sentinel/api.sock';
 
 export function sentinelCaptureRoute(raw) {
@@ -169,11 +181,13 @@ export async function readRootCoreProgress(options = {}) {
   const socket = options.socket ?? socketPath;
   const identity = options.identity ?? coreProgressSocketIdentity;
   const before = await identity(socket);
-  const bytes = await new Promise((resolve, reject) => {
-    const request = http.get(
-      { socketPath: socket, path: '/v1/core-operation/progress', signal: AbortSignal.timeout(options.deadlineMs ?? 2000) },
-      (response) => {
-        if (response.statusCode !== 200) {
+  // Share one deadline and seal across version negotiation.
+  const signal = AbortSignal.timeout(options.deadlineMs ?? 2000);
+  const read = (version) =>
+    new Promise((resolve, reject) => {
+      const request = http.get({ socketPath: socket, path: `/v${version}/core-operation/progress`, signal }, (response) => {
+        const status = response.statusCode;
+        if (status !== 200 && !(version === 2 && (status === 404 || (status === 400 && options.legacyObserver)))) {
           response.resume();
           reject(new Error('Unavailable'));
           return;
@@ -187,11 +201,16 @@ export async function readRootCoreProgress(options = {}) {
         });
         response.on('error', reject);
         response.on('aborted', () => reject(new Error('Unavailable')));
-        response.on('end', () => resolve(Buffer.concat(chunks)));
-      },
-    );
-    request.on('error', reject);
-  });
+        response.on('end', () => {
+          const bytes = Buffer.concat(chunks);
+          if (status === 404 || (status === 400 && bytes.toString('utf8') === '{"error":"Unavailable"}')) resolve(null);
+          else if (status === 200) resolve(bytes);
+          else reject(new Error('Unavailable'));
+        });
+      });
+      request.on('error', reject);
+    });
+  const bytes = (await read(2)) ?? (await read(1));
   if ((await identity(socket)) !== before) throw new Error('Unavailable');
   return validateCoreUpdateProgress(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
 }
@@ -220,6 +239,7 @@ async function readBoundCoreProgress(binding, hostProgress, workerProgress) {
       await workerProgress({
         socket: binding.socket,
         identity: (socket) => coreProgressSocketIdentity(socket, true),
+        legacyObserver: true,
         deadlineMs: 1200,
       }),
     );
@@ -324,6 +344,299 @@ function json(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+function healthyQueue(health) {
+  return health?.status === 'ok' && health.details?.queue?.status === 'up' && health.maintenance !== true;
+}
+
+function controllerQueueReady({ hostname = 'runtipi', port = 3000 } = {}) {
+  return new Promise((resolve) => {
+    const request = http.get({ hostname, port, path: '/api/health', signal: AbortSignal.timeout(1200) }, async (response) => {
+      if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('application/json')) {
+        response.resume();
+        return resolve(false);
+      }
+      try {
+        let body = '';
+        for await (const chunk of response) {
+          body += chunk;
+          if (body.length > 8192) return resolve(false);
+        }
+        resolve(healthyQueue(JSON.parse(body)));
+      } catch {
+        resolve(false);
+      }
+    });
+    request.on('error', () => resolve(false));
+  });
+}
+
+function watchCoreUpdate() {
+  const { jobId, targetTag } = document.querySelector('main').dataset;
+  const title = document.querySelector('h1');
+  const status = document.querySelector('#status');
+  const detail = document.querySelector('#detail');
+  const progress = document.querySelector('progress');
+  const sentinel = document.querySelector('#sentinel');
+  let sentinelAvailable = false;
+  const phaseLabels = {
+    preparing: 'Preparing update',
+    downloading: 'Downloading files',
+    'updating-sentinel': 'Updating Sentinel',
+    'updating-host': 'Updating Orbis Host',
+    installing: 'Installing update',
+    restarting: 'Restarting Orbis',
+    starting: 'Starting Orbis',
+    verifying: 'Checking whether Orbis is ready',
+    recovering: 'Recovering the previous release',
+  };
+  const phaseNames = Object.keys(phaseLabels);
+
+  const loopback = (host) => /(^|\.)localhost\.?$/.test(host) || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+  try {
+    const saved = sessionStorage.getItem('orbis-update-sentinel-portal-v1');
+    if (saved && saved.length <= 2048) {
+      const url = new URL(saved);
+      if (
+        url.href === saved &&
+        url.protocol === 'https:' &&
+        url.pathname === '/sentinel/recovery/' &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        (!loopback(url.hostname) || loopback(location.hostname))
+      ) {
+        sentinel.href = url.href;
+        sentinelAvailable = true;
+      }
+    }
+  } catch {
+    // The update page also works without browser storage or an enrolled portal.
+  }
+
+  async function readJson(url, probePage = false) {
+    const deadline = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? null : new AbortController();
+    const timer = deadline ? setTimeout(() => deadline.abort(), 2500) : undefined;
+    try {
+      const response = await fetch(url, {
+        ...(probePage ? { method: 'HEAD', headers: { Accept: 'text/html' } } : {}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: deadline?.signal ?? AbortSignal.timeout(2500),
+      });
+      if (probePage) return response.ok && !response.headers.has('x-orbis-update');
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return null;
+      const text = await response.text();
+      return text.length <= 16384 ? JSON.parse(text) : null;
+    } catch {
+      return null;
+    } finally {
+      if (deadline) clearTimeout(timer);
+    }
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    const index = Math.min(units.length, Math.floor(Math.log2(bytes) / 10));
+    return `${(bytes / 1024 ** index).toFixed(1)} ${units[index - 1]}`;
+  }
+
+  function show(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  let lastProgress;
+  let unavailableSince;
+  async function updateProgress() {
+    const sample = await readJson('/api/system/core-update-progress');
+    const job = sample?.version === 1 && sample.job?.id === jobId && sample.job.targetTag === targetTag ? sample.job : null;
+    let message = '';
+    let statusText = 'Checking update progress';
+    let measured = false;
+    if (job) {
+      unavailableSince = undefined;
+      show(title, `Orbis ${targetTag}`);
+      if (job.state === 'complete') statusText = phaseLabels.verifying;
+      else if (job.state === 'failed' || job.state === 'interrupted') statusText = 'Update needs attention';
+      else if (job.state === 'recovering') statusText = phaseLabels.recovering;
+      else if (job.state === 'queued') statusText = phaseLabels.preparing;
+      else if (job.state === 'running' && phaseNames.includes(job.phase)) statusText = phaseLabels[job.phase];
+
+      const download = job.state === 'running' && job.phase === 'downloading' && job.download;
+      if (download?.schema === 'orbis.download-progress.v1') {
+        if (download.alreadyCached) message = 'Update files are already available locally.';
+        else if (download.phase === 'extracting') statusText = 'Extracting update files';
+        else if (download.phase === 'complete') statusText = 'Update files downloaded';
+        else if (Number.isSafeInteger(download.currentBytes) && download.currentBytes >= 0) {
+          const current = download.currentBytes;
+          const total = download.totalBytes;
+          measured = download.totalKnown === true && Number.isSafeInteger(total) && total > current;
+          if (measured) {
+            progress.max = total;
+            progress.value = current;
+            message = `${formatBytes(current)} of ${formatBytes(total)} downloaded`;
+          } else message = `${formatBytes(current)} downloaded`;
+        }
+      }
+      lastProgress = { statusText, message, measured, needsAttention: job.state === 'failed' || job.state === 'interrupted' };
+    } else if (lastProgress) {
+      statusText = 'Reconnecting to update progress';
+      message = `The last confirmed status was “${lastProgress.statusText}”.${lastProgress.message ? ` ${lastProgress.message}` : ''}`;
+      measured = lastProgress.measured;
+    } else {
+      message = 'Orbis will reopen automatically when it is ready.';
+    }
+    show(status, statusText);
+    show(detail, message);
+    detail.hidden = !message;
+    progress.hidden = !measured;
+    if (!job) unavailableSince ??= Date.now();
+    sentinel.hidden =
+      !sentinelAvailable || !(lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000));
+    return Boolean(job && ['queued', 'running', 'recovering'].includes(job.state));
+  }
+
+  async function controllerReady() {
+    const operation = await readJson('/api/system/operation-status?client=1');
+    const idle = operation?.version === 1 ? operation.status?.state === 'idle' : operation?.state === 'idle' && Object.keys(operation).length === 1;
+    if (!idle) return false;
+    const health = await readJson('/api/health');
+    // Probe this page so a proxy still returning progress cannot trigger a reload loop.
+    return healthyQueue(health) && (await readJson(location.href, true));
+  }
+
+  function returnToOrbis() {
+    try {
+      const storageSlot = 'orbis-operation-continuity-v1';
+      const marker = JSON.parse(sessionStorage.getItem(storageSlot));
+      if (marker?.version === 1 && marker.jobId === jobId && marker.targetTag === targetTag && ['update', 'downgrade'].includes(marker.operation))
+        sessionStorage.removeItem(storageSlot);
+    } catch {
+      // Reopening Orbis does not depend on optional browser storage.
+    }
+    location.reload();
+  }
+
+  let checking = false;
+  let retryImmediately = false;
+  let timer;
+  async function check(event) {
+    if (document.visibilityState === 'hidden') return;
+    if (checking) {
+      if (event) retryImmediately = true;
+      return;
+    }
+    checking = true;
+    clearTimeout(timer);
+    const [active, ready] = await Promise.all([updateProgress(), controllerReady()]);
+    if (ready && !active) {
+      returnToOrbis();
+      return;
+    }
+    checking = false;
+    timer = setTimeout(check, retryImmediately ? 0 : 1000);
+    retryImmediately = false;
+  }
+  window.addEventListener('online', check);
+  window.addEventListener('pageshow', check);
+  document.addEventListener('visibilitychange', check);
+  void check();
+}
+
+const updateStyle = `
+  :root { color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #edf0f3; }
+  body {
+    min-block-size: 100vh;
+    min-block-size: 100svh;
+    box-sizing: border-box;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    padding: clamp(1rem, 5vw, 2rem);
+    background: radial-gradient(ellipse at 50% 42%, #182823, #0b1318 53%, #06090e 85%);
+  }
+  main {
+    display: grid;
+    justify-items: center;
+    gap: 1.125rem;
+    inline-size: min(100%, 34rem);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  h1 { margin: 0; font-size: clamp(1.65rem, 1.45rem + 0.8vw, 2.25rem); font-weight: 650; line-height: 1.15; }
+  .readout {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 0.45rem;
+    inline-size: min(100%, 22rem);
+    min-block-size: 4.8rem;
+    font-variant-numeric: tabular-nums;
+  }
+  p { margin: 0; }
+  #status { color: #d7dde4; font-weight: 550; }
+  #detail { color: #bdc9d2; font-size: 0.9375rem; }
+  .transfer { inline-size: 100%; min-block-size: 0.375rem; margin-block-start: 0.35rem; }
+  progress { display: block; inline-size: 100%; block-size: 0.375rem; accent-color: #c8dccb; }
+  .actions { display: grid; justify-items: center; min-block-size: max(44px, 2.75rem); inline-size: 100%; }
+  #sentinel {
+    box-sizing: border-box;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    min-block-size: max(44px, 2.75rem);
+    max-inline-size: 100%;
+    padding: 0.6em 1.1em;
+    border: 1px solid #66503b;
+    border-radius: 0.875rem;
+    color: #efd8b2;
+    background: #312419;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  #sentinel:hover { background: #3d2c1f; }
+  #sentinel:focus-visible { outline: 2px solid #e6ba80; outline-offset: 3px; }
+  @media (forced-colors: active) {
+    body { color: CanvasText; background: Canvas; }
+    #status, #detail { color: CanvasText; }
+    #sentinel { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
+    #sentinel:focus-visible { outline-color: Highlight; }
+  }
+  #sentinel[hidden], [hidden] { display: none; }
+`;
+const updateScript = `${healthyQueue.toString()}\n(${watchCoreUpdate.toString()})();`;
+const cspHash = (value) => `'sha256-${createHash('sha256').update(value).digest('base64')}'`;
+const updatePolicy = `default-src 'none'; script-src ${cspHash(updateScript)}; style-src ${cspHash(updateStyle)}; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`;
+
+function updateDocument(request, response, binding, state) {
+  const heading = state === 'downgrading' ? 'Downgrading Orbis' : 'Updating Orbis';
+  const body = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${heading}</title><style>${updateStyle}</style></head><body>
+<main data-job-id="${binding.id}" data-target-tag="${binding.targetTag}">
+<h1>${heading}</h1>
+<div class="readout">
+  <p id="status" role="status">Checking update progress</p>
+  <p id="detail">Orbis will reopen automatically when it is ready.</p>
+  <div class="transfer"><progress aria-label="Last reported update file transfer" hidden></progress></div>
+</div>
+<div class="actions"><a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a></div>
+<noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>
+</main><script>${updateScript}</script></body></html>`;
+  response.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': updatePolicy,
+    'X-Orbis-Update': '1',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(request.method === 'HEAD' ? undefined : body);
+}
+
 export function proxyToOrbis(request, response, options = {}) {
   const headers = { ...request.headers };
   for (const key of ['connection', 'proxy-connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer']) delete headers[key];
@@ -338,6 +651,10 @@ export function proxyToOrbis(request, response, options = {}) {
       timeout: options.timeoutMs ?? 180000,
     },
     (incoming) => {
+      if (options.onUnavailable && [502, 503, 504].includes(incoming.statusCode)) {
+        incoming.resume();
+        return options.onUnavailable();
+      }
       if (
         request.method === 'GET' &&
         incoming.statusCode === 200 &&
@@ -355,6 +672,7 @@ export function proxyToOrbis(request, response, options = {}) {
   upstream.on('timeout', () => upstream.destroy());
   upstream.on('error', () => {
     if (response.headersSent) response.destroy();
+    else if (options.onUnavailable) options.onUnavailable();
     else json(response, 503, { code: 'ORBIS_MAINTENANCE', message: 'The server is reconnecting.' });
   });
   // Orbis authenticates and bounds its upload routes; proxy streaming keeps their
@@ -367,8 +685,9 @@ export function proxyToOrbis(request, response, options = {}) {
 export function createMaintenanceServer(options = {}) {
   const read = options.readState ?? maintenanceState;
   const directory = options.assets ?? assets;
-  const forward = options.proxy ?? proxyToOrbis;
+  const forward = options.proxy ?? ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable }));
   const binding = progressBinding(options.coreProgressBinding);
+  const privateProbe = binding && /^[a-f0-9]{64}$/.test(options.privateProbe ?? '') ? Buffer.from(options.privateProbe) : null;
   const hostProgress = options.readProgress ?? readRootCoreProgress;
   const workerProgress = options.readWorkerProgress ?? readRootCoreProgress;
   let draining = false;
@@ -376,6 +695,17 @@ export function createMaintenanceServer(options = {}) {
     try {
       const url = new URL(request.url, 'http://localhost');
       const pathname = url.pathname;
+      if (pathname === '/_orbis/private-update-readiness') {
+        const supplied = request.headers['x-orbis-private-update-probe'];
+        const authorized =
+          privateProbe &&
+          request.method === 'HEAD' &&
+          !url.search &&
+          typeof supplied === 'string' &&
+          /^[a-f0-9]{64}$/.test(supplied) &&
+          timingSafeEqual(privateProbe, Buffer.from(supplied));
+        return response.writeHead(authorized ? (draining ? 503 : 204) : 404, { 'Cache-Control': 'no-store' }).end();
+      }
       if (pathname === '/_orbis/responder-readiness') {
         if (!binding || request.socket.remoteAddress !== '127.0.0.1') return json(response, 404, { code: 'NOT_FOUND' });
         if (request.method === 'POST' && ['ready', 'draining'].includes(url.searchParams.get('state'))) {
@@ -414,13 +744,26 @@ export function createMaintenanceServer(options = {}) {
           return json(response, 503, { code: 'CORE_UPDATE_PROGRESS_UNAVAILABLE' });
         }
       }
-      const state = await read();
-      if (['GET', 'HEAD'].includes(request.method) && /^\/api\/system\/(?:restoration-status|operation-status)\/?$/.test(pathname))
+      const state = binding ? await read().catch(() => ({ state: 'checking' })) : await read();
+      const readOnly = ['GET', 'HEAD'].includes(request.method);
+      if (readOnly && /^\/api\/system\/(?:restoration-status|operation-status)\/?$/.test(pathname)) {
+        if (binding && state.state === 'idle' && /^\/api\/system\/operation-status\/?$/.test(pathname) && url.searchParams.get('client') === '1')
+          return forward(request, response);
         return json(response, 200, state);
+      }
       if (request.method === 'GET' && pathname === '/api/health' && state.state !== 'idle')
         return json(response, 200, { status: 'ok', maintenance: true });
+      if (binding && state.state !== 'restoring' && readOnly && !pathname.startsWith('/api/') && request.headers.accept?.includes('text/html')) {
+        const showUpdate = () => updateDocument(request, response, binding, state.state);
+        if (state.state !== 'idle') return showUpdate();
+        const progress = await readBoundCoreProgress(binding, hostProgress, workerProgress).catch(() => null);
+        // An answering controller can still be the previous release while update progress is reconnecting.
+        if (progress?.job?.state !== 'complete' && progress?.job?.state !== 'failed') return showUpdate();
+        if (!(await controllerQueueReady(options.upstream))) return showUpdate();
+        return forward(request, response, showUpdate);
+      }
       if (state.state === 'idle' || permittedDuringMaintenance(request.method, pathname)) return forward(request, response);
-      if (pathname.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method))
+      if (pathname.startsWith('/api/') || !readOnly)
         return json(response, 503, { code: 'ORBIS_RESTORATION_IN_PROGRESS', message: 'Restoration is in progress.' });
       const name = assetName(request.url, request.headers.accept);
       const file = path.join(directory, name);
@@ -444,7 +787,10 @@ export function createMaintenanceServer(options = {}) {
 }
 
 if (process.env.ORBIS_MAINTENANCE_RESPONDER === '1') {
-  const server = createMaintenanceServer({ coreProgressBinding: process.env.ORBIS_CORE_PROGRESS_BINDING });
+  const server = createMaintenanceServer({
+    coreProgressBinding: process.env.ORBIS_CORE_PROGRESS_BINDING,
+    privateProbe: process.env.ORBIS_TAILNET_UPDATE_PROBE,
+  });
   server.requestTimeout = 0;
   server.headersTimeout = 5000;
   server.maxHeadersCount = 64;

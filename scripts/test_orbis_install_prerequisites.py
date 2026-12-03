@@ -15,6 +15,84 @@ SPEC=importlib.util.spec_from_file_location('prerequisites',Path(__file__).with_
 P=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(P)
 SYSTEM={'distribution':'ubuntu','version':'24.04','codename':'noble','architecture':'arm64'}
 
+
+class NativeTailscaleTests(unittest.TestCase):
+    def test_existing_binary_or_package_preserves_service_and_package_sources(self):
+        for packages, executable in (({'tailscale': '1.104.7'}, None), ({}, '/usr/bin/tailscale')):
+            with (self.subTest(packages=packages), mock.patch.object(P, 'host'),
+                  mock.patch.object(P, 'require_local_setup'), mock.patch.object(P, 'installed_packages', return_value=packages),
+                  mock.patch.object(P.shutil, 'which', return_value=executable), mock.patch.object(P, 'run') as run,
+                  mock.patch.object(P, 'tailscale_key') as key):
+                self.assertFalse(P.install_tailscale('default'))
+                run.assert_not_called()
+                key.assert_not_called()
+
+    def test_existing_unmanaged_service_prevents_native_package_bootstrap(self):
+        with (mock.patch.object(P, 'host'), mock.patch.object(P, 'require_local_setup'),
+              mock.patch.object(P, 'installed_packages', return_value={}), mock.patch.object(P.shutil, 'which', return_value=None),
+              mock.patch.object(P, 'run', return_value='loaded') as run, mock.patch.object(P, 'tailscale_key') as key):
+            with self.assertRaisesRegex(P.PrerequisiteError, 'Existing Tailscale service'):
+                P.install_tailscale('default')
+            run.assert_called_once_with(['/usr/bin/systemctl', 'show', '--property=LoadState', '--value', 'tailscaled.service'])
+            key.assert_not_called()
+
+    def test_existing_operator_sources_and_wrong_owned_key_are_preserved(self):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(P, 'public_directory', side_effect=lambda path: path):
+            apt = Path(temporary)
+            sources = apt/'sources.list.d'
+            keys = apt/'keyrings'
+            sources.mkdir()
+            keys.mkdir()
+            custom = sources/'custom.list'
+            custom.write_bytes(b'deb https://pkgs.tailscale.com/unstable/ubuntu noble main\n')
+            self.assertRaisesRegex(P.PrerequisiteError, 'already configured', P.tailscale_repository_paths, apt, SYSTEM, b'official')
+            self.assertIn(b'/unstable/', custom.read_bytes())
+            self.assertFalse((sources/'orbis-tailscale.sources').exists())
+            custom.unlink()
+            existing = keys/'orbis-tailscale.gpg'
+            existing.write_bytes(b'keep')
+            self.assertRaisesRegex(P.PrerequisiteError, 'keyring requires review', P.tailscale_repository_paths, apt, SYSTEM, b'official')
+            self.assertEqual(existing.read_bytes(), b'keep')
+
+    def test_interrupted_package_attempt_keeps_verified_repository_and_removes_download_workspace(self):
+        def ensure_directory(directory):
+            directory.mkdir(parents=True, exist_ok=True)
+            return directory
+
+        with (tempfile.TemporaryDirectory() as temporary, mock.patch.object(P, 'host'), mock.patch.object(P, 'require_local_setup'),
+              mock.patch.object(P, 'installed_packages', return_value={}), mock.patch.object(P.shutil, 'which', return_value=None),
+              mock.patch.object(P, 'public_directory', side_effect=ensure_directory),
+              mock.patch.object(P.platform, 'freedesktop_os_release', return_value={}),
+              mock.patch.object(P, 'supported_system', return_value=SYSTEM),
+              mock.patch.object(P, 'tailscale_key', return_value=b'verified-key'),
+              mock.patch.object(P, 'download_tailscale_package') as download):
+            root = Path(temporary)
+            apt, cache = root/'apt', root/'cache'
+            source = apt/'sources.list.d'/'orbis-tailscale.sources'
+            key = apt/'keyrings'/'orbis-tailscale.gpg'
+            download.side_effect = lambda staging, *_: {
+                'path': str(staging/'tailscale.deb'), 'old': None, 'version': '1.104.7', 'sha256': 'a' * 64}
+
+            def command(arguments, **_kwargs):
+                if arguments[0] == '/usr/bin/systemctl':
+                    self.assertEqual(arguments[1], 'show')
+                    return 'not-found'
+                if arguments[0] == '/usr/bin/dpkg':
+                    return 'arm64'
+                self.assertEqual(arguments[0], '/usr/bin/apt-get')
+                self.assertEqual(key.read_bytes(), b'verified-key')
+                self.assertIn(f'Signed-By: {key}', source.read_text())
+                self.assertIn('--no-remove', arguments)
+                raise OSError('interrupted while holding APT lock')
+
+            with mock.patch.object(P, 'run', side_effect=command):
+                for _ in range(2):
+                    with self.assertRaisesRegex(OSError, 'interrupted'):
+                        P.install_tailscale('default', cache=cache, apt_etc=apt)
+                    self.assertFalse(list(cache.iterdir()))
+            self.assertEqual(download.call_count, 2)
+
+
 class PolicyTests(unittest.TestCase):
     def test_exact_supported_distribution_userland_pairs(self):
         for distribution,version,code in P.SYSTEMS:

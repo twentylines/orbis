@@ -20,12 +20,15 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import uuid
 
 DOCKER_SIGNING_BLOCK_SHA256 = '1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570'
 KEY_FINGERPRINT = '9DC858229FC7DD38854AE2D88D81803C0EBFCD88'
+TAILSCALE_REPOSITORY = 'https://pkgs.tailscale.com/stable'
+TAILSCALE_ARCHIVE_SHA256 = '3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39'
 ENGINE_PACKAGES = {'docker-ce','docker-ce-cli','containerd.io','docker-buildx-plugin','docker-compose-plugin'}
 LEGACY_PACKAGES = {'docker.io','docker-cli','docker-compose','docker-compose-v2','docker-buildx','containerd','runc'}
 DOCKER_PACKAGES = ENGINE_PACKAGES | LEGACY_PACKAGES
@@ -389,6 +392,16 @@ def public_directory(path):
     return path
 
 
+def prepare_apt_directory(directory, sources):
+    (directory/'sources.sources').write_text(sources)
+    (directory/'sources.sources').chmod(0o644)
+    configuration='Dir::Etc::parts "-";\nDir::Etc::main "/dev/null";\n#clear DPkg::Pre-Invoke;\n#clear DPkg::Post-Invoke;\n#clear DPkg::Pre-Install-Pkgs;\n#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\nAPT::Get::AutomaticRemove "false";\n'
+    (directory/'apt.conf').write_text(configuration)
+    (directory/'apt.conf').chmod(0o644)
+    for name in ['lists','archives','rollback']:
+        (directory/name).mkdir(mode=0o755)
+
+
 def prepare_repository(directory,system):
     key=fetch_key(system)
     key_path=Path('/etc/apt/keyrings/orbis-docker.asc')
@@ -399,10 +412,7 @@ def prepare_repository(directory,system):
         fd=os.open(key_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644)
         with os.fdopen(fd,'wb') as stream:stream.write(key);stream.flush();os.fsync(stream.fileno())
     directory=public_directory(directory)
-    (directory/'sources.sources').write_text(apt_sources(system,key_path));(directory/'sources.sources').chmod(0o644)
-    configuration='Dir::Etc::parts "-";\nDir::Etc::main "/dev/null";\n#clear DPkg::Pre-Invoke;\n#clear DPkg::Post-Invoke;\n#clear DPkg::Pre-Install-Pkgs;\n#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\nAPT::Get::AutomaticRemove "false";\n'
-    (directory/'apt.conf').write_text(configuration);(directory/'apt.conf').chmod(0o644)
-    for name in ['lists','archives','rollback']:(directory/name).mkdir(mode=0o755)
+    prepare_apt_directory(directory,apt_sources(system,key_path))
     run([*apt_command(directory),'update'])
 
 
@@ -628,6 +638,123 @@ def restore_storage(directory):
 def require_local_setup(context):
     if context!='default' or os.environ.get('DOCKER_CONTEXT','') not in {'','default'} or os.environ.get('DOCKER_HOST','') not in {'','unix:///var/run/docker.sock','unix:///run/docker.sock'}:
         raise PrerequisiteError('Required host packages can only be changed for the local default Docker context. No package was changed on this host.')
+
+
+def tailscale_apt_source(system, key):
+    return (f'Types: deb\nURIs: {TAILSCALE_REPOSITORY}/{system["distribution"]}\n'
+            f'Suites: {system["codename"]}\nComponents: main\nArchitectures: {system["architecture"]}\nSigned-By: {key}\n')
+
+
+def tailscale_key(system):
+    url = f'{TAILSCALE_REPOSITORY}/{system["distribution"]}/{system["codename"]}.noarmor.gpg'
+    with urllib.request.build_opener(NoRedirect).open(url, timeout=20) as response:
+        key = response.read(65537)
+    if hashlib.sha256(key).hexdigest() != TAILSCALE_ARCHIVE_SHA256:
+        raise PrerequisiteError('The Tailscale package signing key changed.')
+    return key
+
+
+def tailscale_repository_paths(apt_etc, system, key):
+    sources = apt_etc/'sources.list.d'
+    for directory in (apt_etc, sources, apt_etc/'keyrings'):
+        if os.path.lexists(directory):
+            public_directory(directory)
+    target = sources/'orbis-tailscale.sources'
+    key_path = apt_etc/'keyrings'/'orbis-tailscale.gpg'
+    content = tailscale_apt_source(system, key_path).encode()
+    write_source = True
+    for path in [apt_etc/'sources.list', *sources.glob('*.list'), *sources.glob('*.sources')]:
+        if not os.path.lexists(path):
+            continue
+        configured = protected(path, 1024*1024).read_bytes()
+        if path == target:
+            if configured != content:
+                raise PrerequisiteError('The existing Orbis Tailscale repository requires review.')
+        elif b'pkgs.tailscale.com/' in configured:
+            # Preserve the distribution, trust and release track chosen by the administrator.
+            raise PrerequisiteError('A Tailscale package source is already configured. Use that source to install Tailscale.')
+        else:
+            continue
+        write_source = False
+    if os.path.lexists(key_path) and protected(key_path, 65536).read_bytes() != key:
+        raise PrerequisiteError('The existing Orbis Tailscale keyring requires review.')
+    return key_path, target, content, write_source
+
+
+def create_tailscale_apt_file(path, content):
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(descriptor, 'wb') as output:
+        os.fchmod(output.fileno(), 0o644)
+        output.write(content)
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def persist_tailscale_repository(apt_etc, system, key):
+    key_path, source, content, write_source = tailscale_repository_paths(apt_etc, system, key)
+    public_directory(key_path.parent)
+    if not os.path.lexists(key_path):
+        create_tailscale_apt_file(key_path, key)
+    elif protected(key_path, 65536).read_bytes() != key:
+        raise PrerequisiteError('The Orbis Tailscale keyring changed during installation.')
+    if write_source:
+        public_directory(source.parent)
+        create_tailscale_apt_file(source, content)
+
+
+def download_tailscale_package(directory, system, key):
+    key_file = directory/'tailscale.gpg'
+    create_tailscale_apt_file(key_file, key)
+    prepare_apt_directory(directory, tailscale_apt_source(system, key_file))
+    command = apt_command(directory)
+    run([*command, 'update'])
+    run([*command, 'download', 'tailscale'], cwd=directory/'archives', timeout=240)
+    [path] = list((directory/'archives').glob('*.deb'))
+    path = protected(path, 256*1024*1024)
+    fields = run(['/usr/bin/dpkg-deb', '--field', str(path), 'Package', 'Version', 'Architecture'])
+    values = dict(line.split(': ', 1) for line in fields.splitlines() if ': ' in line)
+    version = values.get('Version', '')
+    if values.get('Package') != 'tailscale' or values.get('Architecture') != system['architecture'] or not VERSION.fullmatch(version):
+        raise PrerequisiteError('The signed Tailscale archive has an unexpected identity.')
+    return {'path': str(path), 'old': None, 'version': version, 'sha256': sha(path)}
+
+
+def install_tailscale(context, *, cache=Path('/var/cache/orbis-installer'), apt_etc=Path('/etc/apt')):
+    """Install a missing native Tailscale package after explicit Orbis opt-in."""
+    host()
+    require_local_setup(context)
+    if ('tailscale' in installed_packages()
+            or any(shutil.which(name, path=ENV['PATH']) for name in ('tailscale', 'tailscaled'))):
+        return False
+    service = 'tailscaled.service'
+    systemctl = '/usr/bin/systemctl'
+    if (run([systemctl, 'show', '--property=LoadState', '--value', service]) != 'not-found'
+            or os.path.lexists('/var/lib/tailscale') or os.path.lexists('/etc/default/tailscaled')):
+        raise PrerequisiteError('Existing Tailscale service or device state requires review.')
+    system = supported_system(platform.freedesktop_os_release(), run(['/usr/bin/dpkg', '--print-architecture']))
+    key = tailscale_key(system)
+    tailscale_repository_paths(apt_etc, system, key)
+
+    with tempfile.TemporaryDirectory(prefix='tailscale-', dir=public_directory(cache)) as staging:
+        directory = Path(staging)
+        directory.chmod(0o755)
+        package = download_tailscale_package(directory, system, key)
+        shutil.copyfile(protected(__file__), directory/'worker.py')
+        (directory/'worker.py').chmod(0o600)
+        plan = directory/'plan.json'
+        save(plan, {'aptDirectory': str(directory), 'packages': {'tailscale': package}, 'removed': {}})
+        # Keep the verified update source available even if package installation is interrupted.
+        persist_tailscale_repository(apt_etc, system, key)
+        # The hook checks exact actions under the package-manager lock, after dependency resolution.
+        run([*package_apply_command(directory, plan), '--no-remove'], timeout=360)
+        if (read(directory/'guard-receipt.json') != {'verified': True, 'planSha256': sha(plan)}
+                or installed_packages().get('tailscale') != package['version']):
+            raise PrerequisiteError('The native Tailscale package transaction could not be verified.')
+
+    # This start applies only to a newly installed distribution service.
+    run([systemctl, 'enable', '--now', service], timeout=45)
+    run([systemctl, 'is-active', '--quiet', service], timeout=15)
+    return True
 
 
 def persist_repository(system):

@@ -5,6 +5,7 @@ import { useContainerTelemetry } from '@/desktop/containers';
 import { DockerHealth } from '@/components/docker-health/docker-health';
 import { useAppLauncher } from '@/desktop/app-launcher';
 import { appDestinations } from '@/desktop/app-destinations';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { appOpeningMode, primaryAppAddress } from '@/desktop/app-opening';
 import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 import { useDesktopWindows } from '@/desktop/window-viewport';
@@ -54,6 +55,7 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
 
 function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const openApp = useAppLauncher();
+  const access = usePlatformAccess();
   const blockedEmbeds = useBlockedAppEmbeds();
   const { userSettings, user } = useAppContext();
   const startedKey = `orbis-home-started-v1:${user.id}`;
@@ -334,7 +336,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
                 const { app, info, metadata } = entry;
                 const [appId, storeId] = info.urn.split(':');
                 const launchUrl = primaryAppAddress(
-                  appDestinations({ app, info, metadata }, userSettings, window.location.hostname),
+                  appDestinations({ app, info, metadata }, userSettings, window.location.hostname, access),
                   window.location.origin,
                 );
                 const appUpdate = Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion;
@@ -382,6 +384,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
                           !event.shiftKey &&
                           !event.altKey &&
                           event.button === 0 &&
+                          launchUrl &&
                           openApp({ ...info, launchUrl })
                         )
                           event.preventDefault();

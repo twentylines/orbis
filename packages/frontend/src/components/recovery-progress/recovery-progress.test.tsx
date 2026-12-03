@@ -101,6 +101,10 @@ test('update downloads show measured sizes, unknown totals and cached files with
   const render = (input: unknown) => renderToStaticMarkup(<UpdateDownloadProgress value={input} />);
   expect(render(value)).toContain('512 B of 1 KiB');
   expect(render(value)).toContain('value="50"');
+  const disconnected = renderToStaticMarkup(<UpdateDownloadProgress value={value} lastReported />);
+  expect(disconnected).toContain('Last confirmed download');
+  expect(disconnected).toContain('512 B of 1 KiB');
+  expect(disconnected).toContain('value="50"');
   expect(render(value)).not.toContain('orbis-startup-mark');
   const unknown = render({ ...value, totalKnown: false, totalBytes: null });
   expect(unknown).toContain('512 B downloaded');

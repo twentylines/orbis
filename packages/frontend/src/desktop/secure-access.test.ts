@@ -50,8 +50,20 @@ test('only offers configured HTTPS hostnames, with standard ports omitted', () =
   ])
     expect(secureAccessOrigin(name)).toBeNull();
   for (const port of [0, 65536, '443', Number.NaN]) expect(secureAccessOrigin('orbis.lan', port)).toBeNull();
-  expect(publicSecureAccessOrigin('orbis.example.net')).toBe('https://orbis.example.net');
-  for (const name of ['tipi.local', 'orbis.lan', 'orbis.home.arpa', 'orbis.internal', 'orbis.test', 'orbis.onion'])
+  expect(publicSecureAccessOrigin('orbis.myhomelab.dev', 8443)).toBe('https://orbis.myhomelab.dev:8443');
+  for (const name of [
+    '',
+    'orbis.invalid',
+    'example.com',
+    'orbis.example.net',
+    'orbis.example.org',
+    'tipi.local',
+    'orbis.lan',
+    'orbis.home.arpa',
+    'orbis.internal',
+    'orbis.test',
+    'orbis.onion',
+  ])
     expect(publicSecureAccessOrigin(name)).toBeNull();
 });
 

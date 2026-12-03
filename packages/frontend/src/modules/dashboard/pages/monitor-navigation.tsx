@@ -26,12 +26,17 @@ const chartHashes = {
 const coreStorageHash = '#telemetry-disks-title';
 type OverviewResource = keyof typeof chartHashes;
 type OverviewOrigin = { key: string; resource: OverviewResource };
+export type MonitorPerformanceResource = Exclude<OverviewResource, 'storage'> | 'gpu';
 
 export function monitorMetricForHash(hash: string): Exclude<OverviewResource, 'storage'> | null {
   if (hash === chartHashes.cpu) return 'cpu';
   if (hash === chartHashes.memory) return 'memory';
   if (hash === chartHashes.network || hash === '#monitor-network-title') return 'network';
   return null;
+}
+
+export function monitorPerformanceResource(requested: string | null, hash: string): MonitorPerformanceResource {
+  return monitorMetricForHash(hash) ?? (requested === 'memory' || requested === 'network' || requested === 'gpu' ? requested : 'cpu');
 }
 
 export function sectionForHash(hash: string): MonitorSection | null {

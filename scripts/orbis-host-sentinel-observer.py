@@ -16,6 +16,8 @@ _MAX_JSON = 16384
 _MAX_SAFE = 2**53 - 1
 _UUID = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', re.ASCII)
 _TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?', re.ASCII)
+_CORE_PROGRESS_V1 = b'/v1/core-operation/progress'
+_CORE_PROGRESS_V2 = b'/v2/core-operation/progress'
 _CAPTURE_ROUTE = re.compile(rb'/v2/core-captures/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})/progress')
 CAPTURE_CAPABILITY = {'schema': 'orbis.sentinel-observer.capture.v1', 'protocolVersion': 1, 'kind': 'core-capture-progress'}
 COMPONENT_CAPABILITY = {'schema': 'orbis.sentinel-observer.component.v1', 'protocolVersion': 1, 'kind': 'core-component-status'}
@@ -295,7 +297,8 @@ def validate_progress(value):
     if (type(job['id']) is not str or not _UUID.fullmatch(job['id']) or
         type(job['targetTag']) is not str or len(job['targetTag']) > 100 or not _TAG.fullmatch(job['targetTag']) or
         job['state'] not in ('queued', 'running', 'recovering', 'complete', 'failed', 'interrupted') or
-        job['phase'] not in (None, 'downloading', 'installing', 'restarting', 'verifying', 'recovering')):
+        job['phase'] not in (None, 'preparing', 'downloading', 'updating-sentinel', 'updating-host',
+                             'installing', 'restarting', 'starting', 'verifying', 'recovering')):
         invalid()
     result = {key: job[key] for key in ('id', 'state', 'targetTag', 'phase')}
     if 'download' in job:
@@ -315,6 +318,15 @@ def validate_progress(value):
             invalid()
         result['download'] = dict(d)
     return {'version': 1, 'job': result}
+
+
+def legacy_progress(value):
+    job = value['job']
+    if job is None:
+        return value
+    phase = {'preparing': None, 'starting': 'restarting', 'updating-sentinel': 'installing',
+             'updating-host': 'installing'}.get(job['phase'], job['phase'])
+    return {**value, 'job': {**job, 'phase': phase}}
 
 
 def _stat_identity(st):
@@ -399,6 +411,7 @@ class ObserverServer:
         self.listener.close()
 
     def _handle(self, conn):
+        extended_progress = False
         try:
             deadline = time.monotonic() + 2
             uid, gid = self._peer(conn)
@@ -428,7 +441,7 @@ class ObserverServer:
             component_capability = parts[1] == b'/v3/component-capability' and self.component_provider is not None
             component = parts[1] == b'/v3/orbis/status' and self.component_provider is not None
             handoff = parts[1] == _HANDOFF_ROUTE and self.handoff_provider is not None
-            if parts[1] not in (b'/v1/capability', b'/v1/core-operation/progress') and not any((capture, capture_capability, component, component_capability, handoff)):
+            if parts[1] not in (b'/v1/capability', _CORE_PROGRESS_V1, _CORE_PROGRESS_V2) and not any((capture, capture_capability, component, component_capability, handoff)):
                 raise ValueError('Unavailable')
             seen_length = False
             for line in lines[1:]:
@@ -446,6 +459,7 @@ class ObserverServer:
                     seen_length = True
             if self._identity(self.path) != self.identity:
                 raise ValueError('Unavailable')
+            extended_progress = parts[1] == _CORE_PROGRESS_V2
             if parts[1] == b'/v1/capability':
                 payload = {'schema': 'orbis.sentinel-observer.v1', 'protocolVersion': 1, 'kind': 'core-update-progress'}
             elif capture_capability:
@@ -461,6 +475,8 @@ class ObserverServer:
                 payload = validate_capture(self.capture_provider(point), point)
             else:
                 payload = validate_progress(self.provider())
+                if not extended_progress:
+                    payload = legacy_progress(payload)
             if self._identity(self.path) != self.identity:
                 raise ValueError('Unavailable')
             body = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode('utf-8')
@@ -468,7 +484,7 @@ class ObserverServer:
                 raise ValueError('Unavailable')
             status = b'200 OK'
         except Exception:
-            status = b'400 Bad Request'
+            status = b'503 Service Unavailable' if extended_progress else b'400 Bad Request'
             body = b'{"error":"Unavailable"}'
         try:
             remaining = deadline - time.monotonic()

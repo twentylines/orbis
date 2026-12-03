@@ -33,13 +33,7 @@ import { UpdateAllButton } from '@/modules/app/components/update-all-button/upda
 import { SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
 import { UpdateCheckButton } from './update-check-button';
 import { compatibilityReviewTime, useCompatibilityResult } from './orbis-downgrade';
-import {
-  rememberAcceptedCoreUpdate,
-  prepareDesktopForCoreUpdate,
-  useHostUpdateWatch,
-  serverRestartQueryKey,
-  type ServerRestartStatus,
-} from '@/desktop/host-update-watch';
+import { rememberAcceptedCoreUpdate, useHostUpdateWatch, serverRestartQueryKey, type ServerRestartStatus } from '@/desktop/host-update-watch';
 import {
   coreHostCanPlan,
   type CoreUpdateStatus,
@@ -398,18 +392,22 @@ function LocalUpdates() {
     mutationKey: ['orbis-compatibility', 'update', user.id, build.data?.version ?? '', 'apply'],
     gcTime: compatibilityReviewTime,
     mutationFn: ({ tag, requiresBackup }: { tag: string; requiresBackup: boolean }) =>
-      duringCoreUpdateRequest(async () => {
-        setCoreRequestStage('checking');
-        const [checked] = await Promise.all([hostRequest<HostPlan>('plan', { tag }), prepareDesktopForCoreUpdate()]);
-        if (checked.targetTag !== tag) throw new Error('The checked release changed. Refresh before updating.');
-        if (requiresBackup && checked.backupPolicy !== 'automatic')
-          throw new Error('The host did not confirm a recovery backup for this base upgrade.');
-        setCoreRequestStage('starting');
-        const result = await hostRequest<{ jobId: string; state: string }>('apply', { planId: checked.planId });
-        if (!validCoreUpdate(result.jobId, tag)) throw new Error('The host returned an incomplete update response.');
-        rememberAcceptedCoreUpdate(result.jobId, tag);
-        return result;
-      }),
+      duringCoreUpdateRequest(
+        async (submitted) => {
+          setCoreRequestStage('checking');
+          const checked = await hostRequest<HostPlan>('plan', { tag });
+          if (checked.targetTag !== tag) throw new Error('The checked release changed. Refresh before updating.');
+          if (requiresBackup && checked.backupPolicy !== 'automatic')
+            throw new Error('The host did not confirm a recovery backup for this base upgrade.');
+          setCoreRequestStage('starting');
+          submitted(checked.planId);
+          const result = await hostRequest<{ jobId: string; state: string }>('apply', { planId: checked.planId });
+          if (!validCoreUpdate(result.jobId, tag)) throw new Error('The host returned an incomplete update response.');
+          rememberAcceptedCoreUpdate(result.jobId, tag);
+          return result;
+        },
+        { targetTag: tag },
+      ),
     onSuccess: () => {
       setCoreReview(null);
     },

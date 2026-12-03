@@ -71,6 +71,7 @@ describe('AuthMiddleware', () => {
       path: '/auth/traefik',
       headers: {
         'x-forwarded-host': 'app.example.com',
+        'x-forwarded-proto': 'https',
       },
     } as unknown as Request;
 
@@ -97,6 +98,7 @@ describe('AuthMiddleware', () => {
       },
       headers: {
         'x-forwarded-host': 'app.example.com',
+        'x-forwarded-proto': 'https',
       },
       originalUrl: '/api/auth/traefik',
       path: '/',
@@ -126,6 +128,7 @@ describe('AuthMiddleware', () => {
       },
       headers: {
         'x-forwarded-host': 'other.example.com',
+        'x-forwarded-proto': 'https',
       },
       path: '/auth/traefik',
     } as unknown as Request;
@@ -167,5 +170,28 @@ describe('AuthMiddleware', () => {
     expect(req.authMethod).toBeUndefined();
     expect(userRepository.getUserDtoById).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('requires an HTTPS origin-bound cookie for a private Tailscale app', async () => {
+    const host = 'notes.example-tailnet.ts.net';
+    const appSession = { sessionId: 'session-id', host, origin: `https://${host}`, appUrn: 'notes:store' };
+    userRepository.getUserDtoById.mockResolvedValue(user);
+    for (const [record, forwardedHost, protocol, allowed] of [
+      [appSession, host, 'https', true],
+      [appSession, `${host}:8443`, 'https', false],
+      [appSession, host, 'http', false],
+      [{ sessionId: 'session-id', host }, host, 'https', false],
+    ] as const) {
+      cache.get.mockImplementation((key) =>
+        key === 'forward-auth-session:app-cookie' ? JSON.stringify(record) : key === 'session:session-id' ? '1' : undefined,
+      );
+      const req = {
+        cookies: { [FORWARD_AUTH_COOKIE_NAME]: 'app-cookie' },
+        headers: { 'x-forwarded-host': forwardedHost, 'x-forwarded-proto': protocol },
+        path: '/api/auth/traefik',
+      } as unknown as Request;
+      await middleware.use(req, {} as Response, next);
+      expect(req.user).toEqual(allowed ? user : undefined);
+    }
   });
 });

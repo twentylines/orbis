@@ -1405,6 +1405,8 @@ class RetainedRestoreTests(unittest.TestCase):
         record = {'id': self.request['restoreId'], 'nonce': 'a' * 64, 'source': {'overlay': configuration, 'imageId': 'sha256:' + 'b' * 64}}
         body = runtime.overlay_body(record)
         self.assertEqual(body['Image'], record['source']['imageId'])
+        responder = Path(D.__file__).with_name('orbis-host-maintenance-responder.mjs')
+        self.assertEqual(body['Cmd'], ['--input-type=module', '-e', responder.read_text(encoding='utf-8')])
         self.assertEqual(body['HostConfig']['Mounts'], [{'Type': 'bind', 'Source': '/run/orbis', 'Target': '/run/orbis', 'ReadOnly': True, 'BindOptions': {'Propagation': 'rprivate'}}])
         self.assertEqual(body['Env'], ['NODE_ENV=production', 'ORBIS_MAINTENANCE_RESPONDER=1'])
         source = {'tag': 'v0.9.1', 'digest': 'sha256:' + 'a' * 64}

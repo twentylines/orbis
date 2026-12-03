@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'framer-motion';
 import { useLocation } from 'react-router';
 import { IconX } from '@tabler/icons-react';
+import toast from 'react-hot-toast';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
@@ -36,6 +37,9 @@ import { dockFlightTargetLeft } from './dock-motion-geometry';
 import { desktopNavigation } from './navigation';
 import { AppEmbeddingProvider } from './app-embedding';
 import { appLaunchEvent } from './app-launch-event';
+import { usePlatformAccess } from './platform-access-context';
+import { allowsAppAddress, privateAppAccessMessage } from './platform-access';
+import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
 import './app-launcher.css';
 
 const trayMemberSelector = (urn: string) => `[data-tray-member="${CSS.escape(urn)}"]`;
@@ -48,6 +52,8 @@ export const useAppLauncher = () => useContext(AppLauncherContext);
 export const MinimizedApps = () => useContext(AppTrayContext);
 
 export function AppLauncherProvider({ children }: PropsWithChildren) {
+  const access = usePlatformAccess();
+  const { restricted, apps, appsPending, appsFailed, status } = access;
   const desktop = useDesktopWindows();
   const location = useLocation();
   const section = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
@@ -72,6 +78,28 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
     }
   }, [opened, recentStorageKey]);
   const [state, dispatch] = useReducer(appWindowReducer, { windows: [], section });
+  const {
+    apps: pairedApps,
+    pending: pairedPending,
+    failed: pairedFailed,
+  } = usePairedPlatformAccess(state.windows.some(({ request }) => request.urn.includes('/')));
+  const permits = useCallback(
+    (request: AppLaunchRequest) => allowsAppAddress({ restricted, apps, pairedApps }, request.urn, request.preferredUrl ?? request.launchUrl),
+    [restricted, apps, pairedApps],
+  );
+  const permitsFrame = useCallback(
+    (request: AppLaunchRequest) => allowsAppAddress({ restricted, apps, pairedApps }, request.urn, request.launchUrl),
+    [restricted, apps, pairedApps],
+  );
+  const reportPrivateAccess = useCallback(
+    (urn: string) =>
+      toast.error(
+        urn.includes('/')
+          ? pairedPrivateAccessMessage(pairedApps.get(urn), pairedPending, pairedFailed, status)
+          : privateAppAccessMessage(apps?.get(urn), appsPending, appsFailed, status),
+      ),
+    [apps, appsPending, appsFailed, pairedApps, pairedPending, pairedFailed, status],
+  );
   useEffect(() => {
     const clear = () => dispatch({ type: 'reset-session' });
     window.addEventListener(endDesktopSessionEvent, clear);
@@ -79,9 +107,10 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
   }, []);
   const latestState = useRef(state);
   latestState.current = state;
+  const launchableWindows = restricted ? state.windows.filter(({ request }) => permitsFrame(request)) : state.windows;
   const workspace = appWorkspace(state);
   const split =
-    workspace.split && state.windows.some(({ request, status }) => request.urn === workspace.split?.anchor && status === 'visible')
+    workspace.split && launchableWindows.some(({ request, status }) => request.urn === workspace.split?.anchor && status === 'visible')
       ? workspace.split
       : undefined;
   const [tray, setTray] = useState<HTMLElement | null>(null);
@@ -108,11 +137,15 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
   }, []);
   const planRestore = useCallback(
     (request: AppLaunchRequest, members: readonly AppLaunchRequest[]) =>
-      appRestorePlan(preferences.appLaunch, request, members, window.location.origin, desktop),
-    [desktop, preferences.appLaunch],
+      permits(request) ? appRestorePlan(preferences.appLaunch, request, members.filter(permitsFrame), window.location.origin, desktop) : undefined,
+    [desktop, preferences.appLaunch, permits, permitsFrame],
   );
   const openApp = useCallback(
     (request: AppLaunchRequest) => {
+      if (!permits(request)) {
+        reportPrivateAccess(request.urn);
+        return true;
+      }
       const group = minimizedAppGroups(latestState.current).find((members) => members.some((item) => item.request.urn === request.urn));
       const plan = planRestore(request, group?.map((item) => item.request) ?? []);
       if (!plan) return false;
@@ -125,6 +158,8 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
         origins.current.delete(request.urn);
         openers.current.delete(request.urn);
       } else {
+        const existing = latestState.current.windows.find((item) => item.request.urn === request.urn);
+        if (existing && !permitsFrame(existing.request)) dispatch({ type: 'remove', urn: request.urn });
         for (const member of plan.requests) {
           if (member.urn !== request.urn) remember(member);
           captureOpener(member.urn);
@@ -136,7 +171,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
       }
       return true;
     },
-    [planRestore, remember, trayButton, captureOpener],
+    [planRestore, remember, trayButton, captureOpener, permits, permitsFrame, reportPrivateAccess],
   );
   useEffect(() => {
     const launch = (event: Event) => {
@@ -322,10 +357,10 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
         <AppLauncherContext.Provider value={openApp}>
           <AppTrayContext.Provider value={minimizedApps}>
             {children}
-            {state.windows.length > 0 && typeof document !== 'undefined'
+            {launchableWindows.length > 0 && typeof document !== 'undefined'
               ? createPortal(
                   <>
-                    {state.windows.map((item) => (
+                    {launchableWindows.map((item) => (
                       <AppWindow
                         key={item.request.urn}
                         item={item}
@@ -347,7 +382,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                           return button?.querySelector<HTMLElement>(trayMemberSelector(item.request.urn)) ?? button;
                         }}
                         onPlace={(mode) => {
-                          const partner = [...state.windows]
+                          const partner = [...launchableWindows]
                             .reverse()
                             .find(
                               (candidate) =>
@@ -378,6 +413,10 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                         onRemoved={() => remove(item.request.urn, true)}
                         onAddressChange={(url) => dispatch({ type: 'address', urn: item.request.urn, previous: item.request.launchUrl, url })}
                         onTab={() => {
+                          if (!permitsFrame(item.request)) {
+                            reportPrivateAccess(item.request.urn);
+                            return;
+                          }
                           window.open(item.request.launchUrl, '_blank', 'noopener,noreferrer');
                           remove(item.request.urn);
                         }}
@@ -392,8 +431,13 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                           side={split.side === 'left' ? 'right' : 'left'}
                           area={area}
                           ratio={ratio}
-                          opened={state.windows.map(({ request }) => request)}
+                          opened={launchableWindows.map(({ request }) => request)}
+                          pairedApps={pairedApps}
                           onChoose={(request) => {
+                            if (!permits(request)) {
+                              reportPrivateAccess(request.urn);
+                              return;
+                            }
                             remember(request);
                             dispatch({ type: 'pair', request });
                           }}

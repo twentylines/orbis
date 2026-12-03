@@ -104,6 +104,7 @@ class RunnerTests(unittest.TestCase):
             complete_channel_change=mock.Mock(), core_operation_maintenance=mock.Mock(),
             read_core_operation_record=self.read, update_journal_matches=lambda job, value: value.get('targetDigest') == job['target']['digest'],
             update_progress_phase=lambda job, value: value.get('progressPhase'))
+        self.service.journal_progress_phase = MethodType(SERVICE.HostService.journal_progress_phase, self.service)
         self.service.write_component_progress = MethodType(SERVICE.HostService.write_component_progress, self.service)
         self.service.publish_component_outcome = MethodType(SERVICE.HostService.publish_component_outcome, self.service)
         self.locks = (88, 89)
@@ -158,7 +159,7 @@ class RunnerTests(unittest.TestCase):
                     owner.events.append('progress-close')
                     owner.held.remove('progress')
         for module, name, value in ((L, 'OWNER', os.geteuid()), (SERVICE.HOST.AUTHORITY, 'OWNER', os.geteuid()),
-                (SERVICE, '_COMPONENT_RUNNER', R), (SERVICE, '_COMPONENT_LAUNCHER', L),
+                (R.grp, 'getgrnam', lambda _: SimpleNamespace(gr_gid=1234)), (SERVICE, '_COMPONENT_RUNNER', R), (SERVICE, '_COMPONENT_LAUNCHER', L),
                 (R, '_OBSERVER', OBSERVER), (R, 'ProgressEndpoint', Endpoint),
                 (R, 'verify_unit', lambda *_: self.events.append('unit-checked')),
                 (R, 'load_target', self.target_module)):
@@ -203,11 +204,15 @@ class RunnerTests(unittest.TestCase):
     def prepare(self, directory, release):
         self.assertEqual(self.held - {'browser-progress'}, {'host-lock', 'sentinel-lock'})
         self.assertEqual(release, self.collector_target)
+        phase = self.read(self.directory / 'component-progress.json')['progress']['job']['phase']
+        self.assertEqual(phase, 'recovering' if self.job['state'] == 'interrupted' else 'preparing')
         self.events.append('prepare')
         return self.prepared
 
     def pull(self, context, target, root, publish):
         self.assertEqual(target, self.target)
+        self.assertIn('browser-progress', self.held)
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'downloading')
         self.events.append('pull')
         return 'sha256:' + 'e' * 64
 
@@ -222,6 +227,7 @@ class RunnerTests(unittest.TestCase):
     def activate_collector(self, prepared, *, retain, lease):
         self.assertIn('pull', self.events)
         self.assertFalse((self.base / 'core-journal.json').exists())
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'updating-sentinel')
         self.events.append('sentinel')
         self.binding = retain
         self.collector['release'] = copy.deepcopy(self.collector_target)
@@ -235,6 +241,7 @@ class RunnerTests(unittest.TestCase):
         ticket = {'fixtureIntegration': True}
         ready(copy.deepcopy(self.profile), ticket)
         self.assertIn('progress', self.held)
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'updating-sentinel')
         self.events.append('integration-activate')
         self.collector['profile'] = copy.deepcopy(self.profile)
         self.host_profile = {'schema': 'orbis.sentinel-observer-profile.v1', 'groupId': 1234, 'files': {}}
@@ -245,6 +252,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('progress', self.held)
         self.assertEqual(options, {'source_custody': self.manifest['sourceSelectionSha256'],
                                   'retain': self.binding, 'lock_fds': self.locks})
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'updating-host')
         self.events.append('host')
         self.copy = copy.deepcopy(self.new_copy)
         self.collector['host'] = {**self.collector['host'], 'MainPID': '200', 'InvocationID': 'c' * 32}
@@ -254,6 +262,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('progress', self.held)
         self.assertEqual(options['lock_fds'], self.locks)
         self.assertEqual(options['prepared_image_id'], 'sha256:' + 'e' * 64)
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'installing')
         self.events.append('core')
         self.core = self.target
         return {'result': 'healthy', 'releaseTag': target['tag']}
@@ -278,6 +287,20 @@ class RunnerTests(unittest.TestCase):
         self.service.core_operation_maintenance.assert_called_once()
         with self.assertRaises(ValueError):
             R.finalize(self.launcher, self.service, self.boot, outcome)
+
+    def test_first_observer_enrollment_does_not_require_the_group_before_the_pull(self):
+        def pull_without_observer_group(context, target, root, publish):
+            self.assertNotIn('browser-progress', self.held)
+            self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'downloading')
+            self.events.append('pull')
+            return 'sha256:' + 'e' * 64
+
+        self.update.pull_verified_image = pull_without_observer_group
+        with mock.patch.object(R.grp, 'getgrnam', side_effect=KeyError):
+            outcome = self.run_upgrade()
+        self.assertIn('progress-start', self.events)
+        R.finalize(self.launcher, self.service, self.boot, outcome)
+        self.assertEqual(self.read(self.job_file)['state'], 'complete')
 
     def test_public_toolkit_protocol_refusal_occurs_before_any_activation(self):
         self.sentinel.require_observer_change_support = mock.Mock(side_effect=ValueError('published toolkit lacks protocol'))
@@ -378,7 +401,9 @@ class RunnerTests(unittest.TestCase):
 
             progress.publish('restarting')
             self.assertEqual(writer.call_count, 5)
-            self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'restarting')
+            observed = R.read_progress(self.service, self.job)['job']
+            self.assertEqual(observed['phase'], 'restarting')
+            self.assertEqual(observed['download']['currentBytes'], 2)
 
             writer.reset_mock()
             endpoint.reset_mock()
@@ -417,7 +442,7 @@ class RunnerTests(unittest.TestCase):
             with progress.follow_core(update, self.job):
                 self.assertTrue(observed.wait(3))
             self.assertTrue(rotated)
-            publish.assert_called_once_with('installing', state='running', download=None)
+            publish.assert_called_once_with('verifying', state='running', download=None)
 
     def test_progress_refuses_a_persistently_unreadable_or_foreign_journal(self):
         for invalid in (ValueError('unreadable protected journal'), {'stage': 'complete', 'targetDigest': 'foreign'}):

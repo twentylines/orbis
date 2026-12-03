@@ -7,6 +7,7 @@ import {
   type DesktopPreferences,
 } from '@/desktop/preferences';
 import { useRef, useState } from 'react';
+import { isComposingInput } from '@/lib/keyboard-input';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { WallpaperSettings } from './wallpaper-settings';
 import { ColourSettings, MaterialSettings } from './material-settings';
@@ -176,7 +177,7 @@ export const Appearance = () => {
               }}
               onBlur={finishName}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                if (event.key === 'Enter' && !isComposingInput(event.nativeEvent)) {
                   event.preventDefault();
                   event.currentTarget.blur();
                 }

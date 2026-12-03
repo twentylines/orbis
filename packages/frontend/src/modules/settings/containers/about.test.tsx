@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { appContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { AppContextProvider } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
+import { telemetryQueryKey } from '@/desktop/telemetry';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import {
   type SentinelRecoveryAccess,
@@ -31,6 +32,8 @@ function render({
   accessError,
   visible = true,
   secureConnection = true,
+  localConnection = false,
+  telemetry,
 }: {
   software?: { osName: string | null; osVersion: string | null; dockerVersion: string | null };
   status?: SentinelStatus;
@@ -40,6 +43,8 @@ function render({
   accessError?: Error;
   visible?: boolean;
   secureConnection?: boolean;
+  localConnection?: boolean;
+  telemetry?: object;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
@@ -53,6 +58,7 @@ function render({
   const softwareKey = ['orbis-installed-software'];
   if (status) client.setQueryData(sentinelKey, status);
   if (software) client.setQueryData(softwareKey, software);
+  if (telemetry) client.setQueryData([...telemetryQueryKey, '/api/system/telemetry'], telemetry);
   const recoveryKey = sentinelRecoveryAccessOptions(visible).queryKey;
   if (access) client.setQueryData(recoveryKey, access);
   if (accessError) client.getQueryCache().build(client, { queryKey: recoveryKey }).setState({ status: 'error', error: accessError });
@@ -67,7 +73,7 @@ function render({
     <QueryClientProvider client={client}>
       <AppContextProvider>
         <WindowVisibilityContext.Provider value={visible}>
-          <About secureConnection={secureConnection} />
+          <About secureConnection={secureConnection} localConnection={localConnection} />
         </WindowVisibilityContext.Provider>
       </AppContextProvider>
     </QueryClientProvider>,
@@ -89,6 +95,32 @@ test('About reports installed Sentinel, OS and Docker alongside the Orbis versio
 
 const portalUrl = 'https://independent.example:8443/sentinel/recovery/';
 
+test('shows safe localhost recovery guidance on LAN and the link in a local session', () => {
+  const url = 'https://localhost:9443/sentinel/recovery/';
+  const access = { state: 'configured', portalUrl: url, unitState: 'active', enrollment: 'activated' } as const;
+  const lan = render({ operator: true, access });
+  expect(lan.replaceAll('<wbr/>', '')).toContain(url);
+  expect(lan.replaceAll('<wbr/>', '')).toContain('ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9443:127.0.0.1:9443 USER@ORBIS_LAN_ADDRESS');
+  expect(lan).toContain('Trust the installation’s recovery certificate authority');
+  expect(lan).not.toContain(`href="${url}"`);
+  expect(lan).not.toContain('Pause Orbis');
+  const local = render({ operator: true, access, localConnection: true });
+  expect(local).toContain(`href="${url}"`);
+  expect(local).toContain('Pause Orbis');
+});
+
+test('the dedicated Tailscale portal keeps its TLS name and the approved loopback port for SSH fallback', () => {
+  const portalUrl = 'https://recovery.example.ts.net:5443/sentinel/recovery/';
+  const markup = render({ operator: true, access: { state: 'configured', portalUrl, unitState: 'active' } });
+  expect(markup).toContain(portalUrl);
+  expect(markup.replaceAll('<wbr/>', '')).toContain('ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:5443:127.0.0.2:5443 USER@ORBIS_LAN_ADDRESS');
+  expect(markup).toContain('map <code>recovery.example.ts.net</code> to <code>127.0.0.1</code>');
+  const legacy = render({
+    operator: true,
+    access: { state: 'configured', portalUrl: 'https://sentinel.example:8443/sentinel/recovery/', unitState: 'active' },
+  });
+  expect(legacy).not.toContain('Recover from the console or over SSH');
+});
 test('shows the staged operator the next human step without claiming emergency key confirmation', () => {
   const access = { state: 'configured', portalUrl, unitState: 'active', enrollment: 'key-prepared' } as const;
   const operator = render({ operator: true, access });
@@ -115,7 +147,7 @@ test('places recovery below Reset Orbis and links directly to the independent po
 
 test('healthy Sentinel and stale access after authentication failure cannot fabricate recovery access', () => {
   const missing = render({ status: sentinel, access: { state: 'missing', portalUrl: null, unitState: null } });
-  expect(missing).toContain('Recovery portal setup required.');
+  expect(missing).toContain('Recovery setup is pending.');
   expect(missing).not.toContain('Open Sentinel');
   const stale = render({
     status: sentinel,
@@ -160,7 +192,7 @@ test('an operator on HTTP can open Sentinel separately and sees how to sign in t
 
 test('missing portal guides the operator without offering to start recovery', () => {
   const access = { state: 'missing', portalUrl: null, unitState: null } as const;
-  const guidance = 'Set up the independent Sentinel portal on the Orbis host';
+  const guidance = 'Check the local recovery review in the installer output';
   const markup = render({ operator: true, access });
   expect(markup).toContain(guidance);
   expect(markup).not.toContain('Pause Orbis');
@@ -192,4 +224,12 @@ test('About distinguishes pending, partial and unavailable software facts', () =
   expect(partial).toContain('<dt>Operating system</dt><dd>Not reported</dd>');
   expect(partial).toContain('<dt>Docker</dt><dd>29.2.1</dd>');
   expect(partial).not.toContain('0.9.0');
+});
+
+test('a partial hardware response leaves recovery fallback usable', () => {
+  const access = { state: 'configured', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: 'active' } as const;
+  const markup = render({ access, telemetry: { available: false } });
+  expect(markup).toContain('<dt>CPU</dt><dd>Not reported</dd>');
+  expect(markup).toContain('<dt>Memory</dt><dd>Not reported</dd>');
+  expect(markup).toContain('Recover from the console or over SSH');
 });

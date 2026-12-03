@@ -176,9 +176,6 @@
   top: 50%;
   translate: 0 -50%;
 }
-.orbis-store-category-value .orbis-store-category-text {
-  line-height: 1.25;
-}
 .orbis-store-toolbar .refresh-app-stores {
   width: 100%;
   min-height: 44px;
@@ -274,7 +271,6 @@
   padding: 0;
   background: transparent;
 }
-.orbis-store .orbis-store-tile-catalogue .orbis-store-tile-art-backdrop,
 .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-categories {
   display: none;
 }

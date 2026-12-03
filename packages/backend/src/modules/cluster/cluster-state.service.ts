@@ -182,6 +182,11 @@ export class ClusterStateService {
   }
 
   async authorize(headers: Record<string, unknown>, body: object) {
+    await this.authorizeMembership(headers, body);
+    return true;
+  }
+
+  authorizeMembership(headers: Record<string, unknown>, body: object) {
     return this.transaction((state) => {
       const id = headers['x-orbis-server'];
       const timestamp = headers['x-orbis-time'];
@@ -204,7 +209,7 @@ export class ClusterStateService {
       if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === nonce))
         throw new UnauthorizedException('Cluster request has already been used or rate limited.');
       state.nonces.push({ value: nonce, expiresAt: Date.now() + 120_000 });
-      return true;
+      return { memberId: state.id, adminId: state.admin.id, secret: state.admin.secret, nonce };
     });
   }
 

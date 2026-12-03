@@ -21,6 +21,8 @@ import { ClusterSyncController } from './cluster-sync.controller';
 import { ClusterSyncService } from './cluster-sync.service';
 import { ClusterSyncStore } from './cluster-sync.store';
 import { AuthModule } from '../auth/auth.module';
+import { PlatformAccessModule } from '../platform-access/platform-access.module';
+import { ClusterPlatformAccessController, ClusterPlatformAccessService } from './cluster-platform-access';
 
 @Module({
   imports: [
@@ -36,8 +38,9 @@ import { AuthModule } from '../auth/auth.module';
     MonitoringActivityModule,
     DesktopPreferencesModule,
     UserModule,
+    PlatformAccessModule,
   ],
-  controllers: [ClusterController, ClusterPairingController, ClusterSyncController],
+  controllers: [ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
   exports: [ClusterStateService, ClusterSyncStore],
   providers: [
     ClusterPairingService,
@@ -47,6 +50,7 @@ import { AuthModule } from '../auth/auth.module';
     HostUpdatesGuard,
     ClusterSyncService,
     ClusterSyncStore,
+    ClusterPlatformAccessService,
   ],
 })
 export class ClusterModule {}

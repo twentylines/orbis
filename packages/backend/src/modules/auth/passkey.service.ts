@@ -21,6 +21,9 @@ import { credentialWriters } from '../sentinel-recovery/writer-gate';
 import { CredentialSynchronization } from '../sentinel-recovery/credential-synchronization.service';
 import { MainPasskeySynchronization } from '../sentinel-recovery/main-passkey-synchronization.service';
 import type { MainCounterCeremony } from '../sentinel-recovery/host-broker';
+import { PlatformAccessService } from '../platform-access/platform-access.service';
+import { getRequestOrigin } from './auth.guard';
+import { forwardedAuthOrigin, isTailnetHost } from './forward-auth-target';
 
 export const PASSKEY_COOKIE = 'orbis-passkey-ceremony';
 export const PASSKEY_TTL = 5 * 60_000;
@@ -60,6 +63,7 @@ export class PasskeyService {
     private readonly sessions: SessionManager,
     @Optional() private readonly credentialSync?: CredentialSynchronization,
     @Optional() private readonly counterSync?: MainPasskeySynchronization,
+    @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
   private credentialChanges() {
     if (!this.credentialSync)
@@ -89,7 +93,7 @@ export class PasskeyService {
       }
     });
   }
-  private context(req: Request): Context {
+  private async context(req: Request): Promise<Context> {
     if (this.config.get('demoMode')) throw new ForbiddenException('Passkeys are unavailable in demo mode.');
     const raw = req.headers.origin;
     if (typeof raw !== 'string' || raw.length > 512) throw new ForbiddenException('Passkeys require a trusted HTTPS origin or localhost.');
@@ -105,18 +109,29 @@ export class PasskeyService {
       ['http:', 'https:'].includes(url.protocol) &&
       req.headers.host === url.host &&
       ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '');
-    if (!localhost && !this.origins().includes(url.origin))
+    const configured = !localhost && this.origins().includes(url.origin);
+    const verifiedTailnet =
+      !localhost &&
+      !configured &&
+      url.protocol === 'https:' &&
+      isTailnetHost(url.hostname) &&
+      getRequestOrigin(req) === url.origin &&
+      forwardedAuthOrigin(req.headers.host, 'https')?.origin === url.origin &&
+      (await this.platformAccess?.isVerifiedDashboardOrigin(url.origin));
+    if (!localhost && !configured && !verifiedTailnet)
       throw new ForbiddenException('Passkeys require HTTPS on the configured Orbis domain. Use your password on this address.');
     return { origin: url.origin, rpID: url.hostname };
   }
-  availability(req: Request) {
+  async availability(req: Request) {
     try {
+      const requestOrigin = getRequestOrigin(req);
+      const requestHost = requestOrigin ? new URL(requestOrigin).hostname : '';
       const origin =
         req.headers.origin ??
         (req.headers.host?.startsWith('localhost:') || req.headers.host === 'localhost'
           ? `http://${req.headers.host}`
-          : this.origins().find((value) => new URL(value).host === req.headers.host));
-      this.context({ ...req, headers: { ...req.headers, origin } } as Request);
+          : (this.origins().find((value) => new URL(value).host === req.headers.host) ?? (isTailnetHost(requestHost) ? requestOrigin : undefined)));
+      await this.context({ ...req, headers: { ...req.headers, origin } } as Request);
       return { available: true };
     } catch (error) {
       return { available: false, reason: error instanceof Error ? error.message : 'Passkeys require a trusted HTTPS address.' };
@@ -153,10 +168,10 @@ export class PasskeyService {
   async list(req: Request) {
     const { userId } = this.browser(req);
     try {
-      const [state, user] = await Promise.all([this.store.snapshot(), this.users.getUserById(userId)]);
+      const [state, user, availability] = await Promise.all([this.store.snapshot(), this.users.getUserById(userId), this.availability(req)]);
       if (!user) throw new UnauthorizedException();
       return {
-        ...this.availability(req),
+        ...availability,
         credentials: (state.users[userId]?.credentials ?? []).map(({ id, name, createdAt, lastUsedAt }) => ({ id, name, createdAt, lastUsedAt })),
         policy: accountPolicy(state.users[userId], user),
       };
@@ -171,7 +186,7 @@ export class PasskeyService {
     return accountPolicy(state.users[userId], user);
   }
   updatePolicy = credentialWriters.wrap(async (req: Request, raw: unknown) => {
-    this.context(req);
+    await this.context(req);
     const { userId } = this.browser(req);
     const body = this.object(raw, ['requireTotpAfterPasskey', 'password', 'totpCode']);
     if (
@@ -200,7 +215,7 @@ export class PasskeyService {
     });
   });
   registrationOptions = credentialWriters.wrap(async (req: Request, raw: unknown) => {
-    const context = this.context(req);
+    const context = await this.context(req);
     const browser = this.browser(req);
     const body = this.object(raw, ['password', 'totpCode', 'name']);
     if (
@@ -268,7 +283,7 @@ export class PasskeyService {
   });
   verifyRegistration = credentialWriters.wrap(async (req: Request, raw: unknown) => {
     this.auth.assertSecurityChangeAllowed();
-    const context = this.context(req);
+    const context = await this.context(req);
     const browser = this.browser(req);
     const body = this.object(raw, ['response']);
     const ceremony = this.take(`register:${browser.sessionId}`, 'register', context);
@@ -326,7 +341,7 @@ export class PasskeyService {
     });
   });
   async loginOptions(req: Request, raw: unknown) {
-    const context = this.context(req);
+    const context = await this.context(req);
     this.object(raw, []);
     this.prune();
     const previous = req.cookies?.[PASSKEY_COOKIE];
@@ -362,7 +377,7 @@ export class PasskeyService {
     return { id, options };
   }
   async sensitiveOptions(req: Request, actionBinding: string) {
-    const context = this.context(req);
+    const context = await this.context(req);
     const actor = await this.auth.operatorActionContext(req);
     if (!/^[a-f0-9]{64}$/.test(actionBinding)) throw fail();
     const state = await this.store.snapshot();
@@ -408,7 +423,7 @@ export class PasskeyService {
     return { challengeId: id, options: publicOptions, expiresAt: expires, requiresTotp: accountPolicy(account, user).requireTotpAfterPasskey };
   }
   verifySensitive = credentialWriters.wrap(async (req: Request, actionBinding: string, raw: unknown) => {
-    const context = this.context(req);
+    const context = await this.context(req);
     const body = this.object(raw, ['challengeId', 'response', 'totpCode']);
     const ceremony = this.take(body.challengeId, 'sensitive', context);
     const actor = await this.auth.operatorActionContext(req);
@@ -488,7 +503,7 @@ export class PasskeyService {
     });
   });
   verifyLogin = credentialWriters.wrap(async (req: Request, raw: unknown) => {
-    const context = this.context(req);
+    const context = await this.context(req);
     const body = this.object(raw, ['response', 'redirectUrl']);
     const ceremony = this.take(req.cookies?.[PASSKEY_COOKIE], 'login', context);
     const response = body.response as AuthenticationResponseJSON | undefined;
@@ -552,7 +567,7 @@ export class PasskeyService {
     });
   });
   remove = credentialWriters.wrap(async (req: Request, raw: unknown) => {
-    this.context(req);
+    await this.context(req);
     const { userId } = this.browser(req);
     const body = this.object(raw, ['id', 'password', 'totpCode']);
     if (typeof body.id !== 'string' || typeof body.password !== 'string' || (body.totpCode !== undefined && typeof body.totpCode !== 'string'))

@@ -36,6 +36,338 @@ HEALTHY = {"state": "running", "health": "healthy", "image": MANIFEST["image"] +
 UNLOCKED_HOST = SimpleNamespace(host_lock=lambda _: contextlib.nullcontext())
 
 
+class RecoveryPreparationTests(unittest.TestCase):
+    def test_recovery_status_get_has_no_content_headers(self):
+        with mock.patch.object(GUIDE.REPLACE, 'UnixConnection') as connection:
+            current = connection.return_value
+            current.getresponse.return_value.status = 200
+            current.getresponse.return_value.read.return_value = b'{"version":1,"state":"missing"}'
+            status = GUIDE.host_request('/private/host.sock', '/v1/sentinel/recovery-access', timeout=5)
+            self.assertEqual(status, {'version': 1, 'state': 'missing'})
+            self.assertEqual(current.timeout, 5)
+            current.request.assert_called_once_with('GET', '/v1/sentinel/recovery-access', None, {})
+            current.close.assert_called_once()
+
+    def test_normal_install_reuses_terminal_result_and_ignores_legacy_remote_inputs(self):
+        result = {'result': 'orbis-updated', 'releaseTag': MANIFEST['tag']}
+        root = Path('/fixture-orbis')
+        review = {'phase': 'https-awaits-approval', 'operationId': 'c' * 64, 'reviewSha256': 'd' * 64}
+        with (mock.patch.object(GUIDE.os.path, 'lexists', side_effect=lambda name: name ==
+                               GUIDE.SENTINEL.RECOVERY_HTTPS_INPUT),
+              mock.patch.object(GUIDE.SENTINEL, 'supports_local_recovery_preparation', return_value=False) as supported,
+              mock.patch.object(GUIDE.SENTINEL, 'enable_recovery_certificate_maintenance', return_value=None) as maintain,
+              mock.patch.object(GUIDE, 'load') as load_upgrade,
+              mock.patch.object(GUIDE, 'host_request', return_value={'version': 1, 'state': 'missing'}) as access,
+              mock.patch.object(GUIDE.SENTINEL, 'prepare_recovery_https') as legacy,
+              mock.patch.object(GUIDE.SENTINEL, 'activate_local_recovery_https', return_value=review) as prepare):
+            def call(custody='a' * 64, *, credentials_only=False):
+                return GUIDE.prepare_independent_recovery(
+                    result, root, 'default', MANIFEST, custody, without_host_service=credentials_only)
+
+            self.assertIs(call(), result)
+            load_upgrade.return_value.attest_recovery_host_copy.assert_not_called()
+            legacy.assert_not_called()
+            load_upgrade.reset_mock()
+            access.reset_mock()
+            self.assertIs(call(None), result)
+            self.assertIs(call(credentials_only=True), result)
+            load_upgrade.assert_not_called()
+            supported.return_value = True
+            upgrade = load_upgrade.return_value
+            upgrade.attest_recovery_host_copy.return_value = 'b' * 64
+            self.assertEqual(call(), {**result, 'recovery': review})
+            source = Path(GUIDE.__file__).parent
+            upgrade.attest_recovery_host_copy.assert_called_once_with(
+                root, 'default', source, 'a' * 64, MANIFEST['digest'])
+            prepare.assert_called_once_with(source.parent, 'b' * 64)
+            access.assert_called_once_with(upgrade.SETUP.SOCKET_FILE, '/v1/sentinel/recovery-access', timeout=5)
+
+            prepare.reset_mock()
+            access.return_value['state'] = 'configured'
+            self.assertIs(call(), result)
+            maintain.assert_called_once_with()
+            access.return_value['state'] = 'unavailable'
+            self.assertEqual(call(), {**result, 'recovery': {'phase': 'https-preparation-pending'}})
+            prepare.assert_not_called()
+
+            access.return_value['state'] = 'missing'
+            prepare.return_value = None
+            self.assertEqual(call(), {**result, 'recovery': {'phase': 'https-awaits-compatible-sentinel'}})
+            prepare.side_effect = OSError('transport unavailable')
+            self.assertEqual(call(), {**result, 'recovery': {'phase': 'https-preparation-pending'}})
+            legacy.assert_not_called()
+
+    def test_normal_install_sets_up_local_recovery_when_supported_and_preserves_an_existing_selection(self):
+        result = {'result': 'orbis-installed'}
+        review = {'phase': 'https-awaits-approval', 'operationId': 'c' * 64, 'reviewSha256': 'd' * 64}
+        root = Path('/opt/orbis/server')
+        source = Path(GUIDE.__file__).parent
+        with (mock.patch.object(GUIDE.os.path, 'lexists', return_value=False),
+              mock.patch.object(GUIDE.SENTINEL, 'supports_local_recovery_preparation', return_value=True) as supported,
+              mock.patch.object(GUIDE, 'load') as load_upgrade,
+              mock.patch.object(GUIDE, 'host_request', return_value={'version': 1, 'state': 'missing'}) as access,
+              mock.patch.object(GUIDE.SENTINEL, 'activate_local_recovery_https', return_value=review) as local,
+              mock.patch.object(GUIDE.SENTINEL, 'prepare_recovery_https', return_value=review) as online):
+            upgrade = load_upgrade.return_value
+            upgrade.attest_recovery_host_copy.return_value = 'b' * 64
+
+            def call():
+                return GUIDE.prepare_independent_recovery(
+                    result, root, 'default', MANIFEST, 'a' * 64, without_host_service=False)
+
+            self.assertEqual(call(), {**result, 'recovery': review})
+            upgrade.attest_recovery_host_copy.assert_called_once_with(root, 'default', source, 'a' * 64, MANIFEST['digest'])
+            local.assert_called_once_with(source.parent, 'b' * 64)
+            online.assert_not_called()
+            local.reset_mock()
+            access.return_value['state'] = 'configured'
+            supported.reset_mock()
+            supported.side_effect = OSError('the collector is temporarily unavailable')
+            self.assertIs(call(), result)
+            upgrade.attest_recovery_host_copy.assert_called_once()
+            supported.assert_not_called()
+            local.assert_not_called()
+            online.assert_not_called()
+
+    def test_configured_recovery_retries_certificate_maintenance_without_preparing_a_new_realm(self):
+        result = {'result':'orbis-updated'}
+        with (mock.patch.object(GUIDE,'load') as loaded,
+              mock.patch.object(GUIDE,'host_request',return_value={'version':1,'state':'configured'}),
+              mock.patch.object(GUIDE.SENTINEL,'enable_recovery_certificate_maintenance') as maintain):
+            def call():
+                return GUIDE.prepare_independent_recovery(result,Path('/fixture'),'default',MANIFEST,'a'*64,
+                                                          without_host_service=False)
+
+            maintain.return_value = {'phase':'maintenance-scheduled'}
+            self.assertEqual(call(),{**result,'recoveryMaintenance':maintain.return_value})
+            maintain.side_effect = OSError('fixture scheduler unavailable')
+            self.assertEqual(call(),{**result,'recoveryMaintenance':{'phase':'maintenance-setup-pending'}})
+            loaded.return_value.attest_recovery_host_copy.assert_not_called()
+
+    def test_guided_tailnet_certificate_review_keeps_local_setup_available(self):
+        result = {'result': 'orbis-installed'}
+        source = Path(GUIDE.__file__).parent
+        review = {'phase': 'https-awaits-approval', 'operationId': 'c' * 64, 'reviewSha256': 'd' * 64}
+        native = {**review, 'operationId': 'e' * 64}
+        with (mock.patch.object(GUIDE.os.path, 'lexists', side_effect=lambda name: name in
+                                (GUIDE.SENTINEL.RECOVERY_HTTPS_INPUT, GUIDE.SENTINEL.TAILSCALE_RECOVERY_HTTPS_INPUT)),
+              mock.patch.object(GUIDE.SENTINEL, 'supports_local_recovery_preparation', return_value=True),
+              mock.patch.object(GUIDE, 'load') as load_upgrade,
+              mock.patch.object(GUIDE, 'host_request', return_value={'version': 1, 'state': 'missing'}) as access,
+              mock.patch.object(GUIDE.SENTINEL, 'resume_local_recovery_https', return_value=review) as local,
+              mock.patch.object(GUIDE.SENTINEL, 'prepare_tailscale_recovery_https', return_value=native) as tailnet,
+              mock.patch.object(GUIDE.SENTINEL, 'apply_recovery_tailscale') as publish):
+            load_upgrade.return_value.attest_recovery_host_copy.return_value = 'b' * 64
+
+            def call():
+                return GUIDE.prepare_independent_recovery(result, Path('/fixture'), 'default', MANIFEST, 'a' * 64,
+                                                          without_host_service=False)
+
+            self.assertEqual(call(), {**result, 'tailscaleRecoveryHttps': native, 'recovery': review})
+            tailnet.assert_called_once_with(source.parent, 'b' * 64)
+            local.assert_called_once_with(source.parent, 'b' * 64)
+            tailnet.side_effect = OSError('recovery node offline')
+            self.assertEqual(call(), {**result, 'tailscaleRecoveryHttps': {'phase': 'https-preparation-pending'},
+                                      'recovery': review})
+            tailnet.side_effect = None
+            local.side_effect = OSError('localhost review unavailable')
+            self.assertEqual(call(), {**result, 'tailscaleRecoveryHttps': native,
+                                      'recovery': {'phase': 'https-preparation-pending'}})
+            access.return_value['state'] = 'configured'
+            self.assertIs(call(), result)
+            self.assertEqual(tailnet.call_count, 3)
+            self.assertEqual(local.call_count, 3)
+            publish.assert_not_called()
+
+    def test_active_tailnet_https_stages_only_its_dedicated_worker_review(self):
+        result = {'result': 'orbis-installed'}
+        transport = {'phase': 'https-transport-configured', 'operationId': 'c' * 64, 'receiptSha256': 'd' * 64}
+        local_result = {'phase': 'https-existing-configuration'}
+        worker = {'phase': 'awaits-origin-approval', 'operationId': 'e' * 64, 'reviewSha256': 'f' * 64}
+        root = Path('/opt/orbis/server')
+        source = Path(GUIDE.__file__).parent
+        with (mock.patch.object(GUIDE.os.path, 'lexists', side_effect=lambda name: name ==
+                               GUIDE.SENTINEL.TAILSCALE_RECOVERY_HTTPS_INPUT),
+              mock.patch.object(GUIDE.SENTINEL, 'supports_local_recovery_preparation', return_value=True),
+              mock.patch.object(GUIDE, 'load') as load_upgrade,
+              mock.patch.object(GUIDE, 'host_request', return_value={'version': 1, 'state': 'missing'}),
+              mock.patch.object(GUIDE.SENTINEL, 'resume_local_recovery_https', return_value=local_result),
+              mock.patch.object(GUIDE.SENTINEL, 'prepare_tailscale_recovery_https', return_value=transport),
+              mock.patch.object(GUIDE.subprocess, 'run') as command):
+            load_upgrade.return_value.attest_recovery_host_copy.return_value = 'b' * 64
+            command.return_value = GUIDE.subprocess.CompletedProcess([], 0, GUIDE.json.dumps(worker).encode())
+            self.assertEqual(GUIDE.prepare_independent_recovery(
+                result, root, 'default', MANIFEST, 'a' * 64, without_host_service=False),
+                {**result, 'recovery': local_result, 'tailscaleRecoveryHttps': transport, 'tailscaleRecoveryWorker': worker})
+            command.assert_called_once_with(
+                [GUIDE.sys.executable, '-I', '-B', str(source / 'orbis-host-recovery-admission.py'),
+                 'origin', 'prepare-tailscale', 'c' * 64, '--edge-receipt-sha256', 'd' * 64,
+                 '--root', str(root), '--confirm-root', str(root), '--docker-context', 'default',
+                 '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', 'a' * 64, '--host-copy-sha256', 'b' * 64],
+                cwd='/', stdin=GUIDE.subprocess.DEVNULL, capture_output=True, timeout=60)
+
+    def test_active_local_https_stages_a_worker_review_without_changing_install_result(self):
+        result = {'result': 'orbis-installed'}
+        transport = {'phase': 'https-transport-configured', 'operationId': 'c' * 64, 'receiptSha256': 'd' * 64}
+        worker = {'phase': 'awaits-origin-approval', 'operationId': 'e' * 64, 'reviewSha256': 'f' * 64}
+        root = Path('/opt/orbis/server')
+        source = Path(GUIDE.__file__).parent
+        with (mock.patch.object(GUIDE.os.path, 'lexists', return_value=False),
+              mock.patch.object(GUIDE.SENTINEL, 'supports_local_recovery_preparation', return_value=True),
+              mock.patch.object(GUIDE, 'load') as load_upgrade,
+              mock.patch.object(GUIDE, 'host_request', return_value={'version': 1, 'state': 'missing'}),
+              mock.patch.object(GUIDE.SENTINEL, 'activate_local_recovery_https', return_value=transport),
+              mock.patch.object(GUIDE.subprocess, 'run') as command):
+            load_upgrade.return_value.attest_recovery_host_copy.return_value = 'b' * 64
+            command.return_value = GUIDE.subprocess.CompletedProcess([], 0, GUIDE.json.dumps(worker).encode())
+
+            def call():
+                return GUIDE.prepare_independent_recovery(
+                    result, root, 'default', MANIFEST, 'a' * 64, without_host_service=False)
+
+            self.assertEqual(call(), {**result, 'recovery': transport, 'recoveryWorker': worker})
+            command.assert_called_once_with(
+                [GUIDE.sys.executable, '-I', '-B', str(source / 'orbis-host-recovery-admission.py'),
+                 'origin', 'prepare-local', 'c' * 64, '--edge-receipt-sha256', 'd' * 64,
+                 '--root', str(root), '--confirm-root', str(root), '--docker-context', 'default',
+                 '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', 'a' * 64, '--host-copy-sha256', 'b' * 64],
+                cwd='/', stdin=GUIDE.subprocess.DEVNULL, capture_output=True, timeout=60)
+            for receipt in ({**worker, 'phase': 'ready'}, {**worker, 'reviewSha256': None}):
+                with self.subTest(receipt=receipt):
+                    command.return_value = GUIDE.subprocess.CompletedProcess([], 0, GUIDE.json.dumps(receipt).encode())
+                    self.assertEqual(call(), {**result, 'recovery': transport,
+                                              'recoveryWorker': {'phase': 'origin-preparation-pending'}})
+
+
+class InstallerTailscaleTests(unittest.TestCase):
+    def test_fresh_install_selects_tailnet_before_installing_without_mutating_it(self):
+        with mock.patch.object(GUIDE.PREREQUISITES, 'install_tailscale') as install:
+            ask = mock.Mock(return_value='yes')
+            self.assertTrue(GUIDE.choose_fresh_tailscale(True, ask))
+            self.assertFalse(GUIDE.choose_fresh_tailscale(False, None))
+            ask.assert_not_called()
+            self.assertTrue(GUIDE.choose_fresh_tailscale(False, ask))
+            ask.return_value = ''
+            self.assertFalse(GUIDE.choose_fresh_tailscale(False, ask))
+            install.assert_not_called()
+
+    def test_consent_persists_app_enrollment_through_the_authenticated_host(self):
+        root = Path('/verified-install')
+        completed = {'result': 'orbis-installed'}
+        ready = {'state': 'connected', 'dashboardUrl': 'https://orbis.example-tailnet.ts.net/', 'setupRequested': True}
+        host = mock.Mock(SOCKET_FILE=Path('/run/orbis/host.sock'))
+        tailscale = mock.Mock()
+        tailscale.tailnet_installation.return_value = 'e' * 64
+        tailscale.tailscale_setup_guidance.return_value = 'Private Tailscale Dashboard'
+        tailscale.tailscale_guided_setup.side_effect = lambda root, context, *, enroll_apps, **kwargs: {
+            **ready, **enroll_apps(root, context)}
+        with (mock.patch.object(GUIDE, 'load', side_effect=lambda name, _: host if name ==
+                               'orbis-host-service-setup.py' else tailscale),
+              mock.patch.object(GUIDE, 'host_request', return_value={'appEnrollment': 'enabled'}) as request,
+              mock.patch.object(GUIDE, 'finish_tailscale_recovery', side_effect=lambda value: value),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(GUIDE.finish_tailscale_setup(completed, root, 'default', requested=True, persist_apps=True),
+                             {**completed, 'tailscale': {**ready, 'appEnrollment': 'enabled'}})
+            host.authenticated_socket_status.assert_called_once_with(root, 'default')
+            request.assert_called_once_with(host.SOCKET_FILE, '/v1/tailscale/enroll-apps', {'installation': 'e' * 64})
+            host.authenticated_socket_status.side_effect = ValueError('helper unavailable')
+            self.assertEqual(GUIDE.finish_tailscale_setup(completed, root, 'default', requested=True, persist_apps=True),
+                             {**completed, 'tailscale': {**ready, 'appEnrollment': 'unavailable'}})
+            self.assertEqual(request.call_count, 1)
+
+    def test_optional_tailnet_setup_preserves_an_installed_result_on_failure(self):
+        completed = {'result': 'orbis-installed'}
+        root = Path('/verified-install')
+        with (mock.patch.object(GUIDE, 'load') as load,
+              mock.patch.object(GUIDE, 'finish_tailscale_recovery', side_effect=lambda value: value) as recover,
+              contextlib.redirect_stderr(io.StringIO()) as output):
+            tailscale = load.return_value
+            tailscale.tailscale_guided_setup.return_value = None
+            self.assertIs(GUIDE.finish_tailscale_setup(completed, root, 'default'), completed)
+            tailscale.tailscale_guided_setup.assert_called_once_with(root, 'default', requested=False, ask=None)
+            tailscale.tailscale_guided_setup.return_value = {'state': 'connected', 'dashboardUrl': 'https://orbis.example-tailnet.ts.net/'}
+            tailscale.tailscale_setup_guidance.return_value = 'Private Tailscale Dashboard'
+            GUIDE.finish_tailscale_setup(completed, root, 'default')
+            recover.assert_not_called()
+            placed = GUIDE.finish_tailscale_setup(completed, root, 'default', requested=True)
+            self.assertEqual(placed, {**completed, 'tailscale': tailscale.tailscale_guided_setup.return_value})
+            tailscale.tailscale_guided_setup.assert_called_with(root, 'default', requested=True, ask=None, install_native=mock.ANY)
+            recover.assert_called_once_with(placed)
+            tailscale.tailscale_guided_setup.return_value = {'state': 'connected', 'setupRequested': True, 'dashboardUrl': None}
+            interactive = GUIDE.finish_tailscale_setup(completed, root, 'default', ask=mock.Mock())
+            recover.assert_called_with(interactive)
+            tailscale.tailscale_guided_setup.side_effect = OSError('local transport failed')
+            self.assertEqual(GUIDE.finish_tailscale_setup(completed, root, 'default', requested=True),
+                             {**completed, 'tailscale': {'state': 'unavailable', 'dashboardUrl': None}})
+            self.assertEqual(recover.call_count, 3)
+        self.assertIn('Private Tailscale Dashboard', output.getvalue())
+        self.assertIn('Tailscale setup could not finish', output.getvalue())
+
+    def test_native_package_callback_requires_a_local_host(self):
+        root = Path('/verified-install')
+        result = {'result': 'orbis-installed'}
+        tailscale = mock.Mock()
+        with (mock.patch.object(GUIDE, 'load', return_value=tailscale),
+              mock.patch.object(GUIDE.PREREQUISITES, 'install_tailscale', return_value=True) as install,
+              mock.patch.object(GUIDE, 'finish_tailscale_recovery', side_effect=lambda value: value),
+              contextlib.redirect_stderr(io.StringIO())):
+            tailscale.tailscale_guided_setup.return_value = None
+            GUIDE.finish_tailscale_setup(result, root, 'default', requested=True)
+            callback = tailscale.tailscale_guided_setup.call_args.kwargs['install_native']
+            tailscale.local_docker.return_value = False
+            with self.assertRaises(ValueError):
+                callback()
+            install.assert_not_called()
+            tailscale.local_docker.return_value = True
+            self.assertTrue(callback())
+            install.assert_called_once_with('default')
+
+    def test_approved_recovery_is_resumed_independently_of_the_dashboard(self):
+        completed = {'result': 'orbis-updated', 'tailscale': {'state': 'unavailable'}}
+        with (mock.patch.object(GUIDE.os.path, 'lexists', return_value=False) as configured,
+              mock.patch.object(GUIDE.SENTINEL, 'apply_recovery_tailscale') as apply,
+              mock.patch.object(GUIDE.SENTINEL, 'enable_recovery_tailscale_boot', return_value=None) as enable,
+              contextlib.redirect_stderr(io.StringIO()) as output):
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed)['tailscaleRecovery'], {'phase': 'relay-awaits-enrollment'})
+            configured.assert_called_once_with(GUIDE.SENTINEL.RECOVERY_TAILSCALE_INPUT)
+            apply.assert_not_called()
+            configured.return_value = True
+            apply.return_value = None
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed)['tailscaleRecovery'],
+                             {'phase': 'relay-awaits-compatible-sentinel'})
+            enable.assert_not_called()
+            apply.return_value = {'phase': 'relay-socket-active', 'persistent': False}
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed), {**completed, 'tailscaleRecovery': apply.return_value})
+            enable.assert_called_once_with(apply.return_value)
+            enable.return_value = {'phase': 'relay-boot-enabled', 'persistent': True}
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed), {**completed, 'tailscaleRecovery': enable.return_value})
+            enable.side_effect = OSError('unverified boot input')
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed)['tailscaleRecovery'], {'phase': 'relay-boot-unverified'})
+            apply.side_effect = OSError('not a trusted profile')
+            self.assertEqual(GUIDE.finish_tailscale_recovery(completed)['tailscaleRecovery'], {'phase': 'relay-preparation-pending'})
+        self.assertIn('active for this boot', output.getvalue())
+        self.assertIn('recheck authorization on each boot', output.getvalue())
+        self.assertNotIn('unverified boot input', output.getvalue())
+        self.assertNotIn('not a trusted profile', output.getvalue())
+
+    def test_healthy_install_refreshes_existing_tailnet_before_observing_status(self):
+        completed = {'result': 'orbis-updated'}
+        root = Path('/verified-install')
+        with (mock.patch.object(GUIDE, 'load') as load,
+              mock.patch.object(GUIDE, 'finish_tailscale_recovery') as recover):
+            tailscale = load.return_value
+            status = {'state': 'connected', 'dashboardUrl': None}
+            tailscale.tailscale_guided_setup.return_value = status
+            tailscale.tailscale_setup_guidance.return_value = None
+            result = GUIDE.finish_tailscale_setup(completed, root, 'default', refresh_existing=True)
+            self.assertEqual(result, {**completed, 'tailscale': status})
+            self.assertEqual(tailscale.mock_calls[:2], [
+                mock.call.refresh_existing_tailnet(root, 'default'),
+                mock.call.tailscale_guided_setup(root, 'default', requested=False, ask=None),
+            ])
+            recover.assert_not_called()
+
+
 class DockerPrerequisiteTests(unittest.TestCase):
     def test_missing_docker_has_official_actionable_help_without_executing_any_command(self):
         reader = mock.Mock()
@@ -192,6 +524,7 @@ class GuidedTests(GuidedFixture):
                     "orbis-install-new.py": new,
                     "orbis-host-service-enable.py": enable,
                     "install-orbis.py": private,
+                    "orbis-host-discovery.py": SimpleNamespace(tailscale_guided_setup=lambda *args, **kwargs: None),
                 }
                 display = SimpleNamespace(
                     banner=mock.Mock(), set_remaining_steps=mock.Mock(),
@@ -286,7 +619,9 @@ class GuidedTests(GuidedFixture):
 
                 new = SimpleNamespace(IMAGES={}, choose_ports=lambda *args: (80, 443), install=mock.Mock(side_effect=install))
                 security = SimpleNamespace(require_scoped_cleanup=mock.Mock(), available=mock.Mock(), enable=mock.Mock())
-                modules = {"orbis-install-new.py": new, "orbis-host-service-enable.py": security, "install-orbis.py": SimpleNamespace(private_directory=lambda path: path)}
+                modules = {"orbis-install-new.py": new, "orbis-host-service-enable.py": security,
+                           "install-orbis.py": SimpleNamespace(private_directory=lambda path: path),
+                           "orbis-host-discovery.py": SimpleNamespace(tailscale_guided_setup=lambda *args, **kwargs: None)}
                 output = io.StringIO()
                 with mock.patch.object(sys, "argv", argv), mock.patch.object(GUIDE.sys, "platform", "linux"), mock.patch.object(GUIDE.os, "geteuid", return_value=0), mock.patch.object(GUIDE, "require_docker_prerequisites"), mock.patch.object(GUIDE.APPS, "Docker"), mock.patch.object(GUIDE.REPLACE, "Engine"), mock.patch.object(GUIDE.APPS.DETECT, "discover", return_value={"installations": [selected] if existing else [], "unassignedManagedContainers": []}), mock.patch.object(GUIDE.APPS, "require_assigned"), mock.patch.object(GUIDE.REPLACE.UPDATE, "verify_release"), mock.patch.object(GUIDE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), mock.patch.object(GUIDE.shutil, "which", return_value=None), mock.patch.object(GUIDE, "load", side_effect=lambda name, _: modules[name]), mock.patch.object(GUIDE, "prepare_backup_tools", side_effect=lambda _: ready.append("rsync")), mock.patch.object(GUIDE, "replacement", side_effect=install), contextlib.redirect_stdout(output):
                     self.assertEqual(GUIDE.main(), 0)
@@ -590,21 +925,25 @@ class NewInstallationTests(unittest.TestCase):
         self.assertEqual(ask.call_count, 21)
         reader.change.assert_not_called()
 
-    def test_dependency_pull_retry_reuses_pinned_image_and_preserves_logs(self):
+    def test_dependency_pull_retry_reuses_pinned_image_and_keeps_only_failed_logs(self):
         with tempfile.TemporaryDirectory() as folder:
             parent = Path(folder); root = parent / "server"; root.mkdir()
             state = parent / "private"; state.mkdir()
             reader = mock.Mock(context="test")
             args = SimpleNamespace(http_port=18080, https_port=18443, server_ip=None)
             ask = mock.Mock(side_effect=["typo", "y", "n"])
-            outcomes = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]
-            with mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", side_effect=outcomes) as execute, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            outcomes = iter([1, 0, 1])
+            def execute_pull(command, *, stdout, **_options):
+                code = next(outcomes)
+                stdout.write(b"failed" if code else b"success")
+                return subprocess.CompletedProcess(command, code)
+            with mock.patch.object(NEW, "require_empty"), mock.patch.object(NEW, "server_ip", return_value="192.168.20.10"), mock.patch.object(NEW.REPLACE, "Engine", return_value=SimpleNamespace(endpoint="/run/docker.sock")), mock.patch.object(NEW.subprocess, "run", side_effect=execute_pull) as execute, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaisesRegex(ValueError, "cancelled"):
                     NEW.install(root, reader, MANIFEST, state, args, mock.Mock(), ask=ask)
             self.assertEqual(execute.call_count, 3)
             self.assertEqual(execute.call_args_list[0].args[0], execute.call_args_list[1].args[0])
             self.assertEqual(execute.call_args_list[0].args[0][-1], NEW.IMAGES["postgres"])
-            self.assertEqual(len(list(state.glob("new-*/*-pull-*.log"))), 3)
+            self.assertEqual(sorted(log.read_bytes() for log in state.glob("new-*/*-pull-*.log")), [b"failed", b"failed"])
             self.assertEqual(list(root.iterdir()), [])
             reader.change.assert_not_called()
 

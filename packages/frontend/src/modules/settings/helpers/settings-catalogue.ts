@@ -9,11 +9,12 @@ export const settingsSections = [
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
   { id: 'cluster', label: 'Cluster', detail: 'Paired servers and sync' },
+  { id: 'integrations', label: 'Integrations', detail: 'Native Tailscale and Docker' },
   { id: 'logs', label: 'Logs', detail: 'Server diagnostics' },
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number]['id'];
-export type SettingsAccess = { operator: boolean; advanced?: boolean; http?: boolean };
+export type SettingsAccess = { operator: boolean; advanced?: boolean; http?: boolean; tailscale?: boolean };
 export type SettingEntry = {
   id: string;
   label: string;
@@ -23,6 +24,7 @@ export type SettingEntry = {
   operator?: boolean;
   advanced?: boolean;
   httpOnly?: boolean;
+  tailscaleOnly?: boolean;
   focus?: string;
   exactAliases?: readonly string[];
   controlLabel?: string;
@@ -388,6 +390,21 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   { id: 'password', label: 'Password', section: 'security', anchor: 'setting-password', aliases: 'password change account credentials' },
   {
+    id: 'tailscale',
+    label: 'Tailscale access',
+    section: 'integrations',
+    anchor: 'setting-tailscale',
+    aliases: 'private dashboard url address network vpn tailnet route serve key expiry',
+  },
+  {
+    id: 'docker-integrations',
+    label: 'Docker Engine',
+    section: 'integrations',
+    anchor: 'setting-docker-integrations',
+    aliases: 'docker containers images engine daemons host integration tailscale container',
+    operator: true,
+  },
+  {
     id: 'https-setup',
     label: 'HTTPS setup',
     section: 'https',
@@ -471,7 +488,10 @@ export function searchSettings(query: string, access: SettingsAccess, limit = 12
 export const settingsPath = (entry: SettingEntry) => `/settings?tab=${entry.section}&setting=${entry.id}`;
 export const settingsReviewPath = (entry: SettingEntry) => `${settingsPath(entry)}${entry.review ? `&action=${entry.review.id}` : ''}`;
 export const settingAvailable = (entry: SettingEntry, access: SettingsAccess) =>
-  (!entry.operator || access.operator) && (!entry.advanced || access.advanced) && (!entry.httpOnly || access.http === true);
+  (!entry.operator || access.operator) &&
+  (!entry.advanced || access.advanced) &&
+  (!entry.httpOnly || access.http === true) &&
+  (!entry.tailscaleOnly || access.tailscale === true);
 
 export function retainSettingsSections(previous: ReadonlySet<SettingsSection>, current: SettingsSection): ReadonlySet<SettingsSection> {
   return previous.has(current) ? previous : new Set([...previous, current]);

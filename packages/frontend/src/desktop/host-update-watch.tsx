@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from './window-visibility';
-import { coreUpdateRequestPending } from './core-update-request';
+import { coreUpdateRequestPending, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, useAcceptedCoreUpdate } from './core-update-request';
+import { observeCoreOperationProgress, readCoreOperationProgress } from './core-operation-progress';
 import {
   armStartedOperation,
   readOperationContinuity,
@@ -39,48 +40,15 @@ export type ServerRestartStatus = {
   job: { id: string; state: 'restarting' | 'complete' | 'failed'; createdAt: number; finishedAt?: number; message: string } | null;
 };
 export const serverRestartQueryKey = ['orbis-host-restart'] as const;
-type AcceptedUpdate = { id: string; targetTag: string; operation?: CoreUpdateOperation };
-let acceptedUpdate: AcceptedUpdate | null = null;
 let updatePending = false;
 export const coreUpdateIsPending = () => updatePending || coreUpdateRequestPending();
-export const prepareDesktopForCoreUpdate = () =>
-  Promise.all([
-    import('@/modules/dashboard/pages/dashboard'),
-    import('@/modules/dashboard/pages/monitor'),
-    import('@/modules/app/pages/my-apps-page'),
-    import('@/modules/app/pages/installed-apps-layout'),
-    import('@/modules/app/pages/cluster-app-preview'),
-    import('@/modules/app/pages/app-store-layout'),
-    import('@/modules/app/pages/app-store-index'),
-    import('@/modules/settings/pages/settings-page'),
-    import('@/modules/tasks/pages/tasks'),
-    import('@/modules/app/pages/app-details-page'),
-    import('@/modules/app/pages/app-update-page'),
-    import('@/modules/app/pages/app-edit-page'),
-    import('@/modules/app/pages/custom-app-create-page'),
-    import('@/modules/app/pages/custom-app-details-page'),
-    import('@/routes/not-found'),
-  ]);
-const acceptedListeners = new Set<() => void>();
-const subscribeAccepted = (listener: () => void) => {
-  acceptedListeners.add(listener);
-  return () => acceptedListeners.delete(listener);
-};
-const acceptedSnapshot = () => acceptedUpdate;
-const emptyAccepted = () => null;
 
 export function rememberAcceptedCoreUpdate(id: string, targetTag: string, operation: CoreUpdateOperation = 'update') {
   if (!validCoreUpdate(id, targetTag)) return;
   const storage = operationContinuityStorage();
   if (storage) armStartedOperation(id, operation, storage, Date.now(), targetTag);
-  acceptedUpdate = { id, targetTag, operation };
   updatePending = true;
-  for (const listener of acceptedListeners) listener();
-}
-function forgetAccepted(id: string) {
-  if (acceptedUpdate?.id !== id) return;
-  acceptedUpdate = null;
-  for (const listener of acceptedListeners) listener();
+  publishAcceptedCoreUpdate({ id, targetTag, operation });
 }
 
 async function readHost<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -139,7 +107,7 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
   const { user } = useAppContext();
   const queryClient = useQueryClient();
   const visible = useWindowVisible();
-  const accepted = useSyncExternalStore(subscribeAccepted, acceptedSnapshot, emptyAccepted);
+  const accepted = useAcceptedCoreUpdate();
   const watchRef = useRef<CoreUpdateWatch | null>(null);
   const [watch, setWatch] = useState<CoreUpdateWatch | null>(null);
   const enabled = !suspended && visible && user.operator === true;
@@ -165,7 +133,7 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
   );
   const continuity = useOperationDeparture(operationJob, false, (id) => {
     recordRefresh(id);
-    forgetAccepted(id);
+    forgetAcceptedCoreUpdate(id);
   });
   const core = useQuery({
     queryKey: ['orbis-host-update-status'],
@@ -173,8 +141,15 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
     enabled,
     staleTime: 3000,
     retry: false,
-    refetchInterval: (query) => (active || coreJobIsActive(query.state.data?.job) ? 3000 : 30_000),
+    refetchInterval: (query) => (active || coreJobIsActive(query.state.data?.job) ? 1500 : 30_000),
     refetchIntervalInBackground: false,
+  });
+  const independent = useQuery({
+    queryKey: ['orbis-core-operation-progress'],
+    queryFn: ({ signal }) => readCoreOperationProgress(signal),
+    enabled: enabled && (active || accepted !== null),
+    retry: false,
+    refetchInterval: 1000,
   });
   const checkingReturn = Boolean(
     watch && (core.data?.job?.state === 'rolled-back' || (core.data?.job?.state === 'failed' && core.data.job.phase === 'aborted')),
@@ -206,20 +181,29 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
     enabled: enabled && (active || checkingReturn),
     staleTime: 0,
     retry: false,
-    refetchInterval: active || checkingReturn ? 3000 : false,
+    refetchInterval: active || checkingReturn ? 1500 : false,
     refetchIntervalInBackground: false,
   });
   useEffect(() => {
     if (suspended || user.operator !== true) return;
     let next = watchRef.current;
     if (accepted) next = advanceCoreUpdate(next, { type: 'accepted', ...accepted });
-    if (core.isError) next = advanceCoreUpdate(next, { type: 'unavailable' });
-    else if (core.data)
+    if (!core.isError && core.data)
       next = advanceCoreUpdate(next, {
         type: 'status',
         status: core.data,
         buildTag: !build.isFetching && build.dataUpdatedAt >= core.dataUpdatedAt ? build.data?.version : undefined,
       });
+    const publicJob = independent.data?.job;
+    const freshProgress =
+      !independent.isError &&
+      independent.data &&
+      publicJob &&
+      Date.now() - independent.dataUpdatedAt < 4000 &&
+      (!next || (next.id === publicJob.id && next.targetTag === publicJob.targetTag));
+    if (freshProgress && (core.isError || !core.data?.available || independent.dataUpdatedAt >= core.dataUpdatedAt))
+      next = observeCoreOperationProgress(next, independent.data);
+    else if (core.isError || core.data?.available === false) next = advanceCoreUpdate(next, { type: 'unavailable' });
     updatePending = coreWatchIsActive(next);
     watchRef.current = next;
     setWatch(next);
@@ -231,8 +215,21 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
         rememberCoreOperation(next, storage);
       }
     }
-    if (next?.phase === 'failed') forgetAccepted(next.id);
-  }, [accepted, core.data, core.dataUpdatedAt, core.isError, build.data?.version, build.dataUpdatedAt, build.isFetching, suspended, user.operator]);
+    if (next?.phase === 'failed') forgetAcceptedCoreUpdate(next.id);
+  }, [
+    accepted,
+    core.data,
+    core.dataUpdatedAt,
+    core.isError,
+    build.data?.version,
+    build.dataUpdatedAt,
+    build.isFetching,
+    independent.data,
+    independent.dataUpdatedAt,
+    independent.isError,
+    suspended,
+    user.operator,
+  ]);
   return (
     <HostUpdateContext.Provider
       value={{

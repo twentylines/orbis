@@ -21,6 +21,7 @@ def load(name, key):
 
 
 DRIVER = load('orbis-host-retained-restore-runtime.py', 'orbis_driver_for_core_overlay')
+DISCOVERY = load('orbis-host-discovery.py', 'orbis_discovery_for_core_overlay')
 SCHEMA = 'orbis.core-maintenance-overlay.v1'
 ACCEPTANCE = 'orbis.core-maintenance-acceptance.v1'
 CORE_DATA_DIRECTORIES = ('/app-data', '/data/apps', '/data/user-config', '/data/state', '/data/repos')
@@ -72,6 +73,7 @@ class CoreOverlay:
         self.runtime.quiesce_owned(record)
         if not record.get('responderId'):
             self.runtime.prepare_overlay(record)
+            self.private_dashboard(record)
             return
         raw = self.runtime.inspect(record['responderId'])
         if not raw['State'].get('Running'):
@@ -80,10 +82,20 @@ class CoreOverlay:
         while time.monotonic() < deadline:
             try:
                 self.runtime.validate_overlay(record)
-                return
+                break
             except (ValueError, RuntimeError):
                 time.sleep(0.5)
-        raise ValueError('Core progress routing could not be verified')
+        else:
+            raise ValueError('Core progress routing could not be verified')
+        self.private_dashboard(record)
+
+    def private_dashboard(self, record, responder=None, *, release=False):
+        if record.get('tailnetDashboard') is None:
+            return
+        self.receipt(record)
+        raw = responder if responder is not None else self.runtime.inspect(record['responderId'])
+        self.runtime.verify_networks(record, raw)
+        DISCOVERY.switch_dashboard_handoff(self.root, self.context, record, raw, release=release)
 
     def receipt(self, record):
         with self.authority.protected_directory(self.directory(record['id'])) as directory:
@@ -97,9 +109,12 @@ class CoreOverlay:
         return receipt
 
     def acceptance_binding(self, record):
-        return {'schema': ACCEPTANCE, 'id': record['id'], 'root': str(self.root), 'context': self.context,
-                'nonce': record['nonce'], 'sourceSha256': hashlib.sha256(self.P.canonical(record['source'])).hexdigest(),
-                'current': record['current'], 'target': record['target']}
+        binding = {'schema': ACCEPTANCE, 'id': record['id'], 'root': str(self.root), 'context': self.context,
+                   'nonce': record['nonce'], 'sourceSha256': hashlib.sha256(self.P.canonical(record['source'])).hexdigest(),
+                   'current': record['current'], 'target': record['target']}
+        if record.get('tailnetDashboard') is not None:
+            binding['tailnetDashboardSha256'] = hashlib.sha256(self.P.canonical(record['tailnetDashboard'])).hexdigest()
+        return binding
 
     def save_receipt(self, record, receipt):
         self.authority.atomic(self.directory(record['id']) / 'acceptance.json', self.P.canonical(receipt))
@@ -192,6 +207,7 @@ class CoreOverlay:
             self.unchanged_source(record)
             self.runtime.live_docker_sockets(allow_stale_controller=True)
             self.runtime.validate_overlay(record)
+            self.private_dashboard(record)
 
     def accept(self, job):
         with self.host.host_lock(self.root):
@@ -284,6 +300,7 @@ class CoreOverlay:
             raise ValueError('Core responder abort approval changed')
         receipt.update(phase='abort-approved', retirement=expected)
         self.save_receipt(record, receipt)
+        self.private_dashboard(record, raw, release=True)
         for arguments in (['update', '--restart', 'no', identifier], ['stop', identifier]):
             self.unchanged_source(record)
             try:
@@ -323,6 +340,9 @@ class CoreOverlay:
                 record = dict(schema=SCHEMA, id=identifier, nonce=secrets.token_hex(32), root=str(self.root), context=self.context,
                               source=source, current=current, target=target, phase='allocating', decision=None,
                               componentProgress='orbis.component-browser-progress.v1')
+                handoff = DISCOVERY.capture_dashboard_handoff(self.root, self.context, source)
+                if handoff is not None:
+                    record['tailnetDashboard'] = handoff
                 self.save(record)
                 self.save_receipt(record, {**self.acceptance_binding(record), 'phase': 'allocating', 'retirement': None})
             receipt = self.receipt(record)
@@ -382,6 +402,7 @@ class CoreOverlay:
                 raw = self.runtime.inspect(record['responderId'])
                 if not self.terminal_responder_matches(raw, record):
                     raise ValueError('The maintenance responder changed')
+                self.private_dashboard(record, raw, release=True)
                 responder_intent = record.get('intents', {}).get('responder', {})
                 health = responder_intent.get('body', {}).get('Healthcheck', {})
                 if raw['State'].get('Running') and health.get('Test', ['NONE']) != ['NONE']:

@@ -36,6 +36,10 @@ import { UpdateSettingsDialog } from '../../components/dialogs/update-settings-d
 import { TemplateSyncDialog } from '../../components/template-sync-dialog/template-sync-dialog';
 import { useAppStatus } from '../../helpers/use-app-status';
 import { appDestinations } from '@/desktop/app-destinations';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
+import { privateAppAccessMessage } from '@/desktop/platform-access';
+import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
+import { AppClientConnection } from '../../components/app-client-connection/app-client-connection';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import { DropdownMenuChevron, DropdownMenuSeparator } from '@/components/ui/DropdownMenu/DropdownMenu';
@@ -72,6 +76,7 @@ const ActionButton: React.FC<BtnProps> = (props) => {
 
 export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps) => {
   const openApp = useAppLauncher();
+  const access = usePlatformAccess();
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
   const restartDisclosure = useDisclosure();
@@ -100,8 +105,10 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     { app, info, metadata },
     { localDomain, sslPort },
     typeof window !== 'undefined' ? window.location.hostname : '',
+    access,
   );
   const preferredAddress = primaryAppAddress(destinations, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+  const privateAccessUnavailable = access.restricted && app?.status === 'running' && !info.no_gui && !preferredAddress;
   const versionIsIgnored = app?.ignoredVersion === metadata.latestVersion;
   const updateAvailable = Number(app?.version ?? 0) < Number(metadata?.latestVersion || 0);
 
@@ -343,9 +350,10 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       listItemsDestructive.push(ResetListItem);
       listItemsDestructive.push(RemoveListItem);
 
-      if (destinations.length > 0) {
-        buttons.unshift(OpenButton);
+      if (access.restricted && (info.no_gui || access.tcpEndpoints?.has(info.urn) || access.udpEndpoints?.has(info.urn))) {
+        buttons.unshift(<AppClientConnection key="private" urn={info.urn} name={info.name} className="action-button app-launch-button" />);
       }
+      if (destinations.length > 0) buttons.unshift(OpenButton);
 
       if (updateAvailable && !versionIsIgnored) {
         listItems.push(UpdateListItem);
@@ -377,7 +385,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   }
 
   function handleOpen(url: string) {
-    if (!openApp({ urn: info.urn, name: info.name, categories: info.categories, preferredUrl: url }))
+    if (!openApp({ urn: info.urn, name: info.name, categories: info.categories, preferredUrl: url }) && !access.restricted)
       window.open(url, '_blank', 'noopener,noreferrer');
   }
 
@@ -430,6 +438,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
           </DropdownMenu>
         )}
       </fieldset>
+      {privateAccessUnavailable ? (
+        <PrivateAppLaunchNotice message={privateAppAccessMessage(access.apps?.get(info.urn), access.appsPending, access.appsFailed, access.status)} />
+      ) : null}
     </>
   );
 };

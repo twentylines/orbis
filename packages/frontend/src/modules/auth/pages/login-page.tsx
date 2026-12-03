@@ -13,6 +13,7 @@ import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/ap
 import { preloadAppLogos } from '@/components/app-logo/app-logo';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { homeApps } from '@/desktop/workspace-apps';
+import { isTailscaleHostname } from '@/desktop/platform-access';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -38,7 +39,21 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const isSafeRedirect = (url: string) => {
   try {
     const redirectUrl = new URL(url);
-    return ['http:', 'https:'].includes(redirectUrl.protocol) && redirectUrl.hostname.endsWith(`.${window.location.hostname}`);
+    const dashboard = window.location.hostname;
+    if (!['http:', 'https:'].includes(redirectUrl.protocol) || redirectUrl.username || redirectUrl.password) return false;
+    if (isTailscaleHostname(dashboard) || isTailscaleHostname(redirectUrl.hostname)) {
+      // This only selects the sign-in handoff. The server authorizes the exact
+      // installed app origin before issuing a redirect or an app session.
+      return (
+        window.location.protocol === 'https:' &&
+        redirectUrl.protocol === 'https:' &&
+        isTailscaleHostname(dashboard) &&
+        isTailscaleHostname(redirectUrl.hostname) &&
+        dashboard !== redirectUrl.hostname &&
+        dashboard.split('.').slice(1).join('.') === redirectUrl.hostname.split('.').slice(1).join('.')
+      );
+    }
+    return redirectUrl.hostname.endsWith(`.${dashboard}`);
   } catch {
     return false;
   }

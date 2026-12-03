@@ -166,7 +166,13 @@ function LocalStore() {
       placeholderData: keepPreviousData,
       enabled: browsing,
     });
-  const apps = data?.pages.flatMap((page) => page.data) ?? [];
+  const lastResults = useRef(data);
+  useEffect(() => {
+    if (data && !isPlaceholderData) lastResults.current = data;
+  }, [data, isPlaceholderData]);
+  const showingPreviousResults = !data && Boolean(lastResults.current?.pages.some((page) => page.data.length));
+  const displayedResults = data ?? (showingPreviousResults ? lastResults.current : undefined);
+  const apps = displayedResults?.pages.flatMap((page) => page.data) ?? [];
   const total = data?.pages[0]?.total ?? 0;
   const updating = isPlaceholderData || search !== querySearch || (isFetching && !isFetchingNextPage);
   const moreAllowed = useRef(false);
@@ -343,7 +349,9 @@ function LocalStore() {
                       ? 'More apps could not be loaded.'
                       : data
                         ? 'The catalogue could not be refreshed. The last loaded results are shown.'
-                        : 'The app catalogue could not be loaded.'}
+                        : showingPreviousResults
+                          ? 'These results could not be loaded. The previous results are shown.'
+                          : 'The app catalogue could not be loaded.'}
                   </p>
                   <button type="button" onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>
                     Try again
@@ -356,6 +364,7 @@ function LocalStore() {
                 <>
                   <StoreCatalogue
                     apps={apps}
+                    inactive={showingPreviousResults || isPlaceholderData}
                     lastElementRef={lastElementRef}
                     canInstall={user.operator && installed.isSuccess && tasks.isSuccess && !tasks.isError}
                     installedApps={installedApps}

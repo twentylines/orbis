@@ -12,6 +12,7 @@ import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { PlatformAccessService } from '../../platform-access/platform-access.service';
 
 const cliUser = {
   id: 1,
@@ -28,12 +29,14 @@ describe('AuthController reset-password security', () => {
   const logger = mock<LoggerService>();
   const config = mock<ConfigurationService>();
   const cache = mock<CacheService>();
+  const platformAccess = mock<PlatformAccessService>();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [AuthController],
       providers: [
         { provide: PasskeyService, useValue: mock<PasskeyService>() },
+        { provide: PlatformAccessService, useValue: platformAccess },
         AuthGuard,
         {
           provide: AuthService,
@@ -91,7 +94,9 @@ describe('AuthController reset-password security', () => {
     authService.logout.mockReset();
     cache.set.mockReset();
     cache.del.mockReset();
+    cache.get.mockReset();
     cache.getByPrefix.mockReset();
+    platformAccess.privateAppRoute.mockReset();
     config.get.mockReset();
   });
 
@@ -309,8 +314,85 @@ describe('AuthController reset-password security', () => {
   it('authorizes traefik auth checks with a forward-auth cookie', async () => {
     const response = await request(app.getHttpServer())
       .get('/auth/traefik')
+      .set('X-Forwarded-Uri', '/')
+      .set('X-Forwarded-Proto', 'https')
+      .set('X-Forwarded-Host', 'app.example.com')
       .set('Cookie', `${SESSION_COOKIE_NAME}=session-id; ${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`);
 
     expect(response.status).toBe(200);
+  });
+
+  it('binds a Tailscale grant and cookie to the exact verified dashboard, app origin and installation', async () => {
+    const dashboardOrigin = 'https://orbis.example-tailnet.ts.net:8443';
+    const appOrigin = 'https://notes.example-tailnet.ts.net';
+    const grant = { sessionId: 'session-id', host: 'notes.example-tailnet.ts.net', origin: appOrigin, appUrn: 'notes:store' };
+    const route = { appOrigin, dashboardOrigin, urn: grant.appUrn, requiresSignIn: true };
+    platformAccess.privateAppRoute.mockImplementation(async (origin) => (origin === appOrigin ? route : null));
+    const issue = (host: string, redirectUrl: string) =>
+      request(app.getHttpServer())
+        .post('/auth/forward-auth')
+        .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+        .set('X-Forwarded-Proto', 'https')
+        .set('X-Forwarded-Host', host)
+        .set('Origin', `https://${host}`)
+        .send({ redirectUrl });
+    const { host } = new URL(dashboardOrigin);
+    await issue('orbis.example-tailnet.ts.net', `${appOrigin}/journal`).expect(401);
+    await issue(host, 'https://notes.example-tailnet.ts.net:8443/journal').expect(401);
+    await issue(host, 'https://elsewhere.example-tailnet.ts.net/journal').expect(401);
+    expect(cache.set).not.toHaveBeenCalled();
+    const grantResponse = await issue(host, `${appOrigin}/journal?${new URLSearchParams({ page: '2' })}`).expect(201);
+    const granted = new URL(grantResponse.body.redirectUrl);
+    const grantId = granted.searchParams.get('runtipi_forward_auth');
+    expect(cache.set).toHaveBeenCalledWith(`forward-auth-grant:${grantId}`, JSON.stringify(grant), 60);
+    const auth = (appHost: string, uri: string) =>
+      request(app.getHttpServer())
+        .get('/auth/traefik')
+        .set('X-Forwarded-Uri', uri)
+        .set('X-Forwarded-Proto', 'https')
+        .set('X-Forwarded-Host', appHost);
+    const challenge = await auth(grant.host, '/journal?page=2').expect(302);
+    const location = challenge.headers.location;
+    if (!location) throw new Error('Expected the private app challenge to redirect to the dashboard');
+    const login = new URL(location);
+    expect(login.origin).toBe(dashboardOrigin);
+    expect(login.searchParams.get('redirect_url')).toBe(`${appOrigin}/journal?page=2`);
+    await auth(grant.host, '//outside.example/path').expect(401);
+    cache.get.mockImplementation((key) =>
+      key === `forward-auth-grant:${grantId}` || key === 'forward-auth-session:forward-session-id'
+        ? JSON.stringify(grant)
+        : key === 'session:session-id'
+          ? '1'
+          : undefined,
+    );
+    const response = await auth(grant.host, granted.pathname + granted.search).expect(302);
+    expect(response.headers.location).toBe(`${appOrigin}/journal?page=2`);
+    expect(response.headers['referrer-policy']).toBe('no-referrer');
+    const cookie = response.headers['set-cookie']?.[0];
+    expect(cookie).toContain('Secure');
+    expect(cookie).not.toContain('Domain=');
+    expect(cache.del).toHaveBeenCalledWith(`forward-auth-grant:${grantId}`);
+    await auth(grant.host, '/journal').set('Cookie', `${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`).expect(200);
+    route.urn = 'different:store';
+    await auth(grant.host, '/journal').set('Cookie', `${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`).expect(302);
+    platformAccess.privateAppRoute.mockResolvedValue(null);
+    await auth(grant.host, '/journal').set('Cookie', `${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`).expect(401);
+  });
+
+  it('passes a known private app only while Orbis sign-in is disabled and never forwards an obsolete grant', async () => {
+    const appOrigin = 'https://photos.example-tailnet.ts.net';
+    const dashboardOrigin = 'https://orbis.example-tailnet.ts.net';
+    const route = { appOrigin, dashboardOrigin, urn: 'photos:store', requiresSignIn: false };
+    platformAccess.privateAppRoute.mockImplementation(async (origin) => (origin === appOrigin ? route : null));
+    const verify = (uri: string, host = new URL(appOrigin).host, scheme = 'https') =>
+      request(app.getHttpServer()).get('/auth/traefik').set('X-Forwarded-Uri', uri).set('X-Forwarded-Proto', scheme).set('X-Forwarded-Host', host);
+    await verify('/albums').expect(200).expect('Cache-Control', 'no-store');
+    await verify('/albums', 'unknown.example-tailnet.ts.net').expect(401);
+    await verify('/albums', new URL(appOrigin).host, 'http').expect(401);
+    await verify('/albums?page=2&runtipi_forward_auth=old').expect(302).expect('Location', `${appOrigin}/albums?page=2`);
+    expect(cache.set).not.toHaveBeenCalled();
+    route.requiresSignIn = true;
+    const response = await verify('/albums').expect(302);
+    expect(response.headers.location).toContain(`${dashboardOrigin}/login?`);
   });
 });

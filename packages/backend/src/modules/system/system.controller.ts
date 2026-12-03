@@ -134,6 +134,14 @@ export class SystemController {
   }
 
   @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @Get('/docker-integrations')
+  dockerIntegrations(@Req() request: Request) {
+    if (request.user?.operator !== true) throw new ForbiddenException('An operator session is required.');
+    return this.installedSoftware.readIntegrations();
+  }
+
+  @UseGuards(AuthGuard)
   @Get('/sentinel')
   sentinelStatus() {
     return this.sentinel.read();

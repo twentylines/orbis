@@ -2,13 +2,30 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import * as Tabs from '@radix-ui/react-tabs';
-import { MonitorChartLink, MonitorWorkspace, monitorMetricForHash, monitorSection, monitorSections } from './monitor-navigation';
+import {
+  MonitorChartLink,
+  MonitorWorkspace,
+  monitorMetricForHash,
+  monitorPerformanceResource,
+  monitorSection,
+  monitorSections,
+} from './monitor-navigation';
 
 describe('Monitor category navigation', () => {
   test('opens Overview by default and preserves explicitly requested categories', () => {
     expect(monitorSection(null, '')).toBe('overview');
     expect(monitorSection('unknown', '')).toBe('overview');
     for (const { value } of monitorSections) expect(monitorSection(value, '')).toBe(value);
+  });
+
+  test('uses the same performance resource for chart and history selection, including deep links', () => {
+    expect(monitorPerformanceResource(null, '')).toBe('cpu');
+    expect(monitorPerformanceResource('unknown', '')).toBe('cpu');
+    expect(monitorPerformanceResource('memory', '')).toBe('memory');
+    expect(monitorPerformanceResource('network', '')).toBe('network');
+    expect(monitorPerformanceResource('gpu', '')).toBe('gpu');
+    expect(monitorPerformanceResource('gpu', '#telemetry-cpu-title')).toBe('cpu');
+    expect(monitorPerformanceResource('gpu', '#monitor-network-history-title')).toBe('network');
   });
 
   test('existing deep links reveal their owning panel even when a different category was saved', () => {

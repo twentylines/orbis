@@ -84,6 +84,21 @@ class ObserverTest(unittest.TestCase):
         self.assertGreaterEqual(self.listener.fileno(), 0)
         self.assertTrue(os.path.exists('s'))
 
+    def test_extended_core_phases_and_legacy_projection(self):
+        job = {'id': '12345678-1234-4123-8123-123456789abc', 'state': 'running', 'targetTag': 'v1.2.3'}
+        for phase, legacy in (('preparing', None), ('updating-sentinel', 'installing'), ('updating-host', 'installing'),
+                              ('starting', 'restarting'), ('verifying', 'verifying')):
+            self.server.provider = lambda: {'version': 1, 'job': {**job, 'phase': phase}}
+            for version, expected in (('v1', legacy), ('v2', phase)):
+                with self.subTest(version=version, phase=phase):
+                    response = self.request(f'GET /{version}/core-operation/progress HTTP/1.1\r\n\r\n'.encode())
+                    header, body = response.split(b'\r\n\r\n', 1)
+                    self.assertIn(b'200 OK', header)
+                    self.assertEqual(json.loads(body), {'version': 1, 'job': {**job, 'phase': expected}})
+        self.server.provider = lambda: None
+        response = self.request(b'GET /v2/core-operation/progress HTTP/1.1\r\n\r\n')
+        self.assertIn(b'503 Service Unavailable', response)
+
     def test_auth_and_parser(self):
         self.pp.stop()
         self.pp = mock.patch.object(observer.ObserverServer, '_peer', return_value=(1000, 999))

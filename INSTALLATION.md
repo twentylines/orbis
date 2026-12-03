@@ -12,6 +12,50 @@ The channel-aware installer offers **Stable** or **Nightly** from verified publi
 
 Individual releases also provide their own `install-orbis.py`. For unattended channel selection, pass `--channel stable` or `--channel nightly`, with `--accept-nightly` for Nightly.
 
+## Updating from the dashboard
+
+After you confirm an update, Orbis opens the preparation screen. If you refresh after sending the request, the screen checks whether the Host accepted it. During controller restart, the Host serves the update screen through the dashboard’s main reverse proxy and supported managed Tailscale dashboard gateways. You can refresh and keep following the same operation. A dedicated Tailscale gateway needs Docker 28 or later to bind the temporary responder safely to host loopback. On an older Docker host, follow the restart from the main dashboard address or your configured Sentinel portal. Downloads show the bytes received and show a total when the host can verify it. Installation and startup show the current verified step.
+
+If the update also changes Sentinel, the Host updates and verifies Sentinel before restarting Orbis. You can also open the separately configured Sentinel portal to follow progress using your recovery sign-in. Once the dashboard and its job queue are healthy, Orbis opens again with the current session or shows the normal sign-in screen.
+
+## Optional Tailscale access
+
+Accept the Tailscale option or pass `--tailscale` when installing or updating Orbis. Once Orbis is healthy, setup can install the signed native Tailscale package on supported Debian and Ubuntu hosts. It uses any existing native installation in place. Tailscale runs on the host as its own systemd service. Follow the native sign-in prompt to join your tailnet, or run `sudo tailscale up` if using the installer without a terminal. See [Tailscale Linux installation](https://tailscale.com/docs/install/linux) for other distributions.
+
+Enable [Tailscale HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) for browser-trusted private addresses. A purchased domain is unnecessary. The installer sets up its private gateway on protected Linux loopback ports and prints the verified Dashboard address when it's ready. The public dashboard proxy keeps its existing configuration.
+
+Orbis checks for an existing native Tailscale installation even when you keep using local access. Open **Settings → Integrations → Native Tailscale** to see the current access method, detected node, and verified Dashboard link. Operators can also check Docker Engine and detected Tailscale containers in **Integrations**. Connect the browser device to the same tailnet and open the private Dashboard address to use Tailscale app links. The Orbis host service prepares and advertises private web routes on eligible tagged devices. Define the listed services and approve this host in the [Tailscale admin console](https://tailscale.com/docs/features/tailscale-services). Orbis checks the approved HTTPS endpoint before offering each launch link.
+
+During private setup, Orbis prepares Tailscale Services for running headless apps with an explicit TCP port already published on a protected host loopback port. Check the installer output for the service names and TCP ports to review in Tailscale Admin. After the host is approved and Orbis verifies the route, open **Private connection** in Apps and copy the address into the app's client. LAN publications and existing Serve mappings retain their own configuration.
+
+For apps that declare a UDP publication, use the installer output to create a separate UDP-only Tailscale Service with the exact listed ports and set [service auto-approval](https://tailscale.com/docs/features/tailscale-services#set-up-automatic-approval) for this host. Managed UDP requires Tailscale 1.104.4 or newer in native Linux tunnel mode, systemd and nftables. Orbis verifies the provider approval and installs a dedicated firewall guard before advertising the service. The guard is reapplied by systemd before Tailscale starts.
+
+Set up remote recovery on a separately enrolled Sentinel Tailscale node. Verify that the tailnet policy grants access only to designated administrators. Keep the emergency key and console or SSH access available for local recovery. Never place Sentinel behind Tailscale Funnel or public port forwarding.
+
+When a dedicated recovery node has been selected in Sentinel's protected Tailscale HTTPS configuration, the guided installer prepares its certificate and prints a separate recovery review. Once the approved transport is running, rerunning the installer can prepare the matching recovery worker review. That step verifies the certificate on the host loopback socket and can run with Tailscale offline. Existing recovery endpoints are preserved.
+
+For a verified installation that still needs recovery, a compatible Sentinel automatically configures localhost recovery HTTPS and stages the local worker review. This works without Tailscale. Older Sentinel versions can still prepare a localhost transport review for Root approval. Rerun the same installer release on the same channel to continue the exact setup from its retained workspace. For a different release, use the new review. Trust the exported installation CA on your recovery browser. Recovery sign-in requires worker approval and emergency-key enrollment.
+
+### Local Sentinel access over SSH
+
+Save the HTTPS address and keep the emergency key available offline. In Orbis, **Settings → About → Recovery** shows the instructions for the configured portal. Use your existing SSH login and the Orbis host’s LAN address. The forward binds only to your browser device's loopback address.
+
+For the localhost portal, the address is `https://localhost:9443/sentinel/recovery/`. On the Orbis host, open it directly. On another device, run the command below after replacing `USER@ORBIS_LAN_ADDRESS`.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9443:127.0.0.1:9443 USER@ORBIS_LAN_ADDRESS
+```
+
+Trust the installation’s exported recovery CA on your browser device and keep the SSH command running while you use the original HTTPS URL. Sign in with the emergency key.
+
+For a dedicated Tailscale recovery portal, reuse its original HTTPS hostname and port. On the Orbis host, temporarily map that hostname to `127.0.0.2` in the local hosts file. On a separate browser device, use the command below with the portal port substituted for `9443` if it differs.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9443:127.0.0.2:9443 USER@ORBIS_LAN_ADDRESS
+```
+
+Temporarily map the recovery hostname to `127.0.0.1` on the browser device. The original HTTPS address lets the browser verify Sentinel’s hostname and certificate. Remove temporary hosts entries after recovery.
+
 ## Raspberry Pi and Linux prerequisites
 
 Use **64-bit Raspberry Pi OS or Ubuntu** on ARM64 hardware. A 64-bit kernel with a 32-bit userland is unsupported, as are older 32-bit Pi models. Python 3.10 or newer and a running systemd host are required; Debian Bookworm provides Python 3.11.

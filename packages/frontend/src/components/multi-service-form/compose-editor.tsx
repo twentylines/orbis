@@ -1,37 +1,42 @@
 import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
-import { convertLegacyToYaml, convertYamlToLegacy } from '@runtipi/common/schemas/utils/convert-legacy-schema';
+import { convertLegacyToYaml } from '@runtipi/common/schemas/utils/convert-legacy-schema';
 import { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
 import { useEffect, useState, useCallback } from 'react';
 import { useMultiServiceStore } from '@/stores/multiServiceStore';
 import { CodeEditor } from '@/components/code-editor/code-editor';
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
 import { json as jsonLang } from '@codemirror/lang-json';
+import { EditorView } from '@uiw/react-codemirror';
 import { useTranslation } from 'react-i18next';
-import { stringify, parse } from 'yaml';
+import { stringify } from 'yaml';
 import { type } from 'arktype';
 import { deepClean } from '@/utils/objects';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs/tabs';
 import betterAjvErrors from 'better-ajv-errors';
 import Ajv from 'ajv/dist/2020';
 import { portableJsonSchema } from '@runtipi/common/schemas/portable-json-schema';
+import { readComposeYaml, structuredComposeFromYaml } from './compose-form-source';
 
 type Props = {
   onChange: (value: string, format: 'yaml' | 'json', error?: string) => void;
   initialFormat?: 'yaml' | 'json';
+  initialYaml?: string;
+  yamlOnly?: boolean;
 };
 
 const jsonSchema = portableJsonSchema(dynamicComposeSchemaArk.omit('schemaVersion').toJsonSchema({ fallback: { default: (ctx) => ctx.base } }));
 const ajv = new Ajv({ allErrors: true });
 ajv.addKeyword('message');
 const validateJson = ajv.compile(jsonSchema);
-const yamlExtensions = [yamlLang()];
-const jsonExtensions = [jsonLang()];
+const yamlExtensions = [yamlLang(), EditorView.lineWrapping];
+const jsonExtensions = [jsonLang(), EditorView.lineWrapping];
 
-export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
+export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, yamlOnly = false }: Props) => {
   const { t } = useTranslation();
   const { services, composeExtras, setIsDirty, isDirty: isDirtyStore } = useMultiServiceStore();
   const [error, setError] = useState<string | undefined>(undefined);
-  const [format, setFormat] = useState<'yaml' | 'json'>(initialFormat);
+  const [formatNotice, setFormatNotice] = useState<string>();
+  const [format, setFormat] = useState<'yaml' | 'json'>(initialYaml === undefined ? initialFormat : 'yaml');
 
   const getCanonicalStoreObject = useCallback(() => {
     const servicesWithoutIds = services.map(({ _id, ...rest }) => rest);
@@ -43,6 +48,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
   }, [composeExtras, getCanonicalStoreObject]);
 
   const [yamlValue, setYamlValue] = useState<string>(() => {
+    if (initialYaml !== undefined) return initialYaml;
     try {
       return stringify(getCanonicalStoreYamlObject(), { nullStr: '' });
     } catch (e) {
@@ -52,6 +58,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
   });
 
   const [jsonValue, setJsonValue] = useState<string>(() => {
+    if (initialYaml !== undefined) return '';
     try {
       const legacy = getCanonicalStoreObject();
       const { schemaVersion: _, ...rest } = legacy;
@@ -63,7 +70,11 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
   });
 
   const checkDirty = useCallback(
-    (currentVal: string, currentFormat: 'yaml' | 'json') => {
+    (currentVal: string, currentFormat: 'yaml' | 'json', parsedYaml?: unknown) => {
+      if (initialYaml !== undefined) {
+        setIsDirty(currentVal !== initialYaml);
+        return;
+      }
       try {
         const storeObj = getCanonicalStoreObject();
         if (!currentVal.trim()) {
@@ -72,7 +83,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
         }
 
         if (currentFormat === 'yaml') {
-          const editorObj = deepClean(parse(currentVal));
+          const editorObj = deepClean(parsedYaml);
           const storeYaml = getCanonicalStoreYamlObject();
           const isDirty = JSON.stringify(editorObj) !== JSON.stringify(storeYaml);
 
@@ -89,18 +100,19 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
         setIsDirty(true);
       }
     },
-    [getCanonicalStoreObject, getCanonicalStoreYamlObject, setIsDirty],
+    [getCanonicalStoreObject, getCanonicalStoreYamlObject, initialYaml, setIsDirty],
   );
 
   const validateInput = useCallback(
     (newValue: string, currentFormat: 'yaml' | 'json') => {
       let currentError: string | undefined;
+      let parsedYaml: unknown;
 
       if (newValue) {
         try {
           if (currentFormat === 'yaml') {
-            const parsedValue = parse(newValue);
-            const res = dynamicComposeSchemaYaml(parsedValue);
+            parsedYaml = readComposeYaml(newValue);
+            const res = dynamicComposeSchemaYaml(parsedYaml);
 
             if (res instanceof type.errors) {
               currentError = res.summary;
@@ -129,7 +141,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
       if (currentError) {
         setIsDirty(true);
       } else {
-        checkDirty(newValue, currentFormat);
+        checkDirty(newValue, currentFormat, parsedYaml);
       }
 
       setError(currentError);
@@ -170,9 +182,13 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
     if (error) return;
 
     try {
+      setFormatNotice(undefined);
       if (newFormat === 'json') {
-        const parsedYaml = parse(yamlValue);
-        const legacy = convertYamlToLegacy(parsedYaml);
+        const legacy = structuredComposeFromYaml(readComposeYaml(yamlValue));
+        if (!legacy) {
+          setFormatNotice('Keep these Compose options in YAML to preserve them.');
+          return;
+        }
         const { schemaVersion: _, ...rest } = legacy;
         const newJson = JSON.stringify(rest, null, 2);
 
@@ -182,7 +198,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
       } else {
         const parsedJson = JSON.parse(jsonValue);
         const legacyInput = { ...parsedJson, schemaVersion: 2 };
-        const parsedYaml = parse(yamlValue) as Record<string, unknown>;
+        const parsedYaml = readComposeYaml(yamlValue) as Record<string, unknown>;
         const yamlExtras = Object.fromEntries(Object.entries(parsedYaml).filter(([key]) => key !== 'services' && key !== 'x-runtipi'));
         const yamlObj = { ...convertLegacyToYaml(legacyInput), ...yamlExtras };
         const newYaml = stringify(yamlObj, { nullStr: '' });
@@ -197,6 +213,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
   };
 
   const handleYamlChange = (val: string) => {
+    setFormatNotice(undefined);
     setYamlValue(val);
     validateInput(val, 'yaml');
   };
@@ -208,16 +225,18 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
 
   return (
     <div className="flex flex-col gap-2">
-      <Tabs value={format} onValueChange={handleFormatChange} className="w-full">
-        <TabsList>
-          <TabsTrigger value="yaml" disabled={Boolean(error) && format !== 'yaml'}>
-            YAML
-          </TabsTrigger>
-          <TabsTrigger value="json" disabled={Boolean(error) && format !== 'json'}>
-            JSON
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      {!yamlOnly && (
+        <Tabs value={format} onValueChange={handleFormatChange} className="w-full">
+          <TabsList>
+            <TabsTrigger value="yaml" disabled={Boolean(error) && format !== 'yaml'}>
+              YAML
+            </TabsTrigger>
+            <TabsTrigger value="json" disabled={Boolean(error) && format !== 'json'}>
+              JSON
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
       <div className="w-full space-y-2">
         <div style={{ display: format === 'yaml' ? 'block' : 'none' }}>
           <CodeEditor
@@ -230,18 +249,21 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml' }: Props) => {
           />
         </div>
 
-        <div style={{ display: format === 'json' ? 'block' : 'none' }}>
-          <CodeEditor
-            label="Compose JSON"
-            placeholder={t('MULTI_SERVICE_JSON_EDIT_PLACEHOLDER')}
-            value={jsonValue}
-            height="400px"
-            extensions={jsonExtensions}
-            onChange={handleJsonChange}
-          />
-        </div>
+        {!yamlOnly && (
+          <div style={{ display: format === 'json' ? 'block' : 'none' }}>
+            <CodeEditor
+              label="Compose JSON"
+              placeholder={t('MULTI_SERVICE_JSON_EDIT_PLACEHOLDER')}
+              value={jsonValue}
+              height="400px"
+              extensions={jsonExtensions}
+              onChange={handleJsonChange}
+            />
+          </div>
+        )}
 
         {error && <pre className="whitespace-pre-wrap m-2 text-danger">{error}</pre>}
+        {!yamlOnly && formatNotice && <output className="service-compose-notice">{formatNotice}</output>}
       </div>
     </div>
   );

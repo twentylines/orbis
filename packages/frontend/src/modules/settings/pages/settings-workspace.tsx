@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { isComposingInput } from '@/lib/keyboard-input';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   IconArchive,
@@ -9,6 +10,7 @@ import {
   IconInfoCircle,
   IconLock,
   IconNetwork,
+  IconPlug,
   IconRefresh,
   IconSearch,
   IconSettings,
@@ -43,6 +45,7 @@ const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
   security: IconShieldLock,
   https: IconLock,
   cluster: IconNetwork,
+  integrations: IconPlug,
   logs: IconFileText,
   about: IconInfoCircle,
 };
@@ -110,6 +113,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
           autoComplete="off"
           aria-controls={query.trim() ? `${id}-results` : undefined}
           onKeyDown={(event) => {
+            if (isComposingInput(event.nativeEvent)) return;
             if (event.key === 'Escape' && query) {
               event.preventDefault();
               event.stopPropagation();

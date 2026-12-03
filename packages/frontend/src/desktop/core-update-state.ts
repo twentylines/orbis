@@ -27,13 +27,26 @@ export type CoreUpdateStatus = {
 export type CoreUpdateWatch = {
   id: string;
   targetTag: string;
-  phase: 'downloading' | 'updating' | 'offline' | 'checking' | 'failed' | 'ready' | 'returned';
+  phase:
+    | 'preparing'
+    | 'downloading'
+    | 'updating-sentinel'
+    | 'updating-host'
+    | 'updating'
+    | 'offline'
+    | 'starting'
+    | 'checking'
+    | 'recovering'
+    | 'failed'
+    | 'ready'
+    | 'returned';
   returnedTag?: string;
   outcome?: 'rolled-back' | 'aborted';
   message: string;
   refreshIssued: boolean;
   download?: DownloadProgress;
   operation?: CoreUpdateOperation;
+  progressUnavailable?: true;
 };
 export type CoreUpdateEvent =
   | { type: 'accepted'; id: string; targetTag: string; operation?: CoreUpdateOperation }
@@ -57,16 +70,23 @@ export const coreHostCanPlan = (host: CoreUpdateStatus | undefined, installed: s
   );
 export const coreWatchIsActive = (watch: CoreUpdateWatch | null) => Boolean(watch && !watch.refreshIssued && watch.phase !== 'failed');
 export const validCoreUpdate = (id: string, targetTag: string) => jobId.test(id) && releaseTag.test(targetTag);
-export const coreUpdateTitle = (phase: CoreUpdateWatch['phase'], operation: CoreUpdateOperation = 'update') =>
-  phase === 'downloading'
-    ? 'Downloading Orbis'
-    : phase === 'offline'
-      ? 'Restarting Orbis'
-      : phase === 'checking' || phase === 'ready' || phase === 'returned'
-        ? 'Starting Orbis'
-        : operation === 'downgrade'
-          ? 'Downgrading Orbis'
-          : 'Updating Orbis';
+export function coreUpdateTitle(phase: CoreUpdateWatch['phase'], operation: CoreUpdateOperation = 'update') {
+  const titles = {
+    preparing: operation === 'downgrade' ? 'Preparing downgrade' : 'Preparing update',
+    downloading: 'Downloading Orbis',
+    'updating-sentinel': 'Updating Sentinel',
+    'updating-host': 'Updating Orbis Host',
+    updating: 'Installing Orbis',
+    offline: 'Restarting Orbis',
+    starting: 'Starting Orbis',
+    checking: 'Verifying Orbis',
+    recovering: 'Restoring the previous release',
+    failed: 'Update needs attention',
+    ready: 'Orbis is ready',
+    returned: 'Orbis is ready',
+  };
+  return titles[phase];
+}
 
 const restartingMessage = 'The page will reload automatically when Orbis is ready.';
 const recoveryRequiredMessage = 'The update was interrupted. Local recovery review is required.';
@@ -82,9 +102,13 @@ export function coreUpdatePhaseMessage(phase?: string | null): string | undefine
     'recovery-required': recoveryRequiredMessage,
     snapshotting: 'Saving and verifying the safety backup. Applications keep running.',
     'snapshot-ready': 'Backup verified. Applying the update…',
+    'updating-sentinel': 'Orbis remains available while Sentinel is updated and verified.',
+    'updating-host': 'The host service is being updated before the Orbis restart.',
+    installing: 'Applying the verified release on the host.',
     staged: 'Starting Orbis and checking server health…',
     restarting: restartingMessage,
-    verifying: 'Starting Orbis and checking server health.',
+    starting: 'The host is starting the Orbis controller.',
+    verifying: 'Checking the running release and server health.',
   };
   return phase && Object.hasOwn(messages, phase) ? messages[phase] : undefined;
 }
@@ -96,14 +120,15 @@ export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpda
     return {
       id: event.id,
       targetTag: event.targetTag,
-      phase: 'updating',
-      message: event.operation === 'downgrade' ? 'Starting the reviewed Orbis downgrade. Applications keep running.' : 'Starting the Orbis update.',
+      phase: 'preparing',
+      message: 'The host accepted the request and is preparing the release.',
       refreshIssued: false,
       ...(event.operation === 'downgrade' ? { operation: event.operation } : {}),
     };
   }
   if (event.type === 'unavailable') {
-    return coreWatchIsActive(watch) && watch ? { ...watch, phase: 'offline', message: restartingMessage } : watch;
+    if (!watch || !coreWatchIsActive(watch) || watch.progressUnavailable) return watch;
+    return { ...watch, progressUnavailable: true, phase: ['ready', 'returned'].includes(watch.phase) ? 'checking' : watch.phase };
   }
   const { status, buildTag } = event;
   const job = status.job;
@@ -120,13 +145,13 @@ export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpda
       });
   }
   if (!next || next.refreshIssued) return next;
-  if (!status.available) return { ...next, phase: 'offline', message: restartingMessage };
+  if (!status.available) return advanceCoreUpdate(next, { type: 'unavailable' });
   if (job?.id !== next.id)
     return next.phase === 'ready' || next.phase === 'returned'
       ? { ...next, phase: 'checking', message: 'Checking the requested Orbis update.' }
       : next;
   if (job.targetTag !== next.targetTag) return { ...next, phase: 'checking', message: 'Checking the requested Orbis release.' };
-  next = { ...next, returnedTag: undefined, outcome: undefined, download: readDownloadProgress(job.download) };
+  next = { ...next, returnedTag: undefined, outcome: undefined, download: readDownloadProgress(job.download), progressUnavailable: undefined };
   if (job.phase === 'recovery-required') return { ...next, phase: 'failed', message: recoveryRequiredMessage };
   if (['failed', 'interrupted', 'rolled-back'].includes(job.state)) {
     const outcome = job.state === 'rolled-back' ? 'rolled-back' : job.state === 'failed' && job.phase === 'aborted' ? 'aborted' : undefined;
@@ -155,28 +180,39 @@ export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpda
     return { ...next, phase: 'failed', message: job.message || 'The update needs review in Updates.' };
   }
   if (job.state !== 'complete' && job.phase === 'restarting') return { ...next, phase: 'offline', message: restartingMessage };
+  if (job.state !== 'complete' && job.phase === 'starting')
+    return { ...next, phase: 'starting', message: coreUpdatePhaseMessage('starting') ?? next.message };
   if (job.state !== 'complete' && job.phase === 'verifying')
-    return { ...next, phase: 'checking', message: 'Starting Orbis and checking server health.' };
+    return { ...next, phase: 'checking', message: coreUpdatePhaseMessage('verifying') ?? next.message };
+  if (job.state === 'recovering' || job.phase === 'recovering')
+    return { ...next, phase: 'recovering', message: 'The host is restoring the previous release.' };
+  if (job.state === 'queued' || job.phase === 'preparing')
+    return { ...next, phase: 'preparing', message: coreUpdatePhaseMessage('preparing') ?? next.message };
+  if (job.state !== 'complete' && (job.phase === 'updating-sentinel' || job.phase === 'updating-host'))
+    return { ...next, phase: job.phase, message: coreUpdatePhaseMessage(job.phase) ?? next.message };
   if (
     job.state === 'running' &&
-    ['preparing', 'pulled', 'stopping', 'stopped', 'snapshotting', 'snapshot-ready', 'handoff-ready'].includes(job.phase ?? '')
+    ['pulled', 'stopping', 'stopped', 'snapshotting', 'snapshot-ready', 'handoff-ready', 'installing'].includes(job.phase ?? '')
   ) {
     // Control services are deliberately offline during the protected cutover.
     // Their health cannot describe which step this matching active job is doing.
     return { ...next, phase: 'updating', message: coreUpdatePhaseMessage(job.phase) ?? next.message };
   }
-  if (!status.available || status.coreState !== 'running' || status.coreHealth !== 'healthy') {
-    return { ...next, phase: 'offline', message: restartingMessage };
-  }
   if (job.state === 'complete') {
     const healthyTarget =
-      status.enrolled === true && status.imageMatches === true && status.currentTag === next.targetTag && buildTag === next.targetTag;
+      status.enrolled === true &&
+      status.imageMatches === true &&
+      status.coreState === 'running' &&
+      status.coreHealth === 'healthy' &&
+      status.currentTag === next.targetTag &&
+      buildTag === next.targetTag;
     return {
       ...next,
       phase: healthyTarget ? 'ready' : 'checking',
       message: healthyTarget ? 'The update is ready. Refreshing Orbis.' : 'Checking the updated server before refreshing.',
     };
   }
+  if (!job.phase && (status.coreState !== 'running' || status.coreHealth !== 'healthy')) return { ...next, progressUnavailable: true };
   return {
     ...next,
     phase: job.phase === 'downloading' ? 'downloading' : 'updating',

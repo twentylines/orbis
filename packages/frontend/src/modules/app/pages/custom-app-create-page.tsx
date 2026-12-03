@@ -26,7 +26,7 @@ export default () => {
   const navigate = useNavigate();
   const [appName, setAppName] = useState('');
   const [appNameError, setAppNameError] = useState<string>();
-  const { composeExtras, setComposeExtras } = useMultiServiceStore();
+  const setComposeExtras = useMultiServiceStore((state) => state.setComposeExtras);
   const form = useRef<MultiServiceFormHandle>(null);
   const closeIntent = useRef(0);
   const page = useRef<HTMLDivElement>(null);
@@ -160,7 +160,8 @@ export default () => {
         ref={form}
         submitLabel="Add"
         submitting={createCustomApp.isPending}
-        onSubmit={(d) => onSubmit({ ...convertLegacyToYaml(d), ...composeExtras })}
+        onSubmit={(d) => onSubmit({ ...convertLegacyToYaml(d), ...useMultiServiceStore.getState().composeExtras })}
+        onSubmitYaml={onSubmit}
       />
     </div>
   );

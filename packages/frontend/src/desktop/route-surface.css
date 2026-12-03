@@ -260,8 +260,15 @@
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
+    --desktop-header-blur: blur(14px);
+    --desktop-header-mask: linear-gradient(to bottom, black 0% 80%, transparent);
     position: sticky;
     top: var(--orbis-bar-bottom, 76px);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
+    background-color: var(--desktop-pane-surface);
+    mask-image: var(--desktop-header-mask);
+    mask-composite: add;
   }
 }
 

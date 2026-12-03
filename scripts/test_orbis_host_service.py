@@ -1145,9 +1145,11 @@ class HostServiceTests(unittest.TestCase):
                 mock.patch.object(SERVICE.HOST, 'current_core', side_effect=AssertionError('No health query permitted')):
             self.assertEqual(self.service.core_operation_progress(), {'version': 1, 'job': None})
             SERVICE.write_private(self.service.job_file, job)
-            for stage, explicit, phase in [('staged', 'restarting', 'restarting'), ('staged', 'verifying', 'verifying'),
+            self.assertEqual(self.service.core_operation_progress()['job']['phase'], 'preparing')
+            for stage, explicit, phase in [('staged', 'restarting', 'restarting'), ('staged', 'starting', 'starting'),
+                                          ('staged', 'verifying', 'verifying'), ('preparing', None, 'preparing'),
                                           ('downloading', None, 'downloading'), ('snapshot-ready', None, 'installing'),
-                                          ('rolling-back', None, 'recovering'), ('complete', None, None)]:
+                                          ('rolling-back', None, 'recovering'), ('complete', None, 'verifying')]:
                 journal.update(stage=stage, progressPhase=explicit)
                 SERVICE.UPDATE.write_journal(snapshot, journal)
                 expected = {'version': 1, 'job': {'id': identifier, 'state': 'running', 'targetTag': TARGET['tag'], 'phase': phase}}
@@ -1211,7 +1213,7 @@ class HostServiceTests(unittest.TestCase):
         SERVICE.write_private(self.service.job_file, job)
         with mock.patch.object(SERVICE.HOST, 'saved_state', return_value=None), \
                 mock.patch.object(SERVICE.HOST, 'current_core', return_value={}):
-            for phase in ('restarting', 'verifying'):
+            for phase in ('restarting', 'starting', 'verifying'):
                 journal['progressPhase'] = phase
                 SERVICE.UPDATE.write_journal(snapshot, journal)
                 for _ in range(2):
@@ -1229,7 +1231,7 @@ class HostServiceTests(unittest.TestCase):
                     altered = {**journal, **change}
                     SERVICE.UPDATE.write_journal(snapshot, altered)
                     public = self.service.status()['job']
-                    self.assertNotIn(public['phase'], ('restarting', 'verifying'))
+                    self.assertNotIn(public['phase'], ('restarting', 'starting', 'verifying'))
                     self.assertNotIn('SECRET_MARKER', json.dumps(public))
             for change in ({'id': str(uuid.uuid4())}, {'targetTag': CURRENT['tag']}, {'current': None},
                            {'state': 'complete'}, {'state': 'interrupted'}, {'state': 'recovering'}):
@@ -1401,13 +1403,17 @@ class HostServiceTests(unittest.TestCase):
             return int(header.split(b" ")[1]), json.loads(payload)
 
         self.assertEqual(request("GET", "/v1/unknown")[0], 404)
-        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=False):
-            self.assertEqual(request('GET', '/v1/core-operation/progress')[0], 403)
-        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True), \
-                mock.patch.object(self.service, 'core_operation_progress', return_value={'version': 1, 'job': None}) as progress:
-            self.assertEqual(request('GET', '/v1/core-operation/progress'), (200, {'version': 1, 'job': None}))
-            self.assertEqual(request('POST', '/v1/core-operation/progress', {})[0], 404)
-            progress.assert_called_once_with()
+        progress_job = {'id': str(uuid.uuid4()), 'state': 'running', 'targetTag': TARGET['tag'], 'phase': 'starting'}
+        update_progress = {'version': 1, 'job': progress_job}
+        for version, phase in ((1, 'restarting'), (2, 'starting')):
+            path = f'/v{version}/core-operation/progress'
+            with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=False):
+                self.assertEqual(request('GET', path)[0], 403)
+            with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True), \
+                    mock.patch.object(self.service, 'core_operation_progress', return_value=update_progress) as progress:
+                self.assertEqual(request('GET', path), (200, {**update_progress, 'job': {**progress_job, 'phase': phase}}))
+                self.assertEqual(request('POST', path, {})[0], 404)
+                progress.assert_called_once_with()
         with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True), \
                 mock.patch.object(self.service, 'core_operation_progress', side_effect=ValueError('PRIVATE_FIXTURE')):
             status, body = request('GET', '/v1/core-operation/progress')

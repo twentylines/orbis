@@ -1,12 +1,19 @@
 import { expect, mock, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { isComposingInput } from '@/lib/keyboard-input';
 import { SearchAppCommandControls } from './command-search-app-controls';
 import type { SearchAppAction } from './command-search-app-action';
 import { activateSearchResult, defaultSearchResult } from './command-search-actions';
 import { toolbarActionIds } from './workspace-layout';
 
 const page = { label: 'Apps', detail: 'Manage installed apps, settings and external links', path: '/apps' };
+
+test('ordinary search shortcuts work outside composition, including after the WebKit IME ordering case', () => {
+  expect(isComposingInput({ isComposing: false, keyCode: 13 })).toBe(false);
+  expect(isComposingInput({ isComposing: true, keyCode: 13 })).toBe(true);
+  expect(isComposingInput({ isComposing: false, keyCode: 229 })).toBe(true);
+});
 const settings = { label: 'Jellyfin notifications', detail: 'Settings', path: '/settings?tab=notifications' };
 const app = {
   label: 'Jellyfin',
@@ -69,7 +76,7 @@ test('an unhandled launch leaves search open rather than silently navigating to 
 
 test('input and native result activation share the launcher action without intercepting composing Enter', async () => {
   const source = await Bun.file(new URL('./command-search.tsx', import.meta.url)).text();
-  expect(source).toContain("event.key === 'Enter' && !event.nativeEvent.isComposing && firstResult");
+  expect(source).toContain("if (isComposingInput(event.nativeEvent)) return;\n                        if (event.key === 'Enter'");
   expect(source).toContain('activateResult(firstResult)');
   expect(source).toContain('onClick={() => activateResult(result)}');
   expect(source).toContain('onKeyDown={handleResultKeyDown}');

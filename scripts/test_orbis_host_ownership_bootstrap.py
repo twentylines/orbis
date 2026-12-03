@@ -395,6 +395,31 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(B.receipt_path(self.root).exists())
         self.assertEqual(B.retired_path(self.root).read_bytes(), original)
 
+    def test_read_only_local_review_preserves_fresh_ownership(self):
+        namespace = self.layout.namespace(self.root)
+        namespace.parent.mkdir(mode=0o700)
+        namespace.mkdir(mode=0o700)
+        layout = {'root': str(self.root), 'context': 'local'}
+        self.layout.read = lambda *_: layout
+        layout_path = namespace / 'layout.json'
+        layout_path.write_text(json.dumps(layout))
+        layout_path.chmod(0o600)
+        reference = self.birth()
+        daemon = hashlib.sha256(self.reader.daemon().encode()).hexdigest()
+        before = B.verify_reference(self.host, self.root, 'local', daemon, reference)
+        product = load('orbis-host-recovery-admission.py', 'ownership_local_origin_review')
+        drafts = namespace / product.ORIGIN_LOCAL_REVIEWS
+        drafts.mkdir(mode=0o700)
+        draft = drafts / ('1' * 64)
+        draft.mkdir(mode=0o700)
+        request = draft / 'request.json'
+        request.write_bytes(b'{}')
+        request.chmod(0o600)
+        self.assertEqual(B.verify_reference(self.host, self.root, 'local', daemon, reference), before)
+        (namespace / product.ORIGIN_OPERATIONS).mkdir(mode=0o700)
+        with self.assertRaises(ValueError):
+            B.verify_reference(self.host, self.root, 'local', daemon, reference)
+
     def test_host_factory_uses_positive_birth_and_never_falls_back_from_existing_bad_admission(self):
         self.birth()
         host_service = load('orbis-host-service.py', 'ownership_bootstrap_actual_host')

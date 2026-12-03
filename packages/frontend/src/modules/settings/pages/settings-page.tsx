@@ -12,6 +12,7 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { SettingsWorkspace } from './settings-workspace';
 import { HttpsSettings } from '../containers/https-settings';
 import { httpsSetupVisible } from '@/desktop/secure-access';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { SettingsSaveProvider } from './settings-save';
 import { AppUpdatePolicyProvider } from '../containers/app-update-policy';
 import { useSettingsToggleSaving } from '../hooks/use-autosaved-toggle';
@@ -33,6 +34,7 @@ const UserSettingsContainer = lazy(loadUserSettings);
 const SecurityContainer = lazy(() => import('../containers/security').then((module) => ({ default: module.SecurityContainer })));
 const LogsContainer = lazy(() => import('../containers/logs').then((module) => ({ default: module.LogsContainer })));
 const About = lazy(() => import('../containers/about').then((module) => ({ default: module.About })));
+const HostIntegrations = lazy(() => import('../containers/host-integrations').then((module) => ({ default: module.HostIntegrations })));
 
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
@@ -48,10 +50,12 @@ export default function SettingsPage() {
   const { syncState } = useDesktopPreferences();
   const savingToggle = useSettingsToggleSaving();
   const visible = useWindowVisible();
+  const platformAccess = usePlatformAccess();
   const access = {
     operator: user.operator === true,
     advanced: userSettings.advancedSettings === true,
     http: httpsSetupVisible(typeof window === 'undefined' ? '' : window.location.protocol),
+    tailscale: platformAccess.detected,
   };
   const target = settingsCatalogue.find(
     (entry) => entry.id === viewParams.get('setting') || (!viewParams.has('setting') && `#${entry.anchor}` === viewHash),
@@ -152,6 +156,11 @@ export default function SettingsPage() {
                 <div id="setting-cluster-pairing">
                   <ClusterSettings />
                 </div>,
+              ),
+              integrations: (
+                <Suspense fallback={loading}>
+                  <HostIntegrations operator={access.operator} />
+                </Suspense>
               ),
               logs: protect(
                 <div id="setting-system-logs">

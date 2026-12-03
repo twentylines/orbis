@@ -29,6 +29,7 @@ import { MarketplaceModule } from './modules/marketplace/marketplace.module';
 import { NetworkModule } from './modules/network/network.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { SystemModule } from './modules/system/system.module';
+import { PlatformAccessModule } from './modules/platform-access/platform-access.module';
 import { UserModule } from './modules/user/user.module';
 import { UserConfigModule } from './modules/user-config/user-config.module';
 import { MutexModule } from './utils/mutex/mutex.module';
@@ -58,6 +59,7 @@ const DEFAULT_THROTTLE_LIMIT = 300;
 const imports: NonNullable<ModuleMetadata['imports']> = [
   ThrottlerModule.forRoot([{ ttl: DEFAULT_THROTTLE_TTL, limit: DEFAULT_THROTTLE_LIMIT }]),
   SystemModule,
+  PlatformAccessModule,
   I18nModule,
   AuthModule,
   UserModule,

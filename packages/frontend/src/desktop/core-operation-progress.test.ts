@@ -20,9 +20,13 @@ const progress = (phase: NonNullable<CoreOperationProgress['job']>['phase'], sta
 test('independent phases update the matching operation during a main-server outage', () => {
   let watch: CoreUpdateWatch | null = accepted();
   for (const [phase, expected] of [
+    ['preparing', 'preparing'],
     ['downloading', 'downloading'],
+    ['updating-sentinel', 'updating-sentinel'],
+    ['updating-host', 'updating-host'],
     ['installing', 'updating'],
     ['restarting', 'offline'],
+    ['starting', 'starting'],
     ['verifying', 'checking'],
   ] as const) {
     watch = observeCoreOperationProgress(watch, progress(phase));

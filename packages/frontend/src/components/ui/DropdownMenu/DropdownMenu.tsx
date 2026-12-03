@@ -129,12 +129,17 @@ const DropdownMenuItem = ({
   className,
   inset,
   children,
+  asChild,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean;
 }) => (
-  <DropdownMenuPrimitive.Item className={clsx('dropdown-item orbis-menu-item cursor-pointer', inset && 'ps-1', className)} {...props}>
-    {Children.map(children, (child) => (typeof child === 'string' || typeof child === 'number' ? <span>{child}</span> : child))}
+  <DropdownMenuPrimitive.Item
+    asChild={asChild}
+    className={clsx('dropdown-item orbis-menu-item cursor-pointer', inset && 'ps-1', className)}
+    {...props}
+  >
+    {asChild ? children : Children.map(children, (child) => (typeof child === 'string' || typeof child === 'number' ? <span>{child}</span> : child))}
   </DropdownMenuPrimitive.Item>
 );
 

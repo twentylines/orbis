@@ -107,8 +107,10 @@ export function desktopActivity(
   }
   const initialising = checks.find((check) => check.operation === 'update' && check.applying) ?? checks.find((check) => check.operation === 'update');
   if (watch && coreWatchIsActive(watch)) {
-    const title = coreUpdateTitle(watch.phase, watch.operation);
-    items.unshift({ id: watch.id, kind: 'core', title, detail: `${formatOrbisVersion(watch.targetTag)} · ${watch.message}`, state: watch.phase });
+    const phase = coreUpdateTitle(watch.phase, watch.operation);
+    const title = watch.progressUnavailable ? 'Reconnecting' : phase;
+    const message = watch.progressUnavailable ? `Last reported: ${phase}` : watch.message;
+    items.unshift({ id: watch.id, kind: 'core', title, detail: `${formatOrbisVersion(watch.targetTag)} · ${message}`, state: watch.phase });
     summary = {
       title: title.replace(/ Orbis$/, ''),
       detail: `Orbis ${formatOrbisVersion(watch.targetTag).replace(/^0\.1\.0 beta /, 'beta ')}`,

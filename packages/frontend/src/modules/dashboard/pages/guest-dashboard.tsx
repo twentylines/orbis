@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
 import { useUserContext } from '@/context/user-context';
 import { appDestinations } from '@/desktop/app-destinations';
+import { isTailscaleAddress } from '@/desktop/platform-access';
 import { AppTile } from '@/modules/app/components/app-tile/app-tile';
 import { useQuery } from '@tanstack/react-query';
 import '@/styles/app-grid.css';
@@ -15,14 +16,15 @@ import './guest-dashboard.css';
 
 const Tile = ({ data, localDomain, sslPort }: { data: GuestAppsDto['installed'][number]; localDomain: string; sslPort: number }) => {
   const { info, app } = data;
-  const destinations = appDestinations(data, { localDomain, sslPort }, window.location.hostname);
+  const restricted = isTailscaleAddress(window.location.hostname);
+  const destinations = appDestinations(data, { localDomain, sslPort }, window.location.hostname, { restricted });
   const tile = <AppTile info={info} status={app.status} updateAvailable={false} />;
 
   if (destinations.length === 0) {
     return (
       <div className="app-link guest-app-tile">
         {tile}
-        <div className="guest-app-unavailable">No launch address available</div>
+        <div className="guest-app-unavailable">{restricted ? 'Sign in to open apps through Tailscale' : 'No launch address available'}</div>
       </div>
     );
   }

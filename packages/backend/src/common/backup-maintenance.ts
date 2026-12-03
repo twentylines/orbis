@@ -346,13 +346,13 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     (['GET', 'HEAD'].includes(request.method) || /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
   )
     return next();
-  // Monitor samples read the host and Docker, and may outlive a browser request.
+  // Monitor and access checks read the host and may outlive a browser request.
   // Their in-memory results do not participate in a snapshot. Block new reads
   // once maintenance owns the lease, just as for other protected endpoints.
   if (
     !held &&
     (request.method === 'GET' || request.method === 'HEAD') &&
-    /^\/api\/system\/(?:build|load|telemetry|host-telemetry|containers|host-processes|host-sensors)\/?$/.test(pathname)
+    /^\/api\/system\/(?:build|load|telemetry|host-telemetry|containers|host-processes|host-sensors|platform-access(?:\/apps)?)\/?$/.test(pathname)
   )
     return next();
   const release = enterBackupMutation('HTTP authentication or guards');

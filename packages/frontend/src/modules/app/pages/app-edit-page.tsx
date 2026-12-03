@@ -2,11 +2,14 @@ import { useTranslation } from 'react-i18next';
 import { redirect, useNavigate, useParams } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { convertLegacyToYaml, convertYamlToLegacy } from '@runtipi/common/schemas/utils/convert-legacy-schema';
+import { convertLegacyToYaml } from '@runtipi/common/schemas/utils/convert-legacy-schema';
+import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
+import { type } from 'arktype';
 import * as yaml from 'yaml';
 import { getEditableAppConfig } from '@/api-client';
 import { updateEditableAppConfigMutation } from '@/api-client/@tanstack/react-query.gen';
 import { MultiServiceForm } from '@/components/multi-service-form/multi-service-form';
+import { composeExtras as sourceExtras, structuredComposeFromYaml } from '@/components/multi-service-form/compose-form-source';
 import { Input } from '@/components/ui/Input/Input';
 import type { TranslatableError } from '@/types/error.types';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -38,15 +41,17 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
 export default function AppEditPage({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [ready, setReady] = useState(false);
+  const [initialized, setInitialized] = useState<{ config: string; urn: string; initialYaml?: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const params = useParams<{ appId: string; storeId: string }>();
-  const { composeExtras, setComposeExtras, setServices } = useMultiServiceStore();
+  const setComposeExtras = useMultiServiceStore((state) => state.setComposeExtras);
+  const setServices = useMultiServiceStore((state) => state.setServices);
   const id = useId();
 
   const appName = params.appId ?? '';
   const storeId = params.storeId || '_user';
   const urn = `${appName}:${storeId}`;
+  const ready = initialized?.config === loaderData.config && initialized.urn === loaderData.urn;
 
   useLayoutEffect(() => {
     if (ready && !heading.current?.closest('[hidden],[inert]')) heading.current?.focus({ preventScroll: true });
@@ -55,15 +60,18 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
   useEffect(() => {
     if (loaderData?.config) {
       try {
-        const yamlConfig = JSON.parse(loaderData.config) as Record<string, unknown>;
-        const parsed = convertYamlToLegacy(yamlConfig);
-        const servicesWithId = parsed.services.map((service) => ({
-          _id: id + Math.random().toString(36).substring(2, 9),
-          ...service,
-        }));
-        setComposeExtras(Object.fromEntries(Object.entries(yamlConfig).filter(([key]) => key !== 'services' && key !== 'x-runtipi')));
-        setServices(servicesWithId);
-        setReady(true);
+        const source = dynamicComposeSchemaYaml(JSON.parse(loaderData.config));
+        if (source instanceof type.errors) throw source;
+        const projected = structuredComposeFromYaml(source);
+        if (projected) {
+          setComposeExtras(sourceExtras(source));
+          setServices(projected.services.map((service, index) => ({ _id: `${id}-${index}`, ...service })));
+        }
+        setInitialized({
+          config: loaderData.config,
+          urn: loaderData.urn,
+          initialYaml: projected ? undefined : yaml.stringify(source, { nullStr: '' }),
+        });
       } catch (_e) {
         toast.error(t('APP_CONFIG_PARSE_ERROR'));
         navigate('/apps');
@@ -82,9 +90,7 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
     },
   });
 
-  const onSubmit = (data: ReturnType<typeof convertYamlToLegacy>) => {
-    updateApp.mutate({ path: { urn }, body: { config: yaml.stringify({ ...convertLegacyToYaml(data), ...composeExtras }, { nullStr: '' }) } });
-  };
+  const save = (config: string) => updateApp.mutate({ path: { urn }, body: { config } });
 
   if (!ready) {
     return <div>{t('LOADING')}</div>;
@@ -111,7 +117,12 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
           {t('APP_EDIT_NAME_HELP')}
         </p>
       </section>
-      <MultiServiceForm onSubmit={onSubmit} />
+      <MultiServiceForm
+        initialYaml={initialized.initialYaml}
+        submitting={updateApp.isPending}
+        onSubmit={(data) => save(yaml.stringify({ ...convertLegacyToYaml(data), ...useMultiServiceStore.getState().composeExtras }, { nullStr: '' }))}
+        onSubmitYaml={(_data, source) => save(source)}
+      />
     </>
   );
 }

@@ -7,6 +7,7 @@ import { InstalledVersions } from '@/components/installed-versions/installed-ver
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
+import { isTailscaleHostname } from '@/desktop/platform-access';
 import { hasHttpsConnection, secureAccessPath } from '@/desktop/secure-access';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -34,14 +35,73 @@ const enrollmentGuidance: Record<Exclude<SentinelEnrollmentStage, 'activated'>, 
   'activation-pending': ['Activation is in progress.', 'Follow the host setup result before testing recovery sign-in.'],
 };
 
-function RecoveryAccess({ active, operator, secureConnection }: { active: boolean; operator: boolean; secureConnection: boolean }) {
+const localRecoveryPortal = 'https://localhost:9443/sentinel/recovery/';
+
+function RecoveryFallback({ portalUrl }: { portalUrl: string }) {
+  const { hostname, origin, pathname, port } = new URL(portalUrl);
+  const localhost = portalUrl === localRecoveryPortal;
+  const tailnet = hostname.split('.').length === 4 && isTailscaleHostname(hostname) && Number(port) >= 1024;
+  if (!localhost && !tailnet) return null;
+  const hostAddress = localhost ? '127.0.0.1' : '127.0.0.2';
+  return (
+    <details className="settings-recovery-guidance settings-recovery-fallback">
+      <summary>Recover from the console or over SSH</summary>
+      <p>
+        On the Orbis host,{' '}
+        {tailnet ? (
+          <>
+            temporarily map <code>{hostname}</code> to <code>{hostAddress}</code> in the hosts file, then{' '}
+          </>
+        ) : null}
+        open{' '}
+        <code>
+          {origin}
+          <wbr />
+          {pathname}
+        </code>
+        .
+      </p>
+      <p>
+        On another device, replace <code>USER@ORBIS_LAN_ADDRESS</code> with your existing SSH login and the Orbis host’s LAN address.
+      </p>
+      <code>
+        {`ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:`}
+        <wbr />
+        {`${hostAddress}:${port} USER@ORBIS_LAN_ADDRESS`}
+      </code>
+      {tailnet ? (
+        <p>
+          Temporarily map <code>{hostname}</code> to <code>127.0.0.1</code> in the browser device’s hosts file. Remove the temporary hosts entry when
+          Tailscale access returns.
+        </p>
+      ) : (
+        <p>Trust the installation’s recovery certificate authority on the browser device before opening the portal.</p>
+      )}
+      <p>Keep the SSH command running, open the same HTTPS address in your browser and sign in with your emergency key.</p>
+    </details>
+  );
+}
+
+function RecoveryAccess({
+  active,
+  operator,
+  secureConnection,
+  localConnection,
+}: {
+  active: boolean;
+  operator: boolean;
+  secureConnection: boolean;
+  localConnection: boolean;
+}) {
   const heading = useId();
   const recovery = useQuery(sentinelRecoveryAccessOptions(active));
   const access = recovery.isError ? undefined : recovery.data;
   const configured = access?.state === 'configured' ? access : undefined;
   const stage = operator ? configured?.enrollment : undefined;
   const enrollment = stage && stage !== 'activated' ? enrollmentGuidance[stage] : undefined;
-  const requiresHttps = !secureConnection && !!configured && (stage === 'key-prepared' || stage === 'activated');
+  const localPortal = configured?.portalUrl === localRecoveryPortal;
+  const canOpenPortal = !!configured && (!localPortal || localConnection);
+  const requiresHttps = !secureConnection && !!configured && (stage === 'key-prepared' || (stage === 'activated' && canOpenPortal));
   const recoveryLabel = recoveryAccessNeedsSignIn(recovery.error)
     ? 'Sign in again to check recovery access.'
     : recovery.isPending
@@ -53,7 +113,7 @@ function RecoveryAccess({ active, operator, secureConnection }: { active: boolea
             unknown: 'Portal configured. Recovery service status unknown.',
           }[configured.unitState]
         : access?.state === 'missing'
-          ? 'Recovery portal setup required.'
+          ? 'Recovery setup is pending.'
           : 'Recovery access could not be verified.';
 
   return (
@@ -63,7 +123,7 @@ function RecoveryAccess({ active, operator, secureConnection }: { active: boolea
           <h3 id={heading}>Recovery</h3>
           <output>{recoveryLabel}</output>
         </div>
-        {configured ? (
+        {configured && canOpenPortal ? (
           <div className="settings-recovery-actions">
             <Button asChild variant="outline">
               <a href={configured.portalUrl} target="_blank" rel="noopener noreferrer">
@@ -81,14 +141,15 @@ function RecoveryAccess({ active, operator, secureConnection }: { active: boolea
           <output>{enrollment[0]}</output>
           <p>{enrollment[1]}</p>
         </div>
-      ) : configured && stage !== 'activated' ? (
+      ) : configured && canOpenPortal && stage !== 'activated' ? (
         <p className="settings-recovery-guidance">
           {operator && configured.unitState === 'active' ? 'Enrollment progress could not be verified. ' : null}
           Open the portal to check sign-in availability.
         </p>
       ) : null}
+      {configured ? <RecoveryFallback portalUrl={configured.portalUrl} /> : null}
       {access?.state === 'missing' && operator ? (
-        <p className="settings-recovery-guidance">Set up the independent Sentinel portal on the Orbis host, then return here to check access.</p>
+        <p className="settings-recovery-guidance">Check the local recovery review in the installer output on the Orbis host.</p>
       ) : null}
       {requiresHttps ? (
         <div className="settings-recovery-guidance">
@@ -121,8 +182,10 @@ function capacity(bytes: number | null | undefined) {
 
 export function About({
   secureConnection = typeof window !== 'undefined' && hasHttpsConnection(window.location.protocol, window.isSecureContext),
+  localConnection = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname),
 }: {
   secureConnection?: boolean;
+  localConnection?: boolean;
 } = {}) {
   const visible = useWindowVisible();
   const { version, user } = useAppContext();
@@ -155,7 +218,7 @@ export function About({
   const sample = telemetry.isError ? undefined : telemetry.data;
   const devices = host.isError || !host.data?.available ? null : host.data;
   const graphics = sensors.isError || !sensors.data?.available ? null : sensors.data;
-  const gpuNames = [...new Set(graphics?.gpus.map((gpu) => [gpu.vendor, gpu.label, gpu.driver].filter(Boolean).join(' · ')))];
+  const gpuNames = [...new Set(graphics?.gpus?.map((gpu) => [gpu.vendor, gpu.label, gpu.driver].filter(Boolean).join(' · ')))];
   const loading = 'Reading…';
   const software = installedSoftware.isError ? undefined : installedSoftware.data;
   const hostSoftware = {
@@ -168,17 +231,17 @@ export function About({
       'CPU',
       telemetry.isPending
         ? loading
-        : sample?.cpu.model ||
-          (sample?.cpu.scope === 'host-proc' && sample.cpu.perCorePercent.length
+        : sample?.cpu?.model ||
+          (sample?.cpu?.scope === 'host-proc' && sample.cpu.perCorePercent?.length
             ? `${sample.cpu.perCorePercent.length} logical processors`
             : 'Not reported'),
     ],
-    ['Memory', telemetry.isPending ? loading : capacity(sample?.memory.totalBytes)],
+    ['Memory', telemetry.isPending ? loading : capacity(sample?.memory?.totalBytes)],
     [
       'Graphics',
       sensors.isPending ? loading : gpuNames.slice(0, 2).join(', ') + (gpuNames.length > 2 ? ` +${gpuNames.length - 2} more` : '') || 'Not reported',
     ],
-    ['System storage', host.isPending ? loading : capacity(devices?.filesystems.find((disk) => disk.mount === '/')?.sizeBytes)],
+    ['System storage', host.isPending ? loading : capacity(devices?.filesystems?.find((disk) => disk.mount === '/')?.sizeBytes)],
   ];
 
   return (
@@ -231,7 +294,7 @@ export function About({
         </Button>
       </footer>
       {user?.operator === true ? <SystemResetPanel /> : null}
-      <RecoveryAccess active={visible} operator={user?.operator === true} secureConnection={secureConnection} />
+      <RecoveryAccess active={visible} operator={user?.operator === true} secureConnection={secureConnection} localConnection={localConnection} />
     </div>
   );
 }

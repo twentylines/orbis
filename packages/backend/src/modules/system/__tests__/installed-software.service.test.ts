@@ -8,7 +8,8 @@ const absent = { osName: null, osVersion: null, dockerVersion: null };
 
 function engine() {
   const info = vi.fn<(options: { abortSignal: AbortSignal }) => Promise<unknown>>();
-  return { info, service: new InstalledSoftwareService({ info } as unknown as Dockerode) };
+  const listContainers = vi.fn();
+  return { info, listContainers, service: new InstalledSoftwareService({ info, listContainers } as unknown as Dockerode) };
 }
 
 describe('installed host software readings', () => {
@@ -62,6 +63,71 @@ describe('installed host software readings', () => {
     expect(info).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(5000);
     expect((await service.read()).dockerVersion).toBe('29.2.1');
+  });
+
+  it('projects container counts and the supported Tailscale images with a single fixed Docker inventory request', async () => {
+    const { info, listContainers, service } = engine();
+    info.mockResolvedValue({ ServerVersion: '29.2.1', Name: 'Private hostname' });
+    listContainers.mockResolvedValue([
+      { Names: ['/private-tail'], Image: 'ghcr.io/tailscale/tailscale:v1.94.1', State: 'running', Labels: { secret: 'value' } },
+      { Names: ['/paused-tail'], Image: 'tailscale/tailscale:stable', State: 'paused' },
+      { Names: ['/fake-tail'], Image: 'other.example/tailscale/tailscale:stable', State: 'running' },
+      { Names: ['/legit-web'], Image: 'nginx', State: 'exited' },
+      { Names: ['/bad/name'], Image: 'docker.io/tailscale/tailscale', State: 'restarting' },
+    ]);
+    const [inventory, coalesced] = await Promise.all([service.readIntegrations(), service.readIntegrations()]);
+    expect(inventory).toEqual({
+      dockerVersion: '29.2.1',
+      dockerReachable: true,
+      containers: {
+        running: 2,
+        total: 5,
+        tailscaleCount: 2,
+        tailscale: [
+          { name: 'paused-tail', image: 'tailscale/tailscale:stable', state: 'paused' },
+          { name: 'private-tail', image: 'ghcr.io/tailscale/tailscale:v1.94.1', state: 'running' },
+        ],
+      },
+    });
+    expect(coalesced).toEqual(inventory);
+    expect(listContainers).toHaveBeenCalledExactlyOnceWith({ all: true, abortSignal: expect.any(AbortSignal) });
+    expect(info).toHaveBeenCalledTimes(1);
+    listContainers.mockRejectedValue(new Error('Private daemon diagnostic'));
+    expect(await service.readIntegrations()).toEqual({ dockerVersion: '29.2.1', dockerReachable: false, containers: null });
+  });
+
+  it('reads the daemon info and container inventory through Dockerode without inspecting or starting a container', async () => {
+    const requested: [string, string, string | null][] = [];
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://localhost');
+      requested.push([request.method ?? '', url.pathname, url.searchParams.get('all')]);
+      response.setHeader('Content-Type', 'application/json');
+      response.end(
+        JSON.stringify(
+          url.pathname === '/info'
+            ? { ServerVersion: '29.2.1' }
+            : [{ Names: ['/tailnet'], Image: 'docker.io/tailscale/tailscale:v1.94.1', State: 'running' }],
+        ),
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const docker = new Dockerode({ host: 'http://127.0.0.1', port: (server.address() as AddressInfo).port });
+      expect(await new InstalledSoftwareService(docker).readIntegrations()).toMatchObject({
+        dockerVersion: '29.2.1',
+        containers: { running: 1, total: 1, tailscale: [{ name: 'tailnet', state: 'running' }] },
+      });
+      expect(requested.sort()).toEqual([
+        ['GET', '/containers/json', 'true'],
+        ['GET', '/info', null],
+      ]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('aborts the real Dockerode transport when the fixed info request stalls', async () => {

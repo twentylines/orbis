@@ -1,6 +1,26 @@
 import { expect, test } from 'bun:test';
-import { coreUpdateRequestPending, duringCoreUpdateRequest } from './core-update-request';
+import { coreUpdateRequestPending, duringCoreUpdateRequest, readCoreUpdatePreparation } from './core-update-request';
 import { coreUpdateIsPending } from './host-update-watch';
+
+test('shows preparation synchronously and retains it through Host acknowledgement', async () => {
+  let submitted!: () => void;
+  let acknowledge!: () => void;
+  const request = duringCoreUpdateRequest(
+    (markSubmitted) => {
+      submitted = markSubmitted;
+      return new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      });
+    },
+    { targetTag: 'v0.9.14' },
+  );
+  expect(readCoreUpdatePreparation()).toEqual({ targetTag: 'v0.9.14', submitted: false });
+  submitted();
+  expect(readCoreUpdatePreparation()).toEqual({ targetTag: 'v0.9.14', submitted: true });
+  acknowledge();
+  await request;
+  expect(readCoreUpdatePreparation()).toBeNull();
+});
 
 test('the page is protected before preparation starts and through the Host acknowledgement', async () => {
   let acknowledge!: () => void;

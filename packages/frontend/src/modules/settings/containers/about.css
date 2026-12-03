@@ -65,6 +65,19 @@
 .settings-recovery-guidance > output {
   color: var(--desktop-ink);
 }
+.settings-recovery-guidance code {
+  overflow-wrap: anywhere;
+}
+.settings-recovery-fallback summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  color: var(--desktop-ink);
+}
+.settings-recovery-fallback > :not(summary) {
+  display: block;
+  margin-block-start: 0.5rem;
+}
 .settings-recovery-key-handoff {
   min-width: 0;
 }

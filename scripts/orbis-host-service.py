@@ -491,6 +491,12 @@ class HostService:
         self.capture_fence_session = str(uuid.uuid4())
         self.prepared_capture = None
         self.lock = threading.Lock()
+        self.tailscale_probes = None if credentials_only else DISCOVERY.TailscaleAppProbes()
+        self.tailscale_tcp = None if credentials_only else DISCOVERY.NativeAppTCPRelay(
+            udp=DISCOVERY.NativeAppUDPRelay(self.root, context, self.state_dir))
+        self.tailscale_enrollment = None if credentials_only else DISCOVERY.TailnetAppEnrollment(
+            self.root, context, self.state_dir, write=write_private,
+            blocked=lambda: self.busy or os.path.lexists(self.maintenance_file))
         self.controller_handoff_factory_lock = threading.Lock()
         self.controller_handoff_service = None
         self.credential_factory_lock = threading.Lock()
@@ -2051,6 +2057,27 @@ class HostService:
             return None
         return journal["progressPhase"] if self.update_journal_matches(job, journal) else None
 
+    def journal_progress_phase(self, job, journal):
+        if job["state"] == "recovering":
+            return "recovering"
+        if job["state"] not in {"queued", "running"}:
+            return None
+        if journal is None:
+            return "preparing"
+        stage = journal["stage"]
+        explicit = self.update_progress_phase(job, journal)
+        if explicit is not None:
+            return explicit
+        if stage in {"preparing", "downloading"}:
+            return stage
+        if stage in {"rolling-back", "rollback-failed", "rolled-back"}:
+            return "recovering"
+        if stage == "complete":
+            return "verifying"
+        if stage in UPDATE.FAILURE_STAGES:
+            return "installing"
+        return None
+
     def read_core_operation_record(self, file, *, optional=False):
         with HOST.AUTHORITY.protected_directory(file.parent) as directory:
             try:
@@ -2121,21 +2148,15 @@ class HostService:
             if progress is not None:
                 return progress
         journal = self.read_core_operation_record(UPDATE.journal_path(snapshot), optional=True)
-        phase = None
         if journal is not None:
             if not self.update_journal_matches(job, journal):
                 raise ValueError("Core progress is unavailable")
-            phase = journal.get("stage")
-            if not isinstance(phase, str) or phase not in UPDATE.FAILURE_STAGES | UPDATE.TERMINAL_STAGES | {"rolling-back", "rollback-failed", "recovery-required"}:
+            stage = journal.get("stage")
+            if not isinstance(stage, str) or stage not in UPDATE.FAILURE_STAGES | UPDATE.TERMINAL_STAGES | {"rolling-back", "rollback-failed", "recovery-required"}:
                 raise ValueError("Core progress is unavailable")
-            if phase == "recovery-required" and not UPDATE.unbacked_job(journal):
+            if stage == "recovery-required" and not UPDATE.unbacked_job(journal):
                 raise ValueError("Core progress is unavailable")
-            phase = self.update_progress_phase(job, journal) or phase
-            phase = (phase if phase in {"restarting", "verifying"} else "downloading" if phase == "downloading"
-                     else "recovering" if phase in {"rolling-back", "rollback-failed"}
-                     else None if phase in UPDATE.TERMINAL_STAGES | {"recovery-required"} else "installing")
-        if job["state"] == "recovering":
-            phase = "recovering"
+        phase = self.journal_progress_phase(job, journal)
         recovery_required = journal is not None and journal.get("stage") == "recovery-required"
         public = {"id": identifier, "state": "interrupted" if recovery_required else "failed" if job["state"] == "rolled-back" else job["state"],
                   "targetTag": target["tag"], "phase": phase}
@@ -2221,9 +2242,11 @@ class HostService:
         download = UPDATE.safe_download(journal)
         if job and job.get("state") == "running":
             phase = journal.get("stage") if journal else "preparing"
-            if phase not in UPDATE.FAILURE_STAGES | UPDATE.TERMINAL_STAGES | {"recovery-required"}:
+            if phase not in UPDATE.FAILURE_STAGES | UPDATE.TERMINAL_STAGES | {"rolling-back", "rollback-failed", "recovery-required"}:
                 phase = "preparing"
             phase = self.update_progress_phase(job, journal) or phase
+        if job and job.get("state") == "recovering":
+            phase = "recovering"
         if job and job.get("state") == "interrupted" and job.get("worker") is None:
             stage = journal.get("stage") if journal else None
             expected_digest = job["target"]["digest"] if stage == "complete" else job["current"]["digest"]
@@ -2564,6 +2587,7 @@ class HostService:
             write_private(self.job_file, final)
             self.busy = False
         self.core_operation_maintenance()
+        DISCOVERY.refresh_existing_tailnet(self.root, self.context)
 
     def recover(self, job_id: str) -> tuple[dict, Callable[[], None]]:
         with self.lock:
@@ -3274,6 +3298,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.startswith('/v1/credentials'):
             self.credential_route('GET')
             return
+        if self.path in ('/v1/tailscale/status', '/v1/tailscale/routes', '/v1/tailscale/auth-routes'):
+            self.close_connection = True
+            if not trusted_capture_peer(self.connection):
+                self.send_json(403, {'error': 'Tailscale status is unavailable.'})
+                return
+            if (self.headers.get_all('Content-Length', []) not in ([], ['0'])
+                    or any(name in self.headers for name in ('Transfer-Encoding', 'Content-Encoding', 'Content-Type'))):
+                self.send_json(400, {'error': 'Tailscale status does not accept a request body.'})
+                return
+            service = self.server.service
+            if self.path.endswith('/status'):
+                status = DISCOVERY.tailscale_status(service.root, service.context)
+            elif self.path.endswith('/auth-routes'):
+                status = DISCOVERY.tailscale_auth_routes(service.root, service.context)
+            else:
+                status = DISCOVERY.tailscale_routes(service.root, service.context, probes=service.tailscale_probes,
+                                                   connect=service.tailscale_tcp.connect,
+                                                   udp_ready=service.tailscale_tcp.udp.routes)
+            self.send_json(200, status)
+            return
         if self.path == '/v1/sentinel/update-progress':
             self.close_connection = True
             if not trusted_capture_peer(self.connection):
@@ -3369,12 +3413,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self.send_json(200, CORE_CAPTURE_PREPARATION_RECOVERY_CAPABILITY)
             return
-        if self.path == "/v1/core-operation/progress":
+        if self.path in {"/v1/core-operation/progress", "/v2/core-operation/progress"}:
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {"error": "core operation peer is unavailable"})
                 return
             try:
-                self.send_json(200, self.server.service.core_operation_progress())
+                progress = self.server.service.core_operation_progress()
+                if self.path == "/v1/core-operation/progress":
+                    progress = component_runner().progress_protocol().legacy_progress(progress)
+                self.send_json(200, progress)
             except (OSError, ValueError, RuntimeError, TypeError, KeyError):
                 self.send_json(503, {"error": "Core progress is unavailable"})
             return
@@ -3509,6 +3556,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if getattr(self.server.service, 'credentials_only', False) is True:
             return CredentialHandler.do_POST(self)
+        if self.path == '/v1/tailscale/enroll-apps':
+            self.close_connection = True
+            authority = load_script('orbis-host-controller-handoff.py', 'orbis_tailscale_enrollment_peer')
+            if not authority.root_operator(self.connection):
+                self.send_json(403, {'error': 'Tailscale app enrollment requires a local root operator.'})
+                return
+            lengths = self.headers.get_all('Content-Length', [])
+            if (self.headers.get_all('Host', []) != ['localhost']
+                    or self.headers.get_all('Content-Type', []) != ['application/json']
+                    or any(name in self.headers for name in ('Transfer-Encoding', 'Content-Encoding'))
+                    or len(lengths) != 1 or not re.fullmatch(r'[1-9][0-9]{0,2}', lengths[0])
+                    or int(lengths[0]) > 128):
+                self.send_json(400, {'error': 'Invalid Tailscale app enrollment request.'})
+                return
+            try:
+                self.connection.settimeout(2)
+                data = DISCOVERY.unique_json(self.rfile.read(int(lengths[0])))
+                manager = self.server.service.tailscale_enrollment
+                if data != {'installation': manager.installation}:
+                    raise ValueError('Tailscale enrollment targets a different Orbis installation')
+                self.send_json(200, manager.reconcile(requested=True))
+            except (OSError, ValueError, TypeError):
+                self.send_json(409, {'error': 'The selected installation could not be verified for Tailscale app enrollment.'})
+            return
         if self.path in CONTROLLER_HANDOFF_POSTS:
             self.controller_handoff_route(action=CONTROLLER_HANDOFF_POSTS[self.path])
             return
@@ -4363,6 +4434,8 @@ def serve(socket_path: Path, service: HostService) -> None:
     server.service = service
     recovery_stop = threading.Event()
     recovery_thread = None
+    tailscale_thread = None
+    enrollment_thread = None
     try:
         os.chmod(socket_path, 0o600)
         if not service.credentials_only:
@@ -4375,6 +4448,12 @@ def serve(socket_path: Path, service: HostService) -> None:
                 target=socket_recovery.supervise, name="orbis-docker-socket-recovery", daemon=True,
                 args=(recovery, recovery_stop, lambda result: print(f"Orbis Docker socket recovery: {result}", file=sys.stderr)))
             recovery_thread.start()
+            tailscale_thread = threading.Thread(target=service.tailscale_tcp.supervise, name="orbis-tailscale-apps",
+                                                args=(service.root, service.context, recovery_stop), daemon=True)
+            tailscale_thread.start()
+            enrollment_thread = threading.Thread(target=service.tailscale_enrollment.supervise,
+                                                  name="orbis-tailscale-enrollment", args=(recovery_stop,), daemon=True)
+            enrollment_thread.start()
         try:
             server.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:
@@ -4383,8 +4462,13 @@ def serve(socket_path: Path, service: HostService) -> None:
         recovery_stop.set()
         if recovery_thread is not None and recovery_thread.ident is not None:
             recovery_thread.join(timeout=2)
+        if tailscale_thread is not None and tailscale_thread.ident is not None:
+            tailscale_thread.join(timeout=3)
+        if enrollment_thread is not None and enrollment_thread.ident is not None:
+            enrollment_thread.join(timeout=2)
         if not service.credentials_only:
             service.discovery.disable()
+            service.tailscale_probes.close()
         server.server_close()
         if getattr(service, 'credential_service', None) is not None:
             service.credential_service.close()

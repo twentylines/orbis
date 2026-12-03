@@ -333,10 +333,12 @@ class Progress:
     def publish(self, phase, *, state='running', download=None):
         value = {'version': 1, 'job': {'id': self.bootstrap.operation, 'targetTag': self.bootstrap.target['tag'],
                                      'state': state, 'phase': phase}}
-        if download is not None:
-            value['job']['download'] = download
-        value = self.observer.validate_progress(value)
         with self.lock:
+            if download is None and self.value is not None and phase != 'downloading':
+                download = self.value['job'].get('download')
+            if download is not None:
+                value['job']['download'] = download
+            value = self.observer.validate_progress(value)
             self.service.write_component_progress(self.bootstrap, value)
             for endpoint in (self.sentinel, self.browser):
                 if endpoint is not None:
@@ -399,11 +401,11 @@ class Progress:
                     if value is None:
                         continue
                     require(self.service.update_journal_matches(job, value))
-                    stage = value['stage']
-                    phase = ('recovering' if stage in ('rolling-back', 'rollback-failed') else
-                             'downloading' if stage == 'downloading' else
-                             self.service.update_progress_phase(job, value))
-                    phase = phase if phase in ('downloading', 'restarting', 'verifying', 'recovering') else 'installing'
+                    phase = self.service.journal_progress_phase({**job, 'state': state}, value)
+                    if value['stage'] == 'preparing' and state == 'running':
+                        # Coordinated preflight and the first pull have finished.
+                        # Core's local preflight is part of installation here.
+                        phase = 'installing'
                     self.publish(phase, state=state, download=update.safe_download(value).get('download'))
             except Exception as error:
                 errors.append(error)
@@ -683,13 +685,12 @@ def run(launcher, service, job, admission):
     source = Path(target['selectionDirectory']) / 'scripts'
     helper = load_target(launcher, admission, 'orbis-host-service-upgrade.py')
     sentinel = load_target(launcher, admission, 'orbis-sentinel-install.py')
-    observer = load_target(launcher, admission, 'orbis-host-sentinel-observer.py')
     require(service.state_dir == bootstrap.state_directory == helper.STATE_DIR
             and helper.MAINTENANCE == service.state_dir / 'helper-maintenance.json')
     update = helper.SETUP.SERVICE.UPDATE
-    progress = Progress(launcher, service, bootstrap, observer)
+    progress = Progress(launcher, service, bootstrap, progress_protocol())
     journal = Journal(launcher, admission)
-    progress.publish('downloading')
+    progress.publish('preparing')
     with ExitStack() as resources:
         locks = resources.enter_context(helper.HOST.host_lock_lease(service.root))
         lease = resources.enter_context(sentinel.activation_lease())
@@ -703,6 +704,13 @@ def run(launcher, service, job, admission):
         spec = sentinel.observer_profile_spec(prepared)
         check()
         service.core_overlays().resume(job, lock_fds=locks)
+        try:
+            grp.getgrnam('orbis-observer')
+        except KeyError:
+            # First enrollment will start the socket after creating the group.
+            pass
+        else:
+            progress.start_browser(resources)
         ready = helper.preflight(service.root, service.context, source)
         verify_unit(source, bootstrap.directory)
         original_copy = helper.SETUP.actual_copy(helper.SETUP.INSTALL_DIR, helper.SETUP.UNIT_FILE)
@@ -720,6 +728,7 @@ def run(launcher, service, job, admission):
         if job.get('retainedSource') is not None:
             require(helper.HOST.retained_descriptor(service.root, service.context, job['current']) == job['retainedSource'])
         # Cache all Core image layers before stopping or replacing any actor.
+        progress.publish('downloading')
         prepared_image_id = update.pull_verified_image(
             service.context, job['target'], service.root, lambda value: progress.publish('downloading', download=value))
         check()
@@ -738,7 +747,8 @@ def run(launcher, service, job, admission):
         retained = integration_ticket = host_retained = None
         try:
             check()
-            progress.publish('installing')
+            sentinel_changed = original_collector['release'] != target['sentinel']['release']
+            progress.publish('updating-sentinel' if sentinel_changed else 'installing')
             journal.append('sentinel-intent', binding)
             activated = sentinel.activate(prepared, retain=binding, lease=lease)
             retained = activated['retainedRollback']
@@ -756,7 +766,6 @@ def run(launcher, service, job, admission):
                 integration_ticket = ticket
                 journal.append('integration-prepared', {'ticket': ticket, 'profile': profile})
                 progress.start(resources)
-                progress.publish('installing')
             integrated = sentinel.enroll_observer(prepared, retained, binding=binding, lease=lease, ready=ready_progress)
             collector = sentinel.observe_installation(prepared, lease=lease)
             require(collector['release'] == target['sentinel']['release']
@@ -766,11 +775,11 @@ def run(launcher, service, job, admission):
             check()
             journal.append('host-intent', binding)
             launcher.admit_helper_replacement(admission)
-            progress.publish('restarting')
+            expected_copy = {'inventory': target['host']['inventory'], 'unitSha256': target['host']['unitSha256']}
+            progress.publish('updating-host' if expected_copy != original_copy else 'installing')
             replaced = helper.upgrade(service.root, service.context, source, str(service.root),
                 source_custody=target['sourceSelectionSha256'], retain=binding, lock_fds=locks)
             host_retained = replaced.get('retainedRollback')
-            expected_copy = {'inventory': target['host']['inventory'], 'unitSha256': target['host']['unitSha256']}
             new_host = host_observation(helper, service.root, service.context, expected_copy,
                                         environment_sha, job['current']['digest'])
             collector_after_host = sentinel.observe_installation(prepared, lease=lease)

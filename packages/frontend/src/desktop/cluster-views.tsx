@@ -27,6 +27,11 @@ import { appsReturnPath } from '@/modules/app/pages/store-preview-navigation';
 import { appOpeningMode } from './app-opening';
 import { useBlockedAppEmbeds } from './app-embedding';
 import { AppTabIndicator } from './app-tab-indicator';
+import { usePlatformAccess } from './platform-access-context';
+import { isTailscaleAddress, privateAppAccessMessage } from './platform-access';
+import { PrivateAppLaunchNotice } from './tailscale-access';
+import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
+import { AppClientConnection } from '@/modules/app/components/app-client-connection/app-client-connection';
 
 export type ClusterManagedApp = AppDestinationData & {
   app: NonNullable<AppDestinationData['app']> & Pick<NonNullable<GetAppDto['app']>, 'id' | 'version' | 'ignoredVersion' | 'createdAt'>;
@@ -49,10 +54,10 @@ const memoryPercent = (sample?: Telemetry) => {
     : null;
 };
 const statusLabel = (value: string) => `${value[0]?.toUpperCase() ?? ''}${value.slice(1).replaceAll('_', ' ')}`;
-export const serverPath = (server: ClusterServer, path: string) => {
+export const serverPath = (server: ClusterServer, path: string, dashboardUrl?: string) => {
   if (server.local) return path;
   try {
-    const url = new URL(server.url);
+    const url = new URL(dashboardUrl ?? server.url);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
     return new URL(path, url.origin).href;
   } catch {
@@ -195,6 +200,9 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
   const { cluster, servers } = useScopedServers();
   const { preferences } = useDesktopPreferences();
   const openApp = useAppLauncher();
+  const access = usePlatformAccess();
+  const visible = useWindowVisible();
+  const privateAccess = usePairedPlatformAccess(visible && servers.some((server) => !server.local));
   const preview = useStorePreview();
   const location = useLocation();
   const { filters, change } = useLibraryFilters();
@@ -232,9 +240,13 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (apps[servers.findIndex((item) => item.id === server.id)]?.isError) return;
     const [appName, store] = entry.info.urn.split(':');
-    const manageUrl = serverPath(server, `/apps/${encodeURIComponent(store ?? '')}/${encodeURIComponent(appName ?? '')}`);
+    const privateDashboard = privateAccess.dashboards.get(server.id);
+    const manageUrl =
+      access.restricted && !server.local && !privateDashboard
+        ? undefined
+        : serverPath(server, `/apps/${encodeURIComponent(store ?? '')}/${encodeURIComponent(appName ?? '')}`, privateDashboard);
     if (
-      manageUrl &&
+      launchUrl &&
       openApp({
         urn: server.local ? entry.info.urn : `${server.id}/${entry.info.urn}`,
         name: entry.info.name,
@@ -243,7 +255,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
         serverName: serverName(server),
         logoUrl,
         launchUrl,
-        manageUrl,
+        manageUrl: manageUrl ?? undefined,
         status: entry.app.status,
       })
     )
@@ -337,10 +349,25 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
           const [appName, store] = entry.info.urn.split(':');
           const manageUrl = serverPath(server, `/apps/${encodeURIComponent(store ?? '')}/${encodeURIComponent(appName ?? '')}`);
           const infoPath = `/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(store ?? '')}/${encodeURIComponent(appName ?? '')}${appsReturnPath(null, location.search).slice('/apps'.length)}`;
-          const launchUrl =
-            stale || !entry.info.available ? undefined : appDestinations(entry, inventory?.data?.addresses ?? {}, serverHostname(server))[0]?.url;
-          const updateAvailable = entry.app.version < entry.metadata.latestVersion && entry.app.ignoredVersion !== entry.metadata.latestVersion;
+          const hostname = serverHostname(server);
+          const privateServer = !server.local && (access.restricted || isTailscaleAddress(hostname));
           const appKey = server.local ? entry.info.urn : `${server.id}/${entry.info.urn}`;
+          const privateApp = privateAccess.apps.get(appKey);
+          const launchUrl =
+            stale || !entry.info.available || entry.app.status !== 'running' || entry.info.no_gui
+              ? undefined
+              : privateServer
+                ? (privateApp?.url ?? undefined)
+                : appDestinations(entry, inventory?.data?.addresses ?? {}, hostname, access)[0]?.url;
+          const hasPrivateAccessNotice =
+            !stale &&
+            entry.info.available &&
+            entry.app.status === 'running' &&
+            !entry.info.no_gui &&
+            (access.restricted || privateServer) &&
+            !launchUrl;
+          const remoteManagement = compact && !server.local && !privateServer;
+          const updateAvailable = entry.app.version < entry.metadata.latestVersion && entry.app.ignoredVersion !== entry.metadata.latestVersion;
           const tabOnly = Boolean(
             launchUrl &&
               (appOpeningMode(preferences.appLaunch, appKey, launchUrl, window.location.origin, true) === 'tab' ||
@@ -361,9 +388,9 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                     {manageUrl ? (
                       <Link
                         className="cluster-app-name"
-                        to={compact ? manageUrl : infoPath}
-                        target={compact && !server.local ? '_blank' : undefined}
-                        rel={compact && !server.local ? 'noopener noreferrer' : undefined}
+                        to={compact && !privateServer ? manageUrl : infoPath}
+                        target={remoteManagement ? '_blank' : undefined}
+                        rel={remoteManagement ? 'noopener noreferrer' : undefined}
                         onClick={compact ? (event) => launch(event, server, entry, logoUrl, launchUrl) : undefined}
                         state={compact ? undefined : preview?.nextHistory()}
                         preventScrollReset={!compact}
@@ -414,7 +441,33 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                   <dd>{clusterResourceBytes(memory)}</dd>
                 </div>
               </dl>
+              {hasPrivateAccessNotice ? (
+                <PrivateAppLaunchNotice
+                  message={
+                    privateServer
+                      ? pairedPrivateAccessMessage(privateApp, privateAccess.pending, privateAccess.failed, access.status)
+                      : privateAppAccessMessage(access.apps?.get(entry.info.urn), access.appsPending, access.appsFailed, access.status)
+                  }
+                />
+              ) : null}
               <div className="cluster-app-actions">
+                {access.restricted && !stale && entry.info.available && entry.app.status === 'running' && entry.info.no_gui ? (
+                  <AppClientConnection
+                    urn={entry.info.urn}
+                    name={entry.info.name}
+                    connection={
+                      server.local
+                        ? undefined
+                        : {
+                            tcpEndpoints: privateAccess.tcpEndpoints.get(appKey),
+                            udpEndpoints: privateAccess.udpEndpoints.get(appKey),
+                            reason: privateApp?.reason,
+                            pending: privateAccess.pending,
+                            failed: privateAccess.failed,
+                          }
+                    }
+                  />
+                ) : null}
                 {launchUrl ? (
                   <Button asChild intent="primary">
                     <a
@@ -430,11 +483,11 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                 {manageUrl ? (
                   <Button asChild>
                     <Link
-                      to={compact ? manageUrl : infoPath}
+                      to={compact && !privateServer ? manageUrl : infoPath}
                       state={compact ? undefined : preview?.nextHistory()}
                       preventScrollReset={!compact}
-                      target={compact && !server.local ? '_blank' : undefined}
-                      rel={compact && !server.local ? 'noopener noreferrer' : undefined}
+                      target={remoteManagement ? '_blank' : undefined}
+                      rel={remoteManagement ? 'noopener noreferrer' : undefined}
                     >
                       Manage
                     </Link>

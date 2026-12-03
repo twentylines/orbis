@@ -8,6 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useIsPresent } from 'framer-motion';
 import { appDestinations } from './app-destinations';
+import { usePlatformAccess } from './platform-access-context';
+import { allowsAppAddress, privateAppAccessMessage, type PrivateAppAccessList } from './platform-access';
 import { appAddress, canEmbedApp, primaryAppAddress } from './app-opening';
 import { splitAppBounds } from './app-window-layout';
 import type { AppLaunchRequest } from './app-window-state';
@@ -22,6 +24,7 @@ export function AppSplitPicker({
   area,
   ratio,
   opened,
+  pairedApps,
   onChoose,
   onClose,
 }: {
@@ -30,10 +33,12 @@ export function AppSplitPicker({
   area: WindowArea;
   ratio: number;
   opened: AppLaunchRequest[];
+  pairedApps?: PrivateAppAccessList;
   onChoose: (request: AppLaunchRequest) => void;
   onClose: () => void;
 }) {
   const { userSettings } = useAppContext();
+  const access = usePlatformAccess();
   const { preferences } = useDesktopPreferences();
   const blocked = useBlockedAppEmbeds();
   const apps = useQuery(getInstalledAppsOptions());
@@ -50,7 +55,7 @@ export function AppSplitPicker({
     requests.set(entry.info.urn, {
       ...entry.info,
       status: entry.app.status,
-      launchUrl: primaryAppAddress(appDestinations(entry, userSettings, window.location.hostname), window.location.origin),
+      launchUrl: primaryAppAddress(appDestinations(entry, userSettings, window.location.hostname, access), window.location.origin),
     });
   }
   const match = createSearchMatcher(search);
@@ -112,6 +117,7 @@ export function AppSplitPicker({
           const url = appAddress(request.preferredUrl ?? request.launchUrl);
           const enabled =
             url &&
+            allowsAppAddress({ ...access, pairedApps }, request.urn, url) &&
             canEmbedApp(url, window.location.origin, true) &&
             preferences.appLaunch.mode !== 'tab' &&
             preferences.appLaunch.apps[request.urn]?.mode !== 'tab' &&
@@ -133,7 +139,9 @@ export function AppSplitPicker({
                       ? request.serverName || 'Open in split screen'
                       : request.status && request.status !== 'running'
                         ? 'App is not running'
-                        : 'Requires a browser tab'}
+                        : access.restricted && !url
+                          ? privateAppAccessMessage(access.apps?.get(request.urn), access.appsPending, access.appsFailed, access.status)
+                          : 'Requires a browser tab'}
                   </small>
                 </span>
               </button>

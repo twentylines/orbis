@@ -11,9 +11,10 @@ import { AccountSecurityService } from './account-security.service';
 import { AccountSecurityController } from './account-security.controller';
 import { CredentialSynchronization } from '../sentinel-recovery/credential-synchronization.service';
 import { MainPasskeySynchronization } from '../sentinel-recovery/main-passkey-synchronization.service';
+import { PlatformAccessModule } from '../platform-access/platform-access.module';
 
 @Module({
-  imports: [UserModule, EncryptionModule, PasswordModule],
+  imports: [UserModule, EncryptionModule, PasswordModule, PlatformAccessModule],
   controllers: [AuthController, AccountSecurityController],
   providers: [
     AuthService,

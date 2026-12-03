@@ -3,16 +3,20 @@
 
 import argparse
 import ast
+import fcntl
 import hashlib
 import io
 import json
 import os
 import platform
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -23,6 +27,7 @@ EXPECTED_RELEASE = None
 INSTALLER = None
 CHANNEL_CATALOG = None
 INSTALLER_SOURCE_CUSTODY = 1
+INSTALLER_REUSABLE_SELECTION = 1
 CHANNEL_METADATA_URL = "https://twentylines.github.io/orbis/channels.json"
 INSTALLER_BASE_URL = "https://twentylines.github.io/orbis/installer/"
 ARCHIVE = "orbis-installer.tar.gz"
@@ -34,6 +39,7 @@ SOURCE_SELECTION = "installer-source-selection.json"
 SOURCE_LAUNCHER = "installer-source-launcher.py"
 SOURCE_EXECUTION = "installer-source-execution.json"
 SOURCE_COPIES = "host-copy-custody"
+SELECTION_LOCK_ARGUMENT = "--installer-selection-lock-fd"
 OWNER = 0
 ALLOWED = re.compile(r"scripts/(?:orbis-[a-z-]+|install-orbis|migration-preflight)\.py|scripts/(?:orbis-host-maintenance-responder|orbis-controller-bootstrap-profile)\.mjs|packaging/systemd/orbis-host\.service")
 REQUIRED = {"scripts/install-orbis.py", "scripts/orbis-install.py", "scripts/orbis-install-prerequisites.py", "scripts/orbis-install-ui.py", "scripts/orbis-install-new.py", "scripts/orbis-install-replace.py", "scripts/orbis-install-fresh.py", "scripts/orbis-host-service-enable.py", "scripts/orbis-host-discovery.py", "scripts/orbis-release-check.py", "packaging/systemd/orbis-host.service", "scripts/orbis-proxy-identity.py", "scripts/orbis-host-maintenance-responder.mjs"}
@@ -397,14 +403,20 @@ def _render_installer(mode, identity, template):
     return launcher
 
 
-def stage_verified_installer(destination, *, mode, identity, channel, release, manifest, archive, files):
-    """Persist publisher-selected bytes as private custody before executing scripts."""
+def _selection_proofs(*, mode, identity, channel, release, manifest, archive, files):
     launcher = _render_installer(mode, identity, files["scripts/install-orbis.py"])
     proofs = {SOURCE_LAUNCHER: launcher, "release-manifest.json": release, MANIFEST: manifest, ARCHIVE: archive}
     selection = _receipt_bytes({
         "schema": "orbis.installer-source-selection.v1", "mode": mode, "installer": identity, "channel": channel,
         "proofs": {name: {"bytes": len(body), "sha256": sha(body)} for name, body in proofs.items()},
     })
+    return proofs, selection
+
+
+def stage_verified_installer(destination, *, mode, identity, channel, release, manifest, archive, files):
+    """Persist publisher-selected bytes as private custody before executing scripts."""
+    proofs, selection = _selection_proofs(mode=mode, identity=identity, channel=channel, release=release,
+                                         manifest=manifest, archive=archive, files=files)
     # Extraction files are limited to verified bundle membership. The source
     # selection is last, so an incomplete copy cannot look ready to the child.
     directories = {destination}
@@ -426,19 +438,24 @@ def stage_verified_installer(destination, *, mode, identity, channel, release, m
     for folder in sorted(directories, key=lambda directory: len(directory.parts), reverse=True):
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
+            os.fchmod(fd, 0o700)
             os.fsync(fd)
         finally:
             os.close(fd)
     return sha(selection)
 
 
-def _custody_template(template):
+def _template_supports(template, capability):
     return any(
         isinstance(node, ast.Assign) and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "INSTALLER_SOURCE_CUSTODY"
+        and isinstance(node.targets[0], ast.Name) and node.targets[0].id == capability
         and isinstance(node.value, ast.Constant) and type(node.value.value) is int and node.value.value == 1
         for node in ast.parse(template).body
     )
+
+
+def _custody_template(template):
+    return _template_supports(template, "INSTALLER_SOURCE_CUSTODY")
 
 
 def _held_private_file(directory, name, maximum):
@@ -462,19 +479,23 @@ def _identity(info):
     return info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode, info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _exec_guided(destination, channel, remaining, selection=None):
-    print(f"Verified installer. Recovery files: {destination}", flush=True)
+def _guided_arguments(destination, channel, remaining, selection=None):
     arguments = [sys.executable, str(destination / "scripts/orbis-install.py"),
         "--manifest", str(destination / "release-manifest.json"), "--state-dir", str(destination / "transactions"),
         "--channel", channel]
     if selection is not None:
         arguments.extend(("--installer-custody-sha256", selection))
-    os.execv(sys.executable, [*arguments, *remaining])
+    return [*arguments, *remaining]
 
 
-def _exec_verified_installer(destination, channel, remaining, selection, files):
-    if not _custody_template(files["scripts/install-orbis.py"]):
-        return _exec_guided(destination, channel, remaining)
+def _exec_guided(destination, channel, remaining, selection=None):
+    status = "Checking this host…" if "--inspect" in remaining else f"Recovery files: {destination}"
+    print(f"Verified installer. {status}", flush=True)
+    os.execv(sys.executable, _guided_arguments(destination, channel, remaining, selection))
+
+
+@contextmanager
+def _held_installer_continuation(destination, channel, remaining, selection):
     directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     launcher = None
     try:
@@ -487,13 +508,204 @@ def _exec_verified_installer(destination, channel, remaining, selection, files):
         if (proof != {"bytes": len(body), "sha256": sha(body)}
                 or _identity(os.stat(SOURCE_LAUNCHER, dir_fd=directory, follow_symlinks=False)) != _identity(info)):
             raise ValueError("Selected installer launcher changed before execution")
-        os.set_inheritable(launcher, True)
-        os.execv(sys.executable, [sys.executable, "-I", "-B", f"/proc/self/fd/{launcher}",
-            "--continue-verified-installer", str(destination), selection, channel, *remaining])
+        yield launcher, [sys.executable, "-I", "-B", f"/proc/self/fd/{launcher}",
+            "--continue-verified-installer", str(destination), selection, channel, *remaining]
     finally:
         if launcher is not None:
             os.close(launcher)
         os.close(directory)
+
+
+def _exec_verified_installer(destination, channel, remaining, selection, files, *, lock=None):
+    if not _custody_template(files["scripts/install-orbis.py"]):
+        return _exec_guided(destination, channel, remaining)
+    with _held_installer_continuation(destination, channel, remaining, selection) as (launcher, arguments):
+        os.set_inheritable(launcher, True)
+        if lock is not None:
+            os.set_inheritable(lock, True)
+            arguments.insert(8, f"{SELECTION_LOCK_ARGUMENT}={lock}")
+        os.execv(sys.executable, arguments)
+
+
+def _inspect_verified_host(destination, channel, remaining, selection, files):
+    if _custody_template(files["scripts/install-orbis.py"]):
+        with _held_installer_continuation(destination, channel, remaining, selection) as (launcher, arguments):
+            return subprocess.run(arguments, pass_fds=(launcher,), check=False).returncode
+    return subprocess.run(_guided_arguments(destination, channel, remaining), check=False).returncode
+
+
+def _discard_installer_workspace(destination, created):
+    try:
+        if not os.path.samestat(created, destination.lstat()):
+            raise OSError("The installer staging directory changed")
+        shutil.rmtree(destination)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        print("The temporary installer staging directory needs cleanup.", file=sys.stderr)
+
+
+def _private_selection_directory(name, *, parent=None):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    info = os.fstat(fd)
+    if info.st_uid != OWNER or stat.S_IMODE(info.st_mode) != 0o700:
+        os.close(fd)
+        raise ValueError("Installer selection directory must be private")
+    return fd
+
+
+@contextmanager
+def _directory_descriptor(name, *, parent=None):
+    fd = _private_selection_directory(name, parent=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _lock_selection(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        raise ValueError("This verified installer is already running") from error
+
+
+def _reuse_verified_installer(parent, remaining, **inputs):
+    _, selection = _selection_proofs(**inputs)
+    identifier = sha(selection)
+    slot = parent / ("release-" + identifier)
+    try:
+        slot.mkdir(mode=0o700)
+        new_slot = True
+    except FileExistsError:
+        new_slot = False
+    lock = _private_selection_directory(slot)
+    staged = None
+    created = None
+    held = False
+    destination = slot / "selection"
+    try:
+        _lock_selection(lock)
+        held = True
+        if not os.path.samestat(os.fstat(lock), slot.lstat()):
+            raise ValueError("Installer selection lock directory changed")
+        if not os.path.lexists(destination):
+            staged = Path(tempfile.mkdtemp(prefix=".stage-", dir=slot))
+            created = staged.lstat()
+            if stage_verified_installer(staged, **inputs) != identifier:
+                raise ValueError("Staged installer selection changed")
+            staged.rename(destination)
+            staged = destination
+            os.fsync(lock)
+            if new_slot:
+                with _directory_descriptor(parent) as parent_fd:
+                    os.fsync(parent_fd)
+        with _directory_descriptor(destination) as selected:
+            if not os.path.samestat(os.fstat(selected), destination.lstat()):
+                raise ValueError("Installer selection directory changed")
+        _exec_verified_installer(destination, inputs["channel"], remaining, identifier, inputs["files"], lock=lock)
+        staged = None
+    finally:
+        try:
+            if staged is not None:
+                _discard_installer_workspace(staged, created)
+            if held and new_slot and not os.listdir(lock) and os.path.samestat(os.fstat(lock), slot.lstat()):
+                slot.rmdir()
+        finally:
+            os.close(lock)
+
+
+def _stage_and_run_installer(parent, prefix, *, mode, identity, channel, release, manifest, archive, files, remaining):
+    if (mode == "release" and "--inspect" not in remaining
+            and _template_supports(files["scripts/install-orbis.py"], "INSTALLER_REUSABLE_SELECTION")):
+        return _reuse_verified_installer(parent, remaining, mode=mode, identity=identity, channel=channel,
+                                         release=release, manifest=manifest, archive=archive, files=files)
+    # Inspect has no installer transaction. A successful installation exec
+    # replaces this process and leaves the selected proofs for recovery.
+    destination = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    created = destination.lstat()
+    transferred = False
+    try:
+        selection = stage_verified_installer(destination, mode=mode, identity=identity, channel=channel,
+            release=release, manifest=manifest, archive=archive, files=files)
+        if "--inspect" in remaining:
+            raise SystemExit(_inspect_verified_host(destination, channel, remaining, selection, files))
+        _exec_verified_installer(destination, channel, remaining, selection, files)
+        transferred = True
+    finally:
+        if not transferred:
+            _discard_installer_workspace(destination, created)
+
+
+def _verify_extracted_sources(directory, files):
+    tree = {}
+    for name, body in files.items():
+        path = Path(name)
+        tree.setdefault(path.parent, {})[path.name] = body
+        for folder in path.parents:
+            if folder != Path("."):
+                tree.setdefault(folder.parent, {})[folder.name] = None
+
+    def check(fd, folder):
+        expected = tree[folder]
+        if folder != Path(".") and set(os.listdir(fd)) != expected.keys():
+            raise ValueError("Installer source directory differs from the verified bundle")
+        for name, body in expected.items():
+            if body is None:
+                with _directory_descriptor(name, parent=fd) as child:
+                    check(child, folder / name)
+            else:
+                descriptor, actual, _ = _held_private_file(fd, name, len(body))
+                os.close(descriptor)
+                if actual != body:
+                    raise ValueError("Installer source differs from the verified bundle")
+
+    check(directory, Path("."))
+
+
+def _write_execution_receipt(directory, execution, *, reusable):
+    staged = f".{SOURCE_EXECUTION}.pending"
+    if reusable:
+        try:
+            fd, existing, _ = _held_private_file(directory, SOURCE_EXECUTION, len(execution))
+        except FileNotFoundError:
+            pass
+        else:
+            os.close(fd)
+            if existing != execution:
+                raise ValueError("Retained installer execution does not match this selection")
+            try:
+                os.stat(staged, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            raise ValueError("Installer execution has conflicting retained state")
+    name = staged if reusable else SOURCE_EXECUTION
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    except FileExistsError:
+        if not reusable:
+            raise
+        fd = os.open(name, flags, dir_fd=directory)
+    else:
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "r+b") as output:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != OWNER or stat.S_IMODE(before.st_mode) != 0o600
+                or before.st_nlink != 1 or before.st_size > len(execution)):
+            raise ValueError("Pending installer execution is untrusted")
+        pending = output.read(len(execution) + 1)
+        if (before.st_size != len(pending) or not execution.startswith(pending)
+                or _identity(os.fstat(fd)) != _identity(before)):
+            raise ValueError("Pending installer execution does not match this selection")
+        output.write(execution[len(pending):])
+        output.flush()
+        os.fsync(fd)
+        if _identity(os.fstat(fd)) != _identity(os.stat(name, dir_fd=directory, follow_symlinks=False)):
+            raise ValueError("Installer execution changed before publication")
+    if reusable:
+        os.replace(staged, SOURCE_EXECUTION, src_dir_fd=directory, dst_dir_fd=directory)
+    os.fsync(directory)
 
 
 def _continue_verified_installer(arguments):
@@ -501,15 +713,29 @@ def _continue_verified_installer(arguments):
         raise ValueError("Installer continuation is missing its private selection")
     location, selection, channel, *remaining = arguments
     match = re.fullmatch(r"/proc/self/fd/([0-9]+)", __file__)
+    lock = None
+    if remaining and remaining[0].startswith(SELECTION_LOCK_ARGUMENT + "="):
+        lock_argument = remaining.pop(0).split("=", 1)[1]
+        if not re.fullmatch(r"[0-9]{1,9}", lock_argument) or int(lock_argument) < 3:
+            raise ValueError("Installer selection lock is invalid")
+        lock = int(lock_argument)
     if (match is None or channel not in ("stable", "nightly") or not re.fullmatch(r"[a-f0-9]{64}", selection)
             or any(arg.split("=", 1)[0] in {"--manifest", "--state-dir", "--installer-custody-sha256",
-                                            "--continue-verified-installer", "--channel"} for arg in remaining)):
+                                            "--continue-verified-installer", "--channel", SELECTION_LOCK_ARGUMENT} for arg in remaining)):
         raise ValueError("Installer continuation is not bound to the selected launcher")
     running = int(match[1])
     destination = Path(location)
     if not destination.is_absolute() or not destination.is_dir() or destination.resolve(strict=True) != destination:
         raise ValueError("Installer selection directory is missing or changed")
     destination = private_directory(destination)
+    if lock is not None:
+        info = os.fstat(lock)
+        if (lock == running or not os.get_inheritable(lock) or not stat.S_ISDIR(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != OWNER
+                or destination.name != "selection" or destination.parent.name != "release-" + selection
+                or not os.path.samestat(info, destination.parent.lstat())):
+            raise ValueError("Installer selection lock is not bound to this workspace")
+        _lock_selection(lock)
     directory = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     held = []
     script_directory = driver_fd = None
@@ -560,19 +786,18 @@ def _continue_verified_installer(arguments):
         driver_fd, driver, driver_info = _held_private_file(script_directory, "orbis-install.py", 1024 * 1024)
         if driver != files["scripts/orbis-install.py"]:
             raise ValueError("Guided installer differs from the verified bundle")
+        if lock is not None:
+            if mode != "release" or not _template_supports(files["scripts/install-orbis.py"], "INSTALLER_REUSABLE_SELECTION"):
+                raise ValueError("Installer selection cannot be reused")
+            _verify_extracted_sources(directory, files)
         recheck()
         execution = _receipt_bytes({"schema": "orbis.installer-source-execution.v1", "selectionSha256": selection,
                                     "launcherSha256": sha(launcher), "channel": channel})
-        fd = os.open(SOURCE_EXECUTION, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                     0o600, dir_fd=directory)
-        with os.fdopen(fd, "wb") as output:
-            os.fchmod(output.fileno(), 0o600)
-            output.write(execution)
-            output.flush()
-            os.fsync(output.fileno())
-        os.fsync(directory)
+        _write_execution_receipt(directory, execution, reusable=lock is not None)
         recheck()
         os.set_inheritable(running, False)
+        if lock is not None:
+            os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         _exec_guided(destination, channel, remaining, selection)
     finally:
         if driver_fd is not None:
@@ -626,10 +851,9 @@ def run_published_installer(args, remaining):
     archive = fetch(base + ARCHIVE, manifest["archiveBytes"])
     files = verify_files(archive, manifest)
     parent = private_directory(args.work_dir)
-    destination = Path(tempfile.mkdtemp(prefix="installer-" + INSTALLER["commit"][:12] + "-", dir=parent))
-    selection = stage_verified_installer(destination, mode="modular", identity=INSTALLER, channel=channel,
-        release=release_data, manifest=manifest_data, archive=archive, files=files)
-    _exec_verified_installer(destination, channel, remaining, selection, files)
+    _stage_and_run_installer(parent, "installer-" + INSTALLER["commit"][:12] + "-", mode="modular",
+        identity=INSTALLER, channel=channel, release=release_data, manifest=manifest_data, archive=archive,
+        files=files, remaining=remaining)
 
 
 def main():
@@ -641,7 +865,8 @@ def main():
     parser.add_argument("--channel", choices=("stable", "nightly"))
     args, remaining = parser.parse_known_args()
     require_supported_host()
-    if any(arg.split("=", 1)[0] in {"--manifest", "--state-dir", "--installer-custody-sha256", "--continue-verified-installer"} for arg in remaining):
+    if any(arg.split("=", 1)[0] in {"--manifest", "--state-dir", "--installer-custody-sha256", "--continue-verified-installer",
+                                   SELECTION_LOCK_ARGUMENT} for arg in remaining):
         raise ValueError("The release launcher supplies its own manifest and state directory")
     if EXPECTED_RELEASE is None and isinstance(INSTALLER, dict):
         run_published_installer(args, remaining)
@@ -704,10 +929,8 @@ def main():
     archive = fetch(base + ARCHIVE, manifest["archiveBytes"])
     files = verify_files(archive, manifest)
     parent = private_directory(args.work_dir)
-    destination = Path(tempfile.mkdtemp(prefix=identity["tag"] + "-", dir=parent))
-    selection = stage_verified_installer(destination, mode="release", identity=identity, channel=channel,
-        release=release_data, manifest=manifest_data, archive=archive, files=files)
-    _exec_verified_installer(destination, channel, remaining, selection, files)
+    _stage_and_run_installer(parent, identity["tag"] + "-", mode="release", identity=identity, channel=channel,
+        release=release_data, manifest=manifest_data, archive=archive, files=files, remaining=remaining)
 
 
 if __name__ == "__main__":

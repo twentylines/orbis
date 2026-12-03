@@ -1,7 +1,7 @@
 export type OperationStatus = {
   state: 'idle' | 'restoring' | 'updating' | 'downgrading' | 'resetting' | 'recovery' | 'checking';
   operation?: 'restore' | 'update' | 'downgrade';
-  stage?: 'preparing' | 'downloading' | 'applying' | 'restarting' | 'verifying' | 'restoring' | 'recovering' | 'resetting';
+  stage?: 'preparing' | 'downloading' | 'applying' | 'restarting' | 'starting' | 'verifying' | 'restoring' | 'recovering' | 'resetting';
   progress?: number;
 };
 export type OperationSnapshot = OperationStatus & { supported: boolean; unavailable?: boolean; resetGeneration?: string | null };
@@ -42,7 +42,9 @@ export function parseOperationStatus(value: unknown): OperationStatus {
     throw new Error('Operation status is unavailable.');
   if (
     record.stage !== undefined &&
-    !['preparing', 'downloading', 'applying', 'restarting', 'verifying', 'restoring', 'recovering', 'resetting'].includes(String(record.stage))
+    !['preparing', 'downloading', 'applying', 'restarting', 'starting', 'verifying', 'restoring', 'recovering', 'resetting'].includes(
+      String(record.stage),
+    )
   )
     throw new Error('Restore status is unavailable.');
   if (
@@ -107,6 +109,11 @@ export function rollbackCanContinue(
 }
 export function operationAllowsDeparture(snapshot: OperationSnapshot) {
   return snapshot.state === 'idle' && snapshot.supported && !snapshot.unavailable;
+}
+export function operationControllerReady(value: unknown) {
+  if (!value || typeof value !== 'object') return false;
+  const health = value as { status?: unknown; maintenance?: unknown; details?: { queue?: { status?: unknown } } };
+  return health.status === 'ok' && health.maintenance !== true && health.details?.queue?.status === 'up';
 }
 export function operationIsSafeTerminal(job: { operation: string; status: string; needsRecovery: boolean }) {
   return !job.needsRecovery && (job.status === 'succeeded' || (job.status === 'returned' && ['update', 'downgrade'].includes(job.operation)));

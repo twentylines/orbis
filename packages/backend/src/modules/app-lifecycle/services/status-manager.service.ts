@@ -49,24 +49,25 @@ export class StatusManagerService {
   async emitSuccess(params: { appId: number; appUrn: AppUrn; event: AppEventType; status: AppStatus; clearPendingRestart?: boolean }) {
     const { appId, appUrn, event, status, clearPendingRestart } = params;
 
-    this.logger.info(`App ${appUrn} ${event.replace('_success', '')} completed successfully`);
-    this.sseService.emit('app', { event, appUrn, appStatus: status } as SSEAppEvent);
-
     const updateData: { status: AppStatus; pendingRestart?: boolean } = { status };
     if (clearPendingRestart) {
       updateData.pendingRestart = false;
     }
 
-    await this.appRepository.updateAppById(appId, updateData);
+    const updated = await this.appRepository.updateAppById(appId, updateData);
+    if (!updated) return;
+
+    this.logger.info(`App ${appUrn} ${event.replace('_success', '')} completed successfully`);
+    this.sseService.emit('app', { event, appUrn, appStatus: status } as SSEAppEvent);
   }
 
   async emitError(params: { appId: number; appUrn: AppUrn; event: AppEventType; status: AppStatus; error: string }) {
     const { appId, appUrn, event, status, error } = params;
 
     this.logger.error(`App ${appUrn} ${event.replace('_error', '')} failed: ${error}`);
+    const updated = await this.appRepository.updateAppById(appId, { status });
+    if (!updated) return;
     this.sseService.emit('app', { event, appUrn, appStatus: status, error } as SSEAppEvent);
-
-    await this.appRepository.updateAppById(appId, { status });
   }
 
   emitEvent(params: SSEAppEvent) {

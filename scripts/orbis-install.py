@@ -444,12 +444,13 @@ class HostStatusUnavailableError(ValueError):
     pass
 
 
-def host_request(socket_path, endpoint, body=None):
+def host_request(socket_path, endpoint, body=None, *, timeout=120):
     connection = REPLACE.UnixConnection(str(socket_path))
-    connection.timeout = 120
+    connection.timeout = timeout
     try:
         payload = None if body is None else json.dumps(body)
-        connection.request("GET" if body is None else "POST", endpoint, payload, {"Content-Type": "application/json"})
+        headers = {} if body is None else {"Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", endpoint, payload, headers)
         response = connection.getresponse()
         raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
@@ -489,6 +490,157 @@ def activate_sentinel(display, prepared, *, existing=False):
         if existing and SENTINEL.current_installation_matches(prepared):
             return
         return SENTINEL.activate(prepared)
+
+
+def prepare_recovery_worker(source, root, context, custody, copy_sha, transport, *, command):
+    completed = subprocess.run(
+        [sys.executable, '-I', '-B', str(source / 'orbis-host-recovery-admission.py'),
+         'origin', command, transport['operationId'], '--edge-receipt-sha256', transport['receiptSha256'],
+         '--root', str(root), '--confirm-root', str(root), '--docker-context', context,
+         '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', custody, '--host-copy-sha256', copy_sha],
+        cwd='/', stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    if completed.returncode or len(completed.stdout) > 4096:
+        raise ValueError('The installed recovery worker review could not be confirmed')
+    review = json.loads(completed.stdout)
+    if (type(review) is not dict or set(review) != {'phase', 'operationId', 'reviewSha256'}
+            or review['phase'] != 'awaits-origin-approval'
+            or any(type(review[field]) is not str or not re.fullmatch(r'[a-f0-9]{64}', review[field])
+                   for field in ('operationId', 'reviewSha256'))):
+        raise ValueError('The installed recovery worker returned an invalid review')
+    return review
+
+
+def prepare_independent_recovery(result, root, context, manifest, custody, *, without_host_service):
+    if without_host_service or custody is None:
+        return result
+    source = Path(__file__).parent
+    try:
+        tailscale = os.path.lexists(SENTINEL.TAILSCALE_RECOVERY_HTTPS_INPUT)
+        upgrade = load('orbis-host-service-upgrade.py', 'orbis_guided_recovery_custody')
+        access = host_request(upgrade.SETUP.SOCKET_FILE, '/v1/sentinel/recovery-access', timeout=5)
+        if type(access.get('version')) is not int or access['version'] != 1 or access.get('state') not in ('missing', 'configured'):
+            raise ValueError('Existing recovery configuration could not be verified')
+        if access['state'] == 'configured':
+            try:
+                maintenance = SENTINEL.enable_recovery_certificate_maintenance()
+            except (OSError,ValueError,RuntimeError,SyntaxError,subprocess.SubprocessError):
+                maintenance = {'phase':'maintenance-setup-pending'}
+            return {**result,'recoveryMaintenance':maintenance} if maintenance is not None else result
+        local = SENTINEL.supports_local_recovery_preparation()
+        if not (local or tailscale):
+            return result
+        copy_sha = upgrade.attest_recovery_host_copy(root, context, source, custody, manifest['digest'])
+        if copy_sha is None:
+            return result
+    except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+        # The installation is already healthy. Recovery review can be retried
+        # without repeating or rolling back that installation.
+        return {**result, 'recovery': {'phase': 'https-preparation-pending'}}
+    if local:
+        prepare = SENTINEL.resume_local_recovery_https if tailscale else SENTINEL.activate_local_recovery_https
+        try:
+            review = prepare(source.parent, copy_sha)
+        except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+            review = {'phase': 'https-preparation-pending'}
+        result = {**result, 'recovery': review or {'phase': 'https-awaits-compatible-sentinel'}}
+        if review and review['phase'] == 'https-transport-configured':
+            try:
+                worker = prepare_recovery_worker(source, root, context, custody, copy_sha, review,
+                                                 command='prepare-local')
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                worker = {'phase': 'origin-preparation-pending'}
+            result['recoveryWorker'] = worker
+    if tailscale:
+        try:
+            native = SENTINEL.prepare_tailscale_recovery_https(source.parent, copy_sha)
+        except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+            native = {'phase': 'https-preparation-pending'}
+        result = {**result, 'tailscaleRecoveryHttps': native or {'phase': 'https-awaits-compatible-sentinel'}}
+        if native and native['phase'] == 'https-transport-configured':
+            try:
+                worker = prepare_recovery_worker(source, root, context, custody, copy_sha, native,
+                                                 command='prepare-tailscale')
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                worker = {'phase': 'origin-preparation-pending'}
+            result['tailscaleRecoveryWorker'] = worker
+    return result
+
+
+def choose_fresh_tailscale(requested, ask):
+    if requested or ask is None:
+        return requested
+    return ask(
+        "Set up private Tailscale access? This can install the native Tailscale package. [y/N]: "
+    ).strip().lower() in {"y", "yes"}
+
+
+def finish_tailscale_setup(result, root, context, *, requested=False, ask=None, refresh_existing=False,
+                           persist_apps=False):
+    try:
+        tailscale = load('orbis-host-discovery.py', 'orbis_guided_tailscale')
+        if refresh_existing:
+            tailscale.refresh_existing_tailnet(root, context)
+        options = {}
+        if requested or ask is not None:
+            def install_native():
+                if not tailscale.local_docker(root, context):
+                    raise ValueError('Private setup requires a local Docker host')
+                return PREREQUISITES.install_tailscale(context)
+
+            options['install_native'] = install_native
+        if persist_apps:
+            def enroll_apps(installation_root, docker_context):
+                try:
+                    setup = load('orbis-host-service-setup.py', 'orbis_guided_tailnet_host')
+                    setup.authenticated_socket_status(installation_root, docker_context)
+                    installation = tailscale.tailnet_installation(installation_root, docker_context)
+                    return host_request(setup.SOCKET_FILE, '/v1/tailscale/enroll-apps', {'installation': installation})
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    # A missing or older helper cannot invalidate the working Dashboard address.
+                    return {'appEnrollment': 'unavailable'}
+
+            options['enroll_apps'] = enroll_apps
+        status = tailscale.tailscale_guided_setup(root, context, requested=requested, ask=ask, **options)
+        if status is None:
+            return finish_tailscale_recovery(result) if requested else result
+        print(tailscale.tailscale_setup_guidance(status), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print('Tailscale setup could not finish. The installed Dashboard is available on its existing address.', file=sys.stderr)
+        status = {'state': 'unavailable', 'dashboardUrl': None}
+    result = {**result, 'tailscale': status}
+    if not requested and status.get('setupRequested') is not True:
+        return result
+    return finish_tailscale_recovery(result)
+
+
+def finish_tailscale_recovery(result):
+    try:
+        if not os.path.lexists(SENTINEL.RECOVERY_TAILSCALE_INPUT):
+            status = {'phase': 'relay-awaits-enrollment'}
+        else:
+            status = SENTINEL.apply_recovery_tailscale() or {'phase': 'relay-awaits-compatible-sentinel'}
+    except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+        status = {'phase': 'relay-preparation-pending'}
+    if status['phase'] == 'relay-socket-active':
+        try:
+            status = SENTINEL.enable_recovery_tailscale_boot(status) or status
+        except (OSError, ValueError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+            status = {'phase': 'relay-boot-unverified'}
+    messages = {
+        'relay-awaits-enrollment': 'Tailscale recovery needs the dedicated Sentinel device and approved administrator access.',
+        'relay-awaits-compatible-sentinel': 'Tailscale recovery needs a Sentinel release with relay support.',
+        'relay-preparation-pending': 'Tailscale recovery setup needs attention. Check the protected Sentinel setup before retrying.',
+        'relay-inactive': 'Tailscale recovery is inactive. Check the dedicated Sentinel device and approved tailnet policy.',
+        'relay-socket-active': 'The approved Tailscale recovery listener is active for this boot.',
+        'relay-boot-enabled': 'The approved Tailscale recovery listener is active. Sentinel will recheck authorization on each boot.',
+        'relay-boot-inactive': 'Sentinel could not enable Tailscale recovery at boot. Check the dedicated device and administrator policy.',
+        'relay-boot-unverified': 'The Tailscale recovery boot configuration could not be verified. Check Sentinel before relying on remote recovery.',
+    }
+    print(messages[status['phase']], file=sys.stderr)
+    if status.get('renewalEnabled') is False:
+        print('Automatic Tailscale recovery certificate renewal needs attention. Check the Sentinel renewal timer.',
+              file=sys.stderr)
+    return {**result, 'tailscaleRecovery': status}
 
 
 def update_existing(root, reader, target, display, *, without_host_service=False, selected_channel=None, state_dir=None, source_custody=None):
@@ -655,6 +807,7 @@ def main():
     parser.add_argument("--channel", choices=("stable", "nightly"), help="keep following the selected release channel")
     parser.add_argument("--host-writers-stopped", action="store_true")
     parser.add_argument("--without-host-service", action="store_true", help="skip optional host administration; account security and Sentinel remain enabled")
+    parser.add_argument('--tailscale', action='store_true', help='set up private Orbis access and install Tailscale on supported hosts if needed')
     parser.add_argument("--no-animation", action="store_true", help="show static installation progress")
     parser.add_argument("--no-color", action="store_true", help="disable terminal colours")
     parser.add_argument("--http-port", type=int, default=80)
@@ -710,12 +863,39 @@ def main():
 
         acknowledge_release_channel(manifest, args.accept_nightly, None if args.yes else ask, channel=channel)
 
+        def finish_installation(result, root, enable, *, replacement_install):
+            saved_channel = CHANNELS.read_channel(root)
+            if saved_channel["channel"] != channel or saved_channel["revision"] == "initial":
+                CHANNELS.save_channel(root, channel, str(uuid.uuid4()))
+            with display.step("Enabling account security" if args.without_host_service else "Enabling system administration"):
+                role = {'credentials_only': True} if args.without_host_service else {}
+                enable.enable(root, reader.context, Path(__file__).parent, **custody_options, **role)
+            result = prepare_independent_recovery(result, root, reader.context, manifest, custody,
+                                                  without_host_service=args.without_host_service)
+            tailscale_prompt = ask if not args.yes and (replacement_install or args.tailscale) else None
+            result = finish_tailscale_setup(result, root, reader.context, requested=args.tailscale,
+                                           ask=tailscale_prompt, persist_apps=not args.without_host_service)
+            print(f"\nOrbis {UI.display_release(manifest['tag'])} is installed at {root}.")
+            print(json.dumps(result, indent=2))
+            show_browser_address(root)
+            return 0
+
         roots = {item["installRoot"] for item in report["installations"] if item.get("installRoot")}
         roots.update(item["root"] for item in report.get("recoveryTargets", []) if item.get("root"))
         possible_root = supplied_root or (safe_root(Path(next(iter(roots)))) if len(roots) == 1 else None)
         if possible_root:
             recovered = recover_pending(possible_root, reader, args.state_dir.expanduser(), None if args.yes else ask, writers_stopped=args.host_writers_stopped)
             if recovered:
+                if recovered.get("result") == "orbis-installed" and recovered.get("releaseTag") == manifest["tag"]:
+                    expected = HOST.installation_fingerprint(possible_root, manifest, reader.context)
+                    HOST.require_current_state(possible_root, expected)
+                    core = HOST.current_core(possible_root, reader.context)
+                    if (core.get("state") != "running" or core.get("health") != "healthy"
+                            or core.get("image") != REPLACE.target_image(manifest)):
+                        raise ValueError("Recovery finished but the verified Orbis image is not healthy. Inspect the installation before retrying")
+                    enable = load("orbis-host-service-enable.py", "orbis_guided_recovered_enable")
+                    return finish_installation(recovered, possible_root, enable,
+                                               replacement_install=recovered.get("mode") in {"keep", "fresh"})
                 print(json.dumps(recovered, indent=2))
                 print("Recovery completed. Run the installer again to continue setup.")
                 return 0
@@ -733,6 +913,11 @@ def main():
             if args.mode:
                 raise ValueError("Orbis is already installed. Use Settings for resets or Updates for a core update")
             result = update_existing(root, reader, manifest, display, without_host_service=args.without_host_service, selected_channel=channel, state_dir=args.state_dir.expanduser(), **custody_options)
+            result = prepare_independent_recovery(result, root, reader.context, manifest, custody,
+                                                  without_host_service=args.without_host_service)
+            result = finish_tailscale_setup(result, root, reader.context, requested=args.tailscale,
+                                           ask=None if args.yes else ask, refresh_existing=True,
+                                           persist_apps=not args.without_host_service)
             print(json.dumps(result, indent=2))
             show_browser_address(root)
             return 0
@@ -762,6 +947,7 @@ def main():
         new = None if selected else load("orbis-install-new.py", "orbis_guided_new")
         if new:
             args.http_port, args.https_port = new.choose_ports(root, reader, args.http_port, args.https_port, None if args.yes else ask)
+            args.tailscale = choose_fresh_tailscale(args.tailscale, None if args.yes else ask)
         remaining = 4 if selected else 3 + len(new.IMAGES)
         display.set_remaining_steps(remaining + 3 + (0 if shutil.which("rsync") else 1))
         enable = load("orbis-host-service-enable.py", "orbis_guided_enable")
@@ -770,14 +956,11 @@ def main():
             REPLACE.UPDATE.verify_release(manifest)
         private = load("install-orbis.py", "orbis_guided_private")
         state = private.private_directory(args.state_dir.expanduser())
-        def pull_core():
-            pull_log = state / ("image-pull-" + str(uuid.uuid4()) + ".log")
-            with display.step("Downloading the verified Orbis image", detail=UI.PullProgress(pull_log)):
-                with pull_log.open("xb") as log:
-                    pulled = subprocess.run(["docker", "--context", reader.context, "pull", REPLACE.target_image(manifest)], stdout=log, stderr=subprocess.STDOUT, check=False, timeout=900)
-                if pulled.returncode:
-                    raise RuntimeError(f"Docker could not pull the verified image; inspect the private logs in {state}")
-        UI.retry_download(pull_core, None if args.yes else ask)
+        UI.pull_image(
+            REPLACE.target_image(manifest), reader.context, directory=state, log_prefix="image-pull",
+            label="Downloading the verified Orbis image", display=display, ask=None if args.yes else ask,
+            failure=f"Docker could not pull the verified image; inspect the private logs in {state}",
+        )
         enable.require_scoped_cleanup(root, reader.context, REPLACE.target_image(manifest))
         prepared_sentinel = prepare_sentinel(display, state)
 
@@ -797,16 +980,7 @@ def main():
             result = replacement(root, reader, manifest, state, mode, confirm, display, backup_scope=backup_scope, **custody_options)
         else:
             result = new.install(root, reader, manifest, state, args, confirm, display=display, ask=None if args.yes else ask)
-        saved_channel = CHANNELS.read_channel(root)
-        if saved_channel["channel"] != channel or saved_channel["revision"] == "initial":
-            CHANNELS.save_channel(root, channel, str(uuid.uuid4()))
-        with display.step("Enabling account security" if args.without_host_service else "Enabling system administration"):
-            role = {'credentials_only': True} if args.without_host_service else {}
-            enable.enable(root, reader.context, Path(__file__).parent, **custody_options, **role)
-        print(f"\nOrbis {UI.display_release(manifest['tag'])} is installed at {root}.")
-        print(json.dumps(result, indent=2))
-        show_browser_address(root)
-        return 0
+        return finish_installation(result, root, enable, replacement_install=selected is not None)
     finally:
         if tty:
             tty.close()

@@ -4,10 +4,10 @@ import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { Body, Controller, Get, Patch, Post, Put, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Optional, Patch, Post, Put, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { AuthGuard } from './auth.guard';
+import { AuthGuard, getRequestOrigin } from './auth.guard';
 import { AuthService } from './auth.service';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
@@ -27,6 +27,15 @@ import {
   VerifyTotpBody,
 } from './dto/auth.dto';
 import { ApiResponse } from '@nestjs/swagger';
+import { PlatformAccessService } from '../platform-access/platform-access.service';
+import {
+  forwardedAuthOrigin,
+  forwardAuthSessionMatches,
+  isTailnetHost,
+  parseForwardAuthSession,
+  parseForwardAuthUrl,
+  type ForwardAuthSession,
+} from './forward-auth-target';
 
 const AUTH_THROTTLE_TTL = 60_000;
 const AUTH_THROTTLE_LIMIT = 20;
@@ -38,11 +47,6 @@ const forwardAuthSessionKey = (id: string) => `forward-auth-session:${id}`;
 const forwardAuthGrantKey = (id: string) => `forward-auth-grant:${id}`;
 const forwardAuthSessionIndexKey = (sessionId: string, type: 'grant' | 'session', id: string) => `forward-auth-by-session:${sessionId}:${type}:${id}`;
 
-type ForwardAuthSession = {
-  sessionId: string;
-  host: string;
-};
-
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -51,6 +55,7 @@ export class AuthController {
     private readonly config: ConfigurationService,
     private readonly cache: CacheService,
     private readonly passkeys: PasskeyService,
+    @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
 
   private getRequestHost(req: Request) {
@@ -58,63 +63,41 @@ export class AuthController {
     return host?.split(',')[0]?.trim().split(':')[0]?.toLowerCase();
   }
 
-  private getForwardAuthRedirectHost(req: Request, redirectUrl?: string) {
-    if (!redirectUrl) {
-      return null;
-    }
-
+  private async createForwardAuthRedirectUrl(sessionId: string, req: Request, redirectUrl: string) {
     const host = this.getRequestHost(req);
-    if (!host) {
-      return null;
-    }
-
-    try {
-      const url = new URL(redirectUrl);
-      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.endsWith(`.${host}`)) {
-        return null;
-      }
-
-      return url.hostname.toLowerCase();
-    } catch {
-      return null;
-    }
-  }
-
-  private createForwardAuthRedirectUrl(sessionId: string, req: Request, redirectUrl: string) {
-    const proto = req.headers['x-forwarded-proto'] as string | undefined;
-    const redirectHost = this.getForwardAuthRedirectHost(req, redirectUrl);
-
-    if (!redirectHost) {
+    const url = parseForwardAuthUrl(redirectUrl);
+    if (!host || !url) return null;
+    const forwardAuthSession: ForwardAuthSession = { sessionId, host: url.hostname };
+    if (isTailnetHost(host) || isTailnetHost(url.hostname)) {
+      if (url.protocol !== 'https:' || !isTailnetHost(url.hostname)) return null;
+      const route = await this.platformAccess?.privateAppRoute(url.origin);
+      if (!route?.requiresSignIn || route.dashboardOrigin !== getRequestOrigin(req)) return null;
+      forwardAuthSession.origin = route.appOrigin;
+      forwardAuthSession.appUrn = route.urn;
+    } else if (!url.hostname.endsWith(`.${host}`)) {
       return null;
     }
 
     const grantId = crypto.randomUUID();
-    const forwardAuthSession: ForwardAuthSession = { sessionId, host: redirectHost };
     const grantKey = forwardAuthGrantKey(grantId);
     this.cache.set(grantKey, JSON.stringify(forwardAuthSession), FORWARD_AUTH_GRANT_EXPIRATION);
     this.cache.set(forwardAuthSessionIndexKey(sessionId, 'grant', grantId), grantKey, FORWARD_AUTH_GRANT_EXPIRATION);
 
-    const url = new URL(redirectUrl);
     url.searchParams.set(FORWARD_AUTH_GRANT_PARAM, grantId);
-
-    this.logger.debug('Created forward-auth grant', { proto, redirectHost });
+    this.logger.debug('Created forward-auth grant', { redirectHost: url.hostname });
 
     return url.toString();
   }
 
-  private setForwardAuthCookie(res: Response, sessionId: string, req: Request, redirectHost: string) {
-    const proto = req.headers['x-forwarded-proto'] as string | undefined;
-    const secure = proto === 'https';
-
+  private setForwardAuthCookie(res: Response, grant: ForwardAuthSession, target: URL) {
     const forwardAuthSessionId = crypto.randomUUID();
-    const forwardAuthSession: ForwardAuthSession = { sessionId, host: redirectHost };
     const sessionKey = forwardAuthSessionKey(forwardAuthSessionId);
-    this.cache.set(sessionKey, JSON.stringify(forwardAuthSession), FORWARD_AUTH_SESSION_EXPIRATION);
-    this.cache.set(forwardAuthSessionIndexKey(sessionId, 'session', forwardAuthSessionId), sessionKey, FORWARD_AUTH_SESSION_EXPIRATION);
+    this.cache.set(sessionKey, JSON.stringify(grant), FORWARD_AUTH_SESSION_EXPIRATION);
+    this.cache.set(forwardAuthSessionIndexKey(grant.sessionId, 'session', forwardAuthSessionId), sessionKey, FORWARD_AUTH_SESSION_EXPIRATION);
 
     res.cookie(FORWARD_AUTH_COOKIE_NAME, forwardAuthSessionId, {
       httpOnly: true,
-      secure,
+      secure: target.protocol === 'https:',
       sameSite: 'lax',
       maxAge: SESSION_COOKIE_MAX_AGE,
     });
@@ -145,32 +128,18 @@ export class AuthController {
     }
   }
 
-  private consumeForwardAuthGrant(req: Request, res: Response) {
-    const uri = req.headers['x-forwarded-uri'] as string | undefined;
-    const proto = req.headers['x-forwarded-proto'] as string | undefined;
-    const host = req.headers['x-forwarded-host'] as string | undefined;
-    const forwardedHost = this.getRequestHost(req);
-
-    if (!uri || !proto || !host || !forwardedHost) {
-      return null;
-    }
-
-    const redirectUrl = new URL(uri, `${proto}://${host}`);
+  private consumeForwardAuthGrant(res: Response, redirectUrl: URL, appUrn?: string) {
     const grantId = redirectUrl.searchParams.get(FORWARD_AUTH_GRANT_PARAM);
     if (!grantId) {
       return null;
     }
 
-    const forwardAuthSession = this.getForwardAuthSession(this.cache.get(forwardAuthGrantKey(grantId)) ?? '');
-    this.cache.del(forwardAuthGrantKey(grantId));
-
-    if (forwardAuthSession) {
-      this.cache.del(forwardAuthSessionIndexKey(forwardAuthSession.sessionId, 'grant', grantId));
-    }
-
-    if (!forwardAuthSession || forwardAuthSession.host !== forwardedHost) {
+    const forwardAuthSession = parseForwardAuthSession(this.cache.get(forwardAuthGrantKey(grantId)));
+    if (!forwardAuthSession || !forwardAuthSessionMatches(forwardAuthSession, redirectUrl) || forwardAuthSession.appUrn !== appUrn) {
       return null;
     }
+    this.cache.del(forwardAuthGrantKey(grantId));
+    this.cache.del(forwardAuthSessionIndexKey(forwardAuthSession.sessionId, 'grant', grantId));
 
     const userId = this.cache.get(`session:${forwardAuthSession.sessionId}`);
     if (!userId || Number.isNaN(Number(userId))) {
@@ -178,22 +147,9 @@ export class AuthController {
     }
 
     redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);
-    this.setForwardAuthCookie(res, forwardAuthSession.sessionId, req, forwardedHost);
+    this.setForwardAuthCookie(res, forwardAuthSession, redirectUrl);
 
     return redirectUrl.toString();
-  }
-
-  private getForwardAuthSession(token: string): ForwardAuthSession | null {
-    try {
-      const session = JSON.parse(token) as ForwardAuthSession;
-      if (!session.sessionId || !session.host) {
-        return null;
-      }
-
-      return { sessionId: session.sessionId, host: session.host.toLowerCase() };
-    } catch {
-      return null;
-    }
   }
 
   private async revokeForwardAuthForSession(sessionId: string) {
@@ -227,7 +183,7 @@ export class AuthController {
 
     await this.setSessionCookie(res, sessionId, req, requireSecure);
 
-    const redirectUrl = target ? (this.createForwardAuthRedirectUrl(sessionId, req, target) ?? undefined) : undefined;
+    const redirectUrl = target ? ((await this.createForwardAuthRedirectUrl(sessionId, req, target)) ?? undefined) : undefined;
 
     return LoginDto.parse(redirectUrl ? { success: true, redirectUrl } : { success: true }, { reportOnly: true });
   }
@@ -320,7 +276,7 @@ export class AuthController {
 
     await this.setSessionCookie(res, sessionId, req);
 
-    const redirectUrl = body.redirectUrl ? (this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl) ?? undefined) : undefined;
+    const redirectUrl = body.redirectUrl ? ((await this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl)) ?? undefined) : undefined;
 
     return LoginDto.parse(redirectUrl ? { success: true, redirectUrl } : { success: true }, { reportOnly: true });
   }
@@ -368,7 +324,7 @@ export class AuthController {
       throw new UnauthorizedException();
     }
 
-    const redirectUrl = this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl);
+    const redirectUrl = await this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl);
     if (!redirectUrl) {
       throw new UnauthorizedException();
     }
@@ -460,33 +416,52 @@ export class AuthController {
   @Get('/traefik')
   @SkipThrottle()
   async traefik(@Req() req: Request, @Res() res: Response) {
+    const target = forwardedAuthOrigin(req.headers['x-forwarded-host'], req.headers['x-forwarded-proto']);
+    const uri = req.headers['x-forwarded-uri'];
+    if (!target || typeof uri !== 'string' || !uri.startsWith('/') || uri.startsWith('//') || /[^!-~]|\\/.test(uri)) {
+      throw new UnauthorizedException();
+    }
+    const redirectUrl = new URL(uri, target);
+    const tailnet = isTailnetHost(target.hostname);
+    const privateRoute = tailnet ? await this.platformAccess?.privateAppRoute(target.origin) : null;
+    if (tailnet && !privateRoute) throw new UnauthorizedException();
+    if (tailnet) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+    }
+    if (privateRoute?.requiresSignIn === false) {
+      if (!redirectUrl.searchParams.has(FORWARD_AUTH_GRANT_PARAM)) return res.status(200).send();
+      redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);
+      return res.status(302).redirect(redirectUrl.toString());
+    }
     if (req.user && req.authMethod === 'forward-auth') {
-      this.logger.debug('User already logged in');
-      return res.status(200).send();
+      if (!privateRoute) return res.status(200).send();
+      const cookie = req.cookies[FORWARD_AUTH_COOKIE_NAME];
+      const session = cookie ? parseForwardAuthSession(this.cache.get(forwardAuthSessionKey(cookie))) : null;
+      if (
+        session &&
+        session.appUrn === privateRoute.urn &&
+        forwardAuthSessionMatches(session, target) &&
+        this.cache.get(`session:${session.sessionId}`) === String(req.user.id)
+      ) {
+        return res.status(200).send();
+      }
     }
 
-    const grantRedirectUrl = this.consumeForwardAuthGrant(req, res);
+    const grantRedirectUrl = this.consumeForwardAuthGrant(res, redirectUrl, privateRoute?.urn);
     if (grantRedirectUrl) {
       return res.status(302).redirect(grantRedirectUrl);
     }
 
-    const uri = req.headers['x-forwarded-uri'] as string;
-    const proto = req.headers['x-forwarded-proto'] as string;
-    const host = req.headers['x-forwarded-host'] as string;
-
-    this.logger.debug('Auth request', { proto, host });
-
-    const subdomains = host.split('.');
-    const app = subdomains[0] ?? '';
-    const rootDomain = subdomains.slice(1).join('.');
-
-    const redirectUrl = new URL(uri, `${proto}://${host}`);
-
-    const loginUrl = new URL('/login', `${proto}://${rootDomain}`);
+    const [app, ...domain] = target.hostname.split('.');
+    const dashboard = privateRoute?.dashboardOrigin ?? `${target.protocol}//${domain.join('.')}${target.port ? `:${target.port}` : ''}`;
+    if (!app || !parseForwardAuthUrl(dashboard)) throw new UnauthorizedException();
+    redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);
+    const loginUrl = new URL('/login', dashboard);
     loginUrl.searchParams.set('redirect_url', redirectUrl.toString());
     loginUrl.searchParams.set('app', app);
 
-    this.logger.debug('Redirecting to login', { proto, host, app });
+    this.logger.debug('Redirecting to login', { host: target.hostname, app });
 
     return res.status(302).redirect(loginUrl.toString());
   }

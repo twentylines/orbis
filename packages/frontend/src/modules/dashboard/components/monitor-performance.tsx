@@ -11,7 +11,7 @@ import { percentReading, rateReading } from './logical-processor-history';
 import { GpuReadings } from './gpu-readings';
 import { statusBytes, statusNetwork, usagePercent } from './system-readings';
 import { highUsage } from './system-health';
-import { monitorMetricForHash } from '../pages/monitor-navigation';
+import { monitorPerformanceResource } from '../pages/monitor-navigation';
 
 const resources = [
   { value: 'cpu', label: 'CPU', Icon: IconCpu },
@@ -55,7 +55,7 @@ export function MonitorPerformance({
 }) {
   const [params, setParams] = useSearchParams();
   const { hash } = useLocation();
-  const resource = monitorMetricForHash(hash) ?? resources.find(({ value }) => value === params.get('metric'))?.value ?? 'cpu';
+  const resource = monitorPerformanceResource(params.get('metric'), hash);
   const cpuHistory = useCpuHistory(sample);
   const total = sample?.memory.totalBytes ?? null;
   const available = sample?.memory.availableBytes ?? null;

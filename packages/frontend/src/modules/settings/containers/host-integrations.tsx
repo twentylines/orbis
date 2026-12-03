@@ -1,0 +1,122 @@
+import { useQuery } from '@tanstack/react-query';
+import { Button } from '@/components/ui/Button';
+import { TailscaleAccessSettings } from '@/desktop/tailscale-access';
+import { useWindowVisible } from '@/desktop/window-visibility';
+import './host-integrations.css';
+
+type DockerIntegrations = {
+  dockerVersion: string | null;
+  dockerReachable: boolean;
+  containers: {
+    running: number;
+    total: number;
+    tailscale: { name: string; image: string; state: string }[];
+    tailscaleCount: number;
+  } | null;
+};
+
+async function loadDockerIntegrations(signal: AbortSignal): Promise<DockerIntegrations> {
+  const response = await fetch('/api/system/docker-integrations', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+  if (!response.ok) throw new Error('Docker status could not be read.');
+  return response.json();
+}
+
+function DockerImageName({ image }: { image: string }) {
+  const separator = image.includes('@') ? image.indexOf('@') : image.indexOf(':');
+  if (separator < 0) return <small>{image}</small>;
+  return (
+    <small>
+      {image.slice(0, separator + 1)}
+      <wbr />
+      {image.slice(separator + 1)}
+    </small>
+  );
+}
+
+function DockerIntegration() {
+  const visible = useWindowVisible();
+  const status = useQuery({
+    queryKey: ['orbis-docker-integrations'],
+    queryFn: ({ signal }) => loadDockerIntegrations(signal),
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    enabled: visible,
+  });
+  const snapshot = status.data;
+  const inventory = snapshot?.containers;
+  const engineStatus = status.isPending ? 'Checking…' : snapshot?.dockerReachable ? 'Reachable' : 'Unavailable';
+  return (
+    <section id="setting-docker-integrations" className="docker-integration" aria-labelledby="docker-integration-heading">
+      <h2 id="docker-integration-heading" tabIndex={-1}>
+        Docker Engine
+      </h2>
+      <dl className="tailscale-access-facts">
+        <div>
+          <dt>Engine status</dt>
+          <dd>
+            <output>{engineStatus}</output>
+          </dd>
+        </div>
+        {snapshot?.dockerVersion ? (
+          <div>
+            <dt>{snapshot.dockerReachable ? 'Engine version' : 'Last known engine version'}</dt>
+            <dd>{snapshot.dockerVersion}</dd>
+          </div>
+        ) : null}
+        {inventory ? (
+          <div>
+            <dt>Running containers</dt>
+            <dd>
+              {inventory.running} of {inventory.total}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      {status.isError ? <output>Docker status could not be refreshed. Try refreshing again.</output> : null}
+      <div className="docker-tailscale-inventory">
+        <h3>Tailscale containers</h3>
+        {inventory ? (
+          inventory.tailscale.length ? (
+            <>
+              <ul className="docker-tailscale-list">
+                {inventory.tailscale.map(({ name, image, state }) => (
+                  <li key={name}>
+                    <div>
+                      <strong>{name}</strong>
+                      <DockerImageName image={image} />
+                    </div>
+                    <span>{state === 'exited' ? 'Stopped' : state.charAt(0).toUpperCase() + state.slice(1)}</span>
+                  </li>
+                ))}
+              </ul>
+              {inventory.tailscaleCount > inventory.tailscale.length ? (
+                <p>
+                  Showing {inventory.tailscale.length} of {inventory.tailscaleCount} containers.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p>No Tailscale containers detected.</p>
+          )
+        ) : (
+          <p>{status.isPending ? 'Checking containers…' : 'The container list is unavailable.'}</p>
+        )}
+      </div>
+      <div>
+        <Button type="button" disabled={status.isFetching} aria-busy={status.isFetching || undefined} onClick={() => void status.refetch()}>
+          {status.isFetching ? 'Refreshing…' : 'Refresh Docker'}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function HostIntegrations({ operator }: { operator: boolean }) {
+  return (
+    <div className="host-integrations">
+      <TailscaleAccessSettings />
+      {operator ? <DockerIntegration /> : null}
+    </div>
+  );
+}

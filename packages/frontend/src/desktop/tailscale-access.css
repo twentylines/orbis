@@ -1,0 +1,165 @@
+.desktop-tailscale-trigger {
+  position: relative;
+}
+
+.desktop-tailscale-glyph > g {
+  transition-property: none;
+}
+
+.desktop .desktop-tailscale-trigger[data-tailscale-indicator="connected"] {
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 12%, transparent);
+}
+
+.desktop .desktop-tailscale-trigger[data-tailscale-indicator="connected"]:hover,
+.desktop .desktop-tailscale-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 17%, transparent);
+}
+
+.desktop-tailscale-indicator {
+  position: absolute;
+  inset-block-end: max(0px, calc(50% - 18px));
+  inset-inline-end: max(0px, calc(50% - 18px));
+  display: grid;
+  place-items: center;
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: 50%;
+  background: var(--desktop-chrome-ink);
+  color: rgb(var(--desktop-chrome-rgb));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(:root:not([data-orbis-motion="reduced"])) [data-tailscale-indicator="checking"] .desktop-tailscale-indicator svg {
+    animation: tailscale-status-spin 900ms linear infinite;
+  }
+}
+
+@keyframes tailscale-status-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (max-width: 600px) {
+  .desktop-system-actions
+    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.desktop-connection[data-connection-kind="status"])
+    :is(.desktop-tailscale-trigger, .cluster-switcher) {
+    flex: 0 0 44px;
+    width: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  .desktop-system-actions:not([data-toolbar-editing])
+    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
+      .desktop-connection[data-connection-kind="status"]
+    ) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .desktop-system-actions:not([data-toolbar-editing])
+    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher)
+    .desktop-connection[data-connection-kind="status"] {
+    grid-column: 1 / -1;
+    min-height: 32px;
+  }
+
+  .desktop-system-actions:not([data-toolbar-editing])
+    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
+      .desktop-connection[data-connection-kind="status"]
+    )
+    :is(.desktop-tailscale-trigger, .cluster-switcher) {
+    width: 100%;
+  }
+
+  .desktop-system-actions:not([data-toolbar-editing])
+    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.desktop-connection[data-connection-kind="status"])
+    .cluster-switcher {
+    grid-column: 2;
+  }
+
+  .desktop-system-actions:not([data-toolbar-editing]):has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
+      .desktop-connection[data-connection-kind="status"]
+    )
+    .desktop-toolbar-action[data-action="logout"]
+    .desktop-icon-button {
+    align-self: end;
+  }
+}
+
+.orbis-dropdown-menu.tailscale-access-menu {
+  min-inline-size: min(15rem, calc(100vw - 2rem));
+  max-inline-size: calc(100vw - 2rem);
+}
+
+body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
+  background:
+    linear-gradient(0deg, var(--desktop-menu-surface), var(--desktop-menu-surface)),
+    linear-gradient(0deg, var(--desktop-menu-surface), var(--desktop-menu-surface)), var(--desktop-menu-surface);
+}
+
+.tailscale-access-menu .tailscale-access-status {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.5rem 0.75rem;
+  color: inherit;
+  line-height: 1.4;
+  text-transform: none;
+  white-space: normal;
+}
+
+.tailscale-access-menu .orbis-menu-item {
+  white-space: normal;
+}
+
+.tailscale-access-menu .orbis-menu-item svg {
+  flex: none;
+}
+
+.tailscale-access-settings {
+  display: grid;
+  gap: 1rem;
+  margin-block: 1.5rem;
+  padding-block: 1.25rem;
+  border-block-start: 1px solid var(--desktop-line);
+}
+
+.tailscale-access-settings > *,
+.tailscale-access-facts dd {
+  margin: 0;
+}
+
+.tailscale-access-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem 1rem;
+}
+
+.tailscale-access-facts dt {
+  color: var(--desktop-muted);
+  margin-block-end: 0.2rem;
+}
+
+.tailscale-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.tailscale-access-actions .btn {
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.tailscale-app-notice {
+  display: block;
+  margin-block: 0.5rem;
+  line-height: 1.5;
+}
+
+.tailscale-app-notice a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}

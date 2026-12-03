@@ -40,6 +40,8 @@ STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
 STOCK_MIGRATION_MINIMUM = (0, 9, 5)
 # Earlier published releases keep their original rehearsal format.
 DASHBOARD_RESET_MINIMUM = (0, 9, 14)
+COMPONENT_ORDER_MINIMUM = (0, 9, 14)
+RELOAD_DOCUMENT_MINIMUM = (0, 9, 14)
 # The reusable signed draft predates a correction to stock test registration.
 # Accept only the exact corrected fixture revision for this release source.
 STOCK_REHEARSAL_SOURCES = {
@@ -93,10 +95,23 @@ def need(condition, message):
         raise Refused(message)
 
 
+def stable_at_least(tag, minimum):
+    return (isinstance(tag, str) and TAG.fullmatch(tag) is not None and "-" not in tag
+            and tuple(map(int, tag[1:].split("."))) >= minimum)
+
+
 def requires_dashboard_reset(case, target_tag):
     return (case.removesuffix("-arm64") in (STABLE_FRESH, SAME_RUNTIME)
-            and isinstance(target_tag, str) and TAG.fullmatch(target_tag) is not None and "-" not in target_tag
-            and tuple(map(int, target_tag[1:].split("."))) >= DASHBOARD_RESET_MINIMUM)
+            and stable_at_least(target_tag, DASHBOARD_RESET_MINIMUM))
+
+
+def requires_component_order(case, target_tag):
+    return case.removesuffix("-arm64") == SAME_RUNTIME and stable_at_least(target_tag, COMPONENT_ORDER_MINIMUM)
+
+
+def requires_reload_document(case, target_tag):
+    return (case.removesuffix("-arm64") in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
+            and stable_at_least(target_tag, RELOAD_DOCUMENT_MINIMUM))
 
 
 def release_assets(role):
@@ -178,6 +193,23 @@ def rehearsal_receipt(result, environment):
         need(result.get("dashboardResetVerified") is True,
              "The installed rehearsal did not verify dashboard reset.")
         approval["dashboardResetVerified"] = True
+    if requires_component_order(case, target_tag):
+        need(result.get("componentOrderVerified") is True,
+             "The installed rehearsal did not verify the Sentinel and Core update order.")
+        approval["componentOrderVerified"] = True
+    if requires_reload_document(case, target_tag):
+        documents = progress.get("reloadDocuments")
+        accepted = progress.get("acceptedReads")
+        need(isinstance(documents, dict) and set(documents) == {"home", "updates"}
+             and all(isinstance(counts, dict) and set(counts) == {"application", "maintenance", "invalid"}
+                     and all(type(count) is int and count >= 0 for count in counts.values())
+                     and counts["maintenance"] > 0 and counts["invalid"] == 0 for counts in documents.values())
+             and isinstance(accepted, dict) and set(accepted) == {"matched", "missing"}
+             and type(accepted["matched"]) is int and 0 < accepted["matched"] <= progress["boundSamples"]
+             and type(accepted["missing"]) is int and accepted["missing"] == 0
+             and result.get("reloadReturnVerified") is True,
+             "The installed rehearsal did not verify dashboard and Updates reloads and return to Orbis.")
+        approval["reloadDocumentVerified"] = True
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
@@ -208,6 +240,13 @@ def validate_receipt(receipt, case):
         keys.add("dashboardResetVerified")
         need(receipt.get("dashboardResetVerified") is True,
              "The rehearsal receipt did not verify dashboard reset.")
+    if stable and requires_component_order(case, receipt["target"]["tag"]):
+        keys.add("componentOrderVerified")
+        need(receipt.get("componentOrderVerified") is True,
+             "The rehearsal receipt did not verify the Sentinel and Core update order.")
+    if stable and requires_reload_document(case, receipt["target"]["tag"]):
+        keys.add("reloadDocumentVerified")
+        need(receipt.get("reloadDocumentVerified") is True, "The rehearsal receipt did not verify update document reloads.")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -327,6 +366,8 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("stableChannelVerified", None)
         item.pop("frozenComposeOwnershipVerified", None)
         item.pop("dashboardResetVerified", None)
+        item.pop("componentOrderVerified", None)
+        item.pop("reloadDocumentVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")

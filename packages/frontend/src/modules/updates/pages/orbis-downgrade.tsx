@@ -5,7 +5,7 @@ import { useMutation, useMutationState, useQuery } from '@tanstack/react-query';
 import { gte, rcompare } from 'semver';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
 import { orbisPublishedReleasesOptions } from '@/desktop/orbis-release';
-import { prepareDesktopForCoreUpdate, rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
+import { rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
 import { useAppContext } from '@/context/app-context';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { useReviewExpired } from '@/desktop/use-review-expired';
@@ -118,16 +118,19 @@ export function OrbisDowngrade({
   });
   const apply = useMutation({
     mutationFn: (value: Review) =>
-      duringCoreUpdateRequest(async () => {
-        await prepareDesktopForCoreUpdate();
-        const result = await request<{ jobId: string; state: string }>('downgrade/apply', {
-          planId: value.planId,
-          ...(value.forced ? { force: true } : {}),
-        });
-        if (!validCoreUpdate(result.jobId, value.targetTag)) throw new Error('The host returned an incomplete update response.');
-        rememberAcceptedCoreUpdate(result.jobId, value.targetTag, 'downgrade');
-        return result;
-      }),
+      duringCoreUpdateRequest(
+        async (submitted) => {
+          submitted(value.planId);
+          const result = await request<{ jobId: string; state: string }>('downgrade/apply', {
+            planId: value.planId,
+            ...(value.forced ? { force: true } : {}),
+          });
+          if (!validCoreUpdate(result.jobId, value.targetTag)) throw new Error('The host returned an incomplete update response.');
+          rememberAcceptedCoreUpdate(result.jobId, value.targetTag, 'downgrade');
+          return result;
+        },
+        { targetTag: value.targetTag, operation: 'downgrade' },
+      ),
     onSuccess: () => {
       setReview(null);
     },

@@ -800,10 +800,12 @@ class ControllerUpdateTests(unittest.TestCase):
         def observe(phase):
             self.assertEqual(self.record['phase'], 'replacing')
             self.assertEqual(self.objects['2' * 64]['State']['Running'], phase == 'verifying')
+            self.assertEqual(self.objects['1' * 64]['Name'], '/runtipi' if phase == 'restarting' else '/original')
+            self.assertEqual(['start', '4' * 64] in self.calls, phase != 'restarting')
             progress.append(phase)
         with mock.patch.object(self.updater, 'healthy', wraps=self.updater.healthy) as healthy:
             self.updater.start_target(progress=observe)
-        self.assertEqual(progress, ['restarting', 'verifying'])
+        self.assertEqual(progress, ['restarting', 'starting', 'verifying'])
         healthy.assert_called_once()
         self.assertEqual(self.objects['1' * 64]['Name'], '/original')
         self.assertEqual(self.objects['2' * 64]['Name'], '/runtipi')

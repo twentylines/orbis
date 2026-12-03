@@ -78,6 +78,7 @@ PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
 STABLE_FRESH = 'stable-fresh-install'
+UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
@@ -773,7 +774,7 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
         connection.close()
 
 
-def sample_progress(target):
+def sample_progress(target, validate):
     # The browser polls this same loopback route. Do not pass an operator cookie
     # or keep the raw response, including file or download metadata.
     host = ['/usr/bin/systemctl', 'show', '--property=MainPID', '--value', 'orbis-host.service']
@@ -787,20 +788,13 @@ def sample_progress(target):
     before = host_pid()
     try:
         body, _ = http('GET', '/api/system/core-update-progress', timeout=2, maximum=16 * 1024)
-        require(type(body) is dict and set(body) == {'version', 'job'}
-                and type(body['version']) is int and body['version'] == 1, 'progress-fixture-shape-refused')
-        job = body.get('job')
-        if job is None or job.get('targetTag') != target:
+        job = validate(body)['job']
+        if job is None or job['targetTag'] != target:
             return before, None, 'no-matching-job'
-        require(re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', job['id'])
-                and job.get('state') in
-                ('queued', 'running', 'recovering', 'complete', 'failed', 'interrupted')
-                and job.get('phase') in (None, 'downloading', 'installing', 'restarting', 'verifying', 'recovering'),
-                'progress-fixture-job-refused')
         # Only count a Host observation when both reads bracket this HTTP response.
         after = host_pid()
         stable_pid = before if before and before == after and re.fullmatch(r'[0-9]{1,10}', before) else None
-        return stable_pid, (job['id'], job.get('phase')), None
+        return stable_pid, (job['id'], job['phase']), None
     except Refused as error:
         status = error.evidence.get('loopbackStatus')
         transport = error.evidence.get('loopbackTransport')
@@ -835,18 +829,49 @@ def progress_route_readback(operation):
     return result
 
 
+def sample_reload_document(path, operation, target):
+    connection = HTTPConnection('127.0.0.1', PORT, timeout=2)
+    try:
+        connection.request('GET', path, headers={'Accept': 'text/html', 'Cache-Control': 'no-cache'})
+        response = connection.getresponse()
+        content_type = (response.getheader('Content-Type') or '').split(';')[0].strip().lower()
+        if response.status != 200 or content_type != 'text/html':
+            return 'invalid'
+        marker = response.getheader('X-Orbis-Update')
+        if marker is None:
+            return 'application' if response.read(256).lstrip().lower().startswith(b'<!doctype html>') else 'invalid'
+        cache = (response.getheader('Cache-Control') or '').lower().split(',')
+        if marker != '1' or 'no-store' not in {value.strip() for value in cache}:
+            return 'invalid'
+        body = response.read(64 * 1024 + 1)
+        binding = f'<main data-job-id="{operation}" data-target-tag="{target}">'.encode('ascii')
+        return 'maintenance' if len(body) <= 64 * 1024 and binding in body else 'invalid'
+    except (OSError, HTTPException):
+        return 'invalid'
+    finally:
+        connection.close()
+
+
 @contextmanager
-def observe_progress(target, result):
+def observe_progress(target, result, *, accepted_window=None):
     stop = Event()
     samples = []
     route_gap = []
+    documents = {name: dict.fromkeys(('application', 'maintenance', 'invalid'), 0) for name in UPDATE_RELOAD_PATHS}
+    validate = load('orbis-host-sentinel-observer').validate_progress
     def collect():
         last_operation = None
         while not stop.is_set() and len(samples) < 6000:
-            host_pid, work, missing_reason = sample_progress(target)
-            samples.append((time.monotonic(), host_pid, work, missing_reason))
+            started = time.monotonic()
+            host_pid, work, missing_reason = sample_progress(target, validate)
+            samples.append((started, time.monotonic(), host_pid, work, missing_reason))
             if work is not None:
                 last_operation = work[0]
+                if (accepted_window is not None and 'start' in accepted_window
+                        and accepted_window['start'] <= started <= accepted_window.get('end', float('inf'))):
+                    for name, path in UPDATE_RELOAD_PATHS.items():
+                        kind = sample_reload_document(path, last_operation, target)
+                        documents[name][kind] += 1
             elif missing_reason in ('http-502', 'http-503') and last_operation and not route_gap:
                 route_gap.append({'reason': missing_reason, **progress_route_readback(last_operation)})
             stop.wait(0.25)
@@ -857,11 +882,11 @@ def observe_progress(target, result):
     finally:
         stop.set()
         observer.join()
-        valid = [(observed, pid, job) for observed, pid, job, _ in samples if job is not None]
+        valid = [(observed, pid, job) for _, observed, pid, job, _ in samples if job is not None]
         operations = {job[0] for _, _, job in valid}
         gaps = [b[0] - a[0] for a, b in zip(valid, valid[1:]) if a[2][0] == b[2][0]]
         missing = {}
-        for observed, _, job, reason in samples:
+        for _, observed, _, job, reason in samples:
             if job is None and valid and valid[0][0] <= observed <= valid[-1][0]:
                 missing[reason] = missing.get(reason, 0) + 1
         result['targetProgress'] = {
@@ -877,6 +902,13 @@ def observe_progress(target, result):
         }
         if route_gap:
             result['targetProgress']['firstUnavailableReadback'] = route_gap[0]
+        if accepted_window is not None:
+            result['targetProgress']['reloadDocuments'] = documents
+            if {'start', 'end', 'operation'} <= accepted_window.keys():
+                reads = [job for started, observed, _, job, _ in samples
+                         if accepted_window['start'] <= started <= observed <= accepted_window['end']]
+                matched = sum(job is not None and job[0] == accepted_window['operation'] for job in reads)
+                result['targetProgress']['acceptedReads'] = {'matched': matched, 'missing': len(reads) - matched}
 
 
 def session(operation, credential):
@@ -1151,7 +1183,26 @@ def component_journal(operation_dir, operation, target_body):
     return journal, previous
 
 
-def verified_operation(status, source, target, policy, prior_operations):
+def verify_component_order(journal, original_release, target_release):
+    required = ('staged', 'sentinel-intent', 'sentinel-ready', 'integration-ready',
+                'host-intent', 'host-ready', 'core-intent', 'core-ready', 'complete')
+    require(tuple(phase for phase in journal if phase in required) == required,
+            'installed-component-order-refused')
+    try:
+        releases = (
+            journal['staged']['original']['sentinel']['release'],
+            journal['sentinel-ready']['observed']['release'],
+            journal['integration-ready']['observed']['release'],
+            journal['host-ready']['collector']['release'],
+            journal['complete']['sentinel']['release'],
+        )
+    except (KeyError, TypeError):
+        raise Refused('installed-component-release-refused') from None
+    require(releases == (original_release, target_release, target_release, target_release, target_release),
+            'installed-component-release-refused')
+
+
+def verified_operation(status, source, target, policy, prior_operations, *, component_order=False):
     expected_sentinel = sentinel_pin(target)
     operation = status['job']['id']
     require(str(uuid.UUID(operation)) == operation and status['job']['state'] == 'complete'
@@ -1176,6 +1227,8 @@ def verified_operation(status, source, target, policy, prior_operations):
     terminal = journal['complete']
     require(terminal['core'] == {'commit': target[1], 'digest': target[2]}
             and terminal['sentinel']['release'] == expected_sentinel, 'component-set-mismatch')
+    if component_order:
+        verify_component_order(journal, sentinel_pin(source), expected_sentinel)
     setup = load('orbis-host-service-setup', HOST)
     current_host = setup.actual_copy(setup.INSTALL_DIR, setup.UNIT_FILE)
     target_host = {key: target_set['host'][key] for key in ('inventory', 'unitSha256')}
@@ -1783,9 +1836,13 @@ def fixture(environment, result, resources):
     legacy_discovery = ota == 'legacy-discovery'
     stable_fresh = draft_case == STABLE_FRESH
     dashboard_reset = False
-    if draft_case in (STABLE_FRESH, SAME_RUNTIME):
+    component_order = False
+    reload_documents = False
+    if draft_case in (STABLE_FRESH, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
         gate = load('orbis-ota-release-gate', SCRIPTS.parent / '.github' / 'scripts')
         dashboard_reset = gate.requires_dashboard_reset(draft_case, target[0])
+        component_order = gate.requires_component_order(draft_case, target[0])
+        reload_documents = gate.requires_reload_document(draft_case, target[0])
     stable_public = draft_case == SAME_RUNTIME_PUBLIC and '-' not in target[0]
     return_to_stable = stable_public and '-' in predecessor[0]
     if bridge or legacy_discovery:
@@ -2011,7 +2068,8 @@ def fixture(environment, result, resources):
             result['targetProgress']['operations'] == [result['checkpointInterruption']['operation']])
         return
     ota_operation = None
-    with observe_progress(target[0], result):
+    accepted_window = {} if reload_documents else None
+    with observe_progress(target[0], result, accepted_window=accepted_window):
         if committed_fault:
             try:
                 with interrupt_at_checkpoint(predecessor, target, result, committed=True):
@@ -2041,7 +2099,11 @@ def fixture(environment, result, resources):
                               channel='stable' if stable_public else 'nightly')
             result['phase'] = 'in-app-update-apply'
             ota_operation = helper.accept(runtime, cookie, predecessor, target, return_to_stable=return_to_stable)
+            if accepted_window is not None:
+                accepted_window.update(start=time.monotonic(), operation=ota_operation)
             helper.terminal(runtime, ota_operation, predecessor, target)
+            if accepted_window is not None:
+                accepted_window['end'] = time.monotonic()
         else:
             launch(candidate, 'target', 1500)
     result['phase'] = 'terminal-readback'
@@ -2049,11 +2111,14 @@ def fixture(environment, result, resources):
         require(executed_launcher(candidate, 'target', target) != bridge_receipt, 'launcher-receipt-replayed')
     target_host = check_host(target)
     if same_runtime:
-        operation, update, snapshot = verified_operation(target_host, predecessor, target, 'none', prior_operations)
+        operation, update, snapshot = verified_operation(target_host, predecessor, target, 'none', prior_operations,
+                                                         component_order=component_order)
         require(predecessor[3] == target[3] and (ROOT / 'VERSION').read_text().strip() == target[3]
                 and not os.path.lexists(snapshot), 'same-runtime-update-custody-refused')
         quiescent(operation)
         result.update(sameRuntimeVerified=True, noSnapshotVerified=True)
+        if component_order:
+            result['componentOrderVerified'] = True
     else:
         completed(target_host, predecessor, target, prior_operations, interrupted=committed_fault)
     if committed_fault:
@@ -2078,6 +2143,10 @@ def fixture(environment, result, resources):
     cookie = session('login', credential)
     try:
         build(cookie, target)
+        if reload_documents:
+            require(all(sample_reload_document(path, ota_operation, target[0]) == 'application'
+                        for path in UPDATE_RELOAD_PATHS.values()), 'installed-update-reload-return-refused')
+            result['reloadReturnVerified'] = True
         if stable_public:
             channel = helper.get(runtime, helper.CHANNEL, cookie)
             require(channel.get('current') == 'stable'

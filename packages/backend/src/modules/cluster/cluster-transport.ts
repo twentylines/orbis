@@ -69,6 +69,7 @@ export async function clusterRequest<T>(
   endpoint:
     | '/api/cluster/accept'
     | '/api/cluster/peer'
+    | '/api/cluster/platform-access/peer'
     | '/api/cluster/settings-sync/peer'
     | '/api/cluster/pairing/challenge'
     | '/api/cluster/pairing/authorize',

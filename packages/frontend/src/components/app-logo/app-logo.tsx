@@ -3,13 +3,25 @@ import { memo, useState } from 'react';
 import './app-logo.css';
 
 const loadedLogos = new Set<string>();
+const failedLogos = new Map<string, number>();
+const fallbackLogo = '/app-not-found.jpg';
+
 const rememberLogo = (source: string) => {
+  failedLogos.delete(source);
   if (loadedLogos.size >= 512) loadedLogos.delete(loadedLogos.values().next().value ?? '');
   loadedLogos.add(source);
 };
 
+const failedRecently = (source: string) => (failedLogos.get(source) ?? 0) > Date.now();
+const rememberFailure = (source: string) => {
+  if (!source.startsWith('/api/marketplace/apps/')) return;
+  loadedLogos.delete(source);
+  if (failedLogos.size >= 512) failedLogos.delete(failedLogos.keys().next().value ?? '');
+  failedLogos.set(source, Date.now() + 15_000);
+};
+
 function appLogoSource(urn?: string) {
-  return urn ? `/api/marketplace/apps/${encodeURIComponent(urn)}/image` : '/app-not-found.jpg';
+  return urn ? `/api/marketplace/apps/${encodeURIComponent(urn)}/image` : fallbackLogo;
 }
 
 const warmingLogos = new Map<string, HTMLImageElement>();
@@ -17,13 +29,16 @@ const warmingLogos = new Map<string, HTMLImageElement>();
 export function preloadAppLogos(urns: string[], priority: 'auto' | 'low' = 'auto') {
   for (const urn of urns.slice(0, 12)) {
     const source = appLogoSource(urn);
-    if (loadedLogos.has(source) || warmingLogos.has(source) || warmingLogos.size >= 12) continue;
+    if (loadedLogos.has(source) || failedRecently(source) || warmingLogos.has(source) || warmingLogos.size >= 12) continue;
     const image = new Image();
     image.fetchPriority = priority;
     image.decoding = 'async';
     warmingLogos.set(source, image);
     const finished = () => warmingLogos.delete(source);
-    image.onerror = finished;
+    image.onerror = () => {
+      rememberFailure(source);
+      finished();
+    };
     image.onload = () => {
       rememberLogo(source);
       finished();
@@ -42,19 +57,12 @@ type AppLogoProps = {
   loading?: 'eager' | 'lazy';
   startupOptional?: boolean;
 };
-export const AppLogo = memo(function AppLogo({
-  urn,
-  url,
-  size = 80,
-  className = '',
-  alt = '',
-  loading = 'lazy',
-  startupOptional = false,
-}: AppLogoProps) {
+export const AppLogo = memo(function AppLogo({ urn, url, size = 80, className = '', alt = '', loading, startupOptional = false }: AppLogoProps) {
   const logoUrl = url || appLogoSource(urn);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(() => (failedRecently(logoUrl) ? logoUrl : null));
 
-  const source = failed === logoUrl ? '/app-not-found.jpg' : logoUrl;
+  const source = failed === logoUrl ? fallbackLogo : logoUrl;
+  const prepared = loadedLogos.has(source);
   return (
     <img
       className={clsx('app-logo', 'drop-shadow', className)}
@@ -62,13 +70,17 @@ export const AppLogo = memo(function AppLogo({
       width={size}
       height={size}
       alt={alt}
-      decoding={loadedLogos.has(source) ? 'sync' : 'async'}
-      loading={loading}
+      decoding={prepared ? 'sync' : 'async'}
+      loading={loading ?? (prepared ? 'eager' : 'lazy')}
       data-startup-optional={startupOptional || undefined}
       draggable={false}
       style={{ width: `var(--app-logo-size, ${size}px)`, height: `var(--app-logo-size, ${size}px)`, minWidth: `var(--app-logo-size, ${size}px)` }}
       onLoad={() => rememberLogo(source)}
-      onError={() => setFailed(logoUrl)}
+      onError={() => {
+        if (source === fallbackLogo) return;
+        rememberFailure(source);
+        setFailed(source);
+      }}
     />
   );
 });

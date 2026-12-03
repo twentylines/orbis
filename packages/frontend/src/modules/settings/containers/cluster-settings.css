@@ -271,26 +271,49 @@
   font-size: 0.8125rem;
   color: var(--desktop-muted);
 }
-.cluster-invitation textarea {
+.cluster-invitation-field {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+}
+.cluster-invitation-field > :is(textarea, .cluster-invitation-sizing) {
+  grid-area: 1 / 1;
   display: block;
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
   min-height: 44px;
   max-width: 100%;
   padding: 10px 12px;
-  resize: none;
-  overflow: hidden;
   overflow-wrap: anywhere;
   word-break: break-all;
+  white-space: pre-wrap;
   border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
   font-family: ui-monospace, monospace;
   font-size: 1rem;
   line-height: 1.6;
   font-weight: 600;
   letter-spacing: 0.03em;
+}
+.cluster-invitation-field textarea {
+  height: auto;
+  resize: none;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+}
+.cluster-invitation-field .cluster-invitation-sizing {
+  visibility: hidden;
+  pointer-events: none;
+}
+@supports (field-sizing: content) {
+  .cluster-invitation-field textarea {
+    field-sizing: content;
+  }
+  .cluster-invitation-field .cluster-invitation-sizing {
+    display: none;
+  }
 }
 .cluster-copy-message {
   color: var(--desktop-muted);

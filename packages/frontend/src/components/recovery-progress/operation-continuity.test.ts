@@ -259,7 +259,13 @@ test('accepted update progress is visible after reload before the network answer
   expect(JSON.parse(stdout)).toEqual([
     { kind: 'active', progressVisibleBeforeNetwork: true, workspaceReleased: false },
     { kind: 'terminal-hint', progressVisibleBeforeNetwork: true, workspaceReleased: false },
+    { kind: 'reported', progressVisibleBeforeNetwork: true, workspaceReleased: false },
     { kind: 'expired', progressVisibleBeforeNetwork: false, workspaceReleased: false },
     { kind: 'unrelated-restore', progressVisibleBeforeNetwork: false, workspaceReleased: false },
+    { kind: 'prepare-to-accepted', progressVisibleBeforeNetwork: true, workspaceReleased: false },
+    { kind: 'submitted-before-reply', progressVisibleBeforeNetwork: true, workspaceReleased: false },
+    { kind: 'unrelated-progress', progressVisibleBeforeNetwork: true, workspaceReleased: false },
+    { kind: 'matched-progress', progressVisibleBeforeNetwork: true, workspaceReleased: false },
+    { kind: 'matched-terminal', progressVisibleBeforeNetwork: true, workspaceReleased: false },
   ]);
 });

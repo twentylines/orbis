@@ -33,6 +33,93 @@ class BundleTests(unittest.TestCase):
         self.manifest = json.loads(self.assets[BUILD.MANIFEST])
         self.identity = {"tag": self.release["tag"], "commit": self.release["commit"], "manifestSha256": BUILD.sha(self.assets[BUILD.MANIFEST])}
 
+    def test_stage_and_exec_failure_remove_only_the_new_installer_workspace(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER):
+            parent = Path(folder)
+            retained = parent / "existing-recovery"
+            retained.mkdir()
+            witness = retained / "approved.json"
+            witness.write_bytes(b"retained")
+
+            def run():
+                BOOT._stage_and_run_installer(parent, "release-", mode="release", identity=self.identity,
+                    channel="stable", release=self.release_bytes, manifest=self.assets[BUILD.MANIFEST],
+                    archive=self.assets[BUILD.ARCHIVE], files=self.files, remaining=[])
+
+            def fail_copy(destination, **_):
+                (destination / BUILD.ARCHIVE).write_bytes(b"incomplete")
+                (destination / "foreign-recovery").symlink_to(retained, target_is_directory=True)
+                raise OSError("staging ran out of space")
+
+            with (mock.patch.object(BOOT, "stage_verified_installer", side_effect=fail_copy),
+                  self.assertRaisesRegex(OSError, "staging ran out of space")):
+                run()
+            self.assertEqual(set(parent.iterdir()), {retained})
+
+            with (mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER),
+                  mock.patch.object(BOOT.os, "execv", side_effect=OSError("exec was refused")),
+                  self.assertRaisesRegex(OSError, "exec was refused")):
+                run()
+            self.assertEqual(set(parent.iterdir()), {retained})
+            self.assertEqual(witness.read_bytes(), b"retained")
+
+    def test_same_release_reuses_selection_and_lock_and_preserves_its_recovery_files(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER):
+            parent = Path(folder).resolve()
+
+            def run():
+                BOOT._stage_and_run_installer(parent, "release-", mode="release", identity=self.identity,
+                    channel="nightly", release=self.release_bytes, manifest=self.assets[BUILD.MANIFEST],
+                    archive=self.assets[BUILD.ARCHIVE], files=self.files, remaining=["--yes"])
+
+            def execute(_python, arguments):
+                destination = Path(arguments[5])
+                lock = int(arguments[8].split("=", 1)[1])
+                self.assertTrue(os.get_inheritable(lock))
+                self.assertTrue(os.path.samestat(os.fstat(lock), destination.parent.stat()))
+                with self.assertRaisesRegex(ValueError, "already running"):
+                    run()
+
+            with mock.patch.object(BOOT.os, "execv", side_effect=execute) as launch:
+                run()
+                first = launch.call_args.args[1]
+                destination = Path(first[5])
+                journal = destination / "transactions"
+                journal.mkdir()
+                witness = journal / "checkpoint"
+                witness.write_bytes(b"retained")
+                identity = destination.stat()
+                run()
+                second = launch.call_args.args[1]
+                self.assertEqual(first[5:8], second[5:8])
+                self.assertEqual(list(parent.iterdir()), [destination.parent])
+                self.assertTrue(os.path.samestat(identity, destination.stat()))
+                self.assertEqual(witness.read_bytes(), b"retained")
+            with (mock.patch.object(BOOT.os, "execv", side_effect=OSError("resume interrupted")),
+                  self.assertRaisesRegex(OSError, "resume interrupted")):
+                run()
+            self.assertEqual(witness.read_bytes(), b"retained")
+
+    def test_inspect_propagates_exit_and_removes_the_stage_after_held_execution(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER):
+            parent = Path(folder)
+
+            def inspect(arguments, *, pass_fds, check):
+                self.assertEqual(arguments[3], f"/proc/self/fd/{pass_fds[0]}")
+                self.assertEqual(arguments[4], "--continue-verified-installer")
+                self.assertEqual(arguments[-1], "--inspect")
+                self.assertFalse(check)
+                self.assertTrue((Path(arguments[5]) / BOOT.SOURCE_SELECTION).is_file())
+                self.assertGreater(os.fstat(pass_fds[0]).st_size, 0)
+                return BOOT.subprocess.CompletedProcess(arguments, 9)
+
+            with mock.patch.object(BOOT.subprocess, "run", side_effect=inspect), self.assertRaises(SystemExit) as exit:
+                BOOT._stage_and_run_installer(parent, "release-", mode="release", identity=self.identity,
+                    channel="stable", release=self.release_bytes, manifest=self.assets[BUILD.MANIFEST],
+                    archive=self.assets[BUILD.ARCHIVE], files=self.files, remaining=["--inspect"])
+            self.assertEqual(exit.exception.code, 9)
+            self.assertEqual(list(parent.iterdir()), [])
+
     def test_socket_recovery_is_required_by_new_producers_without_changing_historical_readers(self):
         name = 'scripts/orbis-host-docker-socket-recovery.py'
         self.assertIn(name, BUILD.REQUIRED)
@@ -341,23 +428,56 @@ class ChannelLauncherTests(unittest.TestCase):
         self.assertEqual(arguments[4], "--continue-verified-installer")
         directory = Path(arguments[5])
         launcher = directory / BOOT.SOURCE_LAUNCHER
-        with launcher.open("rb") as held:
+        continuation = arguments[5:]
+        remaining = arguments[8:]
+        reusable = bool(remaining and remaining[0].startswith(BOOT.SELECTION_LOCK_ARGUMENT + "="))
+        with contextlib.ExitStack() as resources:
+            held = resources.enter_context(launcher.open("rb"))
+            if reusable:
+                lock = resources.enter_context(BOOT._directory_descriptor(directory.parent))
+                os.set_inheritable(lock, True)
+                remaining = remaining[1:]
+                continuation = [*arguments[5:8], f"{BOOT.SELECTION_LOCK_ARGUMENT}={lock}", *remaining]
             with (mock.patch.object(BOOT, "__file__", f"/proc/self/fd/{held.fileno()}"),
                   mock.patch.object(BOOT, "private_directory", return_value=directory),
                   mock.patch.object(BOOT, "fetch", side_effect=AssertionError("reselected installer")),
+                  mock.patch.dict(BOOT.os.environ),
                   mock.patch.object(BOOT, "_exec_guided") as guided):
-                BOOT._continue_verified_installer(arguments[5:])
-                guided.assert_called_once_with(directory, arguments[7], arguments[8:], arguments[6])
-                self.assertEqual(held.tell(), 0)
-                self.assertFalse(os.get_inheritable(held.fileno()))
-                self.assertEqual(json.loads((directory / BOOT.SOURCE_EXECUTION).read_bytes()), {
+                receipt_path = directory / BOOT.SOURCE_EXECUTION
+                expected = {
                     "schema": "orbis.installer-source-execution.v1",
                     "selectionSha256": arguments[6], "channel": arguments[7],
                     "launcherSha256": BUILD.sha(launcher.read_bytes()),
-                })
-                with self.assertRaises(FileExistsError):
-                    BOOT._continue_verified_installer(arguments[5:])
-                self.assertEqual(guided.call_count, 1)
+                }
+                if reusable:
+                    pending = directory / ("." + BOOT.SOURCE_EXECUTION + ".pending")
+                    pending.write_bytes(BOOT._receipt_bytes(expected)[:20])
+                    pending.chmod(0o600)
+                BOOT._continue_verified_installer(continuation)
+                guided.assert_called_once_with(directory, arguments[7], remaining, arguments[6])
+                self.assertEqual(held.tell(), 0)
+                self.assertFalse(os.get_inheritable(held.fileno()))
+                self.assertEqual(json.loads(receipt_path.read_bytes()), expected)
+                if reusable:
+                    self.assertFalse(pending.exists())
+                    receipt = receipt_path.stat()
+                    BOOT._continue_verified_installer(continuation)
+                    self.assertEqual(guided.call_count, 2)
+                    self.assertEqual(BOOT._identity(receipt_path.stat()), BOOT._identity(receipt))
+                    sibling = directory / "scripts/orbis-install-ui.py"
+                    original = sibling.read_bytes()
+                    sibling.write_bytes(b"!" + original[1:])
+                    with self.assertRaisesRegex(ValueError, "Installer source differs"):
+                        BOOT._continue_verified_installer(continuation)
+                    sibling.write_bytes(original)
+                    receipt_path.write_bytes(b"X" + BOOT._receipt_bytes(expected)[1:])
+                    with self.assertRaisesRegex(ValueError, "Retained installer execution"):
+                        BOOT._continue_verified_installer(continuation)
+                    self.assertEqual(guided.call_count, 2)
+                else:
+                    with self.assertRaises(FileExistsError):
+                        BOOT._continue_verified_installer(continuation)
+                    self.assertEqual(guided.call_count, 1)
         return directory
 
     def test_explicit_unavailable_stable_never_selects_nightly_and_unattended_needs_channel(self):

@@ -565,6 +565,29 @@ def finish(workspace: Path) -> None:
     sync_directory(workspace.parent)
 
 
+def attest_recovery_host_copy(root, context, source, source_custody, expected_digest):
+    """Record the exact installed Host copy without restarting or replacing it."""
+    if os.geteuid() != 0 or source_custody is None:
+        raise ValueError('Recovery preparation requires root and verified installer execution custody')
+    with HOST.host_lock(root), SETUP.hold_source_selection(source, source_custody) as selection:
+        if selection['mode'] != 'release' or SETUP.installed_credentials_only(root, context):
+            return None
+        ready = preflight(root, context, source)
+        if ready['digest'] != expected_digest:
+            raise ValueError('The healthy installed Core differs from the selected recovery source')
+        verify_service(expected_digest, root, context)
+        files, unit = SETUP.source_files(source)
+        drivers = [source / name for name in ('orbis-host-service-setup.py', 'orbis-host-service-enable.py',
+                                               'orbis-host-service-upgrade.py')]
+        with SETUP._SetupSources(files, unit, drivers=drivers) as pinned:
+            SETUP.require_selection_files(source, selection, pinned, [*files, *drivers, unit])
+            expected = {'inventory': {file.name: SETUP._hash(pinned.body(file)) for file in files},
+                        'unitSha256': SETUP._hash(pinned.body(unit))}
+            receipt = SETUP.record_source_copy(root, context, selection, expected)
+            pinned.verify()
+            return receipt
+
+
 def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *, source_custody=None, retain=None, lock_fds=None) -> dict:
     if os.geteuid() != 0:
         raise ValueError("helper upgrade requires root privileges")

@@ -10,6 +10,7 @@ import {
   readOperationStatus,
   operationSnapshotAfter,
   operationAllowsDeparture,
+  operationControllerReady,
   operationIsWaiting,
   operationUsesSpace,
   operationShowsContent,
@@ -17,6 +18,14 @@ import {
   type OperationStatusTransport,
   ResetGenerationTracker,
 } from './operation-status';
+
+test('the maintenance responder cannot impersonate a ready controller', () => {
+  const actual = { status: 'ok', details: { queue: { status: 'up' } } };
+  expect(operationControllerReady(actual)).toBe(true);
+  expect(operationControllerReady({ ...actual, maintenance: true })).toBe(false);
+  expect(operationControllerReady({ status: 'ok' })).toBe(false);
+  expect(operationControllerReady({ status: 'ok', details: { queue: { status: 'down' } } })).toBe(false);
+});
 
 test('a reloaded operation releases its boot after a fresh matching success and idle authority', () => {
   const marker = { phase: 'booting', jobId: 'accepted', operation: 'update' };

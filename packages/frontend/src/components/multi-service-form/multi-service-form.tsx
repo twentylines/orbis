@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
+import { dynamicComposeSchemaYaml, type DynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
 import { IconArrowsDownUp, IconCloudDataConnection, IconPlus, IconServer, IconSettings, IconVariable, IconX } from '@tabler/icons-react';
 import { useForm } from 'react-hook-form';
 import { ComposeEditor } from './compose-editor';
@@ -18,12 +19,14 @@ import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import { deepClean } from '@/utils/objects';
 import { type } from 'arktype';
-import { parse } from 'yaml';
+import { readComposeYaml } from './compose-form-source';
 import { confirmDiscard } from '@/desktop/confirmation';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 
 type Props = {
   onSubmit?: (data: typeof dynamicComposeSchemaArk.infer) => void;
+  onSubmitYaml: (data: DynamicComposeSchemaYaml, source: string) => void;
+  initialYaml?: string;
   submitLabel?: string;
   submitting?: boolean;
 };
@@ -34,7 +37,10 @@ export type MultiServiceFormHandle = {
 
 const cleanSchema = type.pipe((d) => dynamicComposeSchemaArk.omit('schemaVersion')(deepClean(d)));
 
-export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(function MultiServiceForm({ onSubmit, submitLabel, submitting }, ref) {
+export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(function MultiServiceForm(
+  { onSubmit, onSubmitYaml, initialYaml, submitLabel, submitting },
+  ref,
+) {
   const { t } = useTranslation();
   const {
     services,
@@ -50,7 +56,8 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
     isDirty,
     setIsDirty,
   } = useMultiServiceStore();
-  const [composeEditorOpen, setComposeEditorOpen] = useState(false);
+  const [composeEditorOpen, setComposeEditorOpen] = useState(initialYaml !== undefined);
+  const [saveAsYaml, setSaveAsYaml] = useState(initialYaml !== undefined);
   const [composeData, setComposeData] = useState<{ value: string; format: 'yaml' | 'json'; error?: string }>({
     value: '',
     format: 'yaml',
@@ -186,6 +193,7 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
   };
 
   const handleSubmit = async (data: typeof dynamicComposeSchemaArk.infer) => {
+    if (composeEditorOpen || submitting) return;
     const dataWithVersion = { ...data, schemaVersion: 2 } as typeof dynamicComposeSchemaArk.infer;
     const valid = validate(dataWithVersion);
 
@@ -196,11 +204,59 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
     }
   };
 
+  const handleComposeSave = () => {
+    if (composeData.error || !composeData.value.trim() || submitting) return;
+    form.clearErrors();
+    if (composeData.format === 'json') {
+      const { services: draftServices, overrides } = JSON.parse(composeData.value) as typeof dynamicComposeSchemaArk.infer;
+      if (overrides?.length) {
+        toast.error('Switch to YAML to keep the architecture overrides.');
+        return;
+      }
+      updateFromJson(draftServices);
+      return;
+    }
+    try {
+      const source = readComposeYaml(composeData.value);
+      if (!saveAsYaml) {
+        setSaveAsYaml(updateFromYaml(source) === 'yaml-only');
+        return;
+      }
+      const parsed = dynamicComposeSchemaYaml(source);
+      if (parsed instanceof type.errors) {
+        toast.error(t('MULTI_SERVICE_YAML_INVALID_FORMAT'));
+        return;
+      }
+      if (Object.values(parsed.services).filter((service) => service['x-runtipi']?.is_main === true).length !== 1) {
+        toast.error('There must be exactly one main service.');
+        return;
+      }
+      JSON.stringify(parsed, (_key, value: unknown) => {
+        if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Compose numbers must be finite.');
+        return value;
+      });
+      onSubmitYaml(parsed, composeData.value);
+    } catch {
+      toast.error(t('MULTI_SERVICE_YAML_INVALID_FORMAT'));
+    }
+  };
+
   return (
     <form className="flex flex-col" onSubmit={form.handleSubmit(handleSubmit)}>
       <div className="service-compose-panel">
         {composeEditorOpen && (
-          <ComposeEditor initialFormat={composeData.format} onChange={(value, format, error) => setComposeData({ value, format, error })} />
+          <>
+            {saveAsYaml && <output className="service-compose-notice">Edit and save these Compose options in YAML.</output>}
+            <ComposeEditor
+              initialFormat={composeData.format}
+              initialYaml={initialYaml}
+              yamlOnly={saveAsYaml}
+              onChange={(value, format, error) => {
+                setComposeData({ value, format, error });
+                if (format === 'json') setSaveAsYaml(false);
+              }}
+            />
+          </>
         )}
         {!composeEditorOpen && (
           <div className="service-form-layout">
@@ -323,17 +379,11 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
           <Button
             className={clsx({ 'd-none': !composeEditorOpen })}
             type="button"
-            disabled={Boolean(composeData.error)}
-            onClick={() => {
-              form.clearErrors();
-              if (composeData.format === 'yaml') {
-                updateFromYaml(parse(composeData.value));
-              } else {
-                updateFromJson(JSON.parse(composeData.value).services);
-              }
-            }}
+            disabled={Boolean(composeData.error) || !composeData.value.trim() || submitting}
+            loading={saveAsYaml && submitting}
+            onClick={handleComposeSave}
           >
-            {t('SAVE')}
+            {saveAsYaml && composeData.format === 'yaml' ? (submitLabel ?? 'Save YAML') : t('SAVE')}
           </Button>
           <div
             className={clsx('text-muted small text-center', {
@@ -349,17 +399,22 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
               {composeData.format === 'yaml' ? t('MULTI_SERVICE_YAML_REFERENCE') : t('MULTI_SERVICE_JSON_REFERENCE')}
             </a>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              saveBeforeAction(setComposeEditorOpen)((v) => !v);
-            }}
-          >
-            <span className="d-flex align-items-center">{composeEditorOpen ? t('MULTI_SERVICE_BACK_TO_FORM') : 'Compose editor'}</span>
-          </Button>
+          {initialYaml === undefined && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void saveBeforeAction(() => {
+                  setComposeEditorOpen((open) => !open);
+                  setSaveAsYaml(false);
+                })();
+              }}
+            >
+              <span className="d-flex align-items-center">{composeEditorOpen ? t('MULTI_SERVICE_BACK_TO_FORM') : 'Compose editor'}</span>
+            </Button>
+          )}
         </div>
       </div>
     </form>

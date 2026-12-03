@@ -53,18 +53,21 @@ export class AppStoreFilesManager {
     return path.join(this.getRepoRoot(), appName);
   }
 
-  private async readUmbrelPackage(appUrn: AppUrn, directory: string) {
+  private async readUmbrelPackage(appUrn: AppUrn, directory: string, retainAssets = true) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const previousPath = path.join(appInstalledDir, 'config.json');
     const previous = (await this.filesystem.isFile(previousPath))
       ? await this.filesystem.readJsonFile<{ catalog_revision?: string; tipi_version?: number }>(previousPath)
       : null;
     const official = /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '');
-    return loadUmbrelPackage(directory, appUrn, previous ?? undefined, official);
+    return loadUmbrelPackage(directory, appUrn, previous ?? undefined, official, { retainAssets });
   }
 
-  private getUmbrelPackage(appUrn: AppUrn, directory: string) {
-    return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), () => this.readUmbrelPackage(appUrn, directory));
+  private getUmbrelMetadata(appUrn: AppUrn, directory: string) {
+    return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
+      const { info, compose } = await this.readUmbrelPackage(appUrn, directory, false);
+      return { info, compose };
+    });
   }
 
   private getAppStoreFolder() {
@@ -89,7 +92,8 @@ export class AppStoreFilesManager {
     const hasConfig = await this.filesystem.isFile(configPath);
 
     if (!hasConfig && (await this.filesystem.isFile(path.join(appDirectory, 'umbrel-app.yml')))) {
-      return (await this.getUmbrelPackage(appUrn, appDirectory)).info;
+      const { info } = await this.getUmbrelMetadata(appUrn, appDirectory);
+      return includeDescription ? info : { ...info, description: '' };
     }
 
     if (!hasConfig) {
@@ -150,7 +154,7 @@ export class AppStoreFilesManager {
       !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
       (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
     ) {
-      const app = await this.getUmbrelPackage(appUrn, appRepoDir);
+      const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
       if (!app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
       return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
     }
@@ -458,7 +462,7 @@ export class AppStoreFilesManager {
       !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
       (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
     ) {
-      return { path: path.join(appRepoDir, 'umbrel-app.yml'), content: (await this.getUmbrelPackage(appUrn, appRepoDir)).info };
+      return { path: path.join(appRepoDir, 'umbrel-app.yml'), content: (await this.getUmbrelMetadata(appUrn, appRepoDir)).info };
     }
 
     const configPath = path.join(appRepoDir, 'config.json');

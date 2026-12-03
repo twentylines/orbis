@@ -11,6 +11,11 @@ from unittest.mock import Mock, patch
 spec = importlib.util.spec_from_file_location("gate", Path(__file__).resolve().parents[1] / ".github/scripts/orbis-ota-release-gate.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+runtime_spec = importlib.util.spec_from_file_location(
+    "runtime", Path(__file__).resolve().parents[1] / "packages/backend/scripts/orbis-official-upgrade-runtime.py",
+)
+runtime = importlib.util.module_from_spec(runtime_spec)
+runtime_spec.loader.exec_module(runtime)
 SOURCE = "1" * 40
 ENV = {"GITHUB_SHA": SOURCE, "DRAFT_BRIDGE_TAG": "v0.9.2-beta.20", "DRAFT_TARGET_TAG": "v0.9.2-beta.21",
        "DRAFT_BRIDGE_RUN": "20", "DRAFT_TARGET_RUN": "21"}
@@ -45,6 +50,14 @@ def terminal(case, arch="amd64", env=ENV):
         result["stableChannelVerified"] = True
     if gate.requires_dashboard_reset(case, env["DRAFT_TARGET_TAG"]):
         result["dashboardResetVerified"] = True
+    if gate.requires_component_order(case, env["DRAFT_TARGET_TAG"]):
+        result["componentOrderVerified"] = True
+    if gate.requires_reload_document(case, env["DRAFT_TARGET_TAG"]):
+        result["targetProgress"]["reloadDocuments"] = {
+            name: {"application": 2, "maintenance": 4, "invalid": 0} for name in ("home", "updates")
+        }
+        result["targetProgress"]["acceptedReads"] = {"matched": 10, "missing": 0}
+        result["reloadReturnVerified"] = True
     return result
 
 
@@ -323,6 +336,54 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                         with self.assertRaisesRegex(gate.Refused, "dashboard reset"):
                             gate.validate_receipt(invalid, case)
 
+    def test_new_stable_upgrade_requires_component_order_for_both_architectures(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
+        field = "componentOrderVerified"
+        for arch in ("amd64", "arm64"):
+            case = gate.SAME_RUNTIME if arch == "amd64" else gate.SAME_RUNTIME + "-arm64"
+            report = terminal(gate.SAME_RUNTIME, arch, env)
+            approval = seal(case, report, env)
+            self.assertIs(approval[field], True)
+            for change in (None, False, 1):
+                with self.subTest(arch=arch, change=change):
+                    for valid, verify in ((report, lambda value: seal(case, value, env)),
+                                          (approval, lambda value: gate.validate_receipt(value, case))):
+                        invalid = dict(valid)
+                        if change is None:
+                            invalid.pop(field)
+                        else:
+                            invalid[field] = change
+                        with self.assertRaisesRegex(gate.Refused, "Sentinel and Core update order"):
+                            verify(invalid)
+        self.assertNotIn(field, seal(gate.STABLE_FRESH, env=env))
+        prior = dict(env, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13")
+        self.assertNotIn(field, seal(gate.SAME_RUNTIME, env=prior))
+
+    def test_new_stable_release_requires_both_reload_routes_and_the_return_to_orbis(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
+        for case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME + "-arm64", gate.SAME_RUNTIME_PUBLIC):
+            base = case.removesuffix("-arm64")
+            result = terminal(base, "amd64" if case == base else "arm64", env)
+            progress = result["targetProgress"]
+            witnessed = progress["reloadDocuments"]
+            receipt = seal(case, result, env)
+            self.assertIs(receipt["reloadDocumentVerified"], True)
+            for invalid in ({}, {"home": witnessed["home"]},
+                            {**witnessed, "updates": {**witnessed["updates"], "maintenance": 0}},
+                            {**witnessed, "home": {**witnessed["home"], "invalid": 1}}):
+                with self.subTest(case=case, evidence=invalid), self.assertRaisesRegex(gate.Refused, "reloads"):
+                    seal(case, {**result, "targetProgress": {**progress, "reloadDocuments": invalid}}, env)
+            for invalid in ({}, {"matched": 0, "missing": 0}, {"matched": 1, "missing": 1}):
+                with self.subTest(case=case, accepted=invalid), self.assertRaisesRegex(gate.Refused, "reloads"):
+                    seal(case, {**result, "targetProgress": {**progress, "acceptedReads": invalid}}, env)
+            with self.assertRaisesRegex(gate.Refused, "return to Orbis"):
+                seal(case, {**result, "reloadReturnVerified": False}, env)
+            del receipt["reloadDocumentVerified"]
+            with self.assertRaisesRegex(gate.Refused, "document reloads"):
+                gate.validate_receipt(receipt, case)
+        prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13")
+        self.assertNotIn("reloadDocumentVerified", seal(gate.SAME_RUNTIME, env=prior))
+
     def test_094_fresh_receipts_require_real_frozen_compose_ownership(self):
         env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.3", DRAFT_TARGET_TAG="v0.9.4")
         field = "frozenComposeOwnershipVerified"
@@ -533,6 +594,79 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             gate.promote(RUNS, None, Path("."), Path("."))
         self.assertEqual(gh.call_count, 1)
         self.assertEqual(gh.call_args.args[0], "api")
+
+
+class InstalledUpdateEvidenceTest(unittest.TestCase):
+    def test_document_probe_rejects_error_pages_and_mismatched_update_operations(self):
+        operation = "12345678-1234-4234-8234-123456789abc"
+        target = "v0.9.14"
+        binding = f'<main data-job-id="{operation}" data-target-tag="{target}">'.encode("ascii")
+        update = {"Content-Type": "text/html; charset=utf-8", "X-Orbis-Update": "1", "Cache-Control": "no-store"}
+        for status, headers, body, expected in (
+            (200, update, b"<!doctype html>" + binding, "maintenance"),
+            (200, update, binding.replace(b"v0.9.14", b"v0.9.15"), "invalid"),
+            (200, update, binding.replace(operation.encode("ascii"), b"unrelated"), "invalid"),
+            (502, update, binding, "invalid"),
+            (200, {**update, "Cache-Control": "public"}, binding, "invalid"),
+            (200, {**update, "Content-Type": "application/json"}, binding, "invalid"),
+            (200, {"Content-Type": "text/html"}, b"<!DOCTYPE html><html>", "application"),
+            (200, {"Content-Type": "text/html"}, b"Service unavailable", "invalid"),
+        ):
+            with self.subTest(expected=expected, status=status, headers=headers), patch.object(runtime, "HTTPConnection") as connect:
+                client = connect.return_value
+                response = client.getresponse.return_value
+                response.status = status
+                response.getheader.side_effect = headers.get
+                response.read.side_effect = lambda size: body[:size]
+                self.assertEqual(runtime.sample_reload_document("/updates", operation, target), expected)
+                client.request.assert_called_once_with("GET", "/updates",
+                                                      headers={"Accept": "text/html", "Cache-Control": "no-cache"})
+                client.close.assert_called_once()
+
+    def test_sampler_retains_full_protocol_and_rejects_invalid_progress(self):
+        validate = runtime.load("orbis-host-sentinel-observer").validate_progress
+        operation = "12345678-1234-4234-8234-123456789abc"
+        target = "v0.9.14"
+        job = {"id": operation, "targetTag": target, "state": "running"}
+        phases = (None, "preparing", "downloading", "updating-sentinel", "updating-host",
+                  "installing", "restarting", "starting", "verifying", "recovering")
+        with patch.object(runtime, "run", return_value="42"), patch.object(runtime, "http") as http:
+            for phase in phases:
+                with self.subTest(phase=phase):
+                    http.return_value = ({"version": 1, "job": {**job, "phase": phase}}, [])
+                    self.assertEqual(runtime.sample_progress(target, validate), ("42", (operation, phase), None))
+
+            download = {"schema": "orbis.download-progress.v1", "phase": "downloading", "currentBytes": 18, "totalBytes": 42,
+                        "totalKnown": True, "alreadyCached": False, "layersComplete": 1, "layersTotal": 2, "updatedAt": 1200}
+            running = {**job, "phase": "downloading", "download": download}
+            http.return_value = ({"version": 1, "job": running}, [])
+            self.assertEqual(runtime.sample_progress(target, validate), ("42", (operation, "downloading"), None))
+            self.assertEqual(runtime.sample_progress("v0.9.15", validate), ("42", None, "no-matching-job"))
+            for invalid in ({**job, "phase": "other"}, {**job, "phase": None, "unexpected": True},
+                            {**running, "download": {**download, "currentBytes": 43}}):
+                http.return_value = ({"version": 1, "job": invalid}, [])
+                self.assertEqual(runtime.sample_progress(target, validate), (None, None, "unverified-progress-response"))
+
+    def test_sequential_install_requires_the_exact_observed_sentinel_release(self):
+        previous = {"sourceCommit": "1" * 40, "sha256": "a" * 64, "version": "0.1.0-dev.27"}
+        target = {"sourceCommit": "2" * 40, "sha256": "b" * 64, "version": "0.1.0-dev.28"}
+        journal = {
+            "staged": {"original": {"sentinel": {"release": previous}}},
+            "sentinel-intent": {}, "sentinel-ready": {"observed": {"release": target}},
+            "integration-ready": {"observed": {"release": target}},
+            "host-intent": {}, "host-ready": {"collector": {"release": target}},
+            "core-intent": {}, "core-ready": {}, "complete": {"sentinel": {"release": target}},
+        }
+        runtime.verify_component_order(journal, previous, target)
+        with self.assertRaisesRegex(runtime.Refused, "installed-component-order-refused"):
+            runtime.verify_component_order({key: value for key, value in journal.items() if key != "sentinel-ready"}, previous, target)
+        with self.assertRaisesRegex(runtime.Refused, "installed-component-order-refused"):
+            runtime.verify_component_order({"core-intent": journal["core-intent"], **journal}, previous, target)
+        with self.assertRaisesRegex(runtime.Refused, "installed-component-release-refused"):
+            runtime.verify_component_order({**journal, "sentinel-ready": {"observed": {"release": {**target, "sha256": "0" * 64}}}},
+                                           previous, target)
+        with self.assertRaisesRegex(runtime.Refused, "installed-component-release-refused"):
+            runtime.verify_component_order(journal, target, target)
 
 
 if __name__ == "__main__":

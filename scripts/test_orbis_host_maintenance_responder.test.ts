@@ -34,6 +34,34 @@ test('root active state wins; unavailable authority remains checking', async () 
   ).toEqual({ state: 'checking' });
 });
 
+test('the private route probe authenticates the bound responder without granting controls', async () => {
+  const binding = [progress.job.id, progress.job.targetTag, 'a'.repeat(64)].join(':');
+  const challenge = 'b'.repeat(64);
+  const server = createMaintenanceServer({ coreProgressBinding: binding, privateProbe: challenge });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  );
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No fixture port');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const probe = `${origin}/_orbis/private-update-readiness`;
+  const headers = { 'X-Orbis-Private-Update-Probe': challenge };
+  expect((await fetch(probe, { method: 'HEAD' })).status).toBe(404);
+  expect((await fetch(probe, { method: 'HEAD', headers: { 'X-Orbis-Private-Update-Probe': 'c'.repeat(64) } })).status).toBe(404);
+  expect((await fetch(probe, { method: 'POST', headers })).status).toBe(404);
+  expect((await fetch(`${probe}?state=draining`, { method: 'HEAD', headers })).status).toBe(404);
+  const ready = await fetch(probe, { method: 'HEAD', headers });
+  expect(ready.status).toBe(204);
+  expect(ready.headers.get('Cache-Control')).toBe('no-store');
+  expect((await fetch(`${origin}/_orbis/responder-readiness?state=draining`, { method: 'POST' })).status).toBe(204);
+  expect((await fetch(probe, { method: 'HEAD', headers })).status).toBe(503);
+});
+
 test('only authentication, recovery, health and sanitized status bypass active maintenance', () => {
   for (const [method, pathname] of [
     ['GET', '/api/user-context'],
@@ -273,9 +301,22 @@ test('progress socket transport enforces a body cap, absolute deadline and stabl
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
   const socket = path.join(directory, 'host.sock');
   let mode = 'valid';
+  const routes: (string | undefined)[] = [];
   const server = http.createServer((request, response) => {
     expect(request.method).toBe('GET');
-    expect(request.url).toBe('/v1/core-operation/progress');
+    routes.push(request.url);
+    if (request.url === '/v2/core-operation/progress' && mode === 'legacy') {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.url === '/v2/core-operation/progress' && mode === 'old-worker') {
+      response.writeHead(400).end('{"error":"Unavailable"}');
+      return;
+    }
+    if (request.url === '/v2/core-operation/progress' && mode === 'unavailable') {
+      response.writeHead(503).end();
+      return;
+    }
     if (mode === 'oversized') {
       response.end(' '.repeat(16385));
       return;
@@ -302,6 +343,19 @@ test('progress socket transport enforces a body cap, absolute deadline and stabl
   await expect(coreProgressSocketIdentity(socket)).rejects.toThrow();
   await fs.chmod(socket, 0o600);
   expect(await readRootCoreProgress({ socket, identity })).toEqual(progress);
+  expect(routes.splice(0)).toEqual(['/v2/core-operation/progress']);
+  mode = 'legacy';
+  expect(await readRootCoreProgress({ socket, identity })).toEqual(progress);
+  expect(routes.splice(0)).toEqual(['/v2/core-operation/progress', '/v1/core-operation/progress']);
+  mode = 'old-worker';
+  await expect(readRootCoreProgress({ socket, identity })).rejects.toThrow();
+  expect(routes.splice(0)).toEqual(['/v2/core-operation/progress']);
+  expect(await readRootCoreProgress({ socket, identity, legacyObserver: true })).toEqual(progress);
+  expect(routes.splice(0)).toEqual(['/v2/core-operation/progress', '/v1/core-operation/progress']);
+  mode = 'unavailable';
+  await expect(readRootCoreProgress({ socket, identity, legacyObserver: true })).rejects.toThrow();
+  expect(routes.splice(0)).toEqual(['/v2/core-operation/progress']);
+  mode = 'valid';
   let reads = 0;
   await expect(readRootCoreProgress({ socket, identity: async () => String(reads++) })).rejects.toThrow();
   mode = 'oversized';
@@ -321,7 +375,7 @@ test('bound maintenance progress follows the same worker during Host downtime', 
   let worker = progress;
   const unix = http.createServer((request, response) => {
     expect(request.method).toBe('GET');
-    expect(request.url).toBe('/v1/core-operation/progress');
+    expect(request.url).toBe('/v2/core-operation/progress');
     response.end(JSON.stringify(worker));
   });
   await new Promise<void>((resolve) => unix.listen(socket, resolve));

@@ -2,7 +2,7 @@ import { readDownloadProgress } from '@/desktop/download-progress';
 import { formatBackupBytes } from '@/modules/system-backups/contracts';
 import { RecoveryProgressBar } from './recovery-progress';
 
-export function UpdateDownloadProgress({ value }: { value: unknown }) {
+export function UpdateDownloadProgress({ value, lastReported = false }: { value: unknown; lastReported?: boolean }) {
   const download = readDownloadProgress(value);
   if (!download) return null;
   const complete = download.phase === 'complete';
@@ -13,7 +13,13 @@ export function UpdateDownloadProgress({ value }: { value: unknown }) {
       : download.totalBytes
         ? (download.currentBytes / download.totalBytes) * 100
         : undefined;
-  const label = complete ? 'Download complete' : download.phase === 'extracting' ? 'Unpacking update' : 'Downloading update';
+  const label = lastReported
+    ? 'Last confirmed download'
+    : complete
+      ? 'Download complete'
+      : download.phase === 'extracting'
+        ? 'Unpacking update'
+        : 'Downloading update';
   return (
     <div className="recovery-progress update-download-progress" aria-live="polite">
       <div className="recovery-progress-heading">

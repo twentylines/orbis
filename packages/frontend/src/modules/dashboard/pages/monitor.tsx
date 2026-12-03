@@ -31,6 +31,7 @@ import {
   MonitorChartLink,
   MonitorWorkspace,
   monitorMetricForHash,
+  monitorPerformanceResource,
   monitorSections,
   monitorSection,
   sectionForHash,
@@ -114,7 +115,7 @@ function ServerMonitor() {
   };
   const selectedRange = searchParams.get('range');
   const range: MetricHistoryRange = selectedRange && Object.hasOwn(metricHistoryRanges, selectedRange) ? (selectedRange as MetricHistoryRange) : '1h';
-  const history = useMetricHistory(range);
+  const history = useMetricHistory(range, section === 'performance' && monitorPerformanceResource(requestedMetric, location.hash) !== 'gpu');
   const telemetry = useQuery(telemetryOptions(visible, telemetryPath, selectedId));
   const sample = telemetry.data;
   const cpuPercent = hostCpuPercent(sample?.cpu);

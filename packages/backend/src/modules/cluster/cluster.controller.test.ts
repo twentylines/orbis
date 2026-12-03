@@ -7,19 +7,22 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
 import { ClusterController } from './cluster.controller';
+import { ClusterPlatformAccessController, ClusterPlatformAccessService } from './cluster-platform-access';
 import { ClusterService } from './cluster.service';
 import { ClusterStateService } from './cluster-state.service';
 
 describe('cluster installation authorization', () => {
   let app: INestApplication;
   const cluster = mock<ClusterService>();
+  const platform = mock<ClusterPlatformAccessService>();
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [ClusterController],
+      controllers: [ClusterController, ClusterPlatformAccessController],
       providers: [
         AuthGuard,
         HostUpdatesGuard,
         { provide: ClusterService, useValue: cluster },
+        { provide: ClusterPlatformAccessService, useValue: platform },
         { provide: ClusterStateService, useValue: mock<ClusterStateService>() },
         { provide: LoggerService, useValue: mock<LoggerService>() },
       ],
@@ -42,6 +45,22 @@ describe('cluster installation authorization', () => {
     cluster.pair.mockReset();
   });
   const payload = { action: 'install-app', payload: { urn: 'tools:target', form: { port: 18765 } } };
+
+  it('keeps paired private app readbacks restricted to dashboard sessions and uncached', async () => {
+    const base = request(app.getHttpServer());
+    const path = '/cluster/platform-access/apps';
+    const expected = { version: 1, servers: {} } as const;
+    platform.paired.mockResolvedValue(expected);
+    expect((await base.get(path)).status).toBe(401);
+    expect((await base.get(path).set('Authorization', 'Bearer cli')).status).toBe(403);
+    expect((await base.get(path).set('Authorization', 'Bearer forward')).status).toBe(401);
+    expect(platform.paired).not.toHaveBeenCalled();
+    const response = await base.get(path).set('Authorization', 'Bearer guest').set('Host', 'dashboard.fixture-tailnet.ts.net');
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.body).toEqual(expected);
+    expect(platform.paired).toHaveBeenCalledWith('http://dashboard.fixture-tailnet.ts.net');
+  });
 
   it.each(['invite', 'pair'])('protects new %s trust with operator session, same origin and exact actor forwarding', async (action) => {
     const body =

@@ -69,6 +69,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
         predicate: ({ queryKey }) => {
           const id = queryKey[0];
           if (batch.tasks && (id === 'tasks' || id === 'app-job')) return true;
+          if (batch.app && id === 'orbis-platform-access' && queryKey[1] === 'apps') return true;
           if (batch.context && id && typeof id === 'object' && '_id' in id && id._id === 'appContext') return true;
           return batch.app && appEventAffectsQuery(queryKey, batch.urns, batch.catalogue, batch.reconnect, batch.changedDetails);
         },

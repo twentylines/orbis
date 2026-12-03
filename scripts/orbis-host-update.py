@@ -47,7 +47,7 @@ NO_BACKUP_JOURNAL_SCHEMA = "orbis.update-no-backup.v1"
 TERMINAL_STAGES = {"complete", "rolled-back", "aborted"}
 FAILURE_MESSAGES = {**SNAPSHOT.FAILURE_MESSAGES, "recovery-required": "This update has no automatic data backup. Preserve its state for local recovery review.", "source-bootstrap-preservation-unsupported": "The source controller cannot safely restart with its current network, cache and TLS state. Review the source bootstrap before updating.", "controller-preservation-unsupported": "This Orbis version cannot be installed with the current updater. Choose a newer version."}
 FAILURE_STAGES = {"preparing", "downloading", "pulled", "stopping", "stopped", "snapshotting", "snapshot-ready", "handoff-ready", "staged"}
-PROGRESS_PHASES = {"restarting", "verifying"}
+PROGRESS_PHASES = {"restarting", "starting", "verifying"}
 DOWNLOAD_SCHEMA = "orbis.download-progress.v1"
 DOWNLOAD_LIMIT = 2**53 - 1
 PULL_TIMEOUT = 30 * 60
@@ -89,6 +89,7 @@ class DownloadProgress:
         self.finished = False
         self.up_to_date = False
         self.succeeded = False
+        self.extracting = False
         self.expected_reference = expected_reference
 
     def emit(self, *, force=False):
@@ -98,12 +99,18 @@ class DownloadProgress:
         self.last_sample = now
         layers = list(self.layers.values())
         current = sum(layer["current"] for layer in layers)
-        known = (bool(layers or (self.finished and self.up_to_date)) and all(layer["total"] is not None for layer in layers)
-                 and (not self.finished or all(layer["downloaded"] for layer in layers)))
+        # The Engine can announce more layers at any point during the pull.
+        # An aggregate for the layers seen so far is not the image transfer total.
+        known = (self.finished and bool(layers or self.up_to_date)
+                 and all(layer["downloaded"] and layer["total"] is not None for layer in layers))
         total = sum(layer["total"] for layer in layers) if known else None
         if current > DOWNLOAD_LIMIT or (total is not None and total > DOWNLOAD_LIMIT):
             raise ValueError("Docker download counters exceed the supported limit")
-        phase = "complete" if self.finished else "extracting" if layers and all(layer["downloaded"] for layer in layers) else "downloading"
+        phase = "downloading"
+        if self.finished:
+            phase = "complete"
+        elif self.extracting and all(layer["downloaded"] for layer in layers):
+            phase = "extracting"
         value = {"schema": DOWNLOAD_SCHEMA, "phase": phase, "currentBytes": current, "totalBytes": total,
                  "totalKnown": known, "alreadyCached": self.finished and (all(layer["cached"] for layer in layers) if layers else self.up_to_date),
                  "layersComplete": sum(layer["complete"] for layer in layers), "layersTotal": len(layers)}
@@ -155,6 +162,8 @@ class DownloadProgress:
             layer["downloaded"] = True
             if layer["total"] is not None:
                 layer["current"] = layer["total"]
+            if status == "Extracting":
+                self.extracting = True
             if status == "Pull complete":
                 layer["complete"] = True
         self.emit()
@@ -885,17 +894,14 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
                 record.update(schema=NO_BACKUP_JOURNAL_SCHEMA, backupPolicy='none')
         write_journal(snapshot, record)
         try:
-            record["stage"] = "downloading"
-            write_journal(snapshot, record)
-            def publish_download(progress):
-                record["download"] = progress
+            if not prepared_image_matches(context, target, root, prepared_image_id):
+                record["stage"] = "downloading"
                 write_journal(snapshot, record)
-            if prepared_image_matches(context, target, root, prepared_image_id):
-                cached = DownloadProgress(publish_download)
-                cached.succeeded = True
-                cached.up_to_date = True
-                cached.finish()
-            else:
+
+                def publish_download(progress):
+                    record["download"] = progress
+                    write_journal(snapshot, record)
+
                 pull_verified_image(context, target, root, publish_download)
             record["stage"] = "pulled"
             write_journal(snapshot, record)
@@ -946,10 +952,10 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
                     raise ValueError("update progress does not match the staged target")
                 record["progressPhase"] = phase
                 write_journal(snapshot, record)
-            publish_progress("restarting")
             if record.get("backupScope") == CONTROLLER.SCOPE:
                 scoped_runtime.start_target(progress=publish_progress)
             else:
+                publish_progress("starting")
                 start_core(root, context)
                 publish_progress("verifying")
             core = HOST.current_core(root, context)

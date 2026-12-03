@@ -17,6 +17,7 @@ export function storeCataloguePositionMotion(reduced: boolean, visible: boolean)
 
 export function StoreCatalogue({
   apps,
+  inactive = false,
   canInstall = false,
   installedApps,
   pendingApps,
@@ -25,6 +26,7 @@ export function StoreCatalogue({
   lastElementRef,
 }: {
   apps: AppInfoSimple[];
+  inactive?: boolean;
   canInstall?: boolean;
   installedApps?: ReadonlySet<string>;
   pendingApps?: ReadonlySet<string>;
@@ -34,7 +36,7 @@ export function StoreCatalogue({
 }) {
   const reduced = Boolean(useReducedMotion());
   const visible = useWindowVisible();
-  const layoutMotion = storeCataloguePositionMotion(reduced, visible);
+  const layoutMotion = { ...storeCataloguePositionMotion(reduced || inactive, visible), ...(inactive ? { layout: false as const } : {}) };
   const tiles = apps.map((app, index) => (
     <motion.div key={app.urn} {...layoutMotion} ref={index === apps.length - 1 ? lastElementRef : null} className="orbis-store-grid-item">
       <StoreTile
@@ -53,7 +55,9 @@ export function StoreCatalogue({
 
   return (
     <LayoutGroup id="store-catalogue">
-      <div className="orbis-store-grid">{tiles}</div>
+      <div className="orbis-store-grid" inert={inactive || undefined}>
+        {tiles}
+      </div>
     </LayoutGroup>
   );
 }

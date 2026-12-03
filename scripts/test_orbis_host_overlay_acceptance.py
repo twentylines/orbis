@@ -109,6 +109,36 @@ class OverlayAcceptanceTests(unittest.TestCase):
         self.assertFalse((self.state / 'core-overlays').exists())
         self.runtime.prepare_overlay.assert_not_called()
 
+    def test_private_dashboard_is_bound_to_acceptance_and_returns_before_abort(self):
+        handoff = {'kind': 'dedicated', 'responderPort': 731}
+        def switch(root, context, record, responder, *, release):
+            self.assertEqual((root, context), (self.root, 'fixture'))
+            self.assertEqual(responder['Id'], self.responder['Id'])
+            self.events.append('private-release' if release else 'private-update')
+        with mock.patch.object(M.DISCOVERY, 'capture_dashboard_handoff', return_value=handoff), \
+                mock.patch.object(M.DISCOVERY, 'switch_dashboard_handoff', side_effect=switch):
+            record = self.begin()
+            self.assertEqual(record['tailnetDashboard'], handoff)
+            self.assertIn('tailnetDashboardSha256', self.overlay.receipt(record))
+            changed = {**record, 'tailnetDashboard': {**handoff, 'responderPort': 732}}
+            with self.assertRaisesRegex(ValueError, 'protected recovery'):
+                self.overlay.private_dashboard(changed)
+            self.overlay.ready(self.identifier)
+            self.overlay.abort(self.identifier)
+        self.assertEqual(self.events[:3], ['private-update', 'private-update', 'private-release'])
+        self.assertEqual([event[0] for event in self.events[3:]], ['update', 'stop'])
+
+    def test_private_dashboard_release_failure_keeps_the_responder_running(self):
+        with mock.patch.object(M.DISCOVERY, 'capture_dashboard_handoff', return_value={'kind': 'stock'}), \
+                mock.patch.object(M.DISCOVERY, 'switch_dashboard_handoff',
+                                  side_effect=[None, ValueError('pending private gateway')]):
+            record = self.begin()
+            with self.assertRaisesRegex(ValueError, 'pending private gateway'):
+                self.overlay.abort(self.identifier)
+        self.assertEqual(self.overlay.receipt(record)['phase'], 'abort-approved')
+        self.assertTrue(self.responder['State']['Running'])
+        self.assertEqual(self.events, [])
+
     def test_older_acceptance_still_requires_the_exact_original_start_after_a_reboot(self):
         with mock.patch.object(M, 'boot_identity', side_effect=FileNotFoundError):
             record = self.begin()

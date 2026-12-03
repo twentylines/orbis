@@ -150,10 +150,10 @@ export function ClusterConnection() {
   const connectionState = restartingServer ? 'update-offline' : updating ? (updateOffline ? 'update-offline' : 'updating') : status;
   const label = restartingServer
     ? 'Restarting server'
-    : updating
-      ? updateOffline
-        ? coreUpdateTitle('offline', watch?.operation)
-        : coreUpdateTitle('updating', watch?.operation)
+    : updating && watch
+      ? watch.progressUnavailable
+        ? 'Reconnecting'
+        : coreUpdateTitle(watch.phase, watch.operation)
       : status === 'connected'
         ? address || 'Address unavailable'
         : status === 'connecting'

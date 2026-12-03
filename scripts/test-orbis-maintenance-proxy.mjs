@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, test } from 'node:test';
 import http from 'node:http';
+import { runInNewContext } from 'node:vm';
 import { createMaintenanceServer, proxyToOrbis } from './orbis-host-maintenance-responder.mjs';
 
 const servers = [];
@@ -55,6 +57,238 @@ test('an unbound responder cannot be put into drain mode', async () => {
   const gateway = await listen(createMaintenanceServer());
   const response = await fetch(`http://127.0.0.1:${gateway}/_orbis/responder-readiness?state=draining`, { method: 'POST' });
   assert.equal(response.status, 404);
+});
+
+test('refresh loads the bound update without Orbis and returns only to verified Main', { timeout: 3000 }, async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const targetTag = 'v0.9.2-beta.19';
+  let job;
+  let operationReady = false;
+  let queueReady = false;
+  let restartOnProgress = false;
+  let workspaceReady = true;
+  let legacyStatus = false;
+  const download = {
+    schema: 'orbis.download-progress.v1',
+    phase: 'downloading',
+    currentBytes: 2048,
+    totalBytes: null,
+    totalKnown: false,
+    alreadyCached: false,
+    layersComplete: 0,
+    layersTotal: 2,
+    updatedAt: 1700000000,
+  };
+  const upstream = await listen(
+    http.createServer((request, response) => {
+      if (request.url === '/api/system/operation-status?client=1') {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify(legacyStatus ? { state: 'idle' } : { version: 1, status: { state: 'idle' }, resetGeneration: null }));
+      } else if (request.url === '/api/health') {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify(queueReady ? { status: 'ok', details: { queue: { status: 'up' } } } : { status: 'ok', maintenance: true }));
+      } else {
+        assert.equal(request.headers.cookie, 'session=fixture');
+        if (!workspaceReady) return response.writeHead(503).end();
+        response.setHeader('content-type', 'text/html');
+        response.end('<!doctype html><title>Normal Orbis</title>');
+      }
+    }),
+  );
+  const gateway = await listen(
+    createMaintenanceServer({
+      coreProgressBinding: `${id}:${targetTag}:${'a'.repeat(64)}`,
+      readState: async () => {
+        if (!operationReady) throw Error('Host temporarily unavailable');
+        return { state: 'idle' };
+      },
+      readProgress: async () => {
+        if (restartOnProgress) queueReady = false;
+        return { version: 1, job };
+      },
+      readWorkerProgress: async () => {
+        throw Error('No worker yet');
+      },
+      upstream: { hostname: '127.0.0.1', port: upstream },
+    }),
+  );
+  const base = `http://127.0.0.1:${gateway}`;
+  const pageUrl = `${base}/dashboard/settings?tab=updates`;
+  const page = await fetch(pageUrl, { headers: { accept: 'text/html' } });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  const html = await page.text();
+  const [, script] = html.match(/<script>([\s\S]+)<\/script>/);
+  const [, style] = html.match(/<style>([\s\S]+)<\/style>/);
+  const policy = page.headers.get('content-security-policy');
+  for (const [directive, source] of [
+    ['script', script],
+    ['style', style],
+  ]) {
+    assert(policy.includes(`${directive}-src 'sha256-${createHash('sha256').update(source).digest('base64')}'`));
+  }
+  assert.match(html, /Checking update progress/);
+  assert.match(html, /id="sentinel"[^>]*>Open Sentinel<\/a>/);
+  const head = await fetch(pageUrl, { method: 'HEAD', headers: { accept: 'text/html' } });
+  assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(html)));
+  assert.equal(await head.text(), '');
+
+  const reloadPage = async () => (await fetch(pageUrl, { headers: { accept: 'text/html', cookie: 'session=fixture' } })).text();
+  operationReady = true;
+  assert.match(await reloadPage(), /data-job-id=/, 'An idle Host alone cannot return a browser to an unready controller');
+  job = { id, targetTag, state: 'running', phase: 'starting' };
+  queueReady = true;
+  assert.match(await reloadPage(), /data-job-id=/, 'An active bound update must survive a manual refresh even when the old controller can answer');
+  job = null;
+  assert.match(await reloadPage(), /data-job-id=/, 'Missing bound progress cannot return a browser to Orbis');
+  const unverifiedHead = await fetch(pageUrl, { method: 'HEAD', headers: { accept: 'text/html', cookie: 'session=fixture' } });
+  assert.equal(unverifiedHead.headers.get('x-orbis-update'), '1', 'Automatic reload must also wait for bound terminal progress');
+  job = { id, targetTag, state: 'complete', phase: null };
+  restartOnProgress = true;
+  assert.match(await reloadPage(), /data-job-id=/, 'Controller health must be verified after the bound job reaches a terminal state');
+  restartOnProgress = false;
+  queueReady = true;
+  job = { id, targetTag, state: 'failed', phase: null };
+  assert.match(await reloadPage(), /Normal Orbis/, 'An idle and healthy controller remains accessible after a verified failed update');
+  job = undefined;
+  operationReady = false;
+  queueReady = false;
+
+  const storageSlot = 'orbis-operation-continuity-v1';
+  const sentinelKey = 'orbis-update-sentinel-portal-v1';
+  const marker = JSON.stringify({ version: 1, jobId: id, targetTag, operation: 'update' });
+  const storage = new Map([
+    [storageSlot, marker],
+    [sentinelKey, 'https://sentinel.example:8443/sentinel/recovery/'],
+  ]);
+  const elements = {
+    main: { dataset: { jobId: id, targetTag } },
+    h1: { textContent: 'Updating Orbis' },
+    '#status': { textContent: 'Checking update progress' },
+    '#detail': {},
+    progress: { hidden: true },
+    '#sentinel': { hidden: true },
+  };
+  const nextPoll = () => Promise.withResolvers();
+  let scheduled = nextPoll();
+  const reopened = Promise.withResolvers();
+  const events = new Map();
+  const deadlines = new Set();
+  const pollDelays = [];
+  let now = 0;
+  const noop = () => undefined;
+  runInNewContext(script, {
+    document: { querySelector: (selector) => elements[selector], addEventListener: noop, visibilityState: 'visible' },
+    window: { addEventListener: (type, listener) => events.set(type, listener) },
+    location: { hostname: 'orbis.example', href: pageUrl, reload: () => reopened.resolve() },
+    sessionStorage: { getItem: (key) => storage.get(key) ?? null, removeItem: (key) => storage.delete(key) },
+    fetch: (url, options) => fetch(new URL(url, base), { ...options, headers: { ...options.headers, cookie: 'session=fixture' } }),
+    setTimeout(run, delay) {
+      if (delay === 2500) {
+        const deadline = { run };
+        deadlines.add(deadline);
+        return deadline;
+      }
+      pollDelays.push(delay);
+      scheduled.resolve(run);
+    },
+    clearTimeout: (handle) => deadlines.delete(handle),
+    URL,
+    Date: { now: () => now },
+    AbortController,
+    AbortSignal: {},
+  });
+  async function advance(event) {
+    const run = await scheduled.promise;
+    scheduled = nextPoll();
+    run();
+    if (event) events.get(event)({ type: event });
+    await scheduled.promise;
+  }
+  await scheduled.promise;
+  assert.equal(elements['#status'].textContent, 'Checking update progress');
+  assert.equal(elements['#sentinel'].href, storage.get(sentinelKey));
+  assert.equal(elements['#sentinel'].hidden, true);
+
+  job = { id, targetTag, state: 'running', phase: 'downloading', download };
+  await advance();
+  assert.equal(elements['#detail'].textContent, '2.0 KiB downloaded');
+  assert.equal(elements.progress.hidden, true);
+  job.download = { ...download, totalBytes: 8192, totalKnown: true };
+  await advance();
+  assert.equal(elements['#detail'].textContent, '2.0 KiB of 8.0 KiB downloaded');
+  assert.equal(elements.progress.hidden, false);
+  assert.equal(elements.progress.value, 2048);
+  assert.equal(elements.progress.max, 8192);
+  const confirmedDownload = job;
+  job = null;
+  await advance('online');
+  assert.equal(pollDelays.at(-1), 0);
+  assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
+  assert.equal(elements['#detail'].textContent, 'The last confirmed status was “Downloading files”. 2.0 KiB of 8.0 KiB downloaded');
+  assert.equal(elements.progress.hidden, false);
+  assert.equal(elements.progress.value, 2048);
+  assert.equal(deadlines.size, 0);
+  now = 14_999;
+  await advance();
+  assert.equal(elements['#sentinel'].hidden, true);
+  now = 15_000;
+  await advance();
+  assert.equal(elements['#sentinel'].hidden, false);
+  job = confirmedDownload;
+  job.download = { ...job.download, currentBytes: 8192, phase: 'extracting' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Extracting update files');
+  assert.equal(elements.progress.hidden, true);
+  assert.equal(elements['#sentinel'].hidden, true);
+  job = { id, targetTag, state: 'failed', phase: null };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Update needs attention');
+  assert.equal(elements['#sentinel'].hidden, false);
+  job = { id, targetTag, state: 'running', phase: 'updating-sentinel' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Updating Sentinel');
+  assert.equal(elements.progress.hidden, true);
+  job = { id, targetTag, state: 'running', phase: 'updating-host' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Updating Orbis Host');
+  assert.equal(elements.progress.hidden, true);
+  job = { id, targetTag, state: 'running', phase: 'starting' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Starting Orbis');
+  assert.equal(storage.get(storageSlot), marker);
+
+  operationReady = true;
+  queueReady = true;
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Starting Orbis');
+  assert.equal(storage.get(storageSlot), marker);
+  job = null;
+  await advance('online');
+  assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
+  assert.equal(storage.get(storageSlot), marker);
+  operationReady = false;
+  queueReady = false;
+  job = { id, targetTag, state: 'complete', phase: null };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Checking whether Orbis is ready');
+  assert.equal(storage.get(storageSlot), marker);
+  operationReady = true;
+  await advance();
+  assert.equal(storage.get(storageSlot), marker);
+
+  queueReady = true;
+  workspaceReady = false;
+  await advance();
+  assert.equal(storage.get(storageSlot), marker);
+  assert.match(await reloadPage(), /data-job-id=/, 'A failed upstream navigation must still display the bound progress page');
+  workspaceReady = true;
+  legacyStatus = true;
+  (await scheduled.promise)();
+  await reopened.promise;
+  assert.equal(storage.has(storageSlot), false);
+  const returning = await fetch(pageUrl, { headers: { accept: 'text/html', cookie: 'session=fixture' } });
+  assert.match(await returning.text(), /Normal Orbis/);
 });
 
 test('idle SSE outlives the ordinary timeout and client disconnect closes upstream', { timeout: 3000 }, async () => {

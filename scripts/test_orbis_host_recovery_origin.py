@@ -54,6 +54,102 @@ ENTRIES = {name: {'name': name, 'address': ':' + port} for name, port in (
 
 
 class IngressTests(unittest.TestCase):
+    def test_tailnet_https_worker_checks_trust_and_pin_without_resolving_the_tailnet(self):
+        origin = 'https://recovery.example.ts.net:9443'
+        root = {'origin': origin, 'prove': False}
+        leaf = b'tailnet fixture certificate'
+        trust = {'certificateSha256': P.digest(leaf)}
+        with (mock.patch.object(P.ssl, 'create_default_context') as create_context,
+              mock.patch.object(P.http.client, 'HTTPSConnection') as connect,
+              mock.patch.object(P.socket, 'create_connection') as socket_connect):
+            for changes in ({}, {'localTls': {'ca': 'wrong', **trust}},
+                            {'tailscaleTls': {'certificateSha256': 'wrong'}},
+                            {'tailscaleTls': trust, 'origin': ORIGIN_URL}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    P._https_worker({**root, **changes})
+            create_context.assert_not_called()
+            connection = connect.return_value
+            connection.connect.side_effect = lambda: connection._create_connection(('recovery.example.ts.net', 9443), 5, None)
+            connection.sock.getpeercert.return_value = leaf
+            binding = '__Host-orbis-sentinel-binding=' + 'a' * 43
+            options = P.canonical({'password': True, 'recoveryKey': True, 'passkey': False,
+                                   'totp': {'password': False, 'passkey': False}})
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [b'page', options]
+            response.getheaders.side_effect = [[('Set-Cookie', binding + '; Path=/; Secure; HttpOnly; SameSite=Strict')], []]
+            self.assertEqual(P._https_worker({**root, 'tailscaleTls': trust}),
+                             {**trust, 'optionsSha256': P.digest(options)})
+            create_context.assert_called_once_with()
+            connect.assert_called_once_with('recovery.example.ts.net', 9443, context=create_context.return_value, timeout=5)
+            self.assertEqual(socket_connect.call_args_list, [mock.call(('127.0.0.2', 9443), 5, None)] * 2)
+            connection.request.reset_mock()
+            connection.sock.getpeercert.return_value = b'other trusted certificate'
+            with self.assertRaises(ValueError):
+                P._https_worker({**root, 'tailscaleTls': trust})
+            connection.request.assert_not_called()
+
+    def test_local_https_worker_only_accepts_the_selected_trust_and_numeric_loopback(self):
+        root = {'origin': P.LOCAL_RECOVERY_ORIGIN, 'prove': False}
+        leaf = b'fixture certificate'
+        tls = {'ca': 'fixture trust', 'certificateSha256': P.digest(leaf)}
+        with mock.patch.object(P.ssl, 'create_default_context') as create_context:
+            for request in (root, {**root, 'origin': ORIGIN_URL, 'localTls': tls},
+                            {**root, 'localTls': {**tls, 'certificateSha256': 'bad'}}):
+                with self.subTest(request=request), self.assertRaises(ValueError):
+                    P._https_worker(request)
+            create_context.assert_not_called()
+            with (mock.patch.object(P.http.client, 'HTTPSConnection') as connect,
+                  mock.patch.object(P.socket, 'create_connection') as socket_connect):
+                conn = connect.return_value
+                conn.connect.side_effect = lambda: conn._create_connection(('localhost', 9443), 5, None)
+                conn.sock.getpeercert.return_value = leaf
+                binding = '__Host-orbis-sentinel-binding=' + 'a' * 43
+                options = P.canonical({'password': True, 'recoveryKey': True, 'passkey': False,
+                                       'totp': {'password': False, 'passkey': False}})
+                response = conn.getresponse.return_value
+                response.status = 200
+                response.read.side_effect = [b'page', options]
+                response.getheaders.side_effect = [[('Set-Cookie', binding + '; Path=/; Secure; HttpOnly; SameSite=Strict')], []]
+                self.assertEqual(P._https_worker({**root, 'localTls': tls}),
+                                 {'certificateSha256': tls['certificateSha256'], 'optionsSha256': P.digest(options)})
+                create_context.assert_called_once_with(cadata=tls['ca'])
+                connect.assert_called_once_with('localhost', 9443, context=create_context.return_value, timeout=5)
+                self.assertEqual(socket_connect.call_args_list, [mock.call(('127.0.0.1', 9443), 5, None)] * 2)
+                self.assertEqual(conn.request.call_args.kwargs['headers']['Cookie'], binding)
+                conn.request.reset_mock()
+                conn.sock.getpeercert.return_value = b'unapproved certificate'
+                with self.assertRaises(ValueError):
+                    P._https_worker({**root, 'localTls': tls})
+                conn.request.assert_not_called()
+
+    def test_local_edge_requires_its_exact_v4_scope_and_deterministic_operation(self):
+        profile = {'schema': 'orbis.sentinel-recovery-https-edge.v1', 'origin': P.LOCAL_RECOVERY_ORIGIN,
+                   'bind': P.LOCAL_RECOVERY_BIND, 'allow': '127.0.0.0/8', 'upstreamPort': 9444}
+        source = {'selectionDirectory': '/retained/fixture', 'hostCopySha256': '3' * 64}
+        operation = P.digest([P.LOCAL_EDGE_REQUEST, profile, source, None])
+        view = {'schema': P.LOCAL_EDGE_REQUEST, 'operationId': operation, 'root': '/fixture', 'context': 'default',
+                'daemon': 'fixture', 'installationId': '2' * 64, 'profile': profile, 'mode': 'local',
+                'previous': None, 'provisioning': source}
+        P._local_edge_scope(view, profile, operation)
+        for changes in ({'allow': '0.0.0.0/0'}, {'upstreamPort': 9445}, {'bind': '127.0.0.2'},
+                        {'origin': 'https://localhost.:9443'}, {'origin': 'https://localhost:443'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                P._local_edge_scope(view, {**profile, **changes}, operation)
+        for changes in ({'schema': 'orbis.sentinel-recovery-https-request.v3'}, {'mode': 'import'},
+                        {'provisioning': {**source, 'hostCopySha256': '0' * 64}}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                P._local_edge_scope({**view, **changes}, profile, operation)
+        previous = {'generation': operation, 'receiptSha256': '4' * 64}
+        day = 20000
+        rotated = P.digest([P.LOCAL_EDGE_REQUEST, profile, source, previous, day])
+        successor = {**view, 'operationId': rotated, 'previous': previous, 'renewalDay': day}
+        P._local_edge_scope(successor, profile, rotated)
+        for candidate in ({**successor, 'renewalDay': day + 1}, {**successor, 'renewalDay': True},
+                          {**successor, 'previous': None}):
+            with self.assertRaises(ValueError):
+                P._local_edge_scope(candidate, profile, rotated)
+
     def test_guard_is_exact_and_leaves_acme_and_internal_redirect(self):
         routes = active_routers()
         routes['web-to-websecure@internal'] = {'entryPoints': ['web'], 'rule': 'HostRegexp(`^.+$`)',
@@ -156,13 +252,18 @@ class IngressTests(unittest.TestCase):
 
 
 class ProtectedOriginTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, with_predecessor=True):
         # Share the existing real Host guard/private layout and real optional
         # Sentinel journal fixture without inheriting its unrelated test cases.
         admission_fixture.setUp(self)
         for module in (P, P.C):
             self.patch(module, 'OWNER', os.geteuid())
         self.patch(P, '_root')
+        recovery = self.base / 'recovery'
+        self.patch(P, 'RECOVERY', recovery)
+        self.patch(P, 'RECOVERY_CONFIG', recovery / 'config.json')
+        self.patch(P, 'RECOVERY_ENV', self.base / 'recovery.env')
+        self.patch(P, 'RECOVERY_SETUP', self.base / 'recovery-setup.json')
         self.config = self.service.state_dir = self.state
         self.manager = P.Admission(self.service)
         self.service.current_manifest = lambda: {'tag': 'fixture'}
@@ -174,7 +275,7 @@ class ProtectedOriginTests(unittest.TestCase):
         static.write_text('entryPoints: {}\n')
         static.chmod(0o600)
         self.guard_file = self.proxy_directory / 'dynamic' / P.ORIGIN_GUARD_FILE
-        self.origin_dir = self.namespace / P.ORIGIN_OPERATIONS / OPERATION
+        self.origin_dir = self.namespace / (P.ORIGIN_OPERATIONS if with_predecessor else P.ORIGIN_LOCAL_REVIEWS) / OPERATION
         self.origin_dir.parent.mkdir(mode=0o700)
         self.origin_dir.mkdir(mode=0o700)
         self.environment = self.root / '.env'
@@ -209,13 +310,14 @@ class ProtectedOriginTests(unittest.TestCase):
         self.write(self.origin_dir/'request.json', P.canonical({'schema':P.ORIGIN_REQUEST, 'operationId':OPERATION,
             'root':str(self.root), 'context':'local', 'daemon':'fixture-daemon', 'installationId':self.installation, 'origin':ORIGIN_URL,
             'address':ADDRESS, 'dashboardHost':DASHBOARD, 'edge':{key:self.edge[key] for key in ('generation','receiptSha256')}}))
-        old_request = self.manager.request('unmanaged', 'https://old.example.test', unmanaged_adoption=True)
-        old_plan = self.manager.review(old_request)
-        digest = admission_fixture.authorize(self, old_plan)
-        self.manager.apply(old_request, approved_plan_sha256=digest, authorization=self.authorization,
-                           authorization_sha256=self.authorization_sha)
-        self.old_history = (self.namespace/P.HISTORY).read_bytes()
-        self.old_admission = (self.config/P.C.CONFIG_NAME).read_bytes()
+        if with_predecessor:
+            old_request = self.manager.request('unmanaged', 'https://old.example.test', unmanaged_adoption=True)
+            old_plan = self.manager.review(old_request)
+            digest = admission_fixture.authorize(self, old_plan)
+            self.manager.apply(old_request, approved_plan_sha256=digest, authorization=self.authorization,
+                               authorization_sha256=self.authorization_sha)
+            self.old_history = (self.namespace/P.HISTORY).read_bytes()
+            self.old_admission = (self.config/P.C.CONFIG_NAME).read_bytes()
         self.review_sha = self.approval_sha = None
 
     def patch(self, obj, name, *args, **kwargs):
@@ -334,6 +436,120 @@ class ProtectedOriginTests(unittest.TestCase):
         self.authorization = self.authorization.with_name(OPERATION+'.json')
         self.assertEqual(admission_fixture.authorize(self, plan), staged['planSha256'])
         return staged
+
+    def select_local(self):
+        path = self.origin_dir / 'request.json'
+        request = json.loads(path.read_bytes())
+        request.pop('dashboardHost')
+        request.update(schema=P.ORIGIN_LOCAL_REQUEST, origin=P.LOCAL_RECOVERY_ORIGIN, address=P.LOCAL_RECOVERY_BIND)
+        self.write(path, P.canonical(request))
+        return request
+
+    def test_local_request_refuses_v1_loopback_or_noncanonical_endpoint(self):
+        selected = self.select_local()
+        check = lambda value: P._origin_request(value, OPERATION, self.root, 'local', 'fixture-daemon')
+        self.assertEqual(check(selected), selected)
+        for changes in ({'origin': 'https://127.0.0.1:9443'}, {'origin': 'https://LOCALHOST:9443'},
+                        {'address': '127.0.0.2'}, {'address': '0.0.0.0'}, {'origin': ORIGIN_URL},
+                        {'dashboardHost': DASHBOARD}, {'schema': P.ORIGIN_REQUEST, 'dashboardHost': DASHBOARD}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check({**selected, **changes})
+
+    def test_local_review_stage_commit_and_replay_never_require_the_public_proxy(self):
+        self.select_local()
+        preimage = copy.deepcopy(self.proxy)
+        with mock.patch.object(self.observations, 'ingress', side_effect=AssertionError('public ingress check')):
+            self.review_and_ingress()
+            review = json.loads((self.origin_dir / 'review.json').read_bytes())
+            self.assertEqual(review['ingress'], P.LOCAL_ORIGIN_INGRESS)
+            self.assertIsNone(review['guardSha256'])
+            self.assertEqual(review['dashboardHosts'], [])
+            receipt = json.loads((self.origin_dir / 'ingress-receipt.json').read_bytes())
+            self.assertEqual(receipt['evidence'], P.LOCAL_ORIGIN_EVIDENCE)
+            self.stop(self.main)
+            plan_sha = self.run_phase('stage')['planSha256']
+            plan = json.loads((self.origin_dir / 'v1-plan.json').read_bytes())
+            self.authorization = self.authorization.with_name(OPERATION + '.json')
+            self.assertEqual(admission_fixture.authorize(self, plan), plan_sha)
+            complete = self.run_phase('commit', self.authorization_sha)
+            self.assertEqual(self.run_phase('commit', self.authorization_sha), complete)
+        self.assertTrue(self.environment.read_bytes().startswith(OLD_ENV))
+        self.assertEqual(json.loads((self.config / P.C.CONFIG_NAME).read_bytes())['origin'], P.LOCAL_RECOVERY_ORIGIN)
+        self.assertFalse(self.guard_file.exists())
+        self.assertEqual(self.proxy, preimage)
+        self.observations.probes.assert_not_called()
+
+    def test_prepare_local_derives_and_replays_a_review_without_changing_running_core(self):
+        check = mock.Mock()
+        with mock.patch.object(self.observations, 'ingress', side_effect=AssertionError('public ingress check')):
+            receipt = self.actor.prepare_local(self.edge['generation'], self.edge['receiptSha256'],
+                                               custody=CUSTODY, source_check=check)
+            self.assertEqual(self.actor.prepare_local(self.edge['generation'], self.edge['receiptSha256'],
+                                                       custody=CUSTODY, source_check=check), receipt)
+        self.assertEqual(receipt['phase'], 'awaits-origin-approval')
+        base = self.origin_dir.parent / receipt['operationId']
+        request = json.loads((base / 'request.json').read_bytes())
+        self.assertEqual(receipt['operationId'], P.digest({key: value for key, value in request.items() if key != 'operationId'}))
+        self.assertEqual(request['origin'], P.LOCAL_RECOVERY_ORIGIN)
+        self.assertEqual(P.digest((base / 'review.json').read_bytes()), receipt['reviewSha256'])
+        self.assertFalse((base / 'approval.json').exists())
+        self.assertFalse(self.fence.exists())
+        self.assertFalse(self.guard_file.exists())
+        self.assertEqual(self.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(self.effects, [])
+        check.assert_called()
+
+    def test_prepare_local_refuses_changed_edge_before_creating_a_review(self):
+        self.observations.registered_edge.side_effect = ValueError('selection changed')
+        check = mock.Mock()
+        with self.assertRaises(ValueError):
+            self.actor.prepare_local(self.edge['generation'], self.edge['receiptSha256'],
+                                     custody=CUSTODY, source_check=check)
+        check.assert_not_called()
+        self.assertEqual(list(self.origin_dir.parent.iterdir()), [self.origin_dir])
+        self.assertEqual(self.effects, [])
+
+    def test_rerun_from_a_new_installer_copy_prepares_its_own_review(self):
+        check = mock.Mock()
+        args = (self.edge['generation'], self.edge['receiptSha256'])
+        original = self.actor.prepare_local(*args, custody=CUSTODY, source_check=check)
+        original_path = P._origin_operation_path(self.actor.namespace, original['operationId']) / 'review.json'
+        original_body = original_path.read_bytes()
+        new_custody = {'selectionSha256': '1' * 64, 'hostCopySha256': '2' * 64}
+        prepared = self.actor.prepare_local(*args, custody=new_custody, source_check=check)
+        self.assertNotEqual(prepared['operationId'], original['operationId'])
+        self.assertEqual(prepared['phase'], 'awaits-origin-approval')
+        self.assertEqual(self.actor.prepare_local(*args, custody=new_custody, source_check=check), prepared)
+        self.assertEqual(original_path.read_bytes(), original_body)
+        new_path = P._origin_operation_path(self.actor.namespace, prepared['operationId']) / 'review.json'
+        self.assertEqual(P.digest(new_path.read_bytes()), prepared['reviewSha256'])
+        self.assertEqual(json.loads(new_path.read_bytes())['custody'], new_custody)
+        self.assertFalse(new_path.with_name('approval.json').exists())
+        approval = P.canonical({'schema': P.ORIGIN_APPROVAL, 'operationId': original['operationId'],
+                                'installationId': self.installation, 'reviewSha256': original['reviewSha256'],
+                                'approvalId': '3' * 64})
+        self.write(original_path.with_name('.approval.json.pending'), approval)
+        with self.assertRaises(ValueError):
+            self.actor.prepare_local(*args, custody=new_custody, source_check=check)
+        original_path.with_name('.approval.json.pending').rename(original_path.with_name('approval.json'))
+        with self.assertRaises(ValueError):
+            self.actor.prepare_local(*args, custody=new_custody, source_check=check)
+        self.assertEqual(original_path.with_name('approval.json').read_bytes(), approval)
+        self.assertEqual(original_path.read_bytes(), original_body)
+        self.assertFalse(self.fence.exists())
+        self.assertEqual(self.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(self.effects, [])
+
+    def test_local_stage_refuses_edge_drift_and_does_not_write_the_environment(self):
+        self.select_local()
+        self.review_and_ingress()
+        self.stop(self.main)
+        self.observations.registered_edge.return_value = {**self.edge, 'certificateSha256': '0' * 64}
+        with self.assertRaises(ValueError):
+            self.run_phase('stage')
+        self.assertEqual(self.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(self.effects, [])
+        self.assertFalse(self.fence.exists())
 
     def test_same_guard_config_last_and_completed_replay(self):
         stage = self.staged()
@@ -529,6 +745,134 @@ class ProtectedOriginTests(unittest.TestCase):
         self.assertFalse(self.fence.exists())
         self.assertEqual(self.effects, [])
         self.assertEqual(self.environment.read_bytes(), OLD_ENV)
+
+
+class InitialOriginTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = ProtectedOriginTests('runTest')
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp(with_predecessor=False)
+
+    def test_guided_prepare_derives_a_read_only_review_for_a_first_local_admission(self):
+        f = self.fixture
+        result = f.actor.prepare_local(f.edge['generation'], f.edge['receiptSha256'], custody=CUSTODY, source_check=lambda: None)
+        self.assertEqual(result['phase'], 'awaits-origin-approval')
+        review = json.loads((f.origin_dir.parent / result['operationId'] / 'review.json').read_bytes())
+        self.assertEqual((review['oldOrigin'], review['oldHistorySha256'], review['oldAdmissionSha256'], review['priorJournal']),
+                         (None, None, None, None))
+        self.assertEqual(review['priorOriginFields'], {'dotenv': False, 'container': False})
+        new_custody = {**CUSTODY, 'hostCopySha256': '4' * 64}
+        new = f.actor.prepare_local(f.edge['generation'], f.edge['receiptSha256'], custody=new_custody, source_check=lambda: None)
+        self.assertNotEqual(result['operationId'], new['operationId'])
+        self.assertEqual(new['phase'], 'awaits-origin-approval')
+        new_review = json.loads((f.origin_dir.parent / new['operationId'] / 'review.json').read_bytes())
+        self.assertEqual(new_review['custody'], new_custody)
+        self.assertIsNone(new_review['oldAdmissionSha256'])
+        self.assertFalse((f.namespace / P.HISTORY).exists())
+        self.assertFalse((f.namespace / P.ORIGIN_OPERATIONS).exists())
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.effects, [])
+
+    def test_stage_commit_and_replay_require_approval_for_the_first_local_admission(self):
+        f = self.fixture
+        f.select_local()
+        proxy = copy.deepcopy(f.proxy)
+        f.review_and_ingress()
+        f.stop(f.main)
+        stage = f.run_phase('stage')
+        plan = json.loads((f.origin_dir / 'v1-plan.json').read_bytes())
+        self.assertEqual(plan['previousGeneration'], 0)
+        self.assertEqual((plan['previousHistorySha256'], plan['previousConfigSha256'], plan['journal']), (None, None, None))
+        for filename in ('prior-history.json', 'prior-admission.json'):
+            self.assertFalse((f.origin_dir / filename).exists())
+        with self.assertRaises((FileNotFoundError, ValueError)):
+            f.run_phase('commit', 'f' * 64)
+        self.assertFalse((f.config / P.C.CONFIG_NAME).exists())
+        f.authorization = f.authorization.with_name(OPERATION + '.json')
+        self.assertEqual(admission_fixture.authorize(f, plan), stage['planSha256'])
+        with mock.patch.object(f.actor, '_publish_local_origin', side_effect=OSError('lost receipt publication')):
+            with self.assertRaises(OSError):
+                f.run_phase('commit', f.authorization_sha)
+        self.assertTrue((f.origin_dir / 'complete.json').is_file())
+        self.assertFalse((f.namespace / P.ORIGIN_OPERATIONS).exists())
+        result = f.run_phase('commit', f.authorization_sha)
+        self.assertEqual(f.run_phase('commit', f.authorization_sha), result)
+        self.assertFalse(f.origin_dir.exists())
+        self.assertTrue((f.namespace / P.ORIGIN_OPERATIONS / OPERATION / 'complete.json').is_file())
+        self.assertEqual(json.loads((f.namespace / P.HISTORY).read_bytes())['generation'], 1)
+        self.assertEqual(json.loads((f.config / P.C.CONFIG_NAME).read_bytes())['origin'], P.LOCAL_RECOVERY_ORIGIN)
+        self.assertFalse(f.fence.exists())
+        self.assertEqual(f.proxy, proxy)
+
+    def test_first_tailnet_admission_records_its_dedicated_route_and_preserves_the_proxy(self):
+        f = self.fixture
+        origin = 'https://recovery.example.ts.net:9443'
+        path = f.origin_dir / 'request.json'
+        request = {**f.select_local(), 'schema': P.ORIGIN_TAILSCALE_REQUEST, 'origin': origin, 'address': '127.0.0.2'}
+        f.write(path, P.canonical(request))
+        for changes in ({'address': '127.0.0.1'}, {'origin': P.LOCAL_RECOVERY_ORIGIN},
+                        {'origin': 'https://recovery.node.example.ts.net:9443'}, {'dashboardHost': DASHBOARD}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                P._origin_request({**request, **changes}, OPERATION, f.root, 'local', 'fixture-daemon')
+        proxy = copy.deepcopy(f.proxy)
+        with mock.patch.object(f.observations, 'ingress', side_effect=AssertionError('public ingress check')):
+            f.review_and_ingress()
+            receipt = json.loads((f.origin_dir / 'ingress-receipt.json').read_bytes())
+            self.assertEqual(receipt['ingress'], P.TAILSCALE_ORIGIN_INGRESS)
+            self.assertEqual(receipt['evidence'], P.TAILSCALE_ORIGIN_EVIDENCE)
+            f.stop(f.main)
+            stage = f.run_phase('stage')
+            plan = json.loads((f.origin_dir / 'v1-plan.json').read_bytes())
+            self.assertEqual(plan['previousGeneration'], 0)
+            f.authorization = f.authorization.with_name(OPERATION + '.json')
+            self.assertEqual(admission_fixture.authorize(f, plan), stage['planSha256'])
+            complete = f.run_phase('commit', f.authorization_sha)
+            self.assertEqual(f.run_phase('commit', f.authorization_sha), complete)
+        self.assertEqual(json.loads((f.config / P.C.CONFIG_NAME).read_bytes())['origin'], origin)
+        self.assertEqual(f.proxy, proxy)
+        self.assertFalse(f.guard_file.exists())
+        self.assertFalse(f.fence.exists())
+        f.observations.probes.assert_not_called()
+
+    def test_initial_local_review_refuses_residual_authority_and_a_preconfigured_origin(self):
+        f = self.fixture
+        f.select_local()
+        remnants = (
+            f.namespace / ('recovery-admission-' + '9' * 64 + '.json'),
+            f.namespace / '.credential-floor-config-history',
+            f.config / P.C.CONFIG_NAME,
+            P.RECOVERY_SETUP,
+        )
+        for path in remnants:
+            with self.subTest(path=path.name):
+                f.write(path, b'{}')
+                with self.assertRaises(ValueError):
+                    f.run_phase('review')
+                path.unlink()
+        f.main['Config']['Env'].append(P.ORIGIN_KEY + '=https://existing.example')
+        with self.assertRaises(ValueError):
+            f.run_phase('review')
+        self.assertFalse((f.origin_dir / 'review.json').exists())
+        self.assertEqual(f.effects, [])
+
+    def test_approved_initial_abort_restores_unmodified_environment_and_no_admission(self):
+        f = self.fixture
+        f.select_local()
+        f.review_and_ingress()
+        f.stop(f.main)
+        f.run_phase('stage')
+        body = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,
+                            'installationId': f.installation, 'reviewSha256': f.review_sha,
+                            'approvalSha256': f.approval_sha, 'approvalId': '5' * 64})
+        f.write(f.origin_dir / 'abort.json', body)
+        result = f.run_phase('abort', P.digest(body))
+        self.assertEqual(f.run_phase('abort', P.digest(body)), result)
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.named('runtipi')['Id'], f.main['Id'])
+        self.assertFalse(f.fence.exists())
+        self.assertFalse((f.config / P.C.CONFIG_NAME).exists())
+        self.assertFalse((f.namespace / P.HISTORY).exists())
+        self.assertFalse((f.namespace / P.ORIGIN_OPERATIONS).exists())
 
 
 class PackageTests(unittest.TestCase):

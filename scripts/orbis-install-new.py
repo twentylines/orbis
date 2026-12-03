@@ -299,16 +299,11 @@ def install(root, reader, manifest, state, args, confirm, display=None, ask=None
     print(f"\nNew installation: {root}\nServer: {address}\nDashboard ports: {args.http_port} / {args.https_port}\nRelease: {manifest['tag']}\n")
     confirm(root)
     for name, image in IMAGES.items():
-        def pull_image():
-            pull_log = run / (name + "-pull-" + str(uuid.uuid4()) + ".log")
-            with display.step(f"Downloading {name}", detail=UI.PullProgress(pull_log)) if display else contextlib.nullcontext():
-                if display is None:
-                    print(f"Downloading {name}…", flush=True)
-                with pull_log.open("xb") as log:
-                    result = subprocess.run(["docker", "--context", reader.context, "pull", image], stdout=log, stderr=subprocess.STDOUT, check=False, timeout=900)
-                if result.returncode:
-                    raise RuntimeError(f"A required image could not be downloaded. Installation directory is unchanged; logs: {run}")
-        UI.retry_download(pull_image, ask)
+        UI.pull_image(
+            image, reader.context, directory=run, log_prefix=f"{name}-pull",
+            label=f"Downloading {name}", display=display, ask=ask,
+            failure=f"A required image could not be downloaded. Installation directory is unchanged; logs: {run}",
+        )
     if storage is None:
         root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         for parent in [root.parent, *root.parent.parents]:

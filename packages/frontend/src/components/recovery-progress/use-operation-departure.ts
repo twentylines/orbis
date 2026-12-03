@@ -84,7 +84,9 @@ export function useOperationDeparture(job: OperationJob | null | undefined, reco
         onReload.current?.(departure.jobId);
         window.location.assign(claimed ? '/' : `/${operationBootFragment}`);
       },
-      reduced || document.documentElement.dataset.orbisEffects === 'low' ? 0 : Math.max(0, operationDepartureMs - (Date.now() - departure.savedAt)),
+      departure.operation !== 'restore' || reduced || document.documentElement.dataset.orbisEffects === 'low'
+        ? 0
+        : Math.max(0, operationDepartureMs - (Date.now() - departure.savedAt)),
     );
     return () => {
       current = false;

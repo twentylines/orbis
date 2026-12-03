@@ -31,6 +31,7 @@ import { dockMotionDuration, sectionMotionTiming } from './section-motion-geomet
 import { useAppEmbedding, useAppEmbeddingAlternatives } from './app-embedding';
 import { useDesktopPreferences } from './preferences';
 import { appDestinations } from './app-destinations';
+import { usePlatformAccess } from './platform-access-context';
 import {
   appAddress,
   appEmbeddingBoundary,
@@ -344,6 +345,7 @@ export function AppWindow({
     placementFrom.current = null;
     flightAnimation.current?.cancel();
     placementAnimation.current?.cancel();
+    if (from.x === next.x && from.y === next.y && from.width === next.width && from.height === next.height) return;
     placementAnimation.current = panel.current.animate(
       [
         {
@@ -707,6 +709,7 @@ const AppFrame = memo(function AppFrame({
   const [addressWasChanged, setAddressWasChanged] = useState(false);
   const visible = useWindowVisible();
   const noticeHeading = useRef<HTMLHeadingElement>(null);
+  const access = usePlatformAccess();
   // Browser error pages fire load as well. An observed load only clears the waiting indicator.
   const awaitingLoad = observedLoad !== loadKey;
   const check = useAppEmbedding(request, enabled && visible && !boundary);
@@ -716,13 +719,13 @@ const AppFrame = memo(function AppFrame({
   const warningMode = coversFrame ? 'page' : help ? 'flyout' : null;
   const installed = useQuery({
     ...getAppOptions({ path: { urn: request.urn } }),
-    enabled: Boolean(onAddressChange && warningMode) && enabled && visible && !request.urn.includes('/'),
+    enabled: !access.restricted && Boolean(onAddressChange && warningMode) && enabled && visible && !request.urn.includes('/'),
     staleTime: 30_000,
     retry: false,
   });
   const alternatives =
     onAddressChange && warningMode && !request.urn.includes('/') && installed.data?.info.urn === request.urn && !installed.isError
-      ? appDestinations(installed.data, { internalIp, localDomain, sslPort }, window.location.hostname).filter(
+      ? appDestinations(installed.data, { internalIp, localDomain, sslPort }, window.location.hostname, access).filter(
           ({ url }) => appAddress(request.launchUrl) !== url && !appEmbeddingBoundary(url, window.location.origin),
         )
       : [];

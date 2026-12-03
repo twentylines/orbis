@@ -29,9 +29,11 @@ import { ClusterApps } from '@/desktop/cluster-views';
 import { useStorePreview } from './store-preview-context';
 import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { appOpeningMode, primaryAppAddress } from '@/desktop/app-opening';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
+import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
 
 export default () => {
   const cluster = useCluster();
@@ -113,17 +115,20 @@ function LocalApps() {
     opened,
   );
 
+  const access = usePlatformAccess();
   const renderApp = ({ info, app, metadata }: (typeof installed)[number]) => {
     const versionIsIgnored = app.ignoredVersion === metadata.latestVersion;
     const updateAvailable = Number(app.version) < Number(metadata.latestVersion) && !versionIsIgnored;
 
     const [appName, storeId] = info.urn.split(':');
-    const url = primaryAppAddress(appDestinations({ info, app, metadata }, userSettings, window.location.hostname), window.location.origin);
+    const url = primaryAppAddress(appDestinations({ info, app, metadata }, userSettings, window.location.hostname, access), window.location.origin);
     const opensInTab = Boolean(
       url && (appOpeningMode(preferences.appLaunch, info.urn, url, window.location.origin, true) === 'tab' || blockedEmbeds[info.urn]?.url === url),
     );
+    const showPrivateConnection = access.restricted && app.status === 'running' && info.no_gui === true;
+    const cardClass = 'col-sm-6 col-lg-4 app-link p-2 pt-0 pb-0 mb-0';
 
-    return (
+    const card = (
       <Link
         key={app.id}
         ref={preview?.onCardMount}
@@ -133,7 +138,7 @@ function LocalApps() {
         data-store-app={info.urn}
         aria-controls={preview?.split ? preview.previewId : undefined}
         aria-expanded={preview?.split ? preview.selectedUrn === info.urn : undefined}
-        className="col-sm-6 col-lg-4 app-link p-2 pt-0 pb-0 mb-0"
+        className={showPrivateConnection ? 'app-link' : cardClass}
       >
         <AppTile
           key={info.urn}
@@ -146,6 +151,14 @@ function LocalApps() {
           docker={{ data: containers.data, stale: containers.isError }}
         />
       </Link>
+    );
+    return showPrivateConnection ? (
+      <div key={app.id} className={`${cardClass} app-client-card`}>
+        {card}
+        <AppClientConnection urn={info.urn} name={info.name} />
+      </div>
+    ) : (
+      card
     );
   };
 

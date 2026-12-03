@@ -81,6 +81,7 @@ BOOTSTRAP_REVIEW = 'orbis.sentinel-bootstrap-review.v2'
 BOOTSTRAP_REVIEW_FILE = 'review-plan.json'
 BOOTSTRAP_REVIEW_LIMIT = 16384
 ORIGIN_OPERATIONS = 'recovery-origin-operations'
+ORIGIN_LOCAL_REVIEWS = 'local-recovery-reviews'
 ORIGIN_REVIEW = 'orbis.recovery-origin-review.v1'
 ORIGIN_APPROVAL = 'orbis.recovery-origin-approval.v1'
 ORIGIN_INTENT = 'orbis.recovery-origin-intent.v1'
@@ -98,10 +99,11 @@ def fail():
 
 
 class _OriginAdmission:
-    def __init__(self, key, service, guard, ready, plan, pins, successor, reused):
+    def __init__(self, key, service, guard, ready, plan, pins, absent, successor, reused):
         if key is not _ORIGIN_OWNER:
             raise fail()
         self.service, self.guard, self.ready, self.plan, self.pins = service, guard, ready, plan, pins
+        self.absent = absent
         self.successor, self.reused = successor, reused
 
     def verify(self, service, guard, dependencies, plan_sha):
@@ -109,6 +111,8 @@ class _OriginAdmission:
                 or self.ready['planSha256'] != plan_sha or self.ready['main'] != dependencies['main']):
             raise fail()
         guard.check(self.ready['operationId'], self.ready['reviewSha256'])
+        if any(os.path.lexists(path) for path in self.absent):
+            raise fail()
         for pin in self.pins:
             pin.verify()
 
@@ -421,12 +425,41 @@ def _recovery_process(pid, arguments, invocation):
 def _https_worker(request):
     """A bounded isolated TLS roundtrip; cookies/nonces stay on stdin/stdout."""
     origin = request['origin']; parsed = _origin(origin)
-    conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, context=ssl.create_default_context(), timeout=5)
+    local_tls = request.get('localTls')
+    tailscale_tls = request.get('tailscaleTls')
+    address, pinned_leaf = None, None
+    if 'localTls' in request and 'tailscaleTls' in request:
+        raise fail()
+    if 'localTls' in request:
+        if (origin != LOCAL_RECOVERY_ORIGIN or type(local_tls) is not dict or set(local_tls) != {'ca', 'certificateSha256'}
+                or type(local_tls['ca']) is not str or not 0 < len(local_tls['ca']) <= 16384
+                or not local_tls['ca'].isascii() or not valid_hash(local_tls['certificateSha256'])):
+            raise fail()
+        context = ssl.create_default_context(cadata=local_tls['ca'])
+        address, pinned_leaf = LOCAL_RECOVERY_BIND, local_tls['certificateSha256']
+    elif 'tailscaleTls' in request:
+        _tailscale_recovery_origin(origin)
+        if (type(tailscale_tls) is not dict or set(tailscale_tls) != {'certificateSha256'}
+                or not valid_hash(tailscale_tls['certificateSha256'])):
+            raise fail()
+        context = ssl.create_default_context()
+        address, pinned_leaf = TAILSCALE_RECOVERY_BIND, tailscale_tls['certificateSha256']
+    else:
+        if parsed.hostname.rstrip('.') == 'localhost' or _is_tailscale_recovery_origin(origin):
+            raise fail()
+        context = ssl.create_default_context()
+    conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, context=context, timeout=5)
+    if address is not None:
+        conn._create_connection = lambda _address, timeout, source: socket.create_connection(
+            (address, parsed.port), timeout, source)
     try:
         certificates = set()
         def get(method, path, body=None, cookie=None):
             conn.close(); conn.connect()
-            certificates.add(digest(conn.sock.getpeercert(binary_form=True)))
+            leaf = digest(conn.sock.getpeercert(binary_form=True))
+            if pinned_leaf is not None and leaf != pinned_leaf:
+                raise fail()
+            certificates.add(leaf)
             if len(certificates) != 1: raise fail()
             headers = {'Host': parsed.netloc, 'Connection': 'close'}
             if body is not None:
@@ -476,9 +509,13 @@ def _https_worker(request):
         conn.close()
 
 
-def _https(origin, *, prove=False):
-    request = canonical({'origin': origin, 'prove': prove})
-    result = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--tls-probe'], input=request,
+def _https(origin, *, prove=False, local_tls=None, tailscale_tls=None):
+    request = {'origin': origin, 'prove': prove}
+    if local_tls is not None:
+        request['localTls'] = local_tls
+    if tailscale_tls is not None:
+        request['tailscaleTls'] = tailscale_tls
+    result = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--tls-probe'], input=canonical(request),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12, check=False)
     if result.returncode or len(result.stdout) > 8192 or len(result.stderr) > 8192:
         raise fail()
@@ -957,7 +994,7 @@ class Supervisor:
                             or labels.get('io.orbis.credential-writer-protocol')!=MAIN_PROTOCOL):raise fail()
                     fs=self.layout.R.filesystem(RECOVERY)
                     if fs['fsType']=='nsfs':raise fail()
-                    tls=_https(origin)
+                    tls=self._probe_tls(origin, installation, daemon)
                     result['recovery']={'config':str(RECOVERY_CONFIG),'configSha256':digest(config.body),'identity':identity,
                                         'unitSha256':digest(unit),'worker':{'imageId':value['imageId'],'anchorId':anchor['Id'],'definitionSha256':digest(anchor),'capabilitySha256':digest(capability)},
                                         'filesystem':self.layout.R._durable_filesystem(fs),'tls':tls}
@@ -973,10 +1010,26 @@ class Supervisor:
         return _metadata(canonical(result)),modules
 
     def prove_route(self, expected):
-        proof=_https(expected['request']['origin'],prove=True)
+        origin = expected['request']['origin']
+        if origin == LOCAL_RECOVERY_ORIGIN or _is_tailscale_recovery_origin(origin):
+            installation, _, daemon = self._main(origin)
+            if installation != expected['dependencies']['installationId']:
+                raise fail()
+            proof = self._probe_tls(origin, installation, daemon, prove=True)
+        else:
+            proof = _https(origin, prove=True)
         if {k:proof[k] for k in ('certificateSha256','optionsSha256')}!=expected['dependencies']['recovery']['tls']:raise fail()
         current=self._root_identity(proof)
         if current!=expected['dependencies']['recovery']['identity']:raise fail()
+
+    def _probe_tls(self, origin, installation, daemon, *, prove=False):
+        if origin == LOCAL_RECOVERY_ORIGIN:
+            with OriginObservations(self.service).local_tls(installation, daemon) as trust:
+                return _https(origin, prove=prove, local_tls=trust)
+        if _is_tailscale_recovery_origin(origin):
+            with OriginObservations(self.service).tailscale_tls(origin, installation, daemon) as trust:
+                return _https(origin, prove=prove, tailscale_tls=trust)
+        return _https(origin, prove=True) if prove else _https(origin)
 
 
 class Admission:
@@ -1088,18 +1141,19 @@ class Admission:
             return self._apply_locked(guard,request,approved_plan_sha256,authorization,authorization_sha256)
 
     def apply_retained_origin(self, guard, operation, *, approved_plan_sha256, authorization, authorization_sha256):
-        """The exact existing-V1 transition keeps its original live Root fence."""
+        """The origin transition keeps its live Root fence through admission."""
         _root()
         if not all(valid_hash(item) for item in (operation, approved_plan_sha256, authorization_sha256)):
             raise fail()
         self.service.require_credential_idle(guard)
         namespace = self.layout.namespace(self.service.root)
-        sources = namespace / ORIGIN_OPERATIONS / operation
+        sources = _origin_operation_path(namespace, operation)
         with (_directory(sources) as directory, ExitStack() as resources):
-            pins = []
+            pins, absent = [], []
 
             def read(name, maximum=16384, *, optional=False):
                 if optional and not os.path.lexists(sources / name):
+                    absent.append(sources / name)
                     return None
                 pin = C.PinnedFile(sources / name, limit=maximum, private=True)
                 resources.callback(pin.close)
@@ -1112,7 +1166,20 @@ class Admission:
             review_body, approval_body, plan_body = read('review.json', 65536), read('approval.json'), read('v1-plan.json', 65536)
             review, approval, plan = map(_metadata, (review_body, approval_body, plan_body))
             review_sha, approval_sha = digest(review_body), digest(approval_body)
-            prior_history, prior_config = read('prior-history.json'), read('prior-admission.json')
+            prior_history = read('prior-history.json', optional=True)
+            prior_config = read('prior-admission.json', optional=True)
+            if prior_history is None and prior_config is None:
+                transition = _metadata(read('request.json'))
+                valid_prior = (transition.get('schema') in ORIGIN_LOOPBACKS
+                               and transition.get('origin') == review['origin']
+                               and digest(transition) == review['requestSha256']
+                               and _initial_origin_predecessor(transition, review, plan))
+            else:
+                valid_prior = (prior_history is not None and prior_config is not None
+                               and plan['previousGeneration'] >= 1
+                               and plan['previousGeneration'] == _metadata(prior_history).get('generation')
+                               and plan['previousHistorySha256'] == review['oldHistorySha256'] == digest(prior_history)
+                               and plan['previousConfigSha256'] == review['oldAdmissionSha256'] == digest(prior_config))
             binding = {'operationId': operation, 'installationId': plan['dependencies']['installationId'],
                        'reviewSha256': review_sha, 'approvalSha256': approval_sha}
             request = self.request('unmanaged', review['origin'], unmanaged_adoption=True)
@@ -1127,9 +1194,7 @@ class Admission:
                     or _metadata(read('intent.json')) != {'schema': ORIGIN_INTENT, **binding}
                     or digest(plan_body) != approved_plan_sha256 or canonical(plan) != plan_body
                     or plan['request'] != request or plan['managedEver'] is not False
-                    or plan['previousGeneration'] < 1 or plan['previousGeneration'] != _metadata(prior_history).get('generation')
-                    or plan['previousHistorySha256'] != digest(prior_history) or review['oldHistorySha256'] != digest(prior_history)
-                    or plan['previousConfigSha256'] != digest(prior_config) or review['oldAdmissionSha256'] != digest(prior_config)):
+                    or not valid_prior):
                 raise fail()
             candidate_body = read('candidate.json', optional=True)
             reused = candidate_body is None
@@ -1158,7 +1223,7 @@ class Admission:
             pins.append(v1_authorization)
             if (digest(env_file.body) != ready['envSha256'] or digest(v1_authorization.body) != authorization_sha256):
                 raise fail()
-            owner = _OriginAdmission(_ORIGIN_OWNER, self.service, guard, ready, plan, tuple(pins), successor, reused)
+            owner = _OriginAdmission(_ORIGIN_OWNER, self.service, guard, ready, plan, tuple(pins), tuple(absent), successor, reused)
             owner.verify(self.service, guard, plan['dependencies'], approved_plan_sha256)
             return self._apply_locked(guard, request, approved_plan_sha256, authorization, authorization_sha256, owner)
 
@@ -1653,8 +1718,23 @@ class Admission:
                         'installationId': candidate['installationId']}
 
 
-# Prospective recovery origin for an existing unmanaged V1 installation.
+# Prospective recovery origin for an initial or unmanaged V1 installation.
 ORIGIN_REQUEST = 'orbis.recovery-origin-request.v1'
+ORIGIN_LOCAL_REQUEST = 'orbis.recovery-origin-request.v2'
+ORIGIN_TAILSCALE_REQUEST = 'orbis.recovery-origin-request.v3'
+LOCAL_EDGE_REQUEST = 'orbis.sentinel-recovery-https-request.v4'
+TAILSCALE_EDGE_REQUEST = 'orbis.sentinel-recovery-https-request.v3'
+LOCAL_RECOVERY_ORIGIN = 'https://localhost:9443'
+LOCAL_RECOVERY_BIND = '127.0.0.1'
+LOCAL_ORIGIN_INGRESS = {'mode': 'local-loopback.v1', 'address': LOCAL_RECOVERY_BIND}
+LOCAL_ORIGIN_EVIDENCE = {'tls': 'retained-loopback.v4'}
+TAILSCALE_RECOVERY_BIND = '127.0.0.2'
+TAILSCALE_ORIGIN_INGRESS = {'mode': 'tailscale-loopback.v1', 'address': TAILSCALE_RECOVERY_BIND}
+TAILSCALE_ORIGIN_EVIDENCE = {'tls': 'retained-tailscale.v3'}
+ORIGIN_LOOPBACKS = {
+    ORIGIN_LOCAL_REQUEST: (LOCAL_ORIGIN_INGRESS, LOCAL_ORIGIN_EVIDENCE),
+    ORIGIN_TAILSCALE_REQUEST: (TAILSCALE_ORIGIN_INGRESS, TAILSCALE_ORIGIN_EVIDENCE),
+}
 ORIGIN_INGRESS = 'orbis.recovery-origin-ingress.v1'
 ORIGIN_COMPLETE = 'orbis.recovery-origin-complete.v1'
 ORIGIN_ABORT = 'orbis.recovery-origin-abort.v1'
@@ -1686,12 +1766,125 @@ def _origin_value(body):
     return value
 
 
+def _origin_previous_hash(body):
+    return None if body is None else digest(body)
+
+
+def _initial_origin_predecessor(request, review, plan):
+    return (review['origin'] == request['origin']
+            and review['ingress'] == ORIGIN_LOOPBACKS[request['schema']][0]
+            and request['address'] == review['ingress']['address']
+            and (request['origin'] == LOCAL_RECOVERY_ORIGIN if request['schema'] == ORIGIN_LOCAL_REQUEST
+                 else _is_tailscale_recovery_origin(request['origin']))
+            and review['oldOrigin'] is None and review['oldHistorySha256'] is None and review['oldAdmissionSha256'] is None
+            and review['priorJournal'] is None and review['priorOriginFields'] == {'dotenv': False, 'container': False}
+            and type(plan['previousGeneration']) is int and plan['previousGeneration'] == 0 and plan['previousHistorySha256'] is None
+            and plan['previousConfigSha256'] is None and plan['journal'] is None)
+
+
+def _origin_operation_path(namespace, operation):
+    published = namespace / ORIGIN_OPERATIONS / operation
+    draft = namespace / ORIGIN_LOCAL_REVIEWS / operation
+    if os.path.lexists(draft):
+        if os.path.lexists(published):
+            raise _origin_fail()
+        return draft
+    return published
+
+
 def _parse_prospective_origin(origin):
     url = _origin(origin)
     if (not re.fullmatch(ORIGIN_HOST, url.hostname) or url.hostname.replace('.', '').isdigit()
             or url.port is None or not 1024 <= url.port <= 65535 or origin != f'https://{url.hostname}:{url.port}'):
         raise _origin_fail()
     return url
+
+
+def _tailscale_recovery_origin(value):
+    origin = _parse_prospective_origin(value)
+    if len(origin.hostname.split('.')) != 4 or not origin.hostname.endswith('.ts.net'):
+        raise _origin_fail()
+    return origin
+
+
+def _is_tailscale_recovery_origin(value):
+    try:
+        _tailscale_recovery_origin(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _tailscale_edge_scope(view, profile, generation):
+    fields = {'schema', 'operationId', 'root', 'context', 'daemon', 'installationId', 'profile',
+              'mode', 'previous', 'dashboardHosts', 'dashboardHttpsPorts', 'tailscale'}
+    optional = {'boot', 'nativeCertificate'}
+    origin = _tailscale_recovery_origin(profile['origin'])
+    if (not fields <= set(view) <= fields | optional
+            or any(key in view and view[key] is not True for key in optional)
+            or view['schema'] != TAILSCALE_EDGE_REQUEST or view['mode'] != 'import'
+            or view['operationId'] != generation or profile != {
+                'schema': 'orbis.sentinel-recovery-https-edge.v1', 'origin': profile['origin'],
+                'bind': TAILSCALE_RECOVERY_BIND, 'allow': '127.0.0.0/8', 'upstreamPort': 9444}):
+        raise _origin_fail()
+    node = view['tailscale']
+    if type(node) is not dict or set(node) != {'tailnet', 'nodeId', 'tag', 'relayPort'}:
+        raise _origin_fail()
+    for key, pattern in (('tailnet', r'[A-Za-z0-9][A-Za-z0-9@._+-]{0,252}'),
+                         ('nodeId', r'[A-Za-z0-9_-]{1,128}'), ('tag', r'tag:[A-Za-z][A-Za-z0-9-]{0,62}')):
+        if type(node[key]) is not str or not re.fullmatch(pattern, node[key]):
+            raise _origin_fail()
+    relay = node['relayPort']
+    hosts, ports = view['dashboardHosts'], view['dashboardHttpsPorts']
+    previous = view['previous']
+    if (type(relay) is not int or not 1024 <= relay <= 65535 or relay in (origin.port, 9444)
+            or origin.port == 9444
+            or type(hosts) is not list or not 1 <= len(hosts) <= 8
+            or any(type(name) is not str or not re.fullmatch(r'[A-Za-z0-9.-]{1,253}', name) for name in hosts)
+            or origin.hostname in {name.lower().rstrip('.') for name in hosts}
+            or type(ports) is not list or not 1 <= len(ports) <= 8
+            or any(type(port) is not int or not 1 <= port <= 65535 or port in (relay, origin.port, 9444) for port in ports)
+            or len(set(ports)) != len(ports)
+            or previous is not None and (type(previous) is not dict or set(previous) != {'generation', 'receiptSha256'}
+                                         or previous['generation'] == generation or not all(valid_hash(v) for v in previous.values()))):
+        raise _origin_fail()
+
+
+def _local_edge_scope(view, profile, generation):
+    expected_profile = {'schema': 'orbis.sentinel-recovery-https-edge.v1', 'origin': LOCAL_RECOVERY_ORIGIN,
+                        'bind': LOCAL_RECOVERY_BIND, 'allow': '127.0.0.0/8', 'upstreamPort': 9444}
+    fields = {'schema', 'operationId', 'root', 'context', 'daemon', 'installationId',
+              'profile', 'mode', 'previous', 'provisioning'}
+    if (not fields <= set(view) <= fields | {'renewalDay'}
+            or view['schema'] != LOCAL_EDGE_REQUEST or view['mode'] != 'local' or profile != expected_profile):
+        raise _origin_fail()
+    source, previous = view['provisioning'], view['previous']
+    identity = [LOCAL_EDGE_REQUEST, expected_profile, source, previous]
+    if 'renewalDay' in view:
+        day = view['renewalDay']
+        if type(day) is not int or day < 0 or previous is None:
+            raise _origin_fail()
+        identity.append(day)
+    if (type(source) is not dict or set(source) != {'selectionDirectory', 'hostCopySha256'}
+            or not valid_hash(source['hostCopySha256']) or type(source['selectionDirectory']) is not str
+            or not 0 < len(source['selectionDirectory']) <= 4096 or not Path(source['selectionDirectory']).is_absolute()
+            or previous is not None and (type(previous) is not dict or set(previous) != {'generation', 'receiptSha256'}
+                                    or previous['generation'] == generation or not all(valid_hash(item) for item in previous.values()))
+            or digest(identity) != generation):
+        raise _origin_fail()
+
+
+def _active_edge_generation():
+    selector = ORIGIN_EDGE_ROOT / 'active'
+    info = selector.lstat()
+    target = os.readlink(selector)
+    if (not stat.S_ISLNK(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1
+            or not re.fullmatch(r'generations/[a-f0-9]{64}', target)
+            or any(os.path.lexists(ORIGIN_EDGE_ROOT / name) for name in (
+                'writer-fence.json', '.writer-fence.json.pending', '.active.pending'))
+            or not os.path.samestat(info, selector.lstat())):
+        raise _origin_fail()
+    return target.partition('/')[2]
 
 
 def _origin_guard_spec(hostname):
@@ -2167,7 +2360,8 @@ class OriginObservations:
                                     '--format', '{{.ID}}'])
         return bool(active)
 
-    def registered_edge(self, request, *, live=False):
+    @contextmanager
+    def _held_edge(self, request):
         # Consume a completed transport-only generation from the actual retained
         # package and its independently approved installer operation.
         generation = request['edge']['generation']
@@ -2207,6 +2401,18 @@ class OriginObservations:
                                 'sourceCommit':package['sourceCommit'],
                                 'profileSha256':digest({key:package['files'][key] for key in required_members})}
             configured = _origin_value(profile.body)
+            local = request['schema'] == ORIGIN_LOCAL_REQUEST
+            if local:
+                _local_edge_scope(view, configured, generation)
+                if not valid_hash(facts['trustSha256']):
+                    raise _origin_fail()
+            elif request['schema'] == ORIGIN_TAILSCALE_REQUEST:
+                _tailscale_edge_scope(view, configured, generation)
+                relay = pin(operations / 'tailscale-relay-units.json')
+                if facts['trustSha256'] is not None or digest(relay.body) != review.get('tailscaleRelayUnitsSha256'):
+                    raise _origin_fail()
+            elif view.get('schema') in (LOCAL_EDGE_REQUEST, TAILSCALE_EDGE_REQUEST):
+                raise _origin_fail()
             if (digest(edge_complete.body) != request['edge']['receiptSha256']
                     or receipt != {'schema':'orbis.sentinel-recovery-https-receipt.v1', 'scope':'https-transport-only',
                                    **expected_fence, 'profileSha256':digest(profile.body), 'mode':view['mode'], **facts}
@@ -2222,51 +2428,88 @@ class OriginObservations:
                     or view['profile'] != configured or configured['origin'] != request['origin']
                     or configured['bind'] != request['address']):
                 raise _origin_fail()
-            def active():
-                info=(ORIGIN_EDGE_ROOT/'active').lstat()
-                if (not stat.S_ISLNK(info.st_mode) or info.st_uid != OWNER
-                        or os.readlink(ORIGIN_EDGE_ROOT/'active') != 'generations/' + generation
-                        or any(os.path.lexists(ORIGIN_EDGE_ROOT/name) for name in ('writer-fence.json','.active.pending'))):
+            ca = None
+            if view['mode'] == 'local':
+                ca = pin(files / 'trust.pem', maximum=16384).body.decode('ascii')
+                if digest(ssl.PEM_cert_to_DER_cert(ca)) != facts['trustSha256']:
                     raise _origin_fail()
-            active()
+            elif view['mode'] != 'import':
+                raise _origin_fail()
+
+            def verify():
+                if _active_edge_generation() != generation:
+                    raise _origin_fail()
+                for held in pins:
+                    held.verify()
+
+            verify()
+            yield {'generation':generation,'receiptSha256':request['edge']['receiptSha256'],
+                   'profileSha256':digest(profile.body),'certificateSha256':facts['certificateSha256']}, ca
+            verify()
+
+    def registered_edge(self, request, *, live=False):
+        with self._held_edge(request) as (verified, ca):
             if live:
-                trust = ssl.create_default_context()
-                if view['mode'] == 'local':
-                    ca = pin(files / 'trust.pem')
-                    trust = ssl.create_default_context(cadata=ca.body.decode('ascii'))
-                    if digest(ssl.PEM_cert_to_DER_cert(ca.body.decode('ascii'))) != facts['trustSha256']:
-                        raise _origin_fail()
-                elif view['mode'] != 'import':
-                    raise _origin_fail()
-                origin = _parse_prospective_origin(request['origin'])
+                trust = ssl.create_default_context(cadata=ca) if ca is not None else ssl.create_default_context()
+                origin = (_origin(LOCAL_RECOVERY_ORIGIN) if request['schema'] == ORIGIN_LOCAL_REQUEST
+                          else _parse_prospective_origin(request['origin']))
                 response = _origin_probe(request['address'], origin.port, host=origin.netloc, name=origin.hostname,
-                                  context=trust, path='/sentinel/recovery/', leaf_sha=facts['certificateSha256'])
+                                         context=trust, path='/sentinel/recovery/', leaf_sha=verified['certificateSha256'])
                 if response['status'] != 503 or response['cookies'] or response['location'] is not None:
                     raise _origin_fail()
-            active()
-            for held in pins:
-                held.verify()
-            return {'generation':generation,'receiptSha256':request['edge']['receiptSha256'],
-                    'profileSha256':digest(profile.body),'certificateSha256':facts['certificateSha256']}
+            return verified
+
+    @contextmanager
+    def local_tls(self, installation, daemon):
+        generation = _active_edge_generation()
+        complete = _origin_read_file(ORIGIN_EDGE_ROOT / 'operations' / generation / 'complete.json', 65536)
+        request = {'schema': ORIGIN_LOCAL_REQUEST, 'installationId': installation, 'daemon': daemon,
+                   'origin': LOCAL_RECOVERY_ORIGIN, 'address': LOCAL_RECOVERY_BIND,
+                   'edge': {'generation': generation, 'receiptSha256': digest(complete)}}
+        with self._held_edge(request) as (verified, ca):
+            yield {'ca': ca, 'certificateSha256': verified['certificateSha256']}
+
+    @contextmanager
+    def tailscale_tls(self, origin, installation, daemon):
+        generation = _active_edge_generation()
+        complete = _origin_read_file(ORIGIN_EDGE_ROOT / 'operations' / generation / 'complete.json', 65536)
+        request = {'schema': ORIGIN_TAILSCALE_REQUEST, 'installationId': installation, 'daemon': daemon,
+                   'origin': origin, 'address': TAILSCALE_RECOVERY_BIND,
+                   'edge': {'generation': generation, 'receiptSha256': digest(complete)}}
+        with self._held_edge(request) as (verified, _):
+            yield {'certificateSha256': verified['certificateSha256']}
 
 
 def _origin_request(value, operation, root, context, daemon):
     fields = {'schema', 'operationId', 'root', 'context', 'daemon', 'installationId', 'origin',
-              'address', 'dashboardHost', 'edge'}
-    if (set(value) != fields or value['schema'] != ORIGIN_REQUEST or value['operationId'] != operation
+              'address', 'edge'}
+    schema = value.get('schema')
+    if (schema not in (ORIGIN_REQUEST, *ORIGIN_LOOPBACKS)
+            or set(value) != (fields | {'dashboardHost'} if schema == ORIGIN_REQUEST else fields)
+            or value['operationId'] != operation
             or (value['root'], value['context'], value['daemon']) != (str(root), context, daemon)
             or value['installationId'] != digest({'root': str(root), 'context': context, 'daemon': daemon,
                                                            'rootIdentity': _origin_identity(root)})):
         raise _origin_fail()
-    origin = _parse_prospective_origin(value['origin'])
-    address = ipaddress.IPv4Address(value['address'])
-    host = value['dashboardHost']
     edge = value['edge']
-    if (str(address) != value['address'] or address.is_loopback or address.is_multicast or address.is_unspecified
-            or type(host) is not str or len(host) > 253 or not re.fullmatch(ORIGIN_HOST, host) or host == origin.hostname
-            or type(edge) is not dict or set(edge) != {'generation', 'receiptSha256'}
-            or any(not valid_hash(item) for item in edge.values())):
+    if (type(edge) is not dict or set(edge) != {'generation', 'receiptSha256'}
+            or not all(valid_hash(item) for item in edge.values())):
         raise _origin_fail()
+    if schema == ORIGIN_LOCAL_REQUEST:
+        if (value['origin'], value['address']) != (LOCAL_RECOVERY_ORIGIN, LOCAL_RECOVERY_BIND):
+            raise _origin_fail()
+    elif schema == ORIGIN_TAILSCALE_REQUEST:
+        _tailscale_recovery_origin(value['origin'])
+        if value['address'] != TAILSCALE_RECOVERY_BIND:
+            raise _origin_fail()
+    else:
+        origin = _parse_prospective_origin(value['origin'])
+        address = ipaddress.IPv4Address(value['address'])
+        host = value['dashboardHost']
+        if (str(address) != value['address'] or address.is_loopback or address.is_multicast or address.is_unspecified
+                or type(host) is not str or len(host) > 253 or not re.fullmatch(ORIGIN_HOST, host)
+                or host == origin.hostname):
+            raise _origin_fail()
     return value
 
 
@@ -2302,7 +2545,7 @@ def _origin_capture_prior_main(service, raw, root, origin):
                 {'Name': 'no', 'MaximumRetryCount': 0}, {'Name': '', 'MaximumRetryCount': 0})):
         raise _origin_fail()
     expected = [item for item in config['Env'] if item.startswith(ORIGIN_KEY + '=')]
-    if expected not in ([], [ORIGIN_KEY + '=' + origin]):
+    if expected and (origin is None or expected != [ORIGIN_KEY + '=' + origin]):
         raise _origin_fail()
     return _origin_prior_runtime(raw)
 
@@ -2389,21 +2632,54 @@ class OriginTransition:
         return target, config
 
     def _v1(self, namespace, state):
-        history = self._required(namespace, HISTORY)
-        admission = self._required(state, C.CONFIG_NAME)
-        return history, admission
+        return self._read(namespace, HISTORY), self._read(state, C.CONFIG_NAME, 16384)
+
+    def _publish_local_origin(self, namespace, operation, identity):
+        path = _origin_operation_path(self.namespace, operation)
+        if path.parent.name != ORIGIN_LOCAL_REVIEWS:
+            return
+        try:
+            os.mkdir(ORIGIN_OPERATIONS, 0o700, dir_fd=namespace)
+            os.fsync(namespace)
+        except FileExistsError:
+            pass
+        with (_directory(path.parent) as drafts,
+              _directory(self.namespace / ORIGIN_OPERATIONS) as published):
+            if (_private_identity(os.stat(operation, dir_fd=drafts, follow_symlinks=False)) !=
+                    identity
+                    or os.path.lexists(self.namespace / ORIGIN_OPERATIONS / operation)):
+                raise _origin_fail()
+            os.rename(operation, operation, src_dir_fd=drafts, dst_dir_fd=published)
+            os.fsync(published)
+            os.fsync(drafts)
 
     def _predecessor(self, namespace, state, request, runtime, modules):
         history, admission = self._v1(namespace, state)
-        prior = _origin_value(admission.removesuffix(b'\n'))
-        dependency = SimpleNamespace(fd=namespace, path=self.namespace)
-        facts = self.admission._bootstrap_predecessor(dependency, history, admission, request['installationId'],
-                                                       prior['origin'], runtime)
         if (any(self._read(namespace, name) is not None for name in (
                 INTENT, '.' + INTENT + '.pending', STORAGE_INTENT, STORAGE_COMPLETE,
                 '.' + HISTORY + '.pending'))
                 or self._read(state, '.' + C.CONFIG_NAME + '.pending') is not None):
             raise _origin_fail()
+        if history is None and admission is None and request['schema'] in ORIGIN_LOOPBACKS:
+            # The initial route cannot replace missing or interrupted authority.
+            names = os.listdir(namespace)
+            if (len(names) > 512 or any(name.lstrip('.').startswith((
+                    'recovery-admission-', 'credential-journal', 'credential-bootstrap-', 'credential-storage-',
+                    'credential-floor-', 'bootstrap-sources', 'controller-handoff-'))
+                    and name != 'recovery-admission-approvals' for name in names)
+                    or any(os.path.lexists(path) for path in (RECOVERY_CONFIG, RECOVERY_ENV, RECOVERY_SETUP))):
+                raise _origin_fail()
+            if os.path.lexists(RECOVERY):
+                with _directory(RECOVERY) as recovery:
+                    if os.listdir(recovery):
+                        raise _origin_fail()
+            return None, None, None, self.admission._journal({'namespace': str(self.namespace)}, modules, history=None)
+        if history is None or admission is None:
+            raise _origin_fail()
+        prior = _origin_value(admission.removesuffix(b'\n'))
+        dependency = SimpleNamespace(fd=namespace, path=self.namespace)
+        facts = self.admission._bootstrap_predecessor(dependency, history, admission, request['installationId'],
+                                                       prior['origin'], runtime)
         journal = self.admission._journal({'namespace':str(self.namespace)}, modules, history=facts)
         return history, admission, prior['origin'], journal
 
@@ -2418,6 +2694,17 @@ class OriginTransition:
         return {**binding, 'approvalSha256': digest(approval_body)}
 
     def _ingress(self, directory, request, review, binding, verify):
+        loopback = ORIGIN_LOOPBACKS.get(request['schema'])
+        if loopback is not None:
+            main = self.observed.named('runtipi')
+            if (main is None or _origin_prior_runtime(main) != review['priorMain']
+                    or self.observed.registered_edge(request, live=True) != review['edge']):
+                raise _origin_fail()
+            verify()
+            receipt = {'schema': ORIGIN_INGRESS, **binding, 'guardSha256': None, 'ingress': loopback[0],
+                       'evidence': loopback[1], 'edge': review['edge']}
+            self._save(directory, 'ingress-receipt.json', receipt)
+            return {'phase': 'ingress-registered', 'ingressSha256': digest(receipt)}
         target, config = self._guard(request, review)
         intent = {'schema': ORIGIN_INGRESS + '.intent', **binding, 'guardSha256': digest(config)}
         with _directory(target) as dynamic:
@@ -2485,6 +2772,15 @@ class OriginTransition:
 
     def _stopped(self, directory, request, review, binding, *, removed=False):
         self.admission.supervisor._host_stopped()
+        loopback = ORIGIN_LOOPBACKS.get(request['schema'])
+        if loopback is not None:
+            ingress = _origin_value(self._required(directory, 'ingress-receipt.json'))
+            if (self.observed.has_responder() or ingress != {
+                    'schema': ORIGIN_INGRESS, **binding, 'guardSha256': None, 'ingress': loopback[0],
+                    'evidence': loopback[1], 'edge': review['edge']}
+                    or self.observed.registered_edge(request) != review['edge']):
+                raise _origin_fail()
+            return
         proxy = self.observed.named(ORIGIN_PROXY_NAMES[0])
         if proxy is None or self.observed.has_responder():
             raise _origin_fail()
@@ -2513,7 +2809,7 @@ class OriginTransition:
         current_history, current_admission, old_origin, journal = self._predecessor(namespace, state, request, runtime, modules)
         if journal != review['priorJournal']:
             raise _origin_fail()
-        if (digest(current_history), digest(current_admission), old_origin) != (
+        if (_origin_previous_hash(current_history), _origin_previous_hash(current_admission), old_origin) != (
                 review['oldHistorySha256'], review['oldAdmissionSha256'], review['oldOrigin']):
             raise _origin_fail()
         prior = self.observed.inspect(review['priorMain']['id'])
@@ -2524,7 +2820,8 @@ class OriginTransition:
         if old_env is None:
             old_env = current
         new_env, had_dotenv_origin = _origin_environment(old_env, request['origin'], review['oldOrigin'])
-        if review['priorOriginFields'] != {'dotenv':had_dotenv_origin, 'container': ORIGIN_KEY + '=' + old_origin in prior['Config']['Env']}:
+        if review['priorOriginFields'] != {'dotenv':had_dotenv_origin,
+                'container': old_origin is not None and ORIGIN_KEY + '=' + old_origin in prior['Config']['Env']}:
             raise _origin_fail()
         if ((digest(old_env), digest(new_env)) != (
                 review['oldEnvironmentSha256'], review['newEnvironmentSha256']) or current not in (old_env, new_env)):
@@ -2535,8 +2832,11 @@ class OriginTransition:
         verify()
         guard.begin(operation, binding['reviewSha256'])
         self._save(directory, 'intent.json', {'schema': ORIGIN_INTENT, **binding})
-        self._save(directory, 'prior-history.json', current_history)
-        self._save(directory, 'prior-admission.json', current_admission)
+        for name, previous in (('prior-history.json', current_history), ('prior-admission.json', current_admission)):
+            if previous is not None:
+                self._save(directory, name, previous)
+            elif self._read(directory, name) is not None:
+                raise _origin_fail()
         self._save(directory, 'prior-environment.json', old_env)
         if current != new_env:
             verify()
@@ -2690,7 +2990,7 @@ class OriginTransition:
         if (not valid_hash(abort_sha) or digest(approval) != abort_sha
                 or action != {'schema': ORIGIN_ABORT + '.approval', **binding, 'approvalId': action.get('approvalId')}
                 or not valid_hash(action['approvalId'])
-                or (digest(old_history), digest(old_config), digest(old_env)) != (
+                or (_origin_previous_hash(old_history), _origin_previous_hash(old_config), digest(old_env)) != (
                     review['oldHistorySha256'], review['oldAdmissionSha256'], review['oldEnvironmentSha256'])
                 or any(self._read(namespace, name) is not None for name in (
                     INTENT, '.' + INTENT + '.pending', '.' + HISTORY + '.pending'))
@@ -2703,10 +3003,10 @@ class OriginTransition:
         aborted_name = 'runtipi-origin-aborted-' + op[:32]
         terminal = {'schema': ORIGIN_ABORT, **binding, 'abortSha256': abort_sha, 'restoredMainId': old_id,
                     'envSha256': review['oldEnvironmentSha256']}
-        target, guard_bytes = self._guard(request, review)
+        target, guard_bytes = (None, None) if request['schema'] in ORIGIN_LOOPBACKS else self._guard(request, review)
         abort_record = self._read(directory, 'aborted.json')
         existing_abort = self._read(directory, 'abort-intent.json')
-        removed = not os.path.lexists(target / ORIGIN_GUARD_FILE)
+        removed = target is not None and not os.path.lexists(target / ORIGIN_GUARD_FILE)
         if (existing_abort not in (None, canonical(terminal))
                 or removed and existing_abort is None):
             raise _origin_fail()
@@ -2762,7 +3062,7 @@ class OriginTransition:
                 verify()
                 guard.check(op, binding['reviewSha256'])
                 _write_storage(self.authority, root_fd, '.env', old_env, previous=seen)
-            if not removed:
+            if target is not None and not removed:
                 with _directory(target) as dynamic:
                     verify()
                     guard.check(op, binding['reviewSha256'])
@@ -2788,13 +3088,98 @@ class OriginTransition:
         guard.finish(op, binding['reviewSha256'], verify_completed=completed)
         return {'phase': 'aborted', 'receiptSha256': digest(terminal)}
 
+    def prepare_local(self, edge_generation, receipt_sha, *, custody, source_check):
+        return self._prepare_loopback(ORIGIN_LOCAL_REQUEST, edge_generation, receipt_sha,
+                                      custody=custody, source_check=source_check)
+
+    def prepare_tailscale(self, edge_generation, receipt_sha, *, custody, source_check):
+        return self._prepare_loopback(ORIGIN_TAILSCALE_REQUEST, edge_generation, receipt_sha,
+                                      custody=custody, source_check=source_check)
+
+    def _loopback_review_id(self, request, custody):
+        operation = digest(request)
+        existing = _origin_operation_path(self.namespace, operation)
+        if not os.path.lexists(existing):
+            return operation
+        with _directory(existing) as directory:
+            original = self._read(directory, 'request.json')
+            if original is None:
+                return operation
+            if original != canonical({**request, 'operationId': operation}):
+                raise _origin_fail()
+            retained = self._read(directory, 'review.json')
+            if retained is None:
+                retained = self._read(directory, '.review.json.pending')
+            if retained is None:
+                return operation
+            reviewed = _origin_value(retained)
+            if (reviewed.get('schema') != ORIGIN_REVIEW or reviewed.get('operationId') != operation
+                    or reviewed.get('requestSha256') != digest(original)):
+                raise _origin_fail()
+            if reviewed['custody'] == custody:
+                return operation
+            if any(self._read(directory, name) is not None for name in ('approval.json', '.approval.json.pending')):
+                raise _origin_fail()
+        # A new installer copy needs its own review. The old request, review
+        # and any future authorization remain tied to their original source.
+        return digest({'request': request, 'custody': custody})
+
+    def _prepare_loopback(self, schema, edge_generation, receipt_sha, *, custody, source_check):
+        """Derive an exact loopback review from the selected signed transport."""
+        if not all(valid_hash(item) for item in (edge_generation, receipt_sha)) or self.service.state_dir != self.layout.STATE_ROOT:
+            raise _origin_fail()
+        with (self.admission.host.credential_fence_lock(self.root, self.context) as guard,
+              _directory(self.namespace) as namespace, _directory(self.service.state_dir) as state,
+              self.admission.supervisor._held_runtime(storage_floor=True) as (runtime, modules, runtime_check)):
+            self.service.require_credential_idle(guard)
+            if guard.read() is not None:
+                raise _origin_fail()
+            daemon = self.observed.local_daemon()
+            installation = digest({'root': str(self.root), 'context': self.context, 'daemon': daemon,
+                                   'rootIdentity': _origin_identity(self.root)})
+            origin = LOCAL_RECOVERY_ORIGIN
+            if schema == ORIGIN_TAILSCALE_REQUEST:
+                draft = _origin_value(_origin_read_file(
+                    ORIGIN_EDGE_ROOT / 'operations' / edge_generation / 'request.json', 65536))
+                origin = _tailscale_recovery_origin(draft['profile']['origin']).geturl()
+            request = {'schema': schema, 'root': str(self.root), 'context': self.context, 'daemon': daemon,
+                       'installationId': installation, 'origin': origin, 'address': ORIGIN_LOOPBACKS[schema][0]['address'],
+                       'edge': {'generation': edge_generation, 'receiptSha256': receipt_sha}}
+            operation = self._loopback_review_id(request, custody)
+            request['operationId'] = operation
+            _origin_request(request, operation, self.root, self.context, daemon)
+            history, _, _, _ = self._predecessor(namespace, state, request, runtime, modules)
+            self.observed.registered_edge(request, live=True)
+            source_check()
+            runtime_check()
+            if self.observed.local_daemon() != daemon:
+                raise _origin_fail()
+            existing = _origin_operation_path(self.namespace, operation)
+            bucket = ORIGIN_LOCAL_REVIEWS if history is None and not os.path.lexists(existing) else existing.parent.name
+            try:
+                os.mkdir(bucket, 0o700, dir_fd=namespace)
+                os.fsync(namespace)
+            except FileExistsError:
+                pass
+            base = self.namespace / bucket
+            with _directory(base) as operations:
+                try:
+                    os.mkdir(operation, 0o700, dir_fd=operations)
+                    os.fsync(operations)
+                except FileExistsError:
+                    pass
+                with _directory(base / operation) as directory:
+                    self._save(directory, 'request.json', request)
+        return {'operationId': operation, **self.run('review', operation, custody=custody, source_check=source_check)}
+
     def run(self, command, operation, *, custody, source_check, review_sha=None, approval_sha=None,
             phase_sha=None):
         if not valid_hash(operation) or self.service.state_dir != self.layout.STATE_ROOT:
             raise _origin_fail()
         with (self.admission.host.credential_fence_lock(self.root, self.context) as guard,
               _directory(self.namespace) as namespace,
-              _directory(self.namespace / ORIGIN_OPERATIONS / operation) as directory,
+              ExitStack() as completed,
+              _directory(_origin_operation_path(self.namespace, operation)) as directory,
               _directory(self.service.state_dir) as state,
               _directory(self.root) as root_fd,
               self.admission.supervisor._held_runtime(storage_floor=True) as (runtime, modules, runtime_check)):
@@ -2802,6 +3187,7 @@ class OriginTransition:
             daemon = self.observed.local_daemon()
             body = self._required(directory, 'request.json')
             request = _origin_request(_origin_value(body), operation, self.root, self.context, daemon)
+            loopback = ORIGIN_LOOPBACKS.get(request['schema'])
 
             def verify():
                 self.service.require_credential_idle(guard)
@@ -2816,22 +3202,31 @@ class OriginTransition:
                 if guard.read() is not None or any(value is not None for value in (review_sha, approval_sha, phase_sha)):
                     raise _origin_fail()
                 history, admission, origin, journal = self._predecessor(namespace, state, request, runtime, modules)
-                ingress, main = self.observed.ingress(request, present=False)
+                if loopback is not None:
+                    ingress, main = loopback[0], self.observed.named('runtipi')
+                    if main is None:
+                        raise _origin_fail()
+                else:
+                    ingress, main = self.observed.ingress(request, present=False)
                 runtime_facts = _origin_capture_prior_main(self.service, main, self.root, origin)
                 env = self._required(root_fd, '.env', ORIGIN_MAX_ENV)
                 new_env, dotenv = _origin_environment(env, request['origin'], origin)
-                dashboard_hosts = _origin_dashboard_hosts(main, env)
-                if request['dashboardHost'] not in dashboard_hosts or _parse_prospective_origin(request['origin']).hostname in dashboard_hosts:
-                    raise _origin_fail()
-                guard_bytes = canonical(_origin_guard_spec(_parse_prospective_origin(request['origin']).hostname))
+                dashboard_hosts, guard_sha = [], None
+                if loopback is None:
+                    dashboard_hosts = _origin_dashboard_hosts(main, env)
+                    hostname = _parse_prospective_origin(request['origin']).hostname
+                    if request['dashboardHost'] not in dashboard_hosts or hostname in dashboard_hosts:
+                        raise _origin_fail()
+                    guard_sha = digest(_origin_guard_spec(hostname))
                 edge = self.observed.registered_edge(request, live=True)
                 review = {'schema': ORIGIN_REVIEW, 'operationId': operation,
                           'installationId': request['installationId'], 'root': str(self.root), 'context': self.context,
                           'origin': request['origin'], 'requestSha256': digest(body), 'custody': custody,
                           'ingress': ingress, 'edge': edge, 'priorMain': runtime_facts, 'dashboardHosts':dashboard_hosts,
-                          'guardSha256': digest(guard_bytes), 'oldOrigin': origin, 'priorJournal': journal,
-                          'priorOriginFields': {'dotenv':dotenv, 'container': ORIGIN_KEY + '=' + origin in main['Config']['Env']},
-                          'oldHistorySha256': digest(history), 'oldAdmissionSha256': digest(admission),
+                          'guardSha256': guard_sha, 'oldOrigin': origin, 'priorJournal': journal,
+                          'priorOriginFields': {'dotenv':dotenv,
+                                                'container': origin is not None and ORIGIN_KEY + '=' + origin in main['Config']['Env']},
+                          'oldHistorySha256': _origin_previous_hash(history), 'oldAdmissionSha256': _origin_previous_hash(admission),
                           'oldEnvironmentSha256': digest(env), 'newEnvironmentSha256': digest(new_env)}
                 verify()
                 self._save(directory, 'review.json', review)
@@ -2844,8 +3239,13 @@ class OriginTransition:
                     or review.get('schema') != ORIGIN_REVIEW or review['operationId'] != operation
                     or (review['root'], review['context']) != (str(self.root), self.context)
                     or review['installationId'] != request['installationId'] or review['origin'] != request['origin']
-                    or review['requestSha256'] != digest(body) or review['custody'] != custody
-                    or request['dashboardHost'] not in review['dashboardHosts']
+                    or review['requestSha256'] != digest(body) or review['custody'] != custody):
+                raise _origin_fail()
+            if loopback is not None:
+                if (review.get('ingress') != loopback[0] or review.get('dashboardHosts') != []
+                        or 'guardSha256' not in review or review['guardSha256'] is not None):
+                    raise _origin_fail()
+            elif (request['dashboardHost'] not in review['dashboardHosts']
                     or _parse_prospective_origin(request['origin']).hostname in review['dashboardHosts']):
                 raise _origin_fail()
             if command == 'ingress' and phase_sha is None and guard.read() is None:
@@ -2853,15 +3253,26 @@ class OriginTransition:
             if command == 'stage' and phase_sha is None and self._read(directory, 'abort-intent.json') is None:
                 return self._stage(directory, namespace, state, root_fd, guard, request, review, binding, runtime, modules, verify)
             if command == 'commit' and self._read(directory, 'abort-intent.json') is None:
-                return self._commit(directory, namespace, state, root_fd, guard, request, review, binding, phase_sha, verify)
+                result = self._commit(directory, namespace, state, root_fd, guard, request, review, binding, phase_sha, verify)
+                if loopback is not None and review['oldOrigin'] is None:
+                    identity = _private_identity(os.fstat(directory))
+
+                    def publish_when_verified(error, *_):
+                        if error is None:
+                            self._publish_local_origin(namespace, operation, identity)
+
+                    completed.push(publish_when_verified)
+                return result
             if command == 'abort':
+                if loopback is not None and review['oldOrigin'] is None:
+                    self._predecessor(namespace, state, request, runtime, modules)
                 return self._abort(directory, namespace, state, root_fd, guard, request, review, binding, phase_sha, verify)
             raise _origin_fail()
 
 
 def _origin_main(arguments):
     command = argparse.ArgumentParser(description="Prepare the retained Sentinel recovery origin for existing V1 admission.")
-    command.add_argument('phase', choices=('review', 'ingress', 'stage', 'commit', 'abort'))
+    command.add_argument('phase', choices=('prepare-local', 'prepare-tailscale', 'review', 'ingress', 'stage', 'commit', 'abort'))
     command.add_argument('operation')
     command.add_argument('--root', type=Path, required=True)
     command.add_argument('--confirm-root', required=True)
@@ -2872,6 +3283,7 @@ def _origin_main(arguments):
     command.add_argument('--review-sha256')
     command.add_argument('--approval-sha256')
     command.add_argument('--phase-sha256')
+    command.add_argument('--edge-receipt-sha256')
     args = command.parse_args(arguments)
     try:
         _root()
@@ -2882,9 +3294,17 @@ def _origin_main(arguments):
                                      module.HOST.AUTHORITY.LAYOUT.STATE_ROOT, recover_interrupted_job=False)
         admission = Admission(service)
         with _origin_retained_source(service, args.selection_sha256, args.host_copy_sha256) as (custody, check):
-            result = OriginTransition(admission, OriginObservations(service)).run(args.phase, args.operation,
-                custody=custody, source_check=check, review_sha=args.review_sha256,
-                approval_sha=args.approval_sha256, phase_sha=args.phase_sha256)
+            transition = OriginTransition(admission, OriginObservations(service))
+            if args.phase in ('prepare-local', 'prepare-tailscale'):
+                if any(item is not None for item in (args.review_sha256, args.approval_sha256, args.phase_sha256)):
+                    raise _origin_fail()
+                prepare = transition.prepare_local if args.phase == 'prepare-local' else transition.prepare_tailscale
+                result = prepare(args.operation, args.edge_receipt_sha256, custody=custody, source_check=check)
+            else:
+                if args.edge_receipt_sha256 is not None:
+                    raise _origin_fail()
+                result = transition.run(args.phase, args.operation, custody=custody, source_check=check,
+                                        review_sha=args.review_sha256, approval_sha=args.approval_sha256, phase_sha=args.phase_sha256)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
@@ -2897,9 +3317,10 @@ def main():
         return _origin_main(sys.argv[2:])
     if sys.argv[1:]==['--tls-probe']:
         try:
-            body=sys.stdin.buffer.read(2049)
+            body=sys.stdin.buffer.read(32769)
             request=_metadata(body)
-            if len(body)>2048 or set(request)!= {'origin','prove'} or type(request['prove']) is not bool:raise fail()
+            if (len(body)>32768 or set(request) not in ({'origin','prove'}, {'origin','prove','localTls'}, {'origin','prove','tailscaleTls'})
+                    or type(request['prove']) is not bool):raise fail()
             sys.stdout.buffer.write(canonical(_https_worker(request)));return 0
         except Exception:return 1
     parser=argparse.ArgumentParser(description=__doc__)

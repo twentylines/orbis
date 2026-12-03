@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from unittest import mock
 import uuid
 
@@ -55,6 +56,284 @@ class PreparationTests(unittest.TestCase):
         path.write_bytes(body)
         path.chmod(0o600)
         return INSTALL._file(path, size, digest, maximum=maximum)
+
+    def test_installed_recovery_preparation_requires_advertised_command_and_exact_review(self):
+        launcher = self.root / 'release/bin/orbis-sentinel'
+        inputs = self.root / 'inputs'
+        inputs.mkdir(mode=0o700)
+        interpreter = self.root / 'python'
+        interpreter.touch()
+        selection = self.root / 'selection'
+        copy_sha = 'a' * 64
+        review = {'phase': 'https-awaits-approval', 'operationId': 'b' * 64, 'reviewSha256': 'c' * 64}
+        with (mock.patch.object(INSTALL, 'RECOVERY_HTTPS_INPUT', inputs),
+              mock.patch.object(INSTALL, '_installed_review_launcher', side_effect=lambda: nullcontext(launcher)),
+              mock.patch.object(INSTALL, '_file', return_value=b'command = "--review-recovery-https"\n') as runtime,
+              mock.patch.object(INSTALL, '_python', return_value=(interpreter, INSTALL._seal(interpreter.lstat()))),
+              mock.patch.object(INSTALL.subprocess, 'run') as run):
+            self.assertIsNone(INSTALL.prepare_recovery_https(selection, copy_sha))
+            run.assert_not_called()
+            runtime.return_value = b'command = "--prepare-recovery-https"\n'
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(review).encode())
+            self.assertEqual(INSTALL.prepare_recovery_https(selection, copy_sha), review)
+            self.assertEqual(run.call_args.args[0], [str(interpreter), '-I', '-B', str(launcher),
+                '--prepare-recovery-https', str(inputs), '--installer-selection', str(selection),
+                '--host-copy-sha256', copy_sha])
+            saved = {'phase': 'https-transport-configured', 'operationId': 'b' * 64, 'receiptSha256': 'c' * 64}
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(saved).encode())
+            self.assertEqual(INSTALL.prepare_recovery_https(selection, copy_sha), saved)
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps({**review, 'origin': 'unexpected'}).encode())
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'invalid recovery HTTPS review'):
+                INSTALL.prepare_recovery_https(selection, copy_sha)
+
+    def test_installed_tailnet_relay_uses_only_the_signed_launcher_and_fixed_inputs(self):
+        launcher = self.root / 'release/bin/orbis-sentinel'
+        interpreter = self.root / 'python'
+        interpreter.touch()
+        inputs = self.root / 'protected-relay'
+        inputs.mkdir(mode=0o700)
+        receipt = {'schema': INSTALL.RECOVERY_TAILSCALE_RESULT, 'phase': 'relay-socket-active',
+                   'persistent': False, 'planSha256': 'a' * 64, 'policySha256': 'b' * 64, 'edgeReceiptSha256': 'c' * 64}
+        declined = {'schema': INSTALL.RECOVERY_TAILSCALE_RESULT, 'phase': 'relay-inactive',
+                    'persistent': False, 'reason': 'policy-or-companion-unverified'}
+        with (mock.patch.object(INSTALL, 'RECOVERY_TAILSCALE_INPUT', inputs),
+              mock.patch.object(INSTALL, '_installed_review_launcher', side_effect=lambda: nullcontext(launcher)),
+              mock.patch.object(INSTALL, '_file', return_value=b'command = "--review-recovery-https"\n') as runtime,
+              mock.patch.object(INSTALL, '_python', return_value=(interpreter, INSTALL._seal(interpreter.lstat()))),
+              mock.patch.object(INSTALL.subprocess, 'run') as run):
+            self.assertIsNone(INSTALL.apply_recovery_tailscale())
+            run.assert_not_called()
+            runtime.return_value = b'command = "--apply-recovery-tailscale-relay"\n'
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(receipt).encode())
+            self.assertEqual(INSTALL.apply_recovery_tailscale(), receipt)
+            self.assertEqual(run.call_args.args[0], [str(interpreter), '-I', '-B', str(launcher),
+                                                    '--apply-recovery-tailscale-relay'])
+            self.assertEqual(run.call_args.kwargs['timeout'], 120)
+            run.return_value = subprocess.CompletedProcess([], 1, json.dumps(declined).encode())
+            self.assertEqual(INSTALL.apply_recovery_tailscale(), declined)
+            for code, body in ((1, receipt), (0, declined), (0, {**receipt, 'persistent': True}),
+                               (1, {**declined, 'reason': 'untrusted'}), (0, {**receipt, 'policySha256': 'invalid'})):
+                with self.subTest(code=code, phase=body['phase']):
+                    run.return_value = subprocess.CompletedProcess([], code, json.dumps(body).encode())
+                    with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'invalid Tailscale recovery status'):
+                        INSTALL.apply_recovery_tailscale()
+
+    def test_default_local_https_accepts_only_signed_review_and_preserves_existing_edge(self):
+        launcher = self.root / 'release/bin/orbis-sentinel'
+        selection = self.root / 'source'
+        selection.mkdir(mode=0o700)
+        interpreter = self.root / 'python'
+        interpreter.touch()
+        copy_sha = 'a' * 64
+        pending = {'phase': 'https-awaits-approval', 'operationId': 'b' * 64, 'reviewSha256': 'c' * 64}
+        existing = {'phase': 'https-existing-configuration'}
+        with (mock.patch.object(INSTALL, '_installed_review_launcher', side_effect=lambda: nullcontext(launcher)),
+              mock.patch.object(INSTALL, '_file', return_value=b'command = "--prepare-recovery-https"\n') as runtime,
+              mock.patch.object(INSTALL, '_python', return_value=(interpreter, INSTALL._seal(interpreter.lstat()))),
+              mock.patch.object(INSTALL.subprocess, 'run') as execute):
+            self.assertFalse(INSTALL.supports_local_recovery_preparation())
+            self.assertIsNone(INSTALL.prepare_local_recovery_https(selection, copy_sha))
+            execute.assert_not_called()
+            runtime.return_value = b'command = "--prepare-local-recovery-https"\n'
+            self.assertTrue(INSTALL.supports_local_recovery_preparation())
+            for value in (pending, existing):
+                execute.return_value = subprocess.CompletedProcess([], 0, json.dumps(value).encode())
+                self.assertEqual(INSTALL.prepare_local_recovery_https(selection, copy_sha), value)
+                self.assertEqual(execute.call_args.args[0], [str(interpreter), '-I', '-B', str(launcher),
+                    '--prepare-local-recovery-https', '--installer-selection', str(selection), '--host-copy-sha256', copy_sha])
+            execute.return_value = subprocess.CompletedProcess([], 0, json.dumps({**existing, 'url': 'unexpected'}).encode())
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'invalid recovery HTTPS review'):
+                INSTALL.prepare_local_recovery_https(selection, copy_sha)
+
+    def test_certificate_maintenance_reports_only_fixed_installed_outcomes(self):
+        state = self.root/'recovery-https'
+        state.mkdir(mode=0o700)
+        with (mock.patch.object(INSTALL,'INSTALLED_STATE',self.root),
+              mock.patch.object(INSTALL,'_installed_recovery_command') as command):
+            self.assertIsNone(INSTALL.enable_recovery_certificate_maintenance())
+            command.assert_not_called()
+            (state/'backend-attachment.json').write_bytes(b'fixture')
+            for code,body,expected in (
+                    (0,b'{"phase":"maintenance-scheduled"}',{'phase':'maintenance-scheduled'}),
+                    (0,b'{"phase":"maintenance-incompatible"}',None),
+                    (1,b'{"phase":"maintenance-renewal-pending"}',{'phase':'maintenance-renewal-pending'}),
+                    (1,b'',{'phase':'maintenance-setup-pending'})):
+                command.side_effect = [None,None,(code,body)]
+                self.assertEqual(INSTALL.enable_recovery_certificate_maintenance(),expected)
+            command.assert_called_with('--enable-recovery-certificate-maintenance',state,(),timeout=90,allowed_exits=(0,1))
+            command.side_effect = [None,None,(0,b'{"phase":"maintenance-scheduled","unexpected":true}')]
+            with self.assertRaises(INSTALL.SentinelInstallError):
+                INSTALL.enable_recovery_certificate_maintenance()
+
+    def test_certificate_maintenance_continues_only_after_compatible_layout(self):
+        state = self.root/'recovery-https'
+        state.mkdir(mode=0o700)
+        (state/'backend-attachment.json').write_bytes(b'fixture')
+        adopt = mock.call('--adopt-recovery-runtime',state,(),timeout=90,allowed_exits=(0,1))
+        migrate = mock.call('--migrate-recovery-credential-layout',state,(),timeout=90,allowed_exits=(0,1))
+        schedule = mock.call('--enable-recovery-certificate-maintenance',state,(),timeout=90,allowed_exits=(0,1))
+        with (mock.patch.object(INSTALL,'INSTALLED_STATE',self.root),
+              mock.patch.object(INSTALL,'_installed_recovery_command') as command):
+            for phase,code in (('layout-runtime-upgrade-required',0),('layout-renewal-pending',1),('layout-rolled-back',1)):
+                command.reset_mock()
+                command.side_effect = [None,(code,json.dumps({'phase':phase}).encode())]
+                self.assertEqual(INSTALL.enable_recovery_certificate_maintenance(),{'phase':phase})
+                self.assertEqual(command.call_args_list,[adopt,migrate])
+            command.reset_mock()
+            command.side_effect = [(0,b'{"phase":"runtime-verified"}'),(0,b'{"phase":"layout-verified"}'),
+                                   (0,b'{"phase":"maintenance-scheduled"}')]
+            self.assertEqual(INSTALL.enable_recovery_certificate_maintenance(),{'phase':'maintenance-scheduled'})
+            self.assertEqual(command.call_args_list,[adopt,migrate,schedule])
+
+    def test_certificate_maintenance_defers_until_the_runtime_switch_succeeds(self):
+        state = self.root/'recovery-https'
+        state.mkdir(mode=0o700)
+        (state/'backend-attachment.json').write_bytes(b'fixture')
+        with (mock.patch.object(INSTALL,'INSTALLED_STATE',self.root),
+              mock.patch.object(INSTALL,'_installed_recovery_command') as command):
+            for phase in ('runtime-renewal-pending','runtime-rolled-back','runtime-upgrade-required'):
+                command.reset_mock()
+                command.return_value = 1,json.dumps({'phase':phase}).encode()
+                self.assertEqual(INSTALL.enable_recovery_certificate_maintenance(),{'phase':phase})
+                command.assert_called_once_with('--adopt-recovery-runtime',state,(),timeout=90,allowed_exits=(0,1))
+
+    def test_guided_default_local_transport_uses_new_capability_or_continues_older_review(self):
+        selection, copy_sha = self.root, 'a' * 64
+        confirmed = {'phase': 'https-transport-configured', 'operationId': 'b' * 64, 'receiptSha256': 'c' * 64}
+        pending = {'phase': 'https-awaits-approval', 'operationId': 'b' * 64, 'reviewSha256': 'd' * 64}
+        existing = {'phase': 'https-existing-configuration'}
+        with (mock.patch.object(INSTALL, '_installed_recovery_command') as execute,
+              mock.patch.object(INSTALL, 'resume_local_recovery_https', return_value=pending) as older):
+            execute.return_value = None
+            self.assertEqual(INSTALL.activate_local_recovery_https(selection, copy_sha), pending)
+            older.assert_called_once_with(selection, copy_sha)
+            for accepted in (existing, confirmed):
+                execute.return_value = (0, INSTALL._recovery_https_json(accepted))
+                self.assertEqual(INSTALL.activate_local_recovery_https(selection, copy_sha), accepted)
+            execute.assert_called_with('--activate-local-recovery-https', selection,
+                                       ('--installer-selection', str(selection), '--host-copy-sha256', copy_sha),
+                                       timeout=150)
+            execute.return_value = (0, INSTALL._recovery_https_json(pending))
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'did not confirm'):
+                INSTALL.activate_local_recovery_https(selection, copy_sha)
+            older.assert_called_once()
+
+    def test_guided_local_transport_resumes_one_protected_approval_after_a_lost_reply(self):
+        selection, installed = self.root / 'selection', self.root / 'installed'
+        selection.mkdir(mode=0o700)
+        copy_sha = 'a' * 64
+        source = {'selectionDirectory': str(selection), 'hostCopySha256': copy_sha}
+        profile = INSTALL.LOCAL_RECOVERY_HTTPS_PROFILE
+        schema = INSTALL.LOCAL_RECOVERY_HTTPS_REQUEST
+        operation = digest(INSTALL._recovery_https_json((schema, profile, source, None)))
+        directory = installed / 'recovery-https' / 'operations' / operation
+        directory.mkdir(mode=0o700, parents=True)
+        for parent in (installed, installed / 'recovery-https', directory.parent):
+            parent.chmod(0o700)
+        request = {'schema': schema, 'operationId': operation, 'installationId': 'b' * 64,
+                   'profile': profile, 'mode': 'local', 'previous': None, 'provisioning': source}
+        review = {'schema': 'orbis.sentinel-recovery-https-review.v1',
+                  'operationId': operation, 'installationId': request['installationId'],
+                  'requestSha256': digest(INSTALL._recovery_https_json(request))}
+        review_sha = digest(INSTALL._recovery_https_json(review))
+        approved = {'schema': INSTALL.RECOVERY_HTTPS_APPROVAL, 'operationId': operation,
+                    'installationId': request['installationId'], 'reviewSha256': review_sha, 'approvalId': 'c' * 64}
+        receipt = {'phase': 'https-transport-verified', 'operationId': operation, 'receiptSha256': 'd' * 64}
+
+        def write(name, values):
+            file = directory / name
+            file.write_bytes(INSTALL._recovery_https_json(values))
+            file.chmod(0o600)
+
+        with (mock.patch.object(INSTALL, 'INSTALLED_STATE', installed),
+              mock.patch.object(INSTALL, 'prepare_local_recovery_https', return_value={'phase': 'https-awaits-approval'}) as prepare,
+              mock.patch.object(INSTALL, '_installed_recovery_command') as run):
+            self.assertEqual(INSTALL.resume_local_recovery_https(selection, copy_sha), prepare.return_value)
+            run.assert_not_called()
+            self.assertFalse((directory / 'approval.json').exists())
+
+            write('request.json', request)
+            write('review.json', review)
+            write('approval.json', approved)
+            run.side_effect = [OSError('lost confirmation'), (0, INSTALL._recovery_https_json(receipt))]
+            with self.assertRaises(OSError):
+                INSTALL.resume_local_recovery_https(selection, copy_sha)
+            self.assertEqual(INSTALL.resume_local_recovery_https(selection, copy_sha),
+                             {**receipt, 'phase': 'https-transport-configured'})
+            expected = mock.call('--apply-recovery-https', selection,
+                (operation, '--https-review-sha256', review_sha,
+                 '--https-approval-sha256', digest(INSTALL._recovery_https_json(approved))), timeout=90)
+            self.assertEqual(run.call_args_list, [expected, expected])
+            prepare.assert_called_once_with(selection, copy_sha)
+
+            write('approval.json', {**approved, 'installationId': 'e' * 64})
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'does not match'):
+                INSTALL.resume_local_recovery_https(selection, copy_sha)
+            write('approval.json', approved)
+            write('request.json', {**request, 'profile': {**profile, 'bind': '0.0.0.0'}})
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'does not match'):
+                INSTALL.resume_local_recovery_https(selection, copy_sha)
+            self.assertEqual(run.call_count, 2)
+
+    def test_tailnet_certificate_preparation_uses_exact_installed_capability_and_protected_inputs(self):
+        launcher = self.root / 'release/bin/orbis-sentinel'
+        inputs = self.root / 'native-certificate-inputs'
+        inputs.mkdir(mode=0o700)
+        selection = self.root / 'source'
+        interpreter = self.root / 'python'
+        interpreter.touch()
+        sha = 'a' * 64
+        review = {'phase': 'https-awaits-approval', 'operationId': 'b' * 64, 'reviewSha256': 'c' * 64}
+        with (mock.patch.object(INSTALL, 'TAILSCALE_RECOVERY_HTTPS_INPUT', inputs),
+              mock.patch.object(INSTALL, '_installed_review_launcher', side_effect=lambda: nullcontext(launcher)),
+              mock.patch.object(INSTALL, '_file', return_value=b'command = "--prepare-local-recovery-https"\n') as runtime,
+              mock.patch.object(INSTALL, '_python', return_value=(interpreter, INSTALL._seal(interpreter.lstat()))),
+              mock.patch.object(INSTALL.subprocess, 'run') as run):
+            self.assertIsNone(INSTALL.prepare_tailscale_recovery_https(selection, sha))
+            run.assert_not_called()
+            runtime.return_value = b'command = "--prepare-tailscale-recovery-https"\n'
+            for result in (review, {'phase': 'https-existing-configuration'}):
+                run.return_value = subprocess.CompletedProcess([], 0, json.dumps(result).encode())
+                self.assertEqual(INSTALL.prepare_tailscale_recovery_https(selection, sha), result)
+                self.assertEqual(run.call_args.args[0], [
+                    str(interpreter), '-I', '-B', str(launcher), '--prepare-tailscale-recovery-https',
+                    str(inputs), '--installer-selection', str(selection), '--host-copy-sha256', sha])
+                self.assertEqual(run.call_args.kwargs['timeout'], 150)
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps({**review, 'url': 'unexpected'}).encode())
+            with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'invalid recovery HTTPS review'):
+                INSTALL.prepare_tailscale_recovery_https(selection, sha)
+
+    def test_tailnet_boot_requires_matching_plan_and_edge_and_accepts_fresh_policy_proof(self):
+        applied = {'phase': 'relay-socket-active', 'persistent': False,
+                   'planSha256': 'a' * 64, 'policySha256': 'b' * 64, 'edgeReceiptSha256': 'c' * 64}
+        boot = {**applied, 'schema': INSTALL.RECOVERY_TAILSCALE_BOOT_RESULT, 'phase': 'relay-boot-enabled',
+                'persistent': True, 'policySha256': 'd' * 64}
+        old = {'schema': INSTALL.RECOVERY_TAILSCALE_BOOT_RESULT, 'phase': 'relay-boot-not-requested', 'persistent': False}
+        declined = {**old, 'phase': 'relay-boot-inactive', 'reason': 'policy-or-companion-unverified'}
+        with mock.patch.object(INSTALL, '_installed_recovery_command', return_value=None) as command:
+            self.assertIsNone(INSTALL.enable_recovery_tailscale_boot(applied))
+            command.assert_called_once_with('--enable-recovery-tailscale-boot', INSTALL.RECOVERY_TAILSCALE_INPUT, (),
+                                            timeout=120, allowed_exits=(0, 1))
+            command.return_value = (0, json.dumps(old).encode())
+            self.assertIsNone(INSTALL.enable_recovery_tailscale_boot(applied))
+            command.return_value = (0, json.dumps(boot).encode())
+            self.assertEqual(INSTALL.enable_recovery_tailscale_boot(applied), boot)
+            for scheduled in (True, False):
+                status = {**boot, 'renewalEnabled': scheduled}
+                command.return_value = (0, json.dumps(status).encode())
+                self.assertEqual(INSTALL.enable_recovery_tailscale_boot(applied), status)
+            command.return_value = (1, json.dumps(declined).encode())
+            self.assertEqual(INSTALL.enable_recovery_tailscale_boot(applied), declined)
+            for code, body in ((1, boot), (0, declined), (0, {**boot, 'persistent': 1}),
+                               (0, {**boot, 'planSha256': '0' * 64}),
+                               (0, {**boot, 'edgeReceiptSha256': '0' * 64}),
+                               (0, {**boot, 'renewalEnabled': 1}),
+                               (1, {**declined, 'reason': 'unexpected'}),
+                               (0, {**boot, 'privateField': 'unexpected'})):
+                with self.subTest(code=code, phase=body['phase']):
+                    command.return_value = (code, json.dumps(body).encode())
+                    with self.assertRaisesRegex(INSTALL.SentinelInstallError, 'invalid Tailscale recovery boot status'):
+                        INSTALL.enable_recovery_tailscale_boot(applied)
 
     def command(self, work, name, code, arguments, **options):
         self.commands.append((name, code, list(arguments), options))

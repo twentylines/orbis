@@ -23,6 +23,7 @@ export function resetLoadingPresentation(snapshot: OperationSnapshot | null) {
     downloading: 'Downloading files',
     applying: 'Applying reset',
     restarting: 'Restarting Orbis',
+    starting: 'Starting Orbis',
     verifying: 'Verifying reset',
     restoring: 'Restoring server state',
     resetting: 'Resetting preferences',

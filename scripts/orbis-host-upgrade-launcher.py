@@ -1054,7 +1054,7 @@ def run_worker(state, operation):
         require(service_module.read_private(service.job_file) == job)
         bootstrap.verify_bootstrap()
         service.write_component_progress(bootstrap, {'version': 1, 'job': {
-            'id': operation, 'state': 'running', 'targetTag': job['targetTag'], 'phase': None}})
+            'id': operation, 'state': 'running', 'targetTag': job['targetTag'], 'phase': 'preparing'}})
         try:
             checked = prepare_worker_source(bootstrap, service)
             runner = load_sibling('orbis-host-upgrade-runner.py', 'orbis_independent_component_runner')

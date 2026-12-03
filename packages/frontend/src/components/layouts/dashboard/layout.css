@@ -1146,6 +1146,11 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
     font-size: 0.6875rem;
   }
 }
+@media (max-width: 1099px), (max-height: 639px) {
+  :root[data-orbis-header-glass="true"] .desktop-system-bar {
+    background-color: color-mix(in srgb, var(--desktop-chrome) 25%, var(--desktop-chrome-opaque));
+  }
+}
 @media (max-width: 760px) {
   .desktop-system-actions:not([data-toolbar-editing]) .desktop-connection[data-connection-kind="address"],
   .desktop-system-actions[data-toolbar-editing] .desktop-connection[data-connection-kind="address"] .desktop-connection-label {

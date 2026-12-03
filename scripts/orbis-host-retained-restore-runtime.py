@@ -710,10 +710,11 @@ class DockerRestoreRuntime:
                 labels[prefix + 'tls'] = 'true'
         code_file = Path(__file__).with_name('orbis-host-maintenance-responder.mjs')
         with self.a.protected_directory(code_file.parent, private=False) as directory:
-            with self.a.protected_file(directory, code_file.name, 32768, private=False) as code:
+            with self.a.protected_file(directory, code_file.name, 64 * 1024, private=False) as code:
                 code = code.decode('utf8')
         environment = ['NODE_ENV=production', 'ORBIS_MAINTENANCE_RESPONDER=1']
         health = {'Test': ['NONE']}
+        port_bindings = {}
         if record.get('componentProgress') == 'orbis.component-browser-progress.v1':
             source, target = record['current'], record['target']
             operation, target_tag = record['id'], target['tag']
@@ -729,11 +730,19 @@ class DockerRestoreRuntime:
                                "const r=await fetch('http://127.0.0.1:3000/_orbis/responder-readiness',"
                                "{signal:AbortSignal.timeout(1000)});if(r.status!==204)process.exit(1);"],
                       'Interval': 1_000_000_000, 'Timeout': 2_000_000_000, 'Retries': 1}
+        if record.get('tailnetDashboard') is not None:
+            if health['Test'] == ['NONE']:
+                raise fail()
+            discovery = load('orbis-host-discovery.py', 'orbis_discovery_for_update_responder')
+            handoff, _route, challenge = discovery.dashboard_handoff_settings(record)
+            environment.append(f'ORBIS_TAILNET_UPDATE_PROBE={challenge}')
+            if handoff['responderPort'] is not None:
+                port_bindings['3000/tcp'] = [{'HostIp': discovery.INGRESS_LOOPBACK, 'HostPort': str(handoff['responderPort'])}]
         return {'Image': record['source']['imageId'], 'Entrypoint': ['node'], 'Cmd': ['--input-type=module', '-e', code], 'User': '0',
                 'Env': environment, 'WorkingDir': '/app', 'Labels': labels,
                 'Healthcheck': health,
                 'HostConfig': {'NetworkMode': configuration['network'], 'RestartPolicy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0},
-                               'ReadonlyRootfs': True, 'Privileged': False, 'AutoRemove': False, 'PublishAllPorts': False, 'PortBindings': {},
+                               'ReadonlyRootfs': True, 'Privileged': False, 'AutoRemove': False, 'PublishAllPorts': False, 'PortBindings': port_bindings,
                                'CapDrop': ['ALL'], 'CapAdd': [], 'SecurityOpt': ['no-new-privileges:true'], 'Memory': 256 * 1024 * 1024,
                                'PidsLimit': 64, 'LogConfig': {'Type': 'none', 'Config': {}},
                                'Mounts': [{'Type': 'bind', 'Source': '/run/orbis', 'Target': '/run/orbis', 'ReadOnly': True, 'BindOptions': {'Propagation': 'rprivate'}}]},

@@ -19,8 +19,23 @@ let service: CustomAppService;
 let manager: AppStoreFilesManager;
 let directories: { dataDir: string; appDataDir: string; appDir: string };
 const compose = {
-  services: { web: { image: 'alpine:3.23', 'x-runtipi': { is_main: true, internal_port: 3000 } } },
-  'x-runtipi': { schema_version: 2 as const },
+  services: {
+    web: {
+      image: 'alpine:3.23',
+      'x-runtipi': { is_main: true, internal_port: 3000 },
+      profiles: ['worker'],
+      env_file: [{ path: './settings.env', required: false }],
+      networks: { shared: { aliases: ['fixture-web'] } },
+      ports: [{ target: 3000, published: 18080, protocol: 'tcp' }],
+      volumes: [{ type: 'volume', source: 'appdata', target: '/data', volume: { nocopy: true } }],
+    },
+  },
+  networks: { shared: { external: true } },
+  volumes: { appdata: { external: true } },
+  'x-runtipi': {
+    schema_version: 2 as const,
+    overrides: [{ architecture: 'arm64' as const, services: { web: { image: 'alpine:3.23', profiles: ['arm-worker'] } } }],
+  },
 };
 
 beforeEach(async () => {

@@ -128,7 +128,12 @@ class OrbisHostUpdateTests(unittest.TestCase):
         tools.checkpoint.side_effect = save_checkpoint
         def start_target(*, progress):
             before = json.loads(UPDATE.journal_path(self.snapshot).read_text())
-            self.assertEqual((before['stage'], before['progressPhase']), ('staged', 'restarting'))
+            self.assertEqual(before['stage'], 'staged')
+            self.assertNotIn('progressPhase', before)
+            for phase in ('restarting', 'starting'):
+                progress(phase)
+                self.assertEqual(json.loads(UPDATE.journal_path(self.snapshot).read_text())['progressPhase'], phase)
+                self.assertEqual(fake.image, CURRENT_IMAGE)
             fake.image = TARGET_IMAGE
             progress('verifying')
             after = json.loads(UPDATE.journal_path(self.snapshot).read_text())
@@ -155,8 +160,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
         self.assertEqual(saved['backupScope'], UPDATE.CONTROLLER.SCOPE)
         self.assertEqual(saved['stage'], 'complete')
         self.assertEqual(saved['progressPhase'], 'verifying')
-        self.assertTrue(saved['download']['alreadyCached'])
-        self.assertEqual(saved['download']['totalBytes'], 0)
+        self.assertNotIn('download', saved)
 
     def test_prepared_image_requires_the_verified_id_and_repository_digest(self):
         prepared = "sha256:" + "e" * 64
@@ -541,7 +545,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
             result = UPDATE.apply_update(self.root, CURRENT, TARGET, "test-daemon", self.snapshot)
         self.assertEqual(result["result"], "healthy")
         progress = [(record['stage'], record['progressPhase']) for record in writes if record.get('progressPhase') and record['stage'] == 'staged']
-        self.assertEqual(progress, [('staged', 'restarting'), ('staged', 'verifying')])
+        self.assertEqual(progress, [('staged', 'starting'), ('staged', 'verifying')])
         self.assertEqual(fake.image, TARGET_IMAGE)
         self.assertEqual(UPDATE.SNAPSHOT.verify(self.snapshot, self.root)["release"], CURRENT["tag"])
         self.assertEqual(UPDATE.journal_path(self.snapshot).read_text().find('"stage": "complete"') >= 0, True)

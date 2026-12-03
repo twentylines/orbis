@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { isComposingInput } from '@/lib/keyboard-input';
 import { InlineFeedback } from '../Alert/Alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Select';
 import {
@@ -91,6 +92,7 @@ export function TimeField({
   const error = touched && !control.value ? timeFieldError(format) : null;
   const description = [describedBy, error ? `${id}-error` : null].filter(Boolean).join(' ') || undefined;
   const key = (event: KeyboardEvent<HTMLInputElement>, part: TimePart) => {
+    if (isComposingInput(event.nativeEvent)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       if (control.finish()) {

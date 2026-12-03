@@ -168,4 +168,35 @@ volumes:
   dockhand_data:
 `);
   });
+
+  it.each([
+    { profiles: ['worker'] },
+    { env_file: [{ path: './settings.env', required: false }] },
+    { networks: { private: { aliases: ['app-worker'] } } },
+    { ports: [{ target: 80, published: 8080, protocol: 'tcp' }] },
+    { volumes: [{ type: 'volume', source: 'app-data', target: '/data', volume: { nocopy: true } }] },
+    { healthcheck: { disable: true } },
+    { ports: ['8080:80'] },
+  ])('keeps source-only service options outside of the form for %j', (options) => {
+    const before = snapshot();
+    const source = {
+      services: { web: { image: 'nginx:alpine', 'x-runtipi': { is_main: true }, ...options } },
+      'x-runtipi': { schema_version: 2 },
+    };
+    expect(useMultiServiceStore.getState().updateFromYaml(source)).toBe('yaml-only');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('keeps architecture overrides in the YAML source', () => {
+    const before = snapshot();
+    const source = {
+      services: { web: { image: 'nginx:alpine', 'x-runtipi': { is_main: true } } },
+      'x-runtipi': {
+        schema_version: 2,
+        overrides: [{ architecture: 'arm64', services: { web: { image: 'nginx:alpine', profiles: ['worker'] } } }],
+      },
+    };
+    expect(useMultiServiceStore.getState().updateFromYaml(source)).toBe('yaml-only');
+    expect(snapshot()).toEqual(before);
+  });
 });
