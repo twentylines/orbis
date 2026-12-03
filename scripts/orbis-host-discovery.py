@@ -1152,11 +1152,11 @@ def app_https_result(response, name, path, login_origin):
     return False
 
 
-def service_website(details, service):
+def service_website(details, service, *, only_https=False):
     if not isinstance(details, dict) or details.get("Name") != service:
         return None
     ports = details.get("Ports")
-    if not isinstance(ports, list):
+    if not isinstance(ports, list) or (only_https and len(ports) != 1):
         return None
     for endpoint in ports:
         if (isinstance(endpoint, dict) and endpoint.get("Proto", 0) in (0, 6)
@@ -1263,6 +1263,11 @@ class TailscaleAppProbes:
             self.pool.shutdown(wait=False, cancel_futures=True)
 
 
+def native_service_host_approvals(status):
+    approvals = settings_map(status["Self"], "CapMap").get("service-host")
+    return approvals[0] if isinstance(approvals, list) and len(approvals) == 1 and isinstance(approvals[0], dict) else {}
+
+
 def approved_service_addresses(service, details, approvals, node_ips):
     if (not isinstance(details, dict) or details.get("Name") != service or not isinstance(details.get("Ports"), list)
             or not isinstance(details.get("Addrs"), list)):
@@ -1337,7 +1342,7 @@ def private_udp_binding(config, service, host, details, approvals, node_ips):
     return {(str(address), port) for address in addresses for port in ports}
 
 
-def native_service_routes(request, *, tcp=None, udp=None):
+def native_service_routes(request, *, tcp=None, udp=None, configured_web=None):
     try:
         status, _ = request("/status?peers=false")
         if not isinstance(status, dict) or status.get("BackendState") != "Running":
@@ -1364,21 +1369,18 @@ def native_service_routes(request, *, tcp=None, udp=None):
             return dashboard, {}
         prefs, _ = request("/prefs")
         advertised = prefs.get("AdvertiseServices") if isinstance(prefs, dict) else None
-        if not isinstance(advertised, list):
-            return None, {}
+        if not advertised or not isinstance(advertised, list):
+            return dashboard, {}
         services, _ = request("/services")
         if not isinstance(services, dict):
-            return None, {}
+            return dashboard, {}
         suffix = name.partition(".")[2]
         node_ips = status.get("TailscaleIPs")
         if not isinstance(node_ips, list):
-            return None, {}
-        self_node = status["Self"]
-        identifier = self_node.get("ID")
-        caps = self_node.get("CapMap") if tcp is not None or udp is not None else None
-        approved = caps.get("service-host") if isinstance(caps, dict) else None
-        authorized = (isinstance(identifier, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier)
-                      and isinstance(approved, list) and len(approved) == 1 and isinstance(approved[0], dict))
+            return dashboard, {}
+        identifier = status["Self"].get("ID")
+        approved = native_service_host_approvals(status)
+        authorized = approved and isinstance(identifier, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier)
         tcp_aliases = {}
         udp_aliases = {}
         aliases = {}
@@ -1393,7 +1395,7 @@ def native_service_routes(request, *, tcp=None, udp=None):
                 if (udp is not None and dashboard and authorized and namespace_tcp_version(status)
                         and re.fullmatch(r"orbis-udp-[a-f0-9]{24}", label[1]) and service_config == {"Tun": True}
                         and service_config.get("Tun") is True):
-                    private = private_udp_binding(config, service, host, services.get(service), approved[0], node_ips)
+                    private = private_udp_binding(config, service, host, services.get(service), approved, node_ips)
                     if private:
                         udp_aliases[host] = private
                 continue
@@ -1401,13 +1403,17 @@ def native_service_routes(request, *, tcp=None, udp=None):
                 continue
             if not label[1].startswith("orbis-tcp-") and not settings_map(config, "AllowFunnel").get(host + ":443"):
                 port = loopback_handler(service_config, host, 443)
-                address = service_website(services.get(service), service)
+                details = services.get(service)
+                address = service_website(details, service)
                 if port and address and address not in node_ips:
-                    aliases[host] = (address, port)
+                    if configured_web is not None:
+                        configured_web[host] = (address, port)
+                    if authorized and (addresses := approved_service_addresses(service, details, approved, node_ips)):
+                        aliases[host] = (str(min(addresses, key=lambda ip: (ip.version, int(ip)))), port)
             if tcp is not None and authorized and ORBIS_APP_SERVICE.fullmatch(service):
                 try:
                     tcp_aliases.update(private_tcp_forward(config, service_config, service, host, services.get(service),
-                                                           approved[0], node_ips, unix=namespace_tcp_version(status)))
+                                                           approved, node_ips, unix=namespace_tcp_version(status)))
                 except (TypeError, ValueError):
                     continue
         if tcp is not None and tcp_aliases:
@@ -3082,6 +3088,21 @@ def discard_unstarted_services(request, identity, original, additions, attempted
         released(discard)
 
 
+def registerable_web_services(request, identity, services):
+    status, _ = request("/status?peers=false")
+    if native_status_identity(status) != identity:
+        return {}
+    definitions, _ = request("/services")
+    if definitions is not None and not isinstance(definitions, dict):
+        return {}
+    definitions = definitions or {}
+    approvals = native_service_host_approvals(status)
+    node_ips = status.get("TailscaleIPs")
+    return {name: definitions.get(name) for name in services if name not in definitions
+            or (service_website(definitions[name], name, only_https=True)
+                and approved_service_addresses(name, definitions[name], approvals, node_ips))}
+
+
 def stage_native_app_services(root, context, gateway, identity, config, etag, plan, *, request, runtime, daemon,
                               advertise=advertise_native_service, publish=publish_native_service_additions,
                               excluded=frozenset(), released=None):
@@ -3091,10 +3112,12 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
     requested = [item for item in plan if item["action"] == "define-and-register" and item["service"] not in excluded]
     if not requested:
         return
-    defined, _ = request("/services")
-    if defined is not None and not isinstance(defined, dict):
-        return
-    new = {item["app"]: native_app_alias(identity, item["app"]) for item in requested if item["service"] not in (defined or {})}
+    registrations = registerable_web_services(request, identity, (item["service"] for item in requested))
+    new = {}
+    for item in requested:
+        host = native_app_alias(identity, item["app"])
+        if host and item["service"] == "svc:" + host.partition(".")[0] and item["service"] in registrations:
+            new[item["app"]] = host
     if not new:
         return
     # A file provider refresh can trail the atomic gateway file write. Never
@@ -3112,17 +3135,18 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
     if not routes or request("/serve-config") != (config, etag):
         return
     additions = {"svc:" + host.partition(".")[0]: service_endpoint(host, proxy.port) for host in routes.values()}
-    visible, _ = request("/services")
-    if (visible is not None and not isinstance(visible, dict)
-            or any(service in (visible or {}) for service in additions) or native_node_identity(request) != identity):
+    expected = {service: registrations[service] for service in additions}
+    if registerable_web_services(request, identity, additions) != expected:
         return
     if not publish(request, identity, config, etag, additions):
         return
     deadline = time.monotonic() + 8
     attempted = set()
     for service in additions:
-        if time.monotonic() >= deadline or native_node_identity(request) != identity:
+        if time.monotonic() >= deadline:
             break
+        if registerable_web_services(request, identity, (service,)) != {service: expected[service]}:
+            continue
         current, _ = request("/serve-config")
         host = service.removeprefix("svc:") + "." + identity[0].partition(".")[2]
         if (not isinstance(current, dict) or settings_map(current, "Services").get(service) != additions[service]
@@ -3167,7 +3191,12 @@ def reported_service_actions(request, identity, plan, port):
 def reconcile_protected_tailnet(root, context, *, request=local_request, daemon=docker_daemon_allows_loopback_only,
                                 runtime=traefik_runtime, existing_only=False, enroll=False,
                                 publish=publish_native_service_additions, excluded=frozenset(), released=None):
-    dashboard, aliases = native_service_routes(request)
+    def web_routes():
+        configured = {}
+        dashboard, approved = native_service_routes(request, configured_web=configured)
+        return dashboard, approved, configured
+
+    dashboard, approved, aliases = web_routes()
     identity = native_node_identity(request)
     if identity is None:
         return {"state": "unavailable", "count": 0}
@@ -3188,7 +3217,7 @@ def reconcile_protected_tailnet(root, context, *, request=local_request, daemon=
         desired = desired_tailnet_file(qualified, core_address, aliases, proxy[3], identity=identity, legacy=legacy)
         def stable():
             return (protected_gateway(root, context, daemon, runtime) == state
-                    and native_service_routes(request) == (dashboard, aliases)
+                    and web_routes() == (dashboard, approved, aliases)
                     and native_node_identity(request) == identity and request("/serve-config") == (config, etag))
         plan = []
         for name, owners in qualified.items():
@@ -3209,7 +3238,8 @@ def reconcile_protected_tailnet(root, context, *, request=local_request, daemon=
             plan = reported_service_actions(request, identity, plan, proxy[3])
             plan = [{**item, "action": "review-existing"} if item["service"] in excluded
                     and item["action"] == "define-and-register" else item for item in plan]
-        return {**outcome, "approvedCount": len(active), "nativeNodeTagged": identity[2], "loopbackPort": proxy[3],
+        return {**outcome, "approvedCount": sum(host in approved for host in active.values()),
+                "nativeNodeTagged": identity[2], "loopbackPort": proxy[3],
                 "pendingServices": sorted(plan, key=lambda item: item["app"])}
     except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException, subprocess.SubprocessError):
         return {"state": "conflict", "count": 0}
@@ -4175,8 +4205,7 @@ def native_tcp_setup_observation(request, dashboard_url):
             advertised is not None and (not isinstance(advertised, list) or any(not isinstance(item, str) for item in advertised))
             or definitions is not None and not isinstance(definitions, dict)):
         return None
-    approvals = settings_map(status["Self"], "CapMap").get("service-host")
-    approved = approvals[0] if isinstance(approvals, list) and len(approvals) == 1 and isinstance(approvals[0], dict) else {}
+    approved = native_service_host_approvals(status)
     node_ips = status.get("TailscaleIPs")
     if not isinstance(node_ips, list) or not tailnet_address(node_ips):
         return None

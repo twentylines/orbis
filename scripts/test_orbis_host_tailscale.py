@@ -749,6 +749,7 @@ class AppRouteTests(unittest.TestCase):
         self.alias = "photos.fixture.ts.net"
         self.svc = "svc:photos"
         self.vip = "100.100.101.100"
+        self.fixture.data["Self"]["CapMap"] = {"service-host": [{self.svc: [self.vip]}]}
         self.app = "photos:store"
         self.port = 8082
         self.fixture.config["Services"] = {self.svc: {
@@ -793,6 +794,29 @@ class AppRouteTests(unittest.TestCase):
         self.owners[self.port] = [self.app, "other:store"]
         self.assertEqual(self.observed()["apps"], {})
         self.probe.assert_not_called()
+
+    def test_live_app_link_is_withdrawn_when_the_local_service_approval_is_removed(self):
+        self.assertEqual(self.observed()["apps"][self.app]["state"], "ready")
+        self.fixture.data["Self"]["CapMap"] = {}
+        configured = {}
+        dashboard, routes = TAILSCALE.native_service_routes(self.request, configured_web=configured)
+        self.assertEqual(dashboard, "https://" + HOST)
+        self.assertEqual(routes, {})
+        self.assertEqual(configured, {self.alias: (self.vip, self.port)})
+        self.assertEqual(self.observed()["apps"], {})
+        self.probe.assert_called_once_with(self.alias, self.vip)
+
+    def test_https_probe_uses_only_addresses_approved_for_this_host(self):
+        self.services[self.svc]["Addrs"].insert(0, "100.64.0.10")
+        self.assertEqual(self.observed()["apps"][self.app]["state"], "ready")
+        self.probe.assert_called_once_with(self.alias, self.vip)
+
+    def test_pending_service_metadata_preserves_the_dashboard(self):
+        for path in ("/prefs", "/services"):
+            def request(query):
+                return (None, None) if query == path else self.request(query)
+
+            self.assertEqual(TAILSCALE.native_service_routes(request), ("https://" + HOST, {}))
 
     def test_service_needs_dedicated_host_and_private_matching_route(self):
         self.fixture.config["AllowFunnel"] = {self.alias + ":443": True}
@@ -857,6 +881,7 @@ class AppRouteTests(unittest.TestCase):
             }
             self.advertised.append(svc)
             self.services[svc] = {**self.services[self.svc], "Name": svc, "Addrs": [f"100.101.100.{index + 1}"]}
+            self.fixture.data["Self"]["CapMap"]["service-host"][0][svc] = self.services[svc]["Addrs"]
             self.owners[port] = [suffix + ":store"]
         apps = self.observed()["apps"]
         self.assertEqual(len(apps), cases)
@@ -1483,6 +1508,52 @@ services:
 
         action, = TAILSCALE.reported_service_actions(request, identity, plan, gateway[0].port)
         self.assertEqual(action["action"], "review-existing")
+
+    def test_enrollment_registers_only_an_exact_preapproved_web_definition(self):
+        for approved, port in ((True, 443), (False, 443), (True, 444)):
+            with self.subTest(approved=approved, port=port):
+                fixture, identity, gateway, host, service, plan = self.app_enrollment_fixture()
+                vip = "100.100.101.30"
+                fixture.services[service] = {"Name": service, "Addrs": [vip],
+                                             "Ports": [{"Proto": 6, "Ports": {"First": port, "Last": port}}]}
+                if approved:
+                    fixture.data["Self"]["CapMap"] = {"service-host": [{service: [vip]}]}
+                original = copy.deepcopy(fixture.config)
+                advertise = Mock()
+                with patch.object(TAILSCALE, "protected_gateway", return_value=gateway):
+                    self.stage_app_services(fixture, identity, gateway, plan, advertise)
+                if approved and port == 443:
+                    original["Services"][service] = TAILSCALE.service_endpoint(host, gateway[0].port)
+                    advertise.assert_called_once_with(service)
+                else:
+                    advertise.assert_not_called()
+                self.assertEqual(fixture.config, original)
+
+    def test_approval_withdrawal_during_web_staging_prevents_advertising(self):
+        fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture()
+        vip = "100.100.101.30"
+        fixture.services[service] = {"Name": service, "Addrs": [vip],
+                                     "Ports": [{"Proto": 6, "Ports": {"First": 443, "Last": 443}}]}
+        fixture.data["Self"]["CapMap"] = {"service-host": [{service: [vip]}]}
+        original = copy.deepcopy(fixture.config)
+        advertise = Mock()
+        released = Mock()
+
+        def request(path, *, payload=None, etag=None):
+            if path == "/prefs":
+                return {"AdvertiseServices": ["svc:foreign"]}, None
+            value = fixture.request(path, payload=payload, etag=etag)
+            if path == "/serve-config" and payload is not None:
+                fixture.data["Self"]["CapMap"] = {}
+            return value
+
+        with patch.object(TAILSCALE, "protected_gateway", return_value=gateway):
+            TAILSCALE.stage_native_app_services(ROOT, "default", gateway, identity, original, fixture.etag, plan,
+                                                request=request, runtime=Mock(), daemon=Mock(),
+                                                advertise=advertise, released=released)
+        advertise.assert_not_called()
+        released.assert_called_once_with({service})
+        self.assertEqual(fixture.config, original)
 
     def test_native_advertisement_uses_only_the_selected_daemon_and_service(self):
         with patch.object(TAILSCALE.shutil, "which", return_value="/usr/bin/tailscale"), \
