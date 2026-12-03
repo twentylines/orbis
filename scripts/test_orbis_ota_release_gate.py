@@ -86,6 +86,25 @@ class ExecutedLauncherCustodyTests(unittest.TestCase):
         self.verify_layout(reusable=True, extra_selection=True)
 
 
+class LocalRecoveryReadbackTests(unittest.TestCase):
+    def test_report_copies_only_known_phases_from_the_installation_result(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'installer.log'
+            self.assertEqual(recovery.installer_recovery_status(log), {})
+            result = {
+                'result': 'orbis-installed',
+                'recovery': {'phase': 'https-transport-configured', 'operationId': 'a' * 64},
+                'recoveryWorker': {'phase': 'unexpected-private-content'},
+            }
+            log.write_text('Installer output\n' + json.dumps(result, indent=2) + '\n{unfinished')
+            self.assertEqual(recovery.installer_recovery_status(log), {
+                'recovery': 'https-transport-configured',
+                'recoveryWorker': 'unavailable',
+                'recoveryMaintenance': 'unavailable',
+            })
+
+
 def terminal(case, arch="amd64", env=ENV):
     phase, *requirements = gate.CASES[case]
     same_runtime = case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME_PUBLIC, gate.STABLE_FRESH)

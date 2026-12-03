@@ -2,13 +2,48 @@
 
 import json
 import os
+import re
 from types import SimpleNamespace
+
+RECOVERY_RESULT_FIELDS = {
+    'recovery': {'https-preparation-pending', 'https-awaits-compatible-sentinel', 'https-transport-configured',
+                 'https-awaits-approval', 'https-existing-configuration'},
+    'recoveryWorker': {'origin-preparation-pending', 'awaits-origin-approval', 'ingress-registered'},
+    'recoveryMaintenance': {'maintenance-setup-pending', 'runtime-current', 'runtime-verified'},
+}
+
+
+def installer_recovery_status(log):
+    """Read only known phase labels from the installer's final result."""
+    try:
+        with log.open('rb') as held:
+            held.seek(max(0, os.fstat(held.fileno()).st_size - 128 * 1024))
+            tail = held.read(128 * 1024).decode('utf-8', errors='replace')
+    except OSError:
+        return {}
+    for line in reversed(list(re.finditer(r'^\{', tail, re.MULTILINE))):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(tail, line.start())
+        except ValueError:
+            continue
+        if type(value) is not dict or value.get('result') != 'orbis-installed':
+            continue
+        phases = {}
+        for field, allowed in RECOVERY_RESULT_FIELDS.items():
+            record = value.get(field)
+            phase = record.get('phase') if type(record) is dict else None
+            phases[field] = phase if type(phase) is str and phase in allowed else 'unavailable'
+        return phases
+    return {}
 
 
 def verify(runtime, release, target, baseline, result):
+    result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
+    result['localRecoveryReadback'] = 'installer-selection'
     channel = 'nightly' if '-' in target[0] else 'stable'
     selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel=channel)
     launcher = runtime.load('orbis-host-upgrade-launcher')
+    result['localRecoveryReadback'] = 'signed-members'
     for name, (size, digest) in release[2].items():
         body = launcher.read_file(selection / name, max(1, size))
         runtime.require((len(body), runtime.sha(body)) == (size, digest), 'local-recovery-extraction-refused')
@@ -22,7 +57,11 @@ def verify(runtime, release, target, baseline, result):
     def read(name):
         return product._origin_read_file(operation / name, 65536)
 
-    drafts = list((namespace / product.ORIGIN_LOCAL_REVIEWS).iterdir())
+    result['localRecoveryReadback'] = 'installation-review'
+    try:
+        drafts = list((namespace / product.ORIGIN_LOCAL_REVIEWS).iterdir())
+    except FileNotFoundError:
+        raise runtime.Refused('local-recovery-review-missing') from None
     runtime.require(len(drafts) == 1 and product.valid_hash(drafts[0].name), 'local-recovery-review-count-refused')
     operation = drafts[0]
     request_body, review_body, approved_body = (read(name) for name in ('request.json', 'review.json', 'approval.json'))
@@ -47,8 +86,10 @@ def verify(runtime, release, target, baseline, result):
             ['orbis.recovery-default-local-approval.v1', operation.name, binding['reviewSha256']])},
         'local-recovery-first-approval-refused',
     )
+    result['localRecoveryReadback'] = 'retained-host-copy'
     with product._origin_retained_source(scope, selection_sha, review['custody']['hostCopySha256']) as (retained, check):
         runtime.require(retained == review['custody'], 'local-recovery-source-custody-refused')
+        result['localRecoveryReadback'] = 'trusted-local-edge'
         edge = observed.registered_edge(request, live=True)
         ingress = json.loads(read('ingress-receipt.json'))
         runtime.require(
@@ -64,11 +105,12 @@ def verify(runtime, release, target, baseline, result):
                         'local-recovery-running-controller-changed')
         check()
 
+    result['localRecoveryReadback'] = 'installation-state'
     runtime.require(not any(os.path.lexists(path) for path in (product.RECOVERY_CONFIG, operation / 'intent.json',
                     operation / 'complete.json', namespace / product.HISTORY)),
                     'local-recovery-registration-started-worker')
     after = runtime.check_host(target)
     runtime.require(after.get('job') is None and baseline.get('job') is None, 'local-recovery-dispatched-update')
-    result.update(localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,
+    result.update(localRecoveryReadback='complete', localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,
                   localRecoveryWorkerEnrolled=False, installedChannel=channel,
                   target=target[0], targetCommit=target[1], targetDigest=target[2])
