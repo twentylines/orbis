@@ -9,7 +9,8 @@ export class DockerAdoptionError extends Error {}
 export const adoptionError = (message: string) => new DockerAdoptionError(message);
 
 export function hasUnmappedLayerChanges(changes: unknown, mountDestinations: ReadonlySet<string>) {
-  if (changes === null) return false;
+  // Dockerode can return the raw response buffer when Docker reports JSON null.
+  if (changes === null || (Buffer.isBuffer(changes) && changes.length <= 16 && changes.toString('utf8').trim() === 'null')) return false;
   // Docker can add the exact mountpoint to the image’s writable layer when the path is missing.
   return (
     !Array.isArray(changes) ||

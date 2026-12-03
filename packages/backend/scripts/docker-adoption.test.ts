@@ -114,6 +114,8 @@ test('accepts Docker’s empty address fields on prepared containers and rejects
 test('accepts Docker-created mountpoints without ignoring other writable-layer changes', () => {
   const destinations = new Set(['/fixture-data']);
   const mountpoint = { Path: '/fixture-data', Kind: 1 };
+  expect(hasUnmappedLayerChanges(Buffer.from('null\n'), destinations)).toBe(false);
+  expect(hasUnmappedLayerChanges(Buffer.from('[]'), destinations)).toBe(true);
   expect(hasUnmappedLayerChanges([mountpoint], destinations)).toBe(false);
   expect(hasUnmappedLayerChanges([mountpoint, { Path: '/fixture-data/hidden', Kind: 1 }], destinations)).toBe(true);
   expect(hasUnmappedLayerChanges([{ ...mountpoint, Kind: 0 }], destinations)).toBe(true);
