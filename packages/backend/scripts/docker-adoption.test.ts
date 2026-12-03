@@ -100,6 +100,17 @@ test('rejects an incompatible database image and a partial Compose project', () 
   expect(() => createDockerAdoptionPlan(partial)).toThrow('one matching container');
 });
 
+test('accepts Docker’s empty address fields on prepared containers and rejects configured addresses', () => {
+  const input = fixture(true);
+  const addresses = { IPv4Address: '', IPv6Address: '' };
+  for (const target of input.targets) {
+    Object.assign(Object.values(target.NetworkSettings.Networks)[0]!, { IPAMConfig: addresses });
+  }
+  expect(createDockerAdoptionPlan(input).storage).toHaveLength(2);
+  addresses.IPv4Address = '172.30.0.9';
+  expect(() => createDockerAdoptionPlan(input)).toThrow('special networking');
+});
+
 test('rejects changed secrets, proxy labels, previously started targets and shared storage', () => {
   const changed = fixture();
   changed.targets[0]!.Config.Env = ['DB_PASSWORD=other'];

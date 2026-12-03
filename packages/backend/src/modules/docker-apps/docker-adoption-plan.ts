@@ -199,7 +199,9 @@ export function createDockerAdoptionPlan(input: {
           host.Links?.length ||
           Object.values(item.NetworkSettings.Networks ?? {}).some((network) => {
             const address = (network as typeof network & { IPAMConfig?: Record<string, unknown> }).IPAMConfig;
-            return address && Object.keys(address).length > 0;
+            return (
+              address && Object.entries(address).some(([key, value]) => (key !== 'IPv4Address' && key !== 'IPv6Address') || value !== '')
+            );
           }) ||
           host.ExtraHosts?.length ||
           host.Dns?.length ||
