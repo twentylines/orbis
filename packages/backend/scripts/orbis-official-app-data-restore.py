@@ -6,6 +6,7 @@ import re
 import secrets
 from subprocess import TimeoutExpired
 import time
+from typing import NamedTuple
 from urllib.parse import quote
 import uuid
 
@@ -145,7 +146,26 @@ def transfer(runtime, method, route, cookie, *, payload=None, content_type=None)
         connection.close()
 
 
-def verify(runtime, cookie, pin, result):
+class AppBackup(NamedTuple):
+    urn: str
+    token: str
+    marker: str
+    container_ids: tuple[str, str]
+    filename: str
+    archive: bytes
+
+
+def verify_mounts(runtime, root, urn, containers):
+    app, _, store = urn.partition(':')
+    data = root / 'app-data' / store / app
+    for container, folder, destination in zip(containers, ('web', 'database'), ('/proof', '/var/lib/postgresql/data')):
+        mounts = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .Mounts}}', container]))
+        selected = [mount for mount in mounts if mount['Destination'] == destination]
+        runtime.require(len(selected) == 1 and selected[0]['Type'] == 'bind' and selected[0]['RW'] is True
+                        and selected[0]['Source'] == str(data / folder), 'app-restore-data-mount-refused')
+
+
+def capture(runtime, cookie, pin, result):
     token = secrets.token_hex(12)
     urn = 'orbis-restore-fixture-' + token[:12] + ':_user'
     quoted = quote(urn, safe='')
@@ -155,6 +175,7 @@ def verify(runtime, cookie, pin, result):
     result['phase'] = 'installed-restore-fresh-fixture'
     create_app(runtime, cookie, pin, token, urn, lifecycle)
     web, database = wait_contents(runtime, urn, token, 'empty')
+    verify_mounts(runtime, runtime.ROOT, urn, (web, database))
     marker = secrets.token_hex(12)
     runtime.run(runtime.DOCKER + ['exec', web, 'node', '-e',
                 "require('node:fs').writeFileSync('/proof/marker',process.argv[1])", marker],
@@ -178,25 +199,35 @@ def verify(runtime, cookie, pin, result):
     download = backups + '/' + quote(filename, safe='') + '/download'
     archive = transfer(runtime, 'GET', download, cookie)
     runtime.require(len(archive) == saved['size'], 'app-restore-archive-size-mismatch')
-    runtime.http('DELETE', backups, cookie=cookie, body={'filename': filename}, expect=(200, 204))
+    return AppBackup(urn, token, marker, source_ids, filename, archive)
 
-    result['phase'] = 'installed-restore-clean-generation'
-    reset, _ = runtime.http('POST', lifecycle + '/reset', cookie=cookie, expect=ACCEPTED)
-    wait_task(runtime, cookie, reset, urn, ('reset',))
-    clean_ids = wait_contents(runtime, urn, token, 'empty')
-    runtime.require(set(source_ids).isdisjoint(clean_ids), 'app-restore-generation-was-not-replaced')
+
+def restore(runtime, cookie, pin, saved, result):
+    quoted = quote(saved.urn, safe='')
+    backups = '/api/backups/' + quoted
+    lifecycle = '/api/app-lifecycle/' + quoted
+
+    result['phase'] = 'clean-host-restore-empty-app'
+    create_app(runtime, cookie, pin, saved.token, saved.urn, lifecycle)
+    clean_ids = wait_contents(runtime, saved.urn, saved.token, 'empty')
+    runtime.require(set(saved.container_ids).isdisjoint(clean_ids), 'app-restore-generation-was-not-replaced')
+    verify_mounts(runtime, runtime.ROOT, saved.urn, clean_ids)
     cleared, _ = runtime.http('GET', backups, cookie=cookie)
     runtime.require(cleared['total'] == 0, 'app-restore-clean-inventory-refused')
 
     result['phase'] = 'installed-restore-import-and-apply'
     boundary = 'orbis-restore-fixture-' + secrets.token_hex(16)
-    prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+    prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{saved.filename}"\r\n'
               'Content-Type: application/gzip\r\n\r\n').encode()
-    transfer(runtime, 'POST', backups + '/upload', cookie, payload=prefix + archive + f'\r\n--{boundary}--\r\n'.encode(),
+    transfer(runtime, 'POST', backups + '/upload', cookie,
+             payload=prefix + saved.archive + f'\r\n--{boundary}--\r\n'.encode(),
              content_type='multipart/form-data; boundary=' + boundary)
-    runtime.require(transfer(runtime, 'GET', download, cookie) == archive, 'app-restore-archive-changed-after-upload')
-    restore, _ = runtime.http('POST', backups + '/restore', cookie=cookie, body={'filename': filename}, expect=ACCEPTED)
-    wait_task(runtime, cookie, restore, urn, ('restore',))
-    wait_contents(runtime, urn, token, marker)
+    download = backups + '/' + quote(saved.filename, safe='') + '/download'
+    runtime.require(transfer(runtime, 'GET', download, cookie) == saved.archive, 'app-restore-archive-changed-after-upload')
+    restored, _ = runtime.http('POST', backups + '/restore', cookie=cookie,
+                               body={'filename': saved.filename}, expect=ACCEPTED)
+    wait_task(runtime, cookie, restored, saved.urn, ('restore',))
+    restored_ids = wait_contents(runtime, saved.urn, saved.token, saved.marker)
+    verify_mounts(runtime, runtime.ROOT, saved.urn, restored_ids)
     result['installedAppDataRestore'] = {'freshGeneration': True, 'archiveRoundTrip': True, 'httpAppData': True,
-                                       'postgresRow': True, 'archiveBytes': len(archive)}
+                                       'postgresRow': True, 'archiveBytes': len(saved.archive), 'freshInstallation': True}

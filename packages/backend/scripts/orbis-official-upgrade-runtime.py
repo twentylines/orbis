@@ -1889,6 +1889,9 @@ def fixture(environment, result, resources):
     else:
         initial = target if stable_fresh else predecessor
     result['fixtureDefaultAclRemoved'], result['fixtureTimezoneProtected'] = preflight(environment)
+    if app_restore == 'true':
+        clean_app_host = load('orbis-official-clean-app-host', Path(__file__).parent)
+        clean_app_host.assert_clean_source_runner(sys.modules[__name__], environment)
     if draft_case:
         directory = Path(__file__).parent
         transport = load('orbis-official-draft-transport', directory)
@@ -1974,6 +1977,29 @@ def fixture(environment, result, resources):
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
     if stable_fresh:
+        if app_restore == 'true':
+            runtime = sys.modules[__name__]
+            app_data_restore = load('orbis-official-app-data-restore', Path(__file__).parent)
+            source_root = runtime.ROOT
+            try:
+                verify_internal_network()
+                saved_app = app_data_restore.capture(runtime, cookie, initial, result)
+            finally:
+                http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+            result['phase'] = 'clean-app-host-retire-source'
+            clean_app_host.retire_source(runtime, saved_app.container_ids)
+            runtime.ROOT = WORK / 'restore-target'
+            result['phase'] = 'clean-app-host-target-install'
+            launch(bootstrap, 'restore-target-install', 600, channel='stable', installed_pin=initial)
+            require(check_host(initial).get('job') is None, 'clean-app-host-target-job-refused')
+            context, _ = http('GET', '/api/user-context')
+            require(context.get('isConfigured') is False, 'clean-app-host-target-account-already-exists')
+            prior_login, prior_cookies = http('POST', '/api/auth/login', body=credential, expect=(400,))
+            require(prior_login.get('success') is not True and not any(cookie.startswith('runtipi-sid=') for cookie in prior_cookies),
+                    'clean-app-host-source-account-still-active')
+            credential = {'username': 'ota-fixture-' + secrets.token_hex(5), 'password': secrets.token_urlsafe(32)}
+            cookie = session('register', credential)
+            build(cookie, initial)
         result['phase'] = 'stable-fresh-verification'
         try:
             helper = load('orbis-official-in-app-ota', Path(__file__).parent)
@@ -1988,8 +2014,8 @@ def fixture(environment, result, resources):
             verify_internal_network()
             if app_restore == 'true':
                 original = app_data(fresh_identity)
-                app_data_restore = load('orbis-official-app-data-restore', Path(__file__).parent)
-                app_data_restore.verify(sys.modules[__name__], cookie, initial, result)
+                app_data_restore.restore(runtime, cookie, initial, saved_app, result)
+                clean_app_host.verify_separate_installation(runtime, saved_app, source_root)
                 require(app_data(fresh_identity) == original, 'installed-app-restore-disturbed-unrelated-app')
             if dashboard_reset:
                 result['phase'] = 'stable-fresh-dashboard-reset'
