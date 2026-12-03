@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
-import { createDockerAdoptionPlan, hasUnmappedLayerChanges } from '../src/modules/docker-apps/docker-adoption-plan';
+import { createDockerAdoptionPlan, hasUnmappedLayerChanges, pathContains } from '../src/modules/docker-apps/docker-adoption-plan';
 import { AdoptionStorage, readAdoptionArchive } from '../src/modules/docker-apps/docker-adoption-storage';
 import {
   assertExternalAdoptionSourceAvailable,
@@ -118,6 +118,11 @@ test('accepts Docker-created mountpoints without ignoring other writable-layer c
   expect(hasUnmappedLayerChanges([mountpoint, { Path: '/fixture-data/hidden', Kind: 1 }], destinations)).toBe(true);
   expect(hasUnmappedLayerChanges([{ ...mountpoint, Kind: 0 }], destinations)).toBe(true);
   expect(hasUnmappedLayerChanges([{ Path: '/run/postgresql', Kind: 0 }], destinations)).toBe(true);
+});
+
+test('treats a root bind as shared storage and an empty Docker path as unresolved', () => {
+  expect(pathContains('/', '/srv/external/data')).toBe(true);
+  expect(pathContains('', '/srv/external/data')).toBe(false);
 });
 
 test('rejects changed secrets, proxy labels, previously started targets and shared storage', () => {

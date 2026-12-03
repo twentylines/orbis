@@ -21,7 +21,8 @@ export function hasUnmappedLayerChanges(changes: unknown, mountDestinations: Rea
 const safePathCharacters = /^[^\x00-\x1f\x7f\\:]+$/;
 const validPath = (value: string) =>
   value.startsWith('/') && value !== '/' && path.posix.normalize(value) === value && safePathCharacters.test(value) && value.length <= 1024;
-export const pathContains = (parent: string, child: string) => parent === child || child.startsWith(`${parent}/`);
+export const pathContains = (parent: string, child: string) =>
+  parent !== '' && (parent === child || child.startsWith(parent === '/' ? '/' : `${parent}/`));
 const overlaps = (first: string, second: string) => pathContains(first, second) || pathContains(second, first);
 const hash = /^sha256:[a-f0-9]{64}$/;
 const serviceLabel = 'com.docker.compose.service';

@@ -479,6 +479,28 @@ export class DockerAdoptionService {
       if (hasUnmappedLayerChanges(changes, mountDestinations))
         throw adoptionError('The original container has changes in its writable layer. Move that data into a supported mount before adopting it.');
     }
+    const volumePaths = new Map<string, string>();
+    const inventoryMounts: { containerId: string; source: string }[] = [];
+    for (const container of all) {
+      for (const mount of container.Mounts ?? []) {
+        if (mount.Type === 'tmpfs') continue;
+        let source = mount.Source;
+        if (!source && mount.Type === 'volume' && mount.Name) {
+          const cached = volumePaths.get(mount.Name);
+          if (cached === undefined) {
+            const volume = await this.docker.getVolume(mount.Name).inspect();
+            if (volume.Name !== mount.Name) throw adoptionError('A Docker volume changed while its storage was being reviewed.');
+            source = volume.Mountpoint;
+            volumePaths.set(mount.Name, source);
+          } else {
+            source = cached;
+          }
+        }
+        if (!source || !path.posix.isAbsolute(source) || path.posix.normalize(source) !== source)
+          throw adoptionError('A Docker mount’s host directory could not be verified.');
+        inventoryMounts.push({ containerId: container.Id, source });
+      }
+    }
     for (const mounting of plan.storage) {
       if (mounting.sourceType === 'volume') {
         const volume = await this.docker.getVolume(mounting.sourceName).inspect();
@@ -490,16 +512,14 @@ export class DockerAdoptionService {
         )
           throw adoptionError('Remote, driver-backed and externally configured volumes need a separate migration.');
       }
-      for (const other of all) {
-        if (
-          (other.Mounts ?? []).some(
-            (mount) =>
-              (!sourceIds.has(other.Id) && overlaps(mount.Source, mounting.sourcePath)) ||
-              (other.Id !== controllerId && !targetIds.has(other.Id) && overlaps(mount.Source, mounting.targetPath)),
-          )
+      if (
+        inventoryMounts.some(
+          ({ containerId, source }) =>
+            (!sourceIds.has(containerId) && overlaps(source, mounting.sourcePath)) ||
+            (containerId !== controllerId && !targetIds.has(containerId) && overlaps(source, mounting.targetPath)),
         )
-          throw adoptionError('A data directory is shared with another workload. Keep it external until its writers can be isolated.');
-      }
+      )
+        throw adoptionError('A data directory is shared with another workload. Keep it external until its writers can be isolated.');
     }
     const current = await this.docker.listContainers({ all: true });
     const census = (items: Dockerode.ContainerInfo[]) =>
