@@ -1,6 +1,6 @@
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { APP_DIR } from '@/common/constants';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -57,6 +57,7 @@ export function validateThemeAsset(manifest: ThemePackManifest, data: Buffer) {
 @Injectable()
 export class ThemePacksService {
   private readonly operations = new Map<number, Promise<unknown>>();
+  private readonly logger = new Logger(ThemePacksService.name);
   constructor(private readonly config: ConfigurationService) {}
 
   private async directory(userId: number, segments: string[] = [], create = false) {
@@ -126,12 +127,29 @@ export class ThemePacksService {
     }
   }
 
+  private async removePayload(directory: string) {
+    try {
+      await fs.rm(directory, { recursive: true, force: true });
+    } catch {
+      this.logger.warn('Theme file cleanup was deferred.');
+    }
+  }
+
+  private async syncDirectory(directory: string) {
+    const handle = await fs.open(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+
   private async write(userId: number, state: ThemePackState) {
     themePackStateSchema.assert(state);
     const folder = await this.directory(userId, [], true);
     const temporary = path.join(folder, `.registry-${randomUUID()}.tmp`);
+    const handle = await fs.open(temporary, 'wx', 0o600);
     try {
-      const handle = await fs.open(temporary, 'wx', 0o600);
       try {
         await handle.writeFile(`${JSON.stringify(state)}\n`);
         await handle.sync();
@@ -139,9 +157,11 @@ export class ThemePacksService {
         await handle.close();
       }
       await fs.rename(temporary, path.join(folder, 'registry.json'));
-    } finally {
-      await fs.rm(temporary, { force: true });
+    } catch (error) {
+      await this.removePayload(temporary);
+      throw error;
     }
+    await this.syncDirectory(folder);
   }
 
   private async serial<T>(userId: number, operation: () => Promise<T>): Promise<T> {
@@ -154,10 +174,45 @@ export class ThemePacksService {
     }
   }
 
-  async snapshot(userId: number) {
-    const state = await this.read(userId);
+  private projection(state: ThemePackState) {
     const installed = new Set(state.installed.map((record) => record.manifest.id));
     return { catalogue: [...discoverableThemePacks, ...legacyThemePacks.filter((pack) => installed.has(pack.id))], state };
+  }
+
+  async snapshot(userId: number) {
+    return this.projection(await this.read(userId));
+  }
+
+  private async removeEmptyDirectory(folder: string) {
+    await fs.rmdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY') throw error;
+    });
+  }
+
+  private async cleanRetired(userId: number, id: string, state: ThemePackState) {
+    const retained = state.installed.find((record) => record.manifest.id === id);
+    try {
+      for (const manifest of legacyThemePacks) {
+        if (manifest.id !== id || manifest.version === retained?.manifest.version || manifest.version === retained?.previous?.manifest.version)
+          continue;
+        const directory = await this.existingDirectory(userId, [id, manifest.version]);
+        if (!directory) continue;
+        const file = path.join(directory, manifest.wallpaper);
+        const asset = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return undefined;
+        });
+        // Leave unexpected files and unsafe links where they are.
+        if (asset?.isFile() && asset.nlink === 1 && asset.uid === process.getuid?.() && !(asset.mode & 0o077)) await fs.unlink(file);
+        await this.removeEmptyDirectory(directory);
+      }
+      if (!retained) {
+        const parent = await this.existingDirectory(userId, [id]);
+        if (parent) await this.removeEmptyDirectory(parent);
+      }
+    } catch {
+      this.logger.warn('Theme file cleanup was deferred.');
+    }
   }
 
   backupSnapshot(userId: number) {
@@ -166,10 +221,7 @@ export class ThemePacksService {
       const assets = new Map<string, Buffer>();
       for (const record of state.installed.flatMap((item) => [item, ...(item.previous ? [item.previous] : [])])) {
         const manifest = record.manifest;
-        const folder = await this.directory(userId, [manifest.id, manifest.version]);
-        const data = await this.readPrivate(path.join(folder, manifest.wallpaper), 4_194_304);
-        validateThemeAsset(manifest, data);
-        assets.set(manifest.wallpaper, data);
+        assets.set(manifest.wallpaper, await this.installedAsset(userId, manifest));
       }
       return { state, assets: [...assets].map(([id, data]) => ({ id, data })) };
     });
@@ -196,7 +248,8 @@ export class ThemePacksService {
       await this.read(userId);
       for (const manifest of manifests) await this.stageData(userId, manifest, assets.get(manifest.wallpaper) as Buffer);
       await this.write(userId, state);
-      return this.snapshot(userId);
+      for (const id of new Set(legacyThemePacks.map((manifest) => manifest.id))) await this.cleanRetired(userId, id, state);
+      return this.projection(state);
     });
   }
 
@@ -228,6 +281,13 @@ export class ThemePacksService {
     throw new NotFoundException('Bundled theme photograph is unavailable.');
   }
 
+  private async installedAsset(userId: number, manifest: ThemePackManifest) {
+    const folder = await this.directory(userId, [manifest.id, manifest.version]);
+    const data = await this.readPrivate(path.join(folder, manifest.wallpaper), 4_194_304);
+    validateThemeAsset(manifest, data);
+    return data;
+  }
+
   private async stage(userId: number, manifest: ThemePackManifest) {
     const data = await this.bundledAsset(manifest);
     return this.stageData(userId, manifest, data);
@@ -236,8 +296,7 @@ export class ThemePacksService {
   private async stageData(userId: number, manifest: ThemePackManifest, data: Buffer) {
     validateThemeAsset(manifest, data);
     const folder = await this.directory(userId, [manifest.id], true);
-    const temporaryName = `.install-${randomUUID()}`;
-    const temporary = await this.directory(userId, [manifest.id, temporaryName], true);
+    const temporary = await fs.mkdtemp(path.join(folder, '.install-'));
     const target = path.join(folder, manifest.version);
     try {
       const image = await fs.open(path.join(temporary, manifest.wallpaper), 'wx', 0o600);
@@ -253,10 +312,12 @@ export class ThemePacksService {
         validateThemeAsset(manifest, await this.readPrivate(path.join(target, manifest.wallpaper), 4_194_304));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        await this.syncDirectory(temporary);
         await fs.rename(temporary, target);
+        await this.syncDirectory(folder);
       }
     } finally {
-      await fs.rm(temporary, { recursive: true, force: true });
+      await this.removePayload(temporary);
     }
   }
 
@@ -268,11 +329,11 @@ export class ThemePacksService {
       if (update && !old) throw new NotFoundException('Install this theme first.');
       if (!old && !discoverableThemePacks.some((pack) => sameVersion(pack, manifest)))
         throw new NotFoundException('This theme is not available for installation.');
-      if (old && sameVersion(old.manifest, manifest)) return this.snapshot(userId);
+      if (old && sameVersion(old.manifest, manifest)) {
+        await this.cleanRetired(userId, id, state);
+        return this.projection(state);
+      }
       if (!old && state.installed.length >= 12) throw new BadRequestException('Remove a theme before installing another.');
-      const obsoleteVersion = old?.previous?.manifest.version;
-      const obsolete =
-        obsoleteVersion && obsoleteVersion !== manifest.version ? await this.existingDirectory(userId, [id, obsoleteVersion]) : undefined;
       await this.stage(userId, manifest);
       const now = new Date().toISOString();
       const record = {
@@ -285,8 +346,8 @@ export class ThemePacksService {
       state.installed = [...state.installed.filter((item) => item.manifest.id !== id), record];
       if (state.selected?.id === id) state.selected = { id, version: manifest.version };
       await this.write(userId, state);
-      if (obsolete) await fs.rm(obsolete, { recursive: true, force: true });
-      return this.snapshot(userId);
+      await this.cleanRetired(userId, id, state);
+      return this.projection(state);
     });
   }
 
@@ -296,11 +357,11 @@ export class ThemePacksService {
       if (reference) {
         const installed = state.installed.find((item) => sameVersion(item.manifest, reference));
         if (!installed) throw new NotFoundException('Install this theme version before applying it.');
-        await this.asset(userId, reference.id, reference.version, installed.manifest.wallpaper);
+        await this.installedAsset(userId, installed.manifest);
       }
       state.selected = reference;
       await this.write(userId, state);
-      return this.snapshot(userId);
+      return this.projection(state);
     });
   }
 
@@ -311,15 +372,14 @@ export class ThemePacksService {
       const record = state.installed.find((item) => item.manifest.id === id);
       if (!record?.previous) throw new BadRequestException('No earlier installed version is available.');
       const previous = record.previous;
-      const folder = await this.directory(userId, [id, previous.manifest.version]);
-      validateThemeAsset(previous.manifest, await this.readPrivate(path.join(folder, previous.manifest.wallpaper), 4_194_304));
+      await this.installedAsset(userId, previous.manifest);
       record.previous = { manifest: record.manifest, digest: record.digest };
       record.manifest = previous.manifest;
       record.digest = previous.digest;
       record.updatedAt = new Date().toISOString();
       if (state.selected?.id === id) state.selected.version = record.manifest.version;
       await this.write(userId, state);
-      return this.snapshot(userId);
+      return this.projection(state);
     });
   }
 
@@ -327,15 +387,13 @@ export class ThemePacksService {
     this.manifest(id);
     return this.serial(userId, async () => {
       const state = await this.read(userId);
-      const installed = state.installed.find((item) => item.manifest.id === id);
-      if (!installed) throw new NotFoundException('This theme is not installed.');
-      const folder = await this.existingDirectory(userId, [id]);
-      state.installed = state.installed.filter((item) => item.manifest.id !== id);
-      if (state.selected?.id === id) state.selected = null;
-      // Persist the built-in fallback before removing any bytes used by this account.
-      await this.write(userId, state);
-      if (folder) await fs.rm(folder, { recursive: true, force: true });
-      return this.snapshot(userId);
+      if (state.installed.some((item) => item.manifest.id === id)) {
+        state.installed = state.installed.filter((item) => item.manifest.id !== id);
+        if (state.selected?.id === id) state.selected = null;
+        await this.write(userId, state);
+      }
+      await this.cleanRetired(userId, id, state);
+      return this.projection(state);
     });
   }
 
@@ -345,9 +403,7 @@ export class ThemePacksService {
     const state = await this.read(userId);
     const record = state.installed.find((item) => sameVersion(item.manifest, { id, version }));
     if (!record || record.manifest.wallpaper !== sha256) throw new NotFoundException('Theme photograph not found.');
-    const folder = await this.directory(userId, [id, version]);
-    const data = await this.readPrivate(path.join(folder, sha256), 4_194_304);
-    validateThemeAsset(record.manifest, data);
+    const data = await this.installedAsset(userId, record.manifest);
     return { data, hash: sha256, mime: 'image/webp' };
   }
 }

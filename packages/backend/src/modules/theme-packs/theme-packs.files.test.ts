@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -116,6 +116,112 @@ describe('account theme pack lifecycle with real files', () => {
     const removed = await service.remove(7, pack.id);
     expect(removed.state).toEqual({ formatVersion: 1, installed: [], selected: null });
     expect((await new ThemePacksService(config).snapshot(7)).state).toEqual(removed.state);
+  });
+
+  it('acknowledges Default when cleanup cannot finish and retries the retired payload after restart', async () => {
+    await seedLegacyInstallation(7);
+    await service.select(7, seedIdentity);
+    const folder = path.join(directory, 'state/theme-packs/7', pack.id);
+    const file = path.join(folder, pack.version, pack.wallpaper);
+    const unlink = fs.unlink.bind(fs);
+    const cleanup = vi
+      .spyOn(fs, 'unlink')
+      .mockImplementation((target) =>
+        target === file ? Promise.reject(Object.assign(new Error('Busy theme storage'), { code: 'EBUSY' })) : unlink(target),
+      );
+    const remove = fs.rm.bind(fs);
+    const directoryCleanup = vi
+      .spyOn(fs, 'rm')
+      .mockImplementation((target, options) =>
+        target === folder ? Promise.reject(Object.assign(new Error('Busy theme storage'), { code: 'EBUSY' })) : remove(target, options),
+      );
+    try {
+      const result = await service.remove(7, pack.id);
+      expect(result.state).toEqual({ formatVersion: 1, installed: [], selected: null });
+      expect((await fs.stat(folder)).isDirectory()).toBe(true);
+      await expect(service.asset(7, pack.id, pack.version, pack.wallpaper)).rejects.toThrow('not found');
+    } finally {
+      directoryCleanup.mockRestore();
+      cleanup.mockRestore();
+    }
+
+    const restarted = new ThemePacksService(config);
+    expect((await restarted.remove(7, pack.id)).state.selected).toBeNull();
+    await expect(fs.lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('returns to Default while keeping an unsafe obsolete path outside the cleanup scope', async () => {
+    await seedLegacyInstallation(7);
+    await seedLegacyInstallation(8);
+    await service.select(7, seedIdentity);
+    const account = path.join(directory, 'state/theme-packs');
+    const oldPath = path.join(account, '7', pack.id);
+    const otherPath = path.join(account, '8', pack.id);
+    await fs.rm(oldPath, { recursive: true });
+    await fs.symlink(otherPath, oldPath);
+
+    expect((await service.remove(7, pack.id)).state.selected).toBeNull();
+    expect((await fs.lstat(oldPath)).isSymbolicLink()).toBe(true);
+    expect((await service.asset(8, pack.id, pack.version, pack.wallpaper)).hash).toBe(pack.wallpaper);
+  });
+
+  it('preserves unrecognized files while retiring the registered theme asset', async () => {
+    await seedLegacyInstallation(7);
+    const version = path.join(directory, 'state/theme-packs/7', pack.id, pack.version);
+    const note = path.join(version, 'preserve.txt');
+    await fs.writeFile(note, 'Keep this file.');
+
+    expect((await service.remove(7, pack.id)).state.installed).toEqual([]);
+    expect(await fs.readFile(note, 'utf8')).toBe('Keep this file.');
+    await expect(fs.lstat(path.join(version, pack.wallpaper))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('retires replaced account payloads on a restore retry without deleting backup versions', async () => {
+    await seedLegacyInstallation(7);
+    await service.install(7, pack.id, '1.1.0', true);
+    await seedLegacyInstallation(8, 'tideline');
+    const saved = await service.backupSnapshot(7);
+    const retired = path.join(directory, 'state/theme-packs/8/tideline');
+    const unlink = fs.unlink.bind(fs);
+    const cleanup = vi
+      .spyOn(fs, 'unlink')
+      .mockImplementation((target) =>
+        target.toString().startsWith(retired + path.sep)
+          ? Promise.reject(Object.assign(new Error('Busy theme storage'), { code: 'EBUSY' }))
+          : unlink(target),
+      );
+    try {
+      expect((await service.restoreBackupSnapshot(8, saved)).state).toEqual(saved.state);
+      expect((await fs.stat(retired)).isDirectory()).toBe(true);
+    } finally {
+      cleanup.mockRestore();
+    }
+
+    const restarted = new ThemePacksService(config);
+    expect((await restarted.restoreBackupSnapshot(8, saved)).state).toEqual(saved.state);
+    await expect(fs.lstat(retired)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await restarted.backupSnapshot(8)).toEqual(saved);
+    expect(await restarted.backupSnapshot(7)).toEqual(saved);
+  });
+
+  it('keeps the selected theme and its assets if publishing the new registry fails', async () => {
+    await seedLegacyInstallation(7);
+    const before = (await service.select(7, seedIdentity)).state;
+    const registry = path.join(directory, 'state/theme-packs/7/registry.json');
+    const rename = fs.rename.bind(fs);
+    const publish = vi
+      .spyOn(fs, 'rename')
+      .mockImplementation((source, target) =>
+        target === registry ? Promise.reject(Object.assign(new Error('Registry write failed'), { code: 'EIO' })) : rename(source, target),
+      );
+    try {
+      await expect(service.remove(7, pack.id)).rejects.toThrow('Registry write failed');
+    } finally {
+      publish.mockRestore();
+    }
+
+    expect((await service.snapshot(7)).state).toEqual(before);
+    expect((await service.asset(7, pack.id, pack.version, pack.wallpaper)).hash).toBe(pack.wallpaper);
   });
 
   it('rejects missing, extra, duplicate, corrupt and unregistered backup assets before writing account state', async () => {
