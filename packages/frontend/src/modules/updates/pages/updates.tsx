@@ -10,6 +10,8 @@ import { InstalledVersions } from '@/components/installed-versions/installed-ver
 import { OrbisReleaseNotes } from './orbis-release-notes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { useAppContext } from '@/context/app-context';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import {
@@ -192,6 +194,7 @@ function LocalUpdates() {
   const [restartPlan, setRestartPlan] = useState<{ planId: string; expiresAt: number; rebootRequired: boolean } | null>(null);
   const restartReviewIntent = useRef(0);
   const restartReviewButton = useRef<HTMLButtonElement>(null);
+  const [restartReviewPoint, setRestartReviewPoint] = useState<ConfirmationPoint>();
   // The host restart protocol timestamps are Unix seconds.
   const restartReviewExpired = useReviewExpired(restartPlan ? restartPlan.expiresAt * 1000 : undefined);
   const closeRestartReview = () => {
@@ -1023,6 +1026,7 @@ function LocalUpdates() {
                         onClick={(event) => {
                           systemActionFocus.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
                           restartReviewButton.current = event.currentTarget;
+                          setRestartReviewPoint(confirmationPointer(event, event.currentTarget));
                           reviewRestart.mutate();
                         }}
                       >
@@ -1059,7 +1063,13 @@ function LocalUpdates() {
                 if (!open && !applyRestart.isPending) closeRestartReview();
               }}
             >
-              <AnchoredDialogContent anchor={restartReviewButton} data-action-tint="warning" closeDisabled={applyRestart.isPending}>
+              <AnchoredDialogContent
+                action
+                anchor={restartReviewButton}
+                point={restartReviewPoint}
+                data-action-tint="warning"
+                closeDisabled={applyRestart.isPending}
+              >
                 <DialogHeader>
                   <DialogTitle>Restart this server?</DialogTitle>
                 </DialogHeader>
@@ -1074,24 +1084,21 @@ function LocalUpdates() {
                     ) : null}
                   </div>
                 ) : null}
-                <DialogFooter className="desktop-update-plan-actions">
-                  <button type="button" data-confirmation-cancel disabled={applyRestart.isPending} onClick={closeRestartReview}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={applyRestart.isPending || reviewRestart.isPending || !restartPlan}
-                    onClick={() => {
-                      if (!restartPlan) return;
-                      if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
-                        applyRestart.reset();
-                        reviewRestart.mutate();
-                      } else applyRestart.mutate(restartPlan.planId);
-                    }}
-                  >
-                    {applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
-                  </button>
-                </DialogFooter>
+                <ActionConfirmationChoices
+                  cancelLabel="Cancel"
+                  confirmLabel={applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
+                  pending={applyRestart.isPending || reviewRestart.isPending}
+                  disabled={!restartPlan}
+                  cancelDisabled={applyRestart.isPending}
+                  onCancel={closeRestartReview}
+                  onConfirm={() => {
+                    if (!restartPlan) return;
+                    if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
+                      applyRestart.reset();
+                      reviewRestart.mutate();
+                    } else applyRestart.mutate(restartPlan.planId);
+                  }}
+                />
               </AnchoredDialogContent>
             </Dialog>
             {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}

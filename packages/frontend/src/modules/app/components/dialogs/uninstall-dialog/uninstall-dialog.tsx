@@ -1,7 +1,6 @@
 import { uninstallAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Switch } from '@/components/ui/Switch';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
@@ -42,13 +41,12 @@ export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
 
   return (
     <Dialog
-      modal={false}
       open={isOpen}
       onOpenChange={(open) => {
         if (!open) closeDialog();
       }}
     >
-      <AnchoredDialogContent anchor={anchor} type="danger" size="sm">
+      <DialogContent presentation="confirmation" restoreFocusTo={anchor} type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
@@ -73,7 +71,7 @@ export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
             {t('APP_UNINSTALL_FORM_SUBMIT')}
           </Button>
         </DialogFooter>
-      </AnchoredDialogContent>
+      </DialogContent>
     </Dialog>
   );
 };

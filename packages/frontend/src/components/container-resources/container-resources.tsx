@@ -8,6 +8,7 @@ import { appDockerHealth, containerHealthReason } from '@/desktop/container-heal
 import { useAppContext } from '@/context/app-context';
 import { useServerPath } from '@/desktop/cluster-data';
 import { RestartDialog } from '@/modules/app/components/dialogs/restart-dialog/restart-dialog';
+import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { IconBrandDocker, IconFileText, IconRefresh } from '@tabler/icons-react';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
@@ -65,9 +66,10 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
     setLimit(12);
     setSearchParams(withContainerHealthFilter(searchParams, value), { replace: true, preventScrollReset: true });
   };
-  const [restartUrn, setRestartUrn] = useState<string | null>(null);
+  const [restartReview, setRestartReview] = useState<{ urn: string; point?: ConfirmationPoint; open: boolean } | null>(null);
+  const restartAnchor = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const restartApp = apps.data?.installed.find(({ info }) => info.urn === restartUrn);
+  const restartApp = apps.data?.installed.find(({ info }) => info.urn === restartReview?.urn);
   const [sort, setSort] = useState<'cpuPercent' | 'memoryBytes'>('cpuPercent');
   const list = useRef<HTMLOListElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -364,7 +366,14 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
                                     </Link>
                                   ) : null}
                                   {canRestart ? (
-                                    <button type="button" className="container-resource-action" onClick={() => setRestartUrn(urn)}>
+                                    <button
+                                      type="button"
+                                      className="container-resource-action"
+                                      onClick={(event) => {
+                                        restartAnchor.current = event.currentTarget;
+                                        setRestartReview({ urn, point: confirmationPointer(event, event.currentTarget), open: true });
+                                      }}
+                                    >
                                       <IconRefresh size={17} aria-hidden="true" />
                                       Restart app
                                     </button>
@@ -388,7 +397,15 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
           Show 12 more · {ordered.length - visible.length} remaining
         </button>
       ) : null}
-      {restartApp ? <RestartDialog info={restartApp.info} isOpen onClose={() => setRestartUrn(null)} /> : null}
+      {restartApp ? (
+        <RestartDialog
+          anchor={restartAnchor}
+          point={restartReview?.point}
+          info={restartApp.info}
+          isOpen={Boolean(restartReview?.open)}
+          onClose={() => setRestartReview((review) => (review?.open ? { ...review, open: false } : review))}
+        />
+      ) : null}
       {!compact && telemetry.data ? (
         <p className="container-resources-note">
           {visible.length} of {ordered.length} matching containers · Sampled {new Date(telemetry.data.sampledAt).toLocaleTimeString()}

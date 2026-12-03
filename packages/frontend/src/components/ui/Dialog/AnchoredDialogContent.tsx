@@ -1,12 +1,18 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { DialogContent } from './Dialog';
-import { placeAnchoredConfirmation } from './anchor-position';
+import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
 
 export function AnchoredDialogContent({
   anchor,
+  point,
+  action = false,
   closeDisabled = false,
   ...props
-}: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & { anchor: RefObject<HTMLElement | null> }) {
+}: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & {
+  anchor: RefObject<HTMLElement | null>;
+  point?: ConfirmationPoint;
+  action?: boolean;
+}) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
 
@@ -60,11 +66,18 @@ export function AnchoredDialogContent({
       }
 
       panel.style.width = `${width}px`;
-      const position = placeAnchoredConfirmation(rect, { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight }, bounds);
+      const origin = action ? (point ?? { x: rect.width / 2, y: rect.height }) : undefined;
+      const position = placeAnchoredConfirmation(
+        rect,
+        { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
+        bounds,
+        origin,
+      );
       panel.style.left = `${position.left}px`;
       panel.style.top = `${position.top}px`;
       panel.style.maxHeight = `${position.maxHeight}px`;
       panel.dataset.placement = position.side;
+      if (origin) panel.style.setProperty('--orbis-confirm-origin', `${Math.min(width, Math.max(0, rect.left + origin.x - position.left))}px`);
     }
 
     function schedulePosition() {
@@ -92,13 +105,15 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [anchor, panel]);
+  }, [action, anchor, panel, point]);
 
   return (
     <DialogContent
       {...props}
       ref={setPanel}
       presentation="anchored"
+      data-action-pill={action || undefined}
+      hideClose={action || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}
       onOpenAutoFocus={(event) => {

@@ -717,7 +717,8 @@ const AppFrame = memo(function AppFrame({
   const connectionWarning = request.launchUrl !== triedAddress && shouldOfferAppWindowRecovery(check.data);
   // The server check is advisory. Preserve a loaded browser document and its unsaved state.
   const needsInitialRecovery = awaitingLoad && connectionWarning;
-  const coversFrame = Boolean(boundary || needsInitialRecovery);
+  const stalled = awaitingLoad && slowLoad === loadKey;
+  const coversFrame = Boolean(boundary || needsInitialRecovery || stalled);
   const warningMode = coversFrame ? 'page' : help ? 'flyout' : null;
   const installed = useQuery({
     ...getAppOptions({ path: { urn: request.urn } }),
@@ -747,7 +748,12 @@ const AppFrame = memo(function AppFrame({
     return () => window.clearTimeout(timer);
   }, [waitingForCheck, request.launchUrl]);
   const helpFlyout = useWindowFlyout(warningMode === 'flyout', flyoutFrame, helpTrigger, helpAnchor);
-  const notice = appEmbeddingWarning(boundary ?? check.data) ?? {
+  const notice = (stalled && !boundary && !needsInitialRecovery
+    ? {
+        title: 'The app is taking longer to open',
+        description: 'You can keep waiting, reload the app, or open it in a browser tab.',
+      }
+    : appEmbeddingWarning(boundary ?? check.data)) ?? {
     blocked: false,
     title: 'Connection options',
     description:
@@ -873,23 +879,24 @@ const AppFrame = memo(function AppFrame({
   ) : null;
   return (
     <>
-      {!warningMode && awaitingLoad && slowLoad === loadKey ? (
-        <output className="app-window-loading-note" aria-live="polite">
-          Still opening this app…
-        </output>
-      ) : null}
       {waitingForCheck ? (
         <output className="app-window-loading-note" aria-live="polite">
           Opening app…
         </output>
       ) : null}
-      {coversFrame || waitingForCheck ? null : (
+      {boundary || needsInitialRecovery || waitingForCheck ? null : (
         <iframe
           key={loadKey}
           className="app-window-frame"
           title={`${request.name} app`}
           src={request.launchUrl}
-          onLoad={() => setObservedLoad(loadKey)}
+          hidden={stalled}
+          onLoad={() => {
+            if (stalled && noticeHeading.current?.parentElement?.contains(document.activeElement)) {
+              helpTrigger?.focus({ preventScroll: true });
+            }
+            setObservedLoad(loadKey);
+          }}
           referrerPolicy="no-referrer"
           allow="fullscreen; clipboard-read; clipboard-write; camera; microphone; geolocation; display-capture"
           sandbox="allow-forms allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals allow-presentation"
