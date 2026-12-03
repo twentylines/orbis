@@ -1,10 +1,15 @@
 """Acquire and authenticate the two draft candidates for a disposable rehearsal."""
 
+from base64 import b64decode
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import subprocess
+import sys
+import tempfile
+from urllib.request import Request, urlopen
 
 
 INPUT = Path('/run/orbis-official-draft-input')
@@ -73,6 +78,78 @@ def acquire_stable_readback(runtime, reader, gh):
     runtime.require(tree.get('sha') == tree_sha and tree.get('truncated') is False, 'stable-tree-readback-refused')
 
 
+def acquire_sentinel(runtime, transport, root, pin, run):
+    """Rebuild the pinned bytes and retain the public attestation for draft-only replay."""
+    require = runtime.require
+    asset = transport.sentinel_asset_name(pin)
+    repo = transport.SENTINEL_REPO
+    api = f'https://api.github.com/repos/{repo}'
+
+    def read_json(url, limit):
+        with urlopen(Request(url, headers={'Accept': 'application/vnd.github+json'}), timeout=25) as response:
+            data = response.read(limit + 1)
+            require(len(data) <= limit, 'sentinel-preview-response-too-large')
+            return json.loads(data)
+
+    source_commit, checksum = pin['sourceCommit'], pin['sha256']
+    publisher = read_json(f'{api}/actions/runs/{run}', 512 * 1024)
+    require(publisher.get('id') == int(run) and publisher.get('head_sha') == source_commit
+            and publisher.get('head_repository', {}).get('full_name') == repo
+            and publisher.get('head_branch') == 'main' and publisher.get('status') == 'completed'
+            and publisher.get('conclusion') == 'success'
+            and publisher.get('event') in ('push', 'workflow_dispatch')
+            and publisher.get('path', '').partition('@')[0] == '.github/workflows/package.yml'
+            and type(publisher.get('run_attempt')) is int and publisher['run_attempt'] > 0,
+            'sentinel-preview-publisher-refused')
+    invocation = f'https://github.com/{repo}/actions/runs/{run}/attempts/{publisher["run_attempt"]}'
+    attestations = read_json(f'{api}/attestations/sha256:{checksum}', 4 * 1024 * 1024)['attestations']
+    selected = []
+    for entry in attestations:
+        bundle = entry['bundle']
+        statement = json.loads(b64decode(bundle['dsseEnvelope']['payload'], validate=True))
+        if statement.get('predicate', {}).get('runDetails', {}).get('metadata', {}).get('invocationId') == invocation:
+            selected.append(bundle)
+    # The installed publisher verifier still authenticates the signature, signer and source pin.
+    require(len(selected) == 1, 'sentinel-preview-attestation-refused')
+
+    owner = os.geteuid()
+    command_prefix = []
+    if owner == 0:
+        builder = pwd.getpwnam('nobody')
+        owner = builder.pw_uid
+        command_prefix = ['/usr/bin/setpriv', '--reuid', str(owner), '--regid', str(builder.pw_gid),
+                          '--clear-groups', '--no-new-privs', '--']
+    # Keep the build outside the protected replay directory. Only the pinned
+    # archive bytes and the attestation are copied into the root-owned input.
+    with tempfile.TemporaryDirectory(prefix='sentinel-source-', dir=root.parent.parent) as clean:
+        directory = Path(clean)
+        if command_prefix:
+            os.chown(directory, owner, builder.pw_gid)
+        env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8', 'TMPDIR': str(directory),
+               'HOME': str(directory), 'GIT_CONFIG_GLOBAL': '/dev/null',
+               'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0'}
+
+        def command(*args):
+            result = subprocess.run([*command_prefix, *args], env=env, cwd=directory,
+                                    capture_output=True, timeout=90, umask=0o077)
+            require(result.returncode == 0 and len(result.stdout) <= 65536, 'sentinel-preview-build-refused')
+            return result.stdout
+
+        command('/usr/bin/git', 'init', '--quiet')
+        command('/usr/bin/git', 'fetch', '--quiet', '--no-tags', '--depth', '1',
+                f'https://github.com/{repo}.git', source_commit)
+        require(command('/usr/bin/git', 'rev-parse', 'FETCH_HEAD').decode().strip() == source_commit,
+                'sentinel-preview-source-refused')
+        command('/usr/bin/git', 'checkout', '--quiet', '--detach', source_commit)
+        command(sys.executable, '-I', '-B', 'packaging/build_release.py', '--output', str(directory))
+        archive = transport.read(directory / asset, transport.SENTINEL_ARCHIVE_LIMIT, owner=owner)
+        require(runtime.sha(archive) == checksum, 'sentinel-preview-digest-refused')
+    root.mkdir(mode=0o700)
+    (root / asset).write_bytes(archive)
+    (root / 'pin.json').write_text(json.dumps(pin))
+    (root / (asset + '.sigstore.json')).write_text(json.dumps(selected[0]) + '\n')
+
+
 def acquire(runtime, environment):
     require = runtime.require
     require(os.getuid() == os.geteuid() == 0
@@ -91,6 +168,9 @@ def acquire(runtime, environment):
         require(history.returncode == 0, 'draft-source-is-not-harness-ancestor')
     case = environment.get('DRAFT_UPGRADE_CASE')
     public_target = case in (runtime.PUBLIC_DISCOVERY_CASE, runtime.SAME_RUNTIME_PUBLIC)
+    sentinel_run = environment.get('DRAFT_SENTINEL_PACKAGE_RUN', '')
+    require(not sentinel_run or (not public_target and re.fullmatch(r'[1-9][0-9]{0,19}', sentinel_run)),
+            'sentinel-preview-draft-scope-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     reader = runtime.load('orbis-release-check')
     boot = runtime.load('install-orbis')
@@ -159,6 +239,11 @@ def acquire(runtime, environment):
         require(custody['releaseManifestSha256'] == runtime.sha(files['release-manifest.json'])
                 and boot._render_installer('release', identity, closure['scripts/install-orbis.py']) == files['install-orbis.py'],
                 'draft-source-custody-refused')
+        if index == 1 and sentinel_run:
+            transport = runtime.load('orbis-official-draft-transport', Path(__file__).parent)
+            component = runtime.load('orbis-host-upgrade-target')
+            pin = component.sentinel_identity(closure['scripts/orbis-sentinel-install.py'])['release']
+            acquire_sentinel(runtime, transport, INPUT / 'sentinel', pin, sentinel_run)
         digest = manifest['digest']
         token = reader.read_json(f'{reader.GHCR}/token?scope=repository:{REPO}:pull&service=ghcr.io', 16384)['token']
         body, headers = reader.read_url(f'{reader.GHCR}/v2/{REPO}/manifests/{digest}', 1024 * 1024,

@@ -23,6 +23,10 @@ on:
         description: Exact target source commit, required if it differs from the workflow source
         required: false
         type: string
+      sentinel_package_run:
+        description: Optional successful Sentinel package run for a draft-only rehearsal
+        required: false
+        type: string
       architecture:
         description: Architecture of the installed upgrade rehearsal
         type: choice
@@ -70,6 +74,7 @@ jobs:
       DRAFT_TARGET_TAG: ${{ inputs.target_tag }}
       DRAFT_TARGET_RUN: ${{ inputs.target_run }}
       DRAFT_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      DRAFT_SENTINEL_PACKAGE_RUN: ${{ inputs.sentinel_package_run }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -83,7 +88,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT \
+          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py --acquire-drafts
 
       - name: Rehearse the signed draft pair

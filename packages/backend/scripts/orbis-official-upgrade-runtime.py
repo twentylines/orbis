@@ -1892,6 +1892,7 @@ def fixture(environment, result, resources):
         draft = load('orbis-official-draft-pair', directory)
         result['phase'] = 'draft-fixture-transport'
         private_input = transport.private_directory(draft.INPUT)
+        require(not public_discovery or not os.path.lexists(private_input / 'sentinel'), 'public-sentinel-replay-refused')
         if paired_updates or same_runtime:
             selected_assets = transport.routes(private_input, [predecessor[0], target[0]])
             origin = f'https://github.com/{REPO}/releases/download/{target[0]}'

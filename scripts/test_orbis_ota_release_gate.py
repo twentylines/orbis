@@ -1,11 +1,15 @@
+from base64 import b64encode
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.request import Request
 
 
 spec = importlib.util.spec_from_file_location("gate", Path(__file__).resolve().parents[1] / ".github/scripts/orbis-ota-release-gate.py")
@@ -708,6 +712,80 @@ class InstalledUpdateEvidenceTest(unittest.TestCase):
                                            previous, target)
         with self.assertRaisesRegex(runtime.Refused, "installed-component-release-refused"):
             runtime.verify_component_order(journal, target, target)
+
+
+class DraftSentinelReplayTest(unittest.TestCase):
+    def setUp(self):
+        harness = Path(runtime.__file__).parent
+        self.pair = runtime.load("orbis-official-draft-pair", harness)
+        self.transport = runtime.load("orbis-official-draft-transport", harness)
+        self.pin = {"version": "0.1.0-dev.31", "sourceCommit": SOURCE, "sha256": "a" * 64}
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve() / "sentinel"
+
+    def test_only_the_two_exact_sentinel_assets_are_replayed_read_only(self):
+        self.root.mkdir(mode=0o700)
+        archive = self.transport.sentinel_asset_name(self.pin)
+        for name, value in (("pin.json", json.dumps(self.pin)), (archive, "archive"),
+                            (archive + ".sigstore.json", "signature")):
+            path = self.root / name
+            path.write_text(value)
+            path.chmod(0o600)
+        routes = self.transport.sentinel_routes(self.root)
+        exact = f"https://github.com/twentylines/orbis-sentinel/releases/download/v0.1.0-dev.31/{archive}"
+        self.assertEqual(set(routes), {exact, exact + ".sigstore.json"})
+        origin = Mock(return_value="live origin")
+        replay = self.transport.replay(origin, routes)
+        with replay(exact) as archive_response, replay(exact + ".sigstore.json") as bundle_response:
+            self.assertEqual(archive_response.read(), b"archive")
+            self.assertEqual(bundle_response.read(), b"signature")
+        self.assertEqual(replay(exact + ".sha256"), "live origin")
+        with self.assertRaises(HTTPError) as rejected:
+            replay(Request(exact, method="POST"))
+        self.assertEqual(rejected.exception.code, 405)
+        with self.assertRaises(ValueError):
+            self.transport.sentinel_asset_name({**self.pin, "version": "../package"})
+
+    def test_wrong_package_workflow_cannot_provide_draft_bytes(self):
+        publisher = self.publisher(path=".github/workflows/unrelated.yml")
+        with patch.object(self.pair, "urlopen", return_value=self.response(publisher)), \
+                patch.object(self.pair.subprocess, "run") as command, \
+                self.assertRaisesRegex(runtime.Refused, "sentinel-preview-publisher-refused"):
+            self.pair.acquire_sentinel(runtime, self.transport, self.root, self.pin, "20")
+        command.assert_not_called()
+        self.assertFalse(self.root.exists())
+
+    def test_signed_bundle_must_be_from_the_accepted_run_attempt(self):
+        invocation = "https://github.com/twentylines/orbis-sentinel/actions/runs/20/attempts/1"
+        statement = {"predicate": {"runDetails": {"metadata": {"invocationId": invocation}}}}
+        bundle = {"dsseEnvelope": {"payload": b64encode(json.dumps(statement).encode()).decode()}}
+        responses = [self.response(self.publisher(run_attempt=2)), self.response({"attestations": [{"bundle": bundle}]})]
+        with patch.object(self.pair, "urlopen", side_effect=responses), \
+                patch.object(self.pair.subprocess, "run") as command, \
+                self.assertRaisesRegex(runtime.Refused, "sentinel-preview-attestation-refused"):
+            self.pair.acquire_sentinel(runtime, self.transport, self.root, self.pin, "20")
+        command.assert_not_called()
+        self.assertFalse(self.root.exists())
+
+    def test_public_installed_flow_rejects_a_sentinel_replay_request(self):
+        for case in (runtime.SAME_RUNTIME_PUBLIC, runtime.PUBLIC_DISCOVERY_CASE):
+            environment = dict(ENV, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                               GITHUB_REPOSITORY=self.pair.REPO, GITHUB_REF="refs/heads/main",
+                               GH_TOKEN="fixture", DRAFT_UPGRADE_CASE=case, DRAFT_SENTINEL_PACKAGE_RUN="20")
+            with self.subTest(case=case), patch.object(self.pair.os, "getuid", return_value=0), \
+                    patch.object(self.pair.os, "geteuid", return_value=0), \
+                    patch.object(runtime, "WORK", self.root / "work"), patch.object(runtime, "HOST", self.root / "host"), \
+                    self.assertRaisesRegex(runtime.Refused, "sentinel-preview-draft-scope-refused"):
+                self.pair.acquire(runtime, environment)
+
+    def publisher(self, **changes):
+        return {"id": 20, "head_sha": SOURCE, "head_repository": {"full_name": self.transport.SENTINEL_REPO},
+                "head_branch": "main", "status": "completed", "conclusion": "success", "event": "push",
+                "path": ".github/workflows/package.yml", "run_attempt": 1, **changes}
+
+    def response(self, value):
+        return BytesIO(json.dumps(value).encode())
 
 
 if __name__ == "__main__":

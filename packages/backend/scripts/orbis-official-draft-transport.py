@@ -16,6 +16,9 @@ from urllib.response import addinfourl
 
 WORK = Path('/opt/orbis-official-upgrade-fixture')
 REPO = 'twentylines/orbis'
+SENTINEL_REPO = 'twentylines/orbis-sentinel'
+SENTINEL_ARCHIVE_LIMIT = 72 * 1024 * 1024
+SENTINEL_BUNDLE_LIMIT = 4 * 1024 * 1024
 MODULE = 'orbis_official_draft_fixture_transport'
 TAG = re.compile(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?')
 ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 65536,
@@ -37,10 +40,12 @@ def private_directory(path):
     return path
 
 
-def read(path, limit):
+def read(path, limit, *, owner=None):
+    if owner is None:
+        owner = os.geteuid()
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o077
                 and info.st_nlink == 1 and 0 < info.st_size <= limit)
         body = stream.read(limit + 1)
         require(len(body) == info.st_size)
@@ -77,6 +82,27 @@ def stable_readback_routes(directory):
     return responses
 
 
+def sentinel_asset_name(pin):
+    require(type(pin) is dict and pin.keys() == {'version', 'sha256', 'sourceCommit'}
+            and type(pin['version']) is str
+            and len(pin['version']) <= 128
+            and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?', pin['version'])
+            and type(pin['sha256']) is str and re.fullmatch(r'[a-f0-9]{64}', pin['sha256'])
+            and type(pin['sourceCommit']) is str and re.fullmatch(r'[a-f0-9]{40}', pin['sourceCommit']))
+    return f'orbis-sentinel-{pin["version"]}.tar.gz'
+
+
+def sentinel_routes(directory):
+    source = private_directory(directory)
+    pin = json.loads(read(source / 'pin.json', 4096))
+    asset = sentinel_asset_name(pin)
+    base = f'https://github.com/{SENTINEL_REPO}/releases/download/v{pin["version"]}'
+    return {
+        f'{base}/{asset}': (source / asset, SENTINEL_ARCHIVE_LIMIT),
+        f'{base}/{asset}.sigstore.json': (source / (asset + '.sigstore.json'), SENTINEL_BUNDLE_LIMIT),
+    }
+
+
 def routes(directory, tags):
     directory = private_directory(directory)
     require(type(tags) is list and 1 <= len(tags) <= 2
@@ -99,6 +125,9 @@ def routes(directory, tags):
     stable = directory / 'stable-readback'
     if os.path.lexists(stable):
         values.update(stable_readback_routes(stable))
+    sentinel = directory / 'sentinel'
+    if os.path.lexists(sentinel):
+        values.update(sentinel_routes(sentinel))
     return values
 
 
