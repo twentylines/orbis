@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 import supertest from 'supertest';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ThemeFrameworkCatalogueController } from './theme-framework-catalogue.controller';
 import { THEME_CATALOGUE_URL, ThemeFrameworkCatalogueService } from './theme-framework-catalogue.service';
 import { inspectFrameworkArchive, type CatalogueTheme } from './theme-framework-package';
@@ -114,7 +114,7 @@ const input = (bytes: Buffer): CatalogueTheme => ({
 });
 const jsonCatalogue = (theme: CatalogueTheme) => Response.json({ schema: 'orbis.theme-framework-catalogue.v1', themes: [theme] });
 const body = (bytes: Buffer) => new Response(new Uint8Array(bytes), { headers: { 'Content-Length': String(bytes.length) } });
-const files = async () => (await fs.readdir(os.tmpdir())).filter((name) => name.startsWith('orbis-theme-')).sort();
+const files = async () => (await fs.readdir(os.tmpdir())).sort();
 const operator = { authMethod: 'session', user: { operator: true } } as never;
 
 function zip(entries: { name: string; data: Buffer; deflate?: boolean; mode?: number; checksum?: number; localName?: string }[]) {
@@ -158,8 +158,20 @@ function zip(entries: { name: string; data: Buffer; deflate?: boolean; mode?: nu
 const zipManifest = () => ({ name: 'theme.json', data: Buffer.from(JSON.stringify(document())), deflate: true });
 const zipAsset = { name: assetPath, data: png };
 
-afterEach(() => {
+let temporaryDirectory: string | undefined;
+
+beforeEach(async () => {
+  temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-theme-review-test-'));
+  vi.stubEnv('TMPDIR', temporaryDirectory);
+});
+
+afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  if (temporaryDirectory) {
+    await fs.rm(temporaryDirectory, { recursive: true, force: true });
+    temporaryDirectory = undefined;
+  }
 });
 
 it('reviews a catalogue archive via the operator controller and cleans its temporary files', async () => {
