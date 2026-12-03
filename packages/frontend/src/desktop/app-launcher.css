@@ -416,7 +416,7 @@
   top: 12px;
   right: auto;
   z-index: 3;
-  width: 360px;
+  width: 22.5rem;
   max-width: calc(100% - 24px);
   max-height: calc(100% - 24px);
   overflow: auto;
@@ -494,7 +494,7 @@
 }
 .app-window-recovery-panel .app-window-compatibility-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
   align-items: stretch;
 }
 .app-window-recovery-panel .app-window-compatibility-actions > .btn {

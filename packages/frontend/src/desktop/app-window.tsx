@@ -715,7 +715,9 @@ const AppFrame = memo(function AppFrame({
   const check = useAppEmbedding(request, enabled && visible && !boundary);
   const { preferences, update } = useDesktopPreferences();
   const connectionWarning = request.launchUrl !== triedAddress && shouldOfferAppWindowRecovery(check.data);
-  const coversFrame = Boolean(boundary || connectionWarning);
+  // The server check is advisory. Preserve a loaded browser document and its unsaved state.
+  const needsInitialRecovery = awaitingLoad && connectionWarning;
+  const coversFrame = Boolean(boundary || needsInitialRecovery);
   const warningMode = coversFrame ? 'page' : help ? 'flyout' : null;
   const installed = useQuery({
     ...getAppOptions({ path: { urn: request.urn } }),
@@ -729,7 +731,7 @@ const AppFrame = memo(function AppFrame({
           ({ url }) => appAddress(request.launchUrl) !== url && !appEmbeddingBoundary(url, window.location.origin),
         )
       : [];
-  const autoRecover = connectionWarning && enabled && visible && !addressWasChanged;
+  const autoRecover = needsInitialRecovery && enabled && visible && !addressWasChanged;
   const alternateChecks = useAppEmbeddingAlternatives(request.urn, alternatives, autoRecover);
   const compatibleAddress = compatibleAppAlternative(alternatives, alternateChecks);
   const findingAddress = autoRecover && (installed.isFetching || alternateChecks.some(({ isPending }) => isPending));
@@ -738,7 +740,7 @@ const AppFrame = memo(function AppFrame({
     setAddressWasChanged(true);
     onAddressChange(compatibleAddress);
   }, [autoRecover, compatibleAddress, onAddressChange]);
-  const waitingForCheck = !boundary && !connectionWarning && check.isLoading && checkGraceElapsed !== request.launchUrl;
+  const waitingForCheck = awaitingLoad && !boundary && !connectionWarning && check.isLoading && checkGraceElapsed !== request.launchUrl;
   useEffect(() => {
     if (!waitingForCheck) return;
     const timer = window.setTimeout(() => setCheckGraceElapsed(request.launchUrl), 600);
@@ -802,7 +804,7 @@ const AppFrame = memo(function AppFrame({
         <div className="app-window-compatibility-actions">
           {boundary ? null : (
             <>
-              {connectionWarning ? (
+              {needsInitialRecovery ? (
                 <Button
                   onClick={() => {
                     setAddressWasChanged(true);
@@ -822,7 +824,7 @@ const AppFrame = memo(function AppFrame({
                 onClick={async () => {
                   setTriedAddress(undefined);
                   const latest = await check.recheck();
-                  if (connectionWarning && latest.data?.status === 'not-blocked-by-headers') reload();
+                  if (needsInitialRecovery && latest.data?.status === 'not-blocked-by-headers') reload();
                 }}
               >
                 Check again
@@ -881,7 +883,7 @@ const AppFrame = memo(function AppFrame({
           Opening app…
         </output>
       ) : null}
-      {boundary || waitingForCheck || connectionWarning ? null : (
+      {coversFrame || waitingForCheck ? null : (
         <iframe
           key={loadKey}
           className="app-window-frame"
