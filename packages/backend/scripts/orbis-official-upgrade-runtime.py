@@ -1336,22 +1336,38 @@ def completed(status, source, target, prior_operations=(), *, interrupted=False)
 
 
 def verify_internal_network():
-    # Inspect the actual target, including service isolation. The configuration
-    # and the protected checkpoint alone cannot prove this runtime topology.
+    # Match the Engine's actual bridge membership, runtime network IDs and host
+    # port mappings. A private declaration alone cannot establish isolation.
     network = load('orbis-host-controller-update', HOST).CORE_NETWORK
-    fields = '{{json .Name}} {{json .Driver}} {{json .Scope}} {{json .Internal}}'
-    selected = run(DOCKER + ['network', 'inspect', '--format', fields, network])
-    require(selected == f'"{network}" "bridge" "local" true', 'installed-private-network-refused')
-    for container in ('runtipi-db', 'runtipi-queue', 'runtipi', 'runtipi-reverse-proxy'):
-        template = '{{json .NetworkSettings.Networks}}'
-        connected = json.loads(run(DOCKER + ['container', 'inspect', '--format', template, container]))
+    peers = {'runtipi-db', 'runtipi-queue'}
+    private_members = peers | {'runtipi'}
+    bridge, = json.loads(run(DOCKER + ['network', 'inspect', network]))
+    endpoints = bridge.get('Containers')
+    identifier = bridge.get('Id')
+    require(bridge.get('Name') == network and bridge.get('Driver') == 'bridge' and bridge.get('Scope') == 'local'
+            and bridge.get('Internal') is True and isinstance(identifier, str)
+            and re.fullmatch(r'[a-f0-9]{64}', identifier), 'installed-private-network-refused')
+    require(isinstance(endpoints, dict) and len(endpoints) == len(private_members)
+            and {item.get('Name') for item in endpoints.values()} == private_members,
+            'installed-private-bridge-membership-refused')
+    networks = {}
+    for container in sorted(private_members | {'runtipi-reverse-proxy'}):
+        template = '{{json .NetworkSettings}}'
+        settings = json.loads(run(DOCKER + ['container', 'inspect', '--format', template, container]))
+        connected = settings.get('Networks')
         require(type(connected) is dict and connected, 'installed-service-network-refused')
-        if container in ('runtipi-db', 'runtipi-queue'):
+        networks[container] = set(connected)
+        if container in private_members:
+            require(connected.get(network, {}).get('NetworkID') == identifier, 'installed-private-network-id-refused')
+        if container in peers:
+            ports = settings.get('Ports')
             require(set(connected) == {network}, 'installed-service-isolation-refused')
-        elif container == 'runtipi':
-            require(network in connected and len(connected) > 1, 'installed-controller-network-refused')
-        else:
-            require(network not in connected, 'installed-proxy-isolation-refused')
+            require(ports is None or (isinstance(ports, dict) and all(mapping is None for mapping in ports.values())),
+                    'installed-management-port-exposure-refused')
+    proxy = networks['runtipi-reverse-proxy']
+    controller = networks['runtipi']
+    require(network not in proxy and len((controller - {network}) & proxy) == 1,
+            'installed-proxy-isolation-refused')
 
 
 def verify_installed_app_backup(cookie, identity, original):

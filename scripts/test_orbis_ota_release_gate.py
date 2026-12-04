@@ -876,6 +876,42 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         self.assertEqual(gh.call_args.args[0], "api")
 
 
+class InstalledNetworkIsolationTest(unittest.TestCase):
+    def test_native_bridge_matches_controller_and_protects_management_ports(self):
+        network = "runtipi_tipi_core_network"
+        identifier = "b" * 64
+        peers = {"runtipi-db", "runtipi-queue", "runtipi"}
+        for reason in (None, "foreign-peer", "wrong-network-id", "published-port", "proxy-on-private", "app-bridge-lost"):
+            with self.subTest(reason=reason):
+                bridge = {"Name": network, "Id": identifier, "Driver": "bridge", "Scope": "local", "Internal": True,
+                          "Containers": {name: {"Name": name} for name in peers}}
+                settings = {name: {"Networks": {network: {"NetworkID": identifier}}, "Ports": None} for name in peers}
+                settings["runtipi-db"]["Ports"] = {"5432/tcp": None}
+                settings["runtipi"]["Networks"]["existing-app-bridge"] = {"NetworkID": "c" * 64}
+                settings["runtipi-reverse-proxy"] = {"Networks": {"existing-app-bridge": {}}, "Ports": {}}
+                if reason == "foreign-peer":
+                    bridge["Containers"]["app"] = {"Name": "app"}
+                elif reason == "wrong-network-id":
+                    settings["runtipi-db"]["Networks"][network]["NetworkID"] = "e" * 64
+                elif reason == "published-port":
+                    settings["runtipi-db"]["Ports"]["5432/tcp"] = [{"HostIp": "0.0.0.0", "HostPort": "5432"}]
+                elif reason == "proxy-on-private":
+                    settings["runtipi-reverse-proxy"]["Networks"][network] = {}
+                elif reason == "app-bridge-lost":
+                    del settings["runtipi"]["Networks"]["existing-app-bridge"]
+
+                def engine(arguments, **_):
+                    return json.dumps([bridge]) if "network" in arguments else json.dumps(settings[arguments[-1]])
+
+                with (patch.object(runtime, "run", side_effect=engine),
+                      patch.object(runtime, "load", return_value=Mock(CORE_NETWORK=network))):
+                    if reason is None:
+                        runtime.verify_internal_network()
+                    else:
+                        with self.assertRaises(runtime.Refused):
+                            runtime.verify_internal_network()
+
+
 class InstalledUpdateEvidenceTest(unittest.TestCase):
     def test_handoff_probe_samples_only_the_bound_ephemeral_container_and_waits_for_absence(self):
         job = "12345678-1234-4234-8234-123456789abc"
