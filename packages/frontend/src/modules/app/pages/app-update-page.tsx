@@ -194,13 +194,13 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
       <div className="card-footer border-0">
         {update.isSuccess && (
           <div className="app-update-submitted">
-            <output>{t('APP_UPDATE_SUBMITTED', { defaultValue: 'Update submitted. Follow progress in Operations.' })}</output>
+            <output>{t('APP_UPDATE_SUBMITTED', { defaultValue: 'Update submitted' })}</output>
             <Button onClick={() => navigate('/tasks')}>{t('APP_UPDATE_VIEW_OPERATIONS', { defaultValue: 'View Operations' })}</Button>
           </div>
         )}
         {review.failed && (
           <div className="app-update-review-error" role="alert">
-            <p>{t('APP_UPDATE_REVIEW_ERROR', { defaultValue: 'The update review could not be loaded. Retry before updating.' })}</p>
+            <p>{t('APP_UPDATE_REVIEW_ERROR', { defaultValue: "Couldn't load changes" })}</p>
             <Button loading={review.checking} onClick={review.retry}>
               {t('APP_UPDATE_REVIEW_RETRY', { defaultValue: 'Retry review' })}
             </Button>
