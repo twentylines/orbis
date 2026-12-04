@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare required Docker services through a reviewed, recoverable host transaction."""
+"""Prepare required host packages through reviewed, recoverable transactions."""
 import argparse
 import base64
 import contextlib
@@ -704,21 +704,33 @@ def persist_tailscale_repository(apt_etc, system, key):
         create_tailscale_apt_file(source, content)
 
 
-def download_tailscale_package(directory, system, key):
+def prepare_tailscale_apt(directory, system, key):
     key_file = directory/'tailscale.gpg'
     create_tailscale_apt_file(key_file, key)
     prepare_apt_directory(directory, tailscale_apt_source(system, key_file))
-    command = apt_command(directory)
-    run([*command, 'update'])
-    run([*command, 'download', 'tailscale'], cwd=directory/'archives', timeout=240)
-    [path] = list((directory/'archives').glob('*.deb'))
-    path = protected(path, 256*1024*1024)
+    run([*apt_command(directory), 'update'])
+
+
+def acquire_tailscale_archive(directory, system, *, version=None, folder='archives'):
+    target = 'tailscale' if version is None else 'tailscale=' + version
+    output = directory/folder
+    run([*apt_command(directory), 'download', target], cwd=output, timeout=240)
+    archives = list(output.glob('*.deb'))
+    if len(archives) != 1:
+        raise PrerequisiteError('The signed Tailscale repository did not provide the reviewed package.')
+    path = protected(archives[0], 256*1024*1024)
     fields = run(['/usr/bin/dpkg-deb', '--field', str(path), 'Package', 'Version', 'Architecture'])
     values = dict(line.split(': ', 1) for line in fields.splitlines() if ': ' in line)
-    version = values.get('Version', '')
-    if values.get('Package') != 'tailscale' or values.get('Architecture') != system['architecture'] or not VERSION.fullmatch(version):
+    actual = values.get('Version', '')
+    if (values.get('Package') != 'tailscale' or values.get('Architecture') != system['architecture']
+            or not VERSION.fullmatch(actual) or (version is not None and actual != version)):
         raise PrerequisiteError('The signed Tailscale archive has an unexpected identity.')
-    return {'path': str(path), 'old': None, 'version': version, 'sha256': sha(path)}
+    return {'path': str(path), 'old': None, 'version': actual, 'sha256': sha(path)}
+
+
+def download_tailscale_package(directory, system, key):
+    prepare_tailscale_apt(directory, system, key)
+    return acquire_tailscale_archive(directory, system)
 
 
 def install_tailscale(context, *, cache=Path('/var/cache/orbis-installer'), apt_etc=Path('/etc/apt')):
@@ -757,6 +769,173 @@ def install_tailscale(context, *, cache=Path('/var/cache/orbis-installer'), apt_
     run([systemctl, 'enable', '--now', service], timeout=45)
     run([systemctl, 'is-active', '--quiet', service], timeout=15)
     return True
+
+
+def managed_tailscale_repository(apt_etc):
+    key_path = apt_etc/'keyrings'/'orbis-tailscale.gpg'
+    target = apt_etc/'sources.list.d'/'orbis-tailscale.sources'
+    if not os.path.lexists(key_path) or not os.path.lexists(target):
+        raise PrerequisiteError('Use the existing Tailscale package manager for this administrator-managed installation.')
+    system = supported_system(platform.freedesktop_os_release(), run(['/usr/bin/dpkg', '--print-architecture']))
+    key = protected(key_path, 65536).read_bytes()
+    if hashlib.sha256(key).hexdigest() != TAILSCALE_ARCHIVE_SHA256:
+        raise PrerequisiteError('The existing Orbis Tailscale keyring requires review.')
+    if tailscale_repository_paths(apt_etc, system, key)[3]:
+        raise PrerequisiteError('The Orbis Tailscale package source could not be verified.')
+    return system, key
+
+
+def tailscale_device():
+    status = json.loads(run(['/usr/bin/tailscale', 'status', '--json', '--peers=false'], timeout=10))
+    if not isinstance(status, dict):
+        raise PrerequisiteError('Native Tailscale status is unavailable.')
+    local = status.get('Self')
+    device = local.get('ID') if isinstance(local, dict) else None
+    addresses = status.get('TailscaleIPs')
+    if (status.get('BackendState') != 'Running' or not isinstance(device, str) or not 0 < len(device) <= 128
+            or not isinstance(addresses, list) or not 0 < len(addresses) <= 16):
+        raise PrerequisiteError('Confirm the existing native Tailscale connection before updating.')
+    return device, frozenset(ipaddress.ip_address(value) for value in addresses)
+
+
+def tailscale_reconnected(device, timeout=35):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if tailscale_device() == device:
+                return True
+        except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1)
+
+
+def apply_tailscale_archive(directory, package, old_version, *, rollback=False):
+    plan = directory/'plan.json'
+    receipt = directory/'guard-receipt.json'
+    receipt.unlink(missing_ok=True)
+    item = {**package, 'old': old_version, 'direction': '>' if rollback else '<'}
+    save(plan, {'aptDirectory': str(directory), 'packages': {'tailscale': item}, 'removed': {}, 'recovery': rollback})
+    run([*package_apply_command(directory, plan), '--no-remove'], timeout=360)
+    if (read(receipt) != {'verified': True, 'planSha256': sha(plan)}
+            or installed_packages().get('tailscale') != package['version']):
+        raise PrerequisiteError('The guarded Tailscale package could not be verified.')
+
+
+def restore_tailscale_archive(directory, previous, old, target, device):
+    actual = installed_packages(recovery=True).get('tailscale')
+    if actual == target:
+        apply_tailscale_archive(directory, previous, target, rollback=True)
+    if installed_packages().get('tailscale') != old or not tailscale_reconnected(device):
+        raise PrerequisiteError('The previous joined device could not be verified.')
+
+
+def tailscale_version_pair(old, target):
+    return (all(isinstance(value, str) and re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}', value)
+                for value in (old, target))
+            and tuple(map(int, target.split('.'))) > tuple(map(int, old.split('.'))))
+
+
+def retire_tailscale_record(path):
+    path.unlink()
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def retry_managed_tailscale_recovery(*, accepted=False, cache=Path('/var/cache/orbis-installer'),
+                                     state=HOST_SETUP_ROOT.parent/'tailscale-update'):
+    """Retry recovery with only the previous archive and identity retained before the update."""
+    host()
+    if not accepted:
+        raise PrerequisiteError('Confirm recovery from a LAN or console session with --yes.')
+    pending = state/'current.json'
+    with setup_lock(state):
+        record = read(pending)
+        if (not isinstance(record, dict) or record.get('schema') != 'orbis.tailscale-update.v1'
+                or not tailscale_version_pair(record.get('old'), record.get('target'))
+                or not isinstance(record.get('directory'), str)
+                or not re.fullmatch(r'tailscale-update-[a-z0-9_]+', record['directory'])):
+            raise PrerequisiteError('The retained Tailscale update record is invalid.')
+        directory = cache/record['directory']
+        if not directory.is_dir():
+            raise PrerequisiteError('The retained Tailscale package directory is unavailable.')
+        public_directory(directory)
+        previous = record.get('previous')
+        device = record.get('device')
+        if (not isinstance(previous, dict) or set(previous) != {'path', 'old', 'version', 'sha256'}
+                or not isinstance(previous['path'], str) or not isinstance(device, list) or len(device) != 2
+                or not isinstance(device[0], str) or not isinstance(device[1], list)
+                or not 0 < len(device[1]) <= 16):
+            raise PrerequisiteError('The retained Tailscale recovery data is invalid.')
+        worker = protected(directory/'worker.py')
+        archive = Path(previous['path'])
+        if (archive.parent != directory/'rollback' or archive.suffix != '.deb' or previous['version'] != record['old']
+                or sha(protected(archive, 256*1024*1024)) != previous['sha256'] or sha(worker) != record.get('workerSha256')):
+            raise PrerequisiteError('The retained Tailscale recovery archives changed.')
+        node, addresses = device
+        device = node, frozenset(ipaddress.ip_address(value) for value in addresses)
+        restore_tailscale_archive(directory, previous, record['old'], record['target'], device)
+        retire_tailscale_record(pending)
+        shutil.rmtree(directory)
+        return {'result': 'tailscale-restored', 'version': record['old'], 'devicePreserved': True}
+
+
+def update_managed_tailscale(old, target, *, accepted=False, cache=Path('/var/cache/orbis-installer'),
+                            apt_etc=Path('/etc/apt'), state=HOST_SETUP_ROOT.parent/'tailscale-update'):
+    """Apply one explicitly selected native stable package and retain its predecessor for rollback."""
+    host()
+    if not accepted:
+        raise PrerequisiteError('Confirm temporary Tailscale disconnection with --yes and keep a LAN or console session open.')
+    if not tailscale_version_pair(old, target):
+        raise PrerequisiteError('Select explicit installed and newer stable Tailscale versions.')
+    pending = state/'current.json'
+    with setup_lock(state):
+        if os.path.lexists(pending):
+            raise PrerequisiteError('Finish the previous transaction with --recover-managed-tailscale.')
+        system, key = managed_tailscale_repository(apt_etc)
+        if installed_packages().get('tailscale') != old or 'tailscale' in run(['/usr/bin/apt-mark', 'showhold']).splitlines():
+            raise PrerequisiteError('The installed Tailscale package changed or is held by the administrator.')
+        device = tailscale_device()
+        directory = Path(tempfile.mkdtemp(prefix='tailscale-update-', dir=public_directory(cache)))
+        directory.chmod(0o755)
+        retain = False
+        try:
+            prepare_tailscale_apt(directory, system, key)
+            previous = acquire_tailscale_archive(directory, system, version=old, folder='rollback')
+            candidate = acquire_tailscale_archive(directory, system, version=target)
+            if managed_tailscale_repository(apt_etc) != (system, key) or tailscale_device() != device:
+                raise PrerequisiteError('The verified Tailscale repository or device changed during preparation.')
+            worker = directory/'worker.py'
+            shutil.copyfile(protected(__file__), worker)
+            worker.chmod(0o600)
+            retain = True
+            save(pending, {'schema': 'orbis.tailscale-update.v1', 'old': old, 'target': target,
+                           'directory': directory.name, 'previous': previous, 'workerSha256': sha(worker),
+                           'device': [device[0], sorted(str(address) for address in device[1])]})
+            try:
+                apply_tailscale_archive(directory, candidate, old)
+                if not tailscale_reconnected(device):
+                    raise PrerequisiteError('The updated daemon did not restore the existing Tailscale identity.')
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                try:
+                    restore_tailscale_archive(directory, previous, old, target, device)
+                except (OSError, ValueError, subprocess.SubprocessError) as recovery_error:
+                    raise PrerequisiteError(
+                        f'Tailscale update recovery needs attention. Verified packages remain in {directory}.'
+                    ) from recovery_error
+                retire_tailscale_record(pending)
+                retain = False
+                raise PrerequisiteError('Tailscale update did not complete. The original package and joined device were verified.') from error
+            retire_tailscale_record(pending)
+            retain = False
+            return {'result': 'tailscale-updated', 'previousVersion': old, 'version': target, 'devicePreserved': True}
+        finally:
+            if not retain or not os.path.lexists(pending):
+                shutil.rmtree(directory)
 
 
 def persist_repository(system):
@@ -1141,6 +1320,10 @@ def main():
     operation.add_argument('--prepare',type=Path,metavar='PRIVATE_STATE')
     operation.add_argument('--apply-namespace',nargs=2,metavar=('DIRECTORY','PLAN'))
     operation.add_argument('--verify',type=Path,metavar='PLAN')
+    operation.add_argument('--update-managed-tailscale', nargs=2, metavar=('INSTALLED', 'VERSION'),
+                           help='update an Orbis-managed native package using an approved stable version pair')
+    operation.add_argument('--recover-managed-tailscale', action='store_true',
+                           help='resume recovery of an interrupted managed Tailscale update')
     parser.add_argument('--yes',action='store_true')
     parser.add_argument('--docker-context',default='default')
     args=parser.parse_args();host()
@@ -1149,6 +1332,12 @@ def main():
         plan_file=protected(args.verify);plan=read(plan_file)
         verify_protocol(plan,sys.stdin.read(2*1024*1024+1))
         save(plan_file.parent/'guard-receipt.json',{'verified':True,'planSha256':sha(plan_file)});return
+    if args.recover_managed_tailscale:
+        print(json.dumps(retry_managed_tailscale_recovery(accepted=args.yes)))
+        return
+    if args.update_managed_tailscale:
+        print(json.dumps(update_managed_tailscale(*args.update_managed_tailscale, accepted=args.yes)))
+        return
     result=prepare(args.docker_context,args.prepare,accepted=args.yes,ask=None if args.yes else input)
     print(json.dumps(result))
 

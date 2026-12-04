@@ -4,6 +4,7 @@ import copy
 import hashlib
 import importlib.util
 import io
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -91,6 +92,116 @@ class NativeTailscaleTests(unittest.TestCase):
                         P.install_tailscale('default', cache=cache, apt_etc=apt)
                     self.assertFalse(list(cache.iterdir()))
             self.assertEqual(download.call_count, 2)
+
+
+    def test_managed_upgrade_preserves_the_device_and_can_restore_the_signed_predecessor(self):
+        old, new = '1.104.7', '1.106.3'
+        cached = (('rollback', old), ('archives', new))
+        for outcome in ('updated', 'reverted', 'needs-recovery', 'missing-previous'):
+            with (self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temporary,
+                  contextlib.ExitStack() as patches):
+                root = Path(temporary)
+                cache = root/'cache'
+                cache.mkdir()
+                state = root/'state'
+                state.mkdir(mode=0o700)
+                observe = []
+                installed = old
+                recovery_retry = False
+                device = ('fixture', frozenset({ip_address('100.64.0.1')}))
+
+                def command(argv, **_):
+                    self.assertEqual(argv, ['/usr/bin/apt-mark', 'showhold'])
+                    return ''
+
+                def acquire(directory, _system, *, version, folder='archives'):
+                    observe.append(('download', folder, version))
+                    if outcome == 'missing-previous':
+                        raise P.PrerequisiteError('missing old package')
+                    package = directory/folder/'package.deb'
+                    package.parent.mkdir()
+                    package.write_bytes(version.encode())
+                    return {'path': str(package), 'old': None, 'version': version, 'sha256': P.sha(package)}
+
+                def apply(directory, package, previous, *, rollback=False):
+                    nonlocal installed
+                    observe.append(('apply', package['version'], previous, rollback))
+                    self.assertEqual(installed, previous)
+                    self.assertTrue((directory/'worker.py').is_file())
+                    if rollback and outcome == 'needs-recovery' and not recovery_retry:
+                        raise OSError('package manager unavailable')
+                    installed = package['version']
+
+                def reconnected(wanted):
+                    self.assertEqual(wanted, device)
+                    return outcome == 'updated' or installed == old
+
+                for name, options in (
+                    ('host', {}), ('setup_lock', {'return_value': contextlib.nullcontext()}),
+                    ('managed_tailscale_repository', {'return_value': (SYSTEM, b'verified')}),
+                    ('installed_packages', {'side_effect': lambda **_: {'tailscale': installed}}),
+                    ('run', {'side_effect': command}), ('tailscale_device', {'return_value': device}),
+                    ('public_directory', {'side_effect': lambda path: path}), ('prepare_tailscale_apt', {}),
+                    ('acquire_tailscale_archive', {'side_effect': acquire}),
+                    ('apply_tailscale_archive', {'side_effect': apply}),
+                    ('tailscale_reconnected', {'side_effect': reconnected}),
+                ):
+                    patches.enter_context(mock.patch.object(P, name, **options))
+
+                if outcome == 'updated':
+                    self.assertEqual(P.update_managed_tailscale(old, new, accepted=True, cache=cache, state=state),
+                                     {'result': 'tailscale-updated', 'previousVersion': old,
+                                      'version': new, 'devicePreserved': True})
+                else:
+                    message = {'reverted': 'original package and joined device', 'needs-recovery': 'Verified packages remain',
+                               'missing-previous': 'missing old package'}[outcome]
+                    with self.assertRaisesRegex(P.PrerequisiteError, message):
+                        P.update_managed_tailscale(old, new, accepted=True, cache=cache, state=state)
+                expected = [('download', folder, version) for folder, version in cached]
+                if outcome == 'missing-previous':
+                    expected = expected[:1]
+                else:
+                    expected.append(('apply', new, old, False))
+                    if outcome != 'updated':
+                        expected.append(('apply', old, new, True))
+                self.assertEqual(observe, expected)
+                self.assertEqual(bool(list(cache.iterdir())), outcome == 'needs-recovery')
+                self.assertEqual((state/'current.json').exists(), outcome == 'needs-recovery')
+                if outcome == 'needs-recovery':
+                    with self.assertRaisesRegex(P.PrerequisiteError, 'Finish the previous transaction'):
+                        P.update_managed_tailscale(new, '1.106.4', accepted=True, cache=cache, state=state)
+                    package = next(cache.glob('*/rollback/package.deb'))
+                    package.write_bytes(b'changed archive')
+                    with self.assertRaisesRegex(P.PrerequisiteError, 'recovery archives changed'):
+                        P.retry_managed_tailscale_recovery(accepted=True, cache=cache, state=state)
+                    package.write_bytes(old.encode())
+                    recovery_retry = True
+                    self.assertEqual(P.retry_managed_tailscale_recovery(accepted=True, cache=cache, state=state),
+                                     {'result': 'tailscale-restored', 'version': old, 'devicePreserved': True})
+                    self.assertFalse((state/'current.json').exists())
+                    self.assertEqual(list(cache.iterdir()), [])
+
+    def test_managed_upgrade_refuses_unapproved_or_non_forward_version_pairs(self):
+        with mock.patch.object(P, 'host'), mock.patch.object(P, 'managed_tailscale_repository') as repository:
+            for old, target, accepted in (('1.104.7', '1.106.3', False), ('1.106.3', '1.104.7', True),
+                                          ('1.104.7', '1.106.3-rc.1', True)):
+                with self.subTest(old=old, target=target, accepted=accepted), self.assertRaises(P.PrerequisiteError):
+                    P.update_managed_tailscale(old, target, accepted=accepted)
+            repository.assert_not_called()
+
+    def test_managed_upgrade_preserves_absent_or_held_repository(self):
+        with (tempfile.TemporaryDirectory() as temporary, mock.patch.object(P, 'host'),
+              mock.patch.object(P, 'setup_lock', return_value=contextlib.nullcontext()),
+              mock.patch.object(P, 'supported_system', return_value=SYSTEM),
+              mock.patch.object(P, 'installed_packages', return_value={'tailscale': '1.104.7'}),
+              mock.patch.object(P, 'run', return_value='tailscale'),
+              mock.patch.object(P, 'prepare_tailscale_apt') as prepare):
+            with self.assertRaisesRegex(P.PrerequisiteError, 'administrator-managed'):
+                P.update_managed_tailscale('1.104.7', '1.106.3', accepted=True, apt_etc=Path(temporary), state=Path(temporary))
+            with mock.patch.object(P, 'managed_tailscale_repository', return_value=(SYSTEM, b'key')):
+                with self.assertRaisesRegex(P.PrerequisiteError, 'held by the administrator'):
+                    P.update_managed_tailscale('1.104.7', '1.106.3', accepted=True, state=Path(temporary))
+            prepare.assert_not_called()
 
 
 class PolicyTests(unittest.TestCase):
