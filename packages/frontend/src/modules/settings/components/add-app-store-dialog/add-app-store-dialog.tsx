@@ -2,10 +2,11 @@ import { createAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
+import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { TranslatableError } from '@/types/error.types';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
 import { useId } from 'react';
 import { useForm } from 'react-hook-form';
@@ -16,6 +17,7 @@ import { AppStoreError } from '../app-stores-table/app-store-error';
 export const AddAppStoreDialog = () => {
   const { t } = useTranslation();
   const addAppStoreDisclosure = useDisclosure();
+  const queryClient = useQueryClient();
 
   const schema = type({
     name: type('string').atLeastLength(1).atMostLength(16),
@@ -30,7 +32,10 @@ export const AddAppStoreDialog = () => {
 
   const createAppStore = useMutation({
     ...createAppStoreMutation(),
-    onSuccess: () => {
+    meta: { invalidates: false },
+    onSuccess: (store) => {
+      const affectsStore = appStoreMutationInvalidation(store.slug);
+      void queryClient.invalidateQueries({ predicate: ({ queryKey }) => affectsStore(queryKey) });
       toast.success(t('APP_STORE_ADD_SUCCESS'));
       addAppStoreDisclosure.close();
       reset();

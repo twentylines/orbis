@@ -2,6 +2,7 @@ import { deleteAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
+import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import type { AppStore } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
 import { IconAlertTriangle } from '@tabler/icons-react';
@@ -25,6 +26,7 @@ export const DeleteAppStoreDialog = ({ appStore }: Props) => {
 
   const deleteAppStore = useMutation({
     ...deleteAppStoreMutation(),
+    meta: { invalidates: appStoreMutationInvalidation(appStore.slug) },
     onSuccess: () => {
       deleted.current = true;
       toast.success(t('APP_STORE_DELETE_SUCCESS'));
