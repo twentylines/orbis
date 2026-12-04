@@ -235,6 +235,44 @@ describe('AppService', () => {
     expect(appLifecycleService.recoverInterruptedRestores).toHaveBeenCalledBefore(appStatusSyncService.syncAllAppStatuses);
   });
 
+  it('prepares retained stores before app reconciliation and defers slow repository work until after listening', async () => {
+    configurationService.getConfig.mockReturnValue(
+      fromPartial({ version: '4.10.1', userSettings: { logLevel: 'info', localDomain: 'local.test' }, __prod__: false }),
+    );
+    vi.spyOn(appService, 'copyAssets').mockResolvedValue();
+    vi.spyOn(appService, 'generateTlsCertificates').mockResolvedValue();
+    const refresh = Promise.withResolvers<{ success: boolean; message: string }>();
+    repoQueue.publish.mockReturnValue(refresh.promise);
+
+    await appService.bootstrap();
+    expect(marketplace.initialize).toHaveBeenCalledExactlyOnceWith({ refreshRepositories: false });
+    expect(marketplace.initialize).toHaveBeenCalledBefore(appStatusSyncService.syncAllAppStatuses);
+    expect(repoQueue.publish).not.toHaveBeenCalled();
+
+    appService.refreshCatalogueAfterListen();
+    appService.refreshCatalogueAfterListen();
+    expect(repoQueue.publish).toHaveBeenCalledExactlyOnceWith({ command: 'update_all' });
+    refresh.resolve({ success: false, message: 'Unavailable' });
+    await refresh.promise;
+    expect(loggerService.warn).toHaveBeenCalledWith('The app catalogue refresh failed. Using the retained catalogue.');
+  });
+
+  it('keeps repository work held when status reconciliation or restore admission fails', async () => {
+    configurationService.getConfig.mockReturnValue(fromPartial({ version: '4.10.1', userSettings: {}, __prod__: false }));
+    vi.spyOn(appService, 'copyAssets').mockResolvedValue();
+    vi.spyOn(appService, 'generateTlsCertificates').mockResolvedValue();
+    appStatusSyncService.syncAllAppStatuses.mockResolvedValue({ success: false, message: 'failed', syncedCount: 0, skippedCount: 0, totalApps: 0 });
+
+    await appService.bootstrap();
+    appService.refreshCatalogueAfterListen();
+    expect(repoQueue.publish).not.toHaveBeenCalled();
+
+    appLifecycleService.recoverInterruptedRestores.mockRejectedValueOnce(new Error('Restore recovery requires available storage'));
+    await expect(appService.bootstrap()).rejects.toThrow('Restore recovery requires available storage');
+    appService.refreshCatalogueAfterListen();
+    expect(repoQueue.publish).not.toHaveBeenCalled();
+  });
+
   it('fails startup before normal app activity if interrupted restore recovery fails', async () => {
     appLifecycleService.recoverInterruptedRestores.mockRejectedValue(new Error('Restore recovery requires available storage'));
     await expect(appService.bootstrap()).rejects.toThrow('Restore recovery requires available storage');

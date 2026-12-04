@@ -26,6 +26,7 @@ import { controllerOverlayStartup } from './common/controller-overlay-startup';
 
 @Injectable()
 export class AppService {
+  private catalogueRefreshPending = false;
   private retainedPreparation?: Promise<void>;
   private retainedTimersInstalled = false;
   private coreCapturePreparation?: Promise<void>;
@@ -100,9 +101,10 @@ export class AppService {
 
       await this.appStoreService.migrateLegacyRepo();
 
-      this.repoQueue.publish({ command: 'clone_all' });
-
-      await this.marketplaceService.initialize();
+      const deferCatalogueRefresh =
+        installation.phase === 'normal' && !preserveControllerNetwork && restoreStartupRole() === 'ordinary' && !restoreTerminalStartup();
+      if (!deferCatalogueRefresh) void this.repoQueue.publish({ command: 'clone_all' });
+      await this.marketplaceService.initialize({ refreshRepositories: !deferCatalogueRefresh });
 
       // Every 15 minutes, check for updates to the apps repo
       if (__prod__) {
@@ -132,10 +134,23 @@ export class AppService {
       if ((installation.phase === 'resume' || preserveControllerNetwork) && !statuses.success)
         throw new Error('App status reconciliation failed during installation resume.');
       if (restoreStartupRole() !== 'candidate') await this.queueFactory.completeInstallationResume();
+      this.catalogueRefreshPending = deferCatalogueRefresh && statuses.success;
     } catch (e) {
       this.logger.error(e);
       if (installation.phase === 'resume' || preserveControllerNetwork) throw e;
     }
+  }
+
+  public refreshCatalogueAfterListen(): void {
+    if (!this.catalogueRefreshPending) return;
+    this.catalogueRefreshPending = false;
+    if (backupMaintenanceActive() || coreCaptureRecoveryRequired()) return;
+    void this.repoQueue.publish({ command: 'update_all' }).then(
+      (result) => {
+        if (!result.success) this.logger.warn('The app catalogue refresh failed. Using the retained catalogue.');
+      },
+      () => this.logger.warn('The app catalogue refresh could not start. Using the retained catalogue.'),
+    );
   }
 
   private requireCoreCaptureHold() {

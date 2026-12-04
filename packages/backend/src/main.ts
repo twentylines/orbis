@@ -134,6 +134,7 @@ async function bootstrap() {
   await setupSwagger(app);
 
   await verifierDiagnostics.run('listen', () => app.listen(3000));
+  appService.refreshCatalogueAfterListen();
   if (captureHold === 'held') {
     const captureStartup = new AbortController();
     const cancelCaptureStartup = () => captureStartup.abort();
