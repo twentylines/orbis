@@ -105,6 +105,23 @@ describe('AppFilesManager file security', () => {
     }
   });
 
+  it('identifies reused and atomically replaced summary configs without accepting a symlink', async () => {
+    const urn = 'demo:store' as AppUrn;
+    const installed = manager.getAppPaths(urn).appInstalledDir;
+    const config = path.join(installed, 'config.json');
+    const replacement = path.join(installed, 'replacement.json');
+    await writeFile(config, JSON.stringify(validAppConfig));
+    const initial = await manager.installedAppInfoRevision(urn);
+    expect(initial).toBeDefined();
+    expect(await manager.installedAppInfoRevision(urn)).toBe(initial);
+    await writeFile(replacement, JSON.stringify({ ...validAppConfig, tipi_version: 2 }));
+    await fs.promises.rename(replacement, config);
+    expect(await manager.installedAppInfoRevision(urn)).not.toBe(initial);
+    await fs.promises.rename(config, replacement);
+    await fs.promises.symlink(replacement, config);
+    expect(await manager.installedAppInfoRevision(urn)).toBeUndefined();
+  });
+
   it('does not read app env symlink targets', async () => {
     const envPath = path.join(APP_DATA_DIR, 'evil', 'demo', 'app.env');
     await fs.promises.mkdir(path.dirname(envPath), { recursive: true });

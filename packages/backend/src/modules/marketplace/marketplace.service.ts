@@ -38,6 +38,7 @@ export class MarketplaceService {
   };
   private catalogueRefresh?: Promise<void>;
   private initialization = 0;
+  private initialized = 0;
 
   constructor(
     private readonly configuration: ConfigurationService,
@@ -79,8 +80,13 @@ export class MarketplaceService {
     }
     if (initialization !== this.initialization) return;
     this.stores = nextStores;
+    this.initialized = initialization;
 
     this.logger.debug('Marketplace service initialized with stores', Array.from(this.stores.keys()).join(', '));
+  }
+
+  public getCatalogueRevision() {
+    return `${this.initialized}:${this.appStoreService.getCatalogueRevision()}`;
   }
 
   private getStoreFromUrn(appUrn: AppUrn, stores = this.stores) {

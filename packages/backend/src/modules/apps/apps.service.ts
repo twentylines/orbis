@@ -10,9 +10,19 @@ import { AppFilesManager } from './app-files-manager';
 import { AppsRepository } from './apps.repository';
 
 type AppList = Awaited<ReturnType<AppsRepository['getApps']>>;
+const summaryMetadataLimit = 256;
+const summaryMetadataFreshnessMs = 1000;
+type SummaryMetadata = {
+  revision: string;
+  expiresAt: number;
+  result: ReturnType<AppsService['readAppMetadata']>;
+};
 
 @Injectable()
 export class AppsService {
+  private readonly hydrate = pLimit(10);
+  private readonly summaryMetadata = new Map<AppUrn, SummaryMetadata>();
+
   constructor(
     private readonly appsRepository: AppsRepository,
     private readonly appFilesManager: AppFilesManager,
@@ -21,32 +31,56 @@ export class AppsService {
     private readonly config: ConfigurationService,
   ) {}
 
+  private async readAppMetadata(appUrn: AppUrn, includeDescription: boolean) {
+    const info = await this.appFilesManager.getInstalledAppInfo(appUrn, undefined, { includeDescription });
+    if (!info) return null;
+    const updateInfo = await this.marketplaceService.getAppUpdateInfo(appUrn).catch(() => null);
+    return { info, updateInfo };
+  }
+
+  private async readSummaryMetadata(appUrn: AppUrn, version: number) {
+    const file = await this.appFilesManager.installedAppInfoRevision(appUrn);
+    if (!file) return this.readAppMetadata(appUrn, false);
+    const revision = `${version}:${this.marketplaceService.getCatalogueRevision()}:${file}`;
+    const previous = this.summaryMetadata.get(appUrn);
+    if (previous?.revision === revision && previous.expiresAt > Date.now()) return previous.result;
+
+    const entry: SummaryMetadata = { revision, expiresAt: Number.POSITIVE_INFINITY, result: this.readAppMetadata(appUrn, false) };
+    this.summaryMetadata.delete(appUrn);
+    this.summaryMetadata.set(appUrn, entry);
+    if (this.summaryMetadata.size > summaryMetadataLimit) {
+      const oldest = this.summaryMetadata.keys().next().value;
+      if (oldest) this.summaryMetadata.delete(oldest);
+    }
+
+    try {
+      const result = await entry.result;
+      if (result?.updateInfo?.latestVersion) entry.expiresAt = Date.now() + summaryMetadataFreshnessMs;
+      return result;
+    } finally {
+      if (!Number.isFinite(entry.expiresAt) && this.summaryMetadata.get(appUrn) === entry) this.summaryMetadata.delete(appUrn);
+    }
+  }
+
   private async populateAppInfo(apps: AppList, includeDescription = true) {
-    const limit = pLimit(10);
-
     const populatedApps = await Promise.all(
-      apps.map(async (app) => {
-        return limit(async () => {
+      apps.map((app) =>
+        this.hydrate(async () => {
           const appUrn = createAppUrn(app.appName, app.appStoreSlug);
-          const appInfo = await this.appFilesManager.getInstalledAppInfo(appUrn, undefined, { includeDescription });
-
-          if (!appInfo) {
+          const result = includeDescription ? await this.readAppMetadata(appUrn, true) : await this.readSummaryMetadata(appUrn, app.version);
+          if (!result) {
             this.logger.debug(`App ${app.id} not found in app files`);
             return null;
           }
-
-          const updateInfo = await this.marketplaceService.getAppUpdateInfo(appUrn).catch((_) => {
-            return { latestVersion: 0, latestDockerVersion: '0.0.0' };
-          });
-
           const localSubdomain = app.localSubdomain || appUrn.split(':').join('-');
+          const updateInfo = result.updateInfo ?? { latestVersion: 0, latestDockerVersion: '0.0.0' };
           return {
             app,
-            info: appInfo,
+            info: includeDescription ? result.info : structuredClone(result.info),
             metadata: { ...updateInfo, localSubdomain },
           };
-        });
-      }),
+        }),
+      ),
     );
 
     return populatedApps.filter((app) => app !== null);

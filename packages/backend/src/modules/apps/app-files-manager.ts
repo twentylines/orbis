@@ -1,5 +1,6 @@
 import { readAppPackageAsset } from '../app-stores/app-package-links';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
+import fs from 'node:fs';
 import path from 'node:path';
 import { makeAppDataWritable } from './app-data-permissions';
 import { APP_GENERATED_COMPOSE_FILENAME, APP_REL_COMPOSE_FILENAME } from '@/common/constants';
@@ -43,6 +44,16 @@ export class AppFilesManager {
 
   public getAppMigrations(appUrn: AppUrn, packageDirectory = this.getAppPaths(appUrn).appInstalledDir, selectedIds?: readonly string[]) {
     return readAppMigrationSources(this.filesystem.getSafeFilePath(packageDirectory), selectedIds);
+  }
+
+  public async installedAppInfoRevision(appUrn: AppUrn) {
+    try {
+      const config = path.join(this.getAppPaths(appUrn).appInstalledDir, 'config.json');
+      const stat = await fs.promises.lstat(this.filesystem.getSafeFilePath(config), { bigint: true });
+      if (stat.isFile()) return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    } catch {
+      // Let the ordinary read handle unavailable files and installation transitions.
+    }
   }
 
   /**
