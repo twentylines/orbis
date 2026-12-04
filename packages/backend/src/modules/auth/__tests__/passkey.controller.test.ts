@@ -40,7 +40,8 @@ describe('passkey HTTP boundaries and cookies', () => {
       .post(`/api/auth/passkeys${path}`)
       .set('Host', 'orbis.example.test')
       .set('Origin', origin)
-      .set('X-Forwarded-Proto', 'https');
+      .set('X-Forwarded-Proto', 'https')
+      .set('X-Orbis-Session-Transport', 'authorization-v1');
   const operator = {
     id: 41,
     username: 'operator@example.test',
@@ -67,6 +68,7 @@ describe('passkey HTTP boundaries and cookies', () => {
               : false) as never,
       );
     auth.verifySensitiveAction.mockReset().mockResolvedValue(operator);
+    auth.bindBrowserSession.mockReset().mockReturnValue('browser-authorization-fixture');
     sessions.createSession.mockReset().mockResolvedValue('550e8400-e29b-41d4-a716-446655440012');
     auth.beginVerifiedLogin.mockReset().mockResolvedValue({ totpSessionId: '550e8400-e29b-41d4-a716-446655440013' });
     users.getUserById.mockReset().mockResolvedValue(operator);
@@ -141,7 +143,7 @@ describe('passkey HTTP boundaries and cookies', () => {
     expect((await request(app.getHttpServer()).get('/api/auth/passkeys')).status).toBe(401);
     expect(auth.verifySensitiveAction).not.toHaveBeenCalled();
   });
-  it('uses a secure HttpOnly single-use ceremony cookie and reuses normal session cookie login', async () => {
+  it('uses a secure single-use ceremony cookie and publishes the dashboard authorization separately', async () => {
     const key = passkeyAuthenticator();
     const begin = await post('/register/options').set('Cookie', session).send({ password: 'fresh', name: 'Laptop' });
     expect(begin.status).toBe(201);
@@ -168,11 +170,9 @@ describe('passkey HTTP boundaries and cookies', () => {
     expect(finish.status).toBe(201);
     expect(finish.body).toEqual({ success: true });
     expect(sessions.createSession).toHaveBeenCalledWith(41);
-    expect(
-      (finish.headers['set-cookie'] as unknown as string[]).some(
-        (cookie) => cookie.includes('runtipi-sid=550e8400-e29b-41d4-a716-446655440012') && cookie.includes('HttpOnly') && cookie.includes('Secure'),
-      ),
-    ).toBe(true);
+    expect(finish.headers['x-orbis-session-authorization']).toBe('browser-authorization-fixture');
+    expect(auth.bindBrowserSession).toHaveBeenCalledWith('550e8400-e29b-41d4-a716-446655440012', origin);
+    expect((finish.headers['set-cookie'] as unknown as string[]).some((cookie) => cookie.startsWith('runtipi-sid=;'))).toBe(true);
     expect(
       (
         await post('/login/verify')
@@ -199,9 +199,7 @@ describe('passkey HTTP boundaries and cookies', () => {
       .set('Cookie', cookie)
       .send({ response: key.authenticate(options.body.options.challenge, begin.body.options.user.id) });
     expect(finish.body).toEqual({ success: true });
-    expect(
-      (finish.headers['set-cookie'] as unknown as string[]).some((value) => value.startsWith('runtipi-sid=550e8400-e29b-41d4-a716-446655440012')),
-    ).toBe(true);
+    expect(finish.headers['x-orbis-session-authorization']).toBe('browser-authorization-fixture');
     expect((await post('/remove').set('Cookie', session).send({ id: key.id, password: 'fresh', totpCode: '123456' })).status).toBe(201);
     expect(auth.verifySensitiveAction).toHaveBeenLastCalledWith(41, 'fresh', '123456');
     expect(sessions.destroyAllSessionsByUserId).toHaveBeenCalledWith(41);

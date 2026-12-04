@@ -12,6 +12,7 @@ process.umask(0o077);
 const root = process.env.ORBIS_QA_AUTH_ROOT || '/opt/orbis-qa/auth';
 const contextName = 'colima-orbis-amd64-test';
 const base = 'https://orbis-auth.local:19443';
+const dashboardAuthorization = /^OrbisSession [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.[A-Za-z0-9_-]{43}$/;
 const rootHost = new URL(base).hostname;
 const hosts = ['one.orbis-auth.local', 'two.orbis-auth.local'];
 const forwardCookieName = 'runtipi-forward-auth';
@@ -75,7 +76,8 @@ const rootRequest = async (method, path, body, cookie = sessionCookie) => {
         headers: {
           Host: `${rootHost}:19443`,
           Origin: base,
-          ...(cookie ? { Cookie: cookie } : {}),
+          'X-Orbis-Session-Transport': 'authorization-v1',
+          ...(cookie ? { [dashboardAuthorization.test(cookie) ? 'Authorization' : 'Cookie']: cookie } : {}),
           ...(bytes ? { 'Content-Type': 'application/json', 'Content-Length': bytes.length } : {}),
         },
       },
@@ -86,7 +88,12 @@ const rootRequest = async (method, path, body, cookie = sessionCookie) => {
         });
         response.on('end', () => {
           try {
-            resolve({ status: response.statusCode, body: raw ? JSON.parse(raw) : null, cookies: response.headers['set-cookie'] || [] });
+            resolve({
+              status: response.statusCode,
+              body: raw ? JSON.parse(raw) : null,
+              cookies: response.headers['set-cookie'] || [],
+              authorization: response.headers['x-orbis-session-authorization'],
+            });
           } catch {
             reject(new Error('Scoped HTTPS response was not JSON'));
           }
@@ -232,17 +239,23 @@ async function grant(index) {
     stage = 'retained authenticator login';
     let response = await rootRequest('POST', '/api/auth/login', { username: credentials.username, password: credentials.password });
     assert.ok(
-      response.status === 201 && response.body.totpSessionId && !response.cookies.some((cookie) => /^runtipi-sid=[^;]/.test(cookie)),
+      response.status === 201 && response.body.totpSessionId &&
+        response.authorization === undefined && !response.cookies.some((cookie) => /^runtipi-sid=[^;]/.test(cookie)),
       'Password alone must stay signed out',
     );
     response = await rootRequest('POST', '/api/auth/verify-totp', { totpSessionId: response.body.totpSessionId, totpCode: totp() });
     assert.equal(response.status, 201);
     const sid = response.cookies.find((cookie) => /^runtipi-sid=[^;]/.test(cookie));
-    assert.ok(
-      sid && /;\s*Secure(?:;|$)/i.test(sid) && /;\s*HttpOnly(?:;|$)/i.test(sid) && /;\s*SameSite=Lax(?:;|$)/i.test(sid) && !/;\s*Domain=/i.test(sid),
-      'Dashboard cookie flags failed',
-    );
-    sessionCookie = sid.split(';')[0];
+    if (response.authorization !== undefined) {
+      assert.ok(!sid && dashboardAuthorization.test(response.authorization), 'Dashboard authorization response failed');
+      sessionCookie = response.authorization;
+    } else {
+      assert.ok(
+        sid && /;\s*Secure(?:;|$)/i.test(sid) && /;\s*HttpOnly(?:;|$)/i.test(sid) && /;\s*SameSite=Lax(?:;|$)/i.test(sid) && !/;\s*Domain=/i.test(sid),
+        'Dashboard cookie flags failed',
+      );
+      sessionCookie = sid.split(';')[0];
+    }
     response = await rootRequest('GET', '/api/system/build');
     assert.ok(
       response.status === 200 &&

@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
+import { issueBrowserSession } from '../browser-session';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
 import { PlatformAccessService } from '../../platform-access/platform-access.service';
@@ -62,8 +63,9 @@ describe('AuthController reset-password security', () => {
     app.useGlobalPipes(new ArkValidationPipe());
     app.use(((req, _res, next) => {
       req.cookies = {};
-      if (req.headers.cookie?.includes(`${SESSION_COOKIE_NAME}=session-id`)) {
-        req.cookies[SESSION_COOKIE_NAME] = 'session-id';
+      if (req.headers.cookie?.includes(`${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)) {
+        req.cookies[SESSION_COOKIE_NAME] = '550e8400-e29b-41d4-a716-446655440000';
+        req.dashboardSessionId = '550e8400-e29b-41d4-a716-446655440000';
         req.user = cliUser;
         req.authMethod = 'session';
       }
@@ -122,7 +124,7 @@ describe('AuthController reset-password security', () => {
     expect(authService.bindBrowserSession).toHaveBeenCalledWith(sessionId, origin);
   });
 
-  it('sets a session cookie without logging raw authentication headers', async () => {
+  it('refuses the retired client without logging raw authentication headers', async () => {
     authService.login.mockResolvedValue({ sessionId: '550e8400-e29b-41d4-a716-446655440000' });
     config.get.mockReturnValue(mock<ReturnType<ConfigurationService['getConfig']>['userSettings']>({ experimental: { insecureCookie: false } }));
 
@@ -132,10 +134,9 @@ describe('AuthController reset-password security', () => {
       .set('Authorization', 'Bearer fixture-header-secret')
       .send({ username: 'operator@example.com', password: 'fixture-password' });
 
-    expect(response.status).toBe(201);
-    expect(response.headers['set-cookie']).toEqual(
-      expect.arrayContaining([expect.stringContaining(`${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)]),
-    );
+    expect(response.status).toBe(401);
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(authService.login).not.toHaveBeenCalled();
     const log = JSON.stringify(logger.debug.mock.calls);
     expect(log).not.toContain('fixture-cookie-secret');
     expect(log).not.toContain('fixture-header-secret');
@@ -195,7 +196,7 @@ describe('AuthController reset-password security', () => {
     authService.checkPasswordChangeRequest.mockResolvedValue(true);
     const response = await request(app.getHttpServer())
       .post('/auth/reset-password')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
       .set('Host', 'orbis.example.test')
       .set('Origin', 'http://orbis.example.test')
       .send({ newPassword: 'new-password-123' });
@@ -216,19 +217,24 @@ describe('AuthController reset-password security', () => {
 
   it('revokes forward-auth grants and app-host sessions on logout', async () => {
     cache.getByPrefix.mockResolvedValue([
-      { key: 'forward-auth-by-session:session-id:grant:grant-id', val: 'forward-auth-grant:grant-id' },
-      { key: 'forward-auth-by-session:session-id:session:forward-session-id', val: 'forward-auth-session:forward-session-id' },
+      { key: 'forward-auth-by-session:550e8400-e29b-41d4-a716-446655440000:grant:grant-id', val: 'forward-auth-grant:grant-id' },
+      {
+        key: 'forward-auth-by-session:550e8400-e29b-41d4-a716-446655440000:session:forward-session-id',
+        val: 'forward-auth-session:forward-session-id',
+      },
     ]);
 
-    const response = await request(app.getHttpServer()).post('/auth/logout').set('Cookie', `${SESSION_COOKIE_NAME}=session-id`);
+    const response = await request(app.getHttpServer())
+      .post('/auth/logout')
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`);
 
     expect(response.status).toBe(204);
-    expect(cache.getByPrefix).toHaveBeenCalledWith('forward-auth-by-session:session-id:');
-    expect(cache.del).toHaveBeenCalledWith('forward-auth-by-session:session-id:grant:grant-id');
+    expect(cache.getByPrefix).toHaveBeenCalledWith('forward-auth-by-session:550e8400-e29b-41d4-a716-446655440000:');
+    expect(cache.del).toHaveBeenCalledWith('forward-auth-by-session:550e8400-e29b-41d4-a716-446655440000:grant:grant-id');
     expect(cache.del).toHaveBeenCalledWith('forward-auth-grant:grant-id');
-    expect(cache.del).toHaveBeenCalledWith('forward-auth-by-session:session-id:session:forward-session-id');
+    expect(cache.del).toHaveBeenCalledWith('forward-auth-by-session:550e8400-e29b-41d4-a716-446655440000:session:forward-session-id');
     expect(cache.del).toHaveBeenCalledWith('forward-auth-session:forward-session-id');
-    expect(authService.logout).toHaveBeenCalledWith('session-id');
+    expect(authService.logout).toHaveBeenCalledWith('550e8400-e29b-41d4-a716-446655440000');
   });
 
   it('returns a one-time app-host redirect for safe forward-auth redirects', async () => {
@@ -236,7 +242,7 @@ describe('AuthController reset-password security', () => {
       .post('/auth/forward-auth')
       .set('Host', 'Example.COM')
       .set('Origin', 'http://example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
       .send({ redirectUrl: 'https://app.example.com' });
 
     expect(response.status).toBe(201);
@@ -246,7 +252,7 @@ describe('AuthController reset-password security', () => {
     expect(redirectUrl.searchParams.get('runtipi_forward_auth')).toBeTruthy();
     expect(cache.set).toHaveBeenCalledWith(
       expect.stringMatching(/^forward-auth-grant:/),
-      JSON.stringify({ sessionId: 'session-id', host: 'app.example.com' }),
+      JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' }),
       60,
     );
   });
@@ -256,14 +262,14 @@ describe('AuthController reset-password security', () => {
       .post('/auth/forward-auth')
       .set('Host', 'example.com')
       .set('Origin', 'http://example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
       .send({ redirectUrl: 'https://app-one.example.com' });
 
     const secondResponse = await request(app.getHttpServer())
       .post('/auth/forward-auth')
       .set('Host', 'example.com')
       .set('Origin', 'http://example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
       .send({ redirectUrl: 'https://app-two.example.com' });
 
     expect(firstResponse.status).toBe(201);
@@ -272,12 +278,12 @@ describe('AuthController reset-password security', () => {
     expect(new URL(secondResponse.body.redirectUrl).hostname).toBe('app-two.example.com');
     expect(cache.set).toHaveBeenCalledWith(
       expect.stringMatching(/^forward-auth-grant:/),
-      JSON.stringify({ sessionId: 'session-id', host: 'app-one.example.com' }),
+      JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app-one.example.com' }),
       60,
     );
     expect(cache.set).toHaveBeenCalledWith(
       expect.stringMatching(/^forward-auth-grant:/),
-      JSON.stringify({ sessionId: 'session-id', host: 'app-two.example.com' }),
+      JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app-two.example.com' }),
       60,
     );
   });
@@ -289,7 +295,7 @@ describe('AuthController reset-password security', () => {
       .post('/auth/forward-auth')
       .set('Host', 'example.com')
       .set('Origin', 'http://example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
       .send({ redirectUrl: 'https://evil.com' });
 
     expect(response.status).toBe(401);
@@ -302,7 +308,7 @@ describe('AuthController reset-password security', () => {
       .set('X-Forwarded-Uri', '/')
       .set('X-Forwarded-Proto', 'https')
       .set('X-Forwarded-Host', 'app.example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`);
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`);
 
     expect(response.status).toBe(302);
     expect(response.headers.location).toBe('https://example.com/login?redirect_url=https%3A%2F%2Fapp.example.com%2F&app=app');
@@ -310,8 +316,11 @@ describe('AuthController reset-password security', () => {
 
   it('exchanges a one-time grant for a host-only forward-auth cookie on the app host', async () => {
     cache.get.mockImplementation((key: string) => {
-      if (key === 'forward-auth-grant:grant-id') return JSON.stringify({ sessionId: 'session-id', host: 'app.example.com' });
-      if (key === 'session:session-id') return '1';
+      if (key === 'forward-auth-grant:grant-id')
+        return JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' });
+      if (key === 'session:550e8400-e29b-41d4-a716-446655440000') return '1';
+      if (key === 'browser-session:550e8400-e29b-41d4-a716-446655440000')
+        return issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com').record;
       return undefined;
     });
 
@@ -328,7 +337,7 @@ describe('AuthController reset-password security', () => {
     expect(cache.del).toHaveBeenCalledWith('forward-auth-grant:grant-id');
     expect(cache.set).toHaveBeenCalledWith(
       expect.stringMatching(/^forward-auth-session:/),
-      JSON.stringify({ sessionId: 'session-id', host: 'app.example.com' }),
+      JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' }),
       86_400,
     );
   });
@@ -339,7 +348,7 @@ describe('AuthController reset-password security', () => {
       .set('X-Forwarded-Uri', '/')
       .set('X-Forwarded-Proto', 'https')
       .set('X-Forwarded-Host', 'app.example.com')
-      .set('Cookie', `${SESSION_COOKIE_NAME}=session-id; ${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`);
+      .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000; ${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`);
 
     expect(response.status).toBe(200);
   });
@@ -347,13 +356,18 @@ describe('AuthController reset-password security', () => {
   it('binds a Tailscale grant and cookie to the exact verified dashboard, app origin and installation', async () => {
     const dashboardOrigin = 'https://orbis.example-tailnet.ts.net:8443';
     const appOrigin = 'https://notes.example-tailnet.ts.net';
-    const grant = { sessionId: 'session-id', host: 'notes.example-tailnet.ts.net', origin: appOrigin, appUrn: 'notes:store' };
+    const grant = {
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      host: 'notes.example-tailnet.ts.net',
+      origin: appOrigin,
+      appUrn: 'notes:store',
+    };
     const route = { appOrigin, dashboardOrigin, urn: grant.appUrn, requiresSignIn: true };
     platformAccess.privateAppRoute.mockImplementation(async (origin) => (origin === appOrigin ? route : null));
     const issue = (host: string, redirectUrl: string) =>
       request(app.getHttpServer())
         .post('/auth/forward-auth')
-        .set('Cookie', `${SESSION_COOKIE_NAME}=session-id`)
+        .set('Cookie', `${SESSION_COOKIE_NAME}=550e8400-e29b-41d4-a716-446655440000`)
         .set('X-Forwarded-Proto', 'https')
         .set('X-Forwarded-Host', host)
         .set('Origin', `https://${host}`)
@@ -383,9 +397,11 @@ describe('AuthController reset-password security', () => {
     cache.get.mockImplementation((key) =>
       key === `forward-auth-grant:${grantId}` || key === 'forward-auth-session:forward-session-id'
         ? JSON.stringify(grant)
-        : key === 'session:session-id'
+        : key === 'session:550e8400-e29b-41d4-a716-446655440000'
           ? '1'
-          : undefined,
+          : key === 'browser-session:550e8400-e29b-41d4-a716-446655440000'
+            ? issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', dashboardOrigin).record
+            : undefined,
     );
     const response = await auth(grant.host, granted.pathname + granted.search).expect(302);
     expect(response.headers.location).toBe(`${appOrigin}/journal?page=2`);

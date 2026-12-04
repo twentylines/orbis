@@ -18,6 +18,8 @@ After you confirm an update, Orbis opens the preparation screen. If you refresh 
 
 If the update also changes Sentinel, the Host updates and verifies Sentinel before restarting Orbis. You can also open the separately configured Sentinel portal to follow progress using your recovery sign-in. Once the dashboard and its job queue are healthy, Orbis opens again with the current session or shows the normal sign-in screen.
 
+After the dashboard authentication upgrade, sign in again on each Orbis address you use. Your account, authenticator codes and passkeys stay intact. Use a passkey on the same hostname where you registered it. Existing apps that require Orbis sign-in may also ask you to sign in again. Orbis gives each approved app its own session when you open it. The Orbis CLI continues to use its existing local credentials.
+
 ## Optional Tailscale access
 
 Accept the Tailscale option or pass `--tailscale` when installing or updating Orbis. Once Orbis is healthy, setup can install the signed native Tailscale package on supported Debian and Ubuntu hosts. It uses any existing native installation in place. Tailscale runs on the host as its own systemd service. Follow the native sign-in prompt to join your tailnet, or run `sudo tailscale up` if using the installer without a terminal. See [Tailscale Linux installation](https://tailscale.com/docs/install/linux) for other distributions.

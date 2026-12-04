@@ -66,6 +66,9 @@ it('throttles repeated login attempts before they reach the controller', async (
     for (let index = 0; index < 20; index += 1) {
       const response = await request(app.getHttpServer())
         .post('/auth/login')
+        .set('Host', 'dashboard.example')
+        .set('Origin', 'http://dashboard.example')
+        .set('X-Orbis-Session-Transport', 'authorization-v1')
         .set('X-Forwarded-For', '192.0.2.20')
         .send({ username: 'operator@example.com', password: 'password' });
 
@@ -74,6 +77,9 @@ it('throttles repeated login attempts before they reach the controller', async (
 
     const throttledResponse = await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .set('X-Forwarded-For', '192.0.2.20')
       .send({ username: 'operator@example.com', password: 'password' });
 
@@ -81,6 +87,9 @@ it('throttles repeated login attempts before they reach the controller', async (
     expect(authService.login).toHaveBeenCalledTimes(20);
     await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .set('X-Forwarded-For', '192.0.2.21')
       .send({ username: 'another@example.com', password: 'password' })
       .expect(201);

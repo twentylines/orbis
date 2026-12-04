@@ -140,6 +140,7 @@ import http from 'node:http';
 let phase = 'fixture-preconditions';
 const completed = [];
 let lastStatus;
+const browserAuthorization = /^OrbisSession [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.[A-Za-z0-9_-]{43}$/;
 
 function require(value) {
   if (!value) throw new Error('fixture-refused');
@@ -152,8 +153,9 @@ function request(method, pathname, { body, cookie } = {}) {
       host: '127.0.0.1', port: 3000, method, path: pathname, agent: false, signal: AbortSignal.timeout(120000),
       headers: {
         Host: 'fixture.invalid', Origin: 'http://fixture.invalid', Connection: 'close',
+        'X-Orbis-Session-Transport': 'authorization-v1',
         ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {}),
-        ...(cookie ? { Cookie: cookie } : {}),
+        ...(cookie ? { [browserAuthorization.test(cookie) ? 'Authorization' : 'Cookie']: cookie } : {}),
       },
     }, (response) => {
       const chunks = [];
@@ -170,7 +172,7 @@ function request(method, pathname, { body, cookie } = {}) {
         const raw = Buffer.concat(chunks).toString('utf8');
         try {
           resolve({ status: response.statusCode, body: raw ? JSON.parse(raw) : undefined,
-            cookies: response.headers['set-cookie'] ?? [] });
+            cookies: response.headers['set-cookie'] ?? [], authorization: response.headers['x-orbis-session-authorization'] });
         } catch {
           reject(new Error('response-json'));
         }
@@ -294,6 +296,10 @@ function session(response) {
   // The server retires a legacy domain cookie before issuing the host-only one.
   const cookies = response.cookies.filter((value) => value.startsWith('runtipi-sid=')
     && value.split(';', 1)[0] !== 'runtipi-sid=' && !/(?:^|;)\s*Domain=/i.test(value));
+  if (response.authorization !== undefined) {
+    require(cookies.length === 0 && browserAuthorization.test(response.authorization));
+    return response.authorization;
+  }
   require(cookies.length === 1);
   const cookie = cookies[0].split(';', 1)[0];
   require(cookie.length <= 4096 && !cookie.includes('\r') && !cookie.includes('\n'));
@@ -345,7 +351,7 @@ try {
   require(changed.status === 204);
   require((await request('GET', '/api/apps/installed', { cookie: originalCookie })).status === 401);
   const oldLogin = await request('POST', '/api/auth/login', { body: { username, password: originalPassword } });
-  require(oldLogin.status === 400 && oldLogin.cookies.length === 0);
+  require(oldLogin.status === 400 && oldLogin.cookies.length === 0 && oldLogin.authorization === undefined);
   const newLogin = await request('POST', '/api/auth/login', { body: { username, password: replacementPassword } });
   require(newLogin.status === 201 && newLogin.body?.success === true && !newLogin.body?.totpSessionId);
   const replacementCookie = session(newLogin);

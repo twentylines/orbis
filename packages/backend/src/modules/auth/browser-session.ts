@@ -46,17 +46,30 @@ export function parseBrowserSession(header: string | undefined): BrowserSession 
 }
 
 export function browserSessionMatches(session: BrowserSession, origin: string | undefined, stored: string | undefined, now = Date.now()) {
-  if (!canonicalOrigin(origin) || typeof stored !== 'string' || stored.length > 4096) return false;
+  if (!canonicalOrigin(origin)) return false;
+  const record = readActiveRecord(stored, now);
+  return !!record && record.origin === origin && timingSafeEqual(digest(session.proof), Buffer.from(record.digest, 'hex'));
+}
+
+function readActiveRecord(stored: string | undefined, now: number) {
+  if (typeof stored !== 'string' || stored.length > 4096) return undefined;
   try {
     const record: unknown = JSON.parse(stored);
-    if (!record || typeof record !== 'object' || !('origin' in record) || !('digest' in record) || record.origin !== origin) return false;
+    if (!record || typeof record !== 'object' || !('origin' in record) || typeof record.origin !== 'string' || !canonicalOrigin(record.origin))
+      return undefined;
     if (!('expiresAt' in record) || typeof record.expiresAt !== 'number' || !Number.isSafeInteger(record.expiresAt) || record.expiresAt <= now)
-      return false;
-    if (typeof record.digest !== 'string' || !/^[a-f0-9]{64}$/.test(record.digest)) return false;
-    return timingSafeEqual(digest(session.proof), Buffer.from(record.digest, 'hex'));
+      return undefined;
+    if (!('digest' in record) || typeof record.digest !== 'string' || !/^[a-f0-9]{64}$/.test(record.digest)) return undefined;
+    return { origin: record.origin, digest: record.digest };
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function readForwardAuthAccount(cache: { get(key: string): string | undefined }, sessionId: string) {
+  if (!SESSION_ID.test(sessionId) || !readActiveRecord(cache.get(`browser-session:${sessionId}`), Date.now())) return undefined;
+  const accountId = Number(cache.get(`session:${sessionId}`));
+  return Number.isSafeInteger(accountId) && accountId > 0 ? accountId : undefined;
 }
 
 export function readBrowserSession(cache: { get(key: string): string | undefined }, header: string | undefined, origin: string | undefined) {

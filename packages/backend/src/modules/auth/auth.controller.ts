@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_MAX_AGE, SESSION_COOKIE_NAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
-import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import {
   BadRequestException,
@@ -24,7 +23,12 @@ import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthGuard, getRequestOrigin } from './auth.guard';
 import { AuthService } from './auth.service';
-import { BROWSER_SESSION_RESPONSE_HEADER, BROWSER_SESSION_TRANSPORT, BROWSER_SESSION_TRANSPORT_HEADER } from './browser-session';
+import {
+  BROWSER_SESSION_RESPONSE_HEADER,
+  BROWSER_SESSION_TRANSPORT,
+  BROWSER_SESSION_TRANSPORT_HEADER,
+  readForwardAuthAccount,
+} from './browser-session';
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
@@ -69,7 +73,6 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly logger: LoggerService,
-    private readonly config: ConfigurationService,
     private readonly cache: CacheService,
     private readonly passkeys: PasskeyService,
     @Optional() private readonly platformAccess?: PlatformAccessService,
@@ -136,41 +139,19 @@ export class AuthController {
     });
   }
 
-  private async setSessionCookie(res: Response, sessionId: string, req: Request, requireSecure = false) {
-    const host = this.getRequestHost(req);
-    if (req.headers[BROWSER_SESSION_TRANSPORT_HEADER] === BROWSER_SESSION_TRANSPORT) {
-      const origin = getRequestOrigin(req);
-      if (!origin || req.headers.origin !== origin || (requireSecure && !origin.startsWith('https://'))) {
-        throw new UnauthorizedException();
-      }
-      const domain = this.authService.getCookieDomain(host);
-      res.clearCookie(SESSION_COOKIE_NAME);
-      if (domain) res.clearCookie(SESSION_COOKIE_NAME, { domain });
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader(BROWSER_SESSION_RESPONSE_HEADER, this.authService.bindBrowserSession(sessionId, origin));
-      return;
-    }
-    const proto = req.headers['x-forwarded-proto'] as string | undefined;
-    const secure = requireSecure || proto === 'https' || req.headers.origin?.startsWith('https://') === true;
+  private browserSessionOrigin(req: Request) {
+    const origin = getRequestOrigin(req);
+    if (!origin || req.headers.origin !== origin || req.headers[BROWSER_SESSION_TRANSPORT_HEADER] !== BROWSER_SESSION_TRANSPORT)
+      throw new UnauthorizedException('Refresh Orbis and sign in again.');
+    return origin;
+  }
 
-    this.logger.debug('Setting session cookie', { host, proto, secure });
-
-    if (this.config.get('userSettings').experimental.insecureCookie && !requireSecure) {
-      this.logger.warn('WARNING: Using insecure cookies. This is not recommended for production environments.');
-      res.cookie(SESSION_COOKIE_NAME, sessionId, { httpOnly: true, secure: false, sameSite: false, maxAge: SESSION_COOKIE_MAX_AGE });
-    } else {
-      const legacyDomain = this.authService.getCookieDomain(host);
-      if (legacyDomain) {
-        res.clearCookie(SESSION_COOKIE_NAME, { domain: legacyDomain });
-      }
-
-      res.cookie(SESSION_COOKIE_NAME, sessionId, {
-        httpOnly: true,
-        secure,
-        sameSite: 'lax',
-        maxAge: SESSION_COOKIE_MAX_AGE,
-      });
-    }
+  private publishBrowserSession(res: Response, sessionId: string, req: Request, origin: string) {
+    const domain = this.authService.getCookieDomain(this.getRequestHost(req));
+    res.clearCookie(SESSION_COOKIE_NAME);
+    if (domain) res.clearCookie(SESSION_COOKIE_NAME, { domain });
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(BROWSER_SESSION_RESPONSE_HEADER, this.authService.bindBrowserSession(sessionId, origin));
   }
 
   private consumeForwardAuthGrant(res: Response, redirectUrl: URL, appUrn?: string) {
@@ -186,8 +167,7 @@ export class AuthController {
     this.cache.del(forwardAuthGrantKey(grantId));
     this.cache.del(forwardAuthSessionIndexKey(forwardAuthSession.sessionId, 'grant', grantId));
 
-    const userId = this.cache.get(`session:${forwardAuthSession.sessionId}`);
-    if (!userId || Number.isNaN(Number(userId))) {
+    if (readForwardAuthAccount(this.cache, forwardAuthSession.sessionId) === undefined) {
       return null;
     }
 
@@ -212,21 +192,23 @@ export class AuthController {
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   @ApiResponse({ type: LoginDto })
   async login(@Body() body: LoginBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
-    return this.finishLogin(await this.authService.login(body), res, req, body.redirectUrl);
+    const origin = this.browserSessionOrigin(req);
+    return this.finishLogin(await this.authService.login(body), res, req, origin, body.redirectUrl);
   }
 
   private async finishLogin(
     { sessionId, totpSessionId }: Awaited<ReturnType<AuthService['login']>>,
     res: Response,
     req: Request,
+    origin: string,
     target?: string,
-    requireSecure = false,
   ) {
     if (totpSessionId) {
+      res.setHeader('Cache-Control', 'no-store');
       return { success: true, totpSessionId };
     }
 
-    await this.setSessionCookie(res, sessionId, req, requireSecure);
+    this.publishBrowserSession(res, sessionId, req, origin);
 
     const redirectUrl = target ? ((await this.createForwardAuthRedirectUrl(sessionId, req, target)) ?? undefined) : undefined;
 
@@ -285,6 +267,7 @@ export class AuthController {
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   async passkeyLoginOptions(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const { id, options } = await this.passkeys.loginOptions(req, body);
+    res.setHeader('Cache-Control', 'no-store');
     res.cookie(PASSKEY_COOKIE, id, {
       httpOnly: true,
       secure: req.headers.origin?.startsWith('https://') === true,
@@ -299,15 +282,10 @@ export class AuthController {
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   async passkeyLoginVerify(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     try {
+      const origin = this.browserSessionOrigin(req);
       const result = await this.passkeys.verifyLogin(req, body);
       const redirectUrl = (body as { redirectUrl?: unknown }).redirectUrl;
-      return this.finishLogin(
-        result,
-        res,
-        req,
-        typeof redirectUrl === 'string' ? redirectUrl : undefined,
-        req.headers.origin?.startsWith('https://') === true,
-      );
+      return this.finishLogin(result, res, req, origin, typeof redirectUrl === 'string' ? redirectUrl : undefined);
     } finally {
       res.clearCookie(PASSKEY_COOKIE, { path: '/api/auth/passkeys' });
     }
@@ -317,9 +295,10 @@ export class AuthController {
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   @ApiResponse({ type: LoginDto })
   async verifyTotp(@Body() body: VerifyTotpBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
+    const origin = this.browserSessionOrigin(req);
     const { sessionId } = await this.authService.verifyTotp(body);
 
-    await this.setSessionCookie(res, sessionId, req);
+    this.publishBrowserSession(res, sessionId, req, origin);
 
     const redirectUrl = body.redirectUrl ? ((await this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl)) ?? undefined) : undefined;
 
@@ -329,9 +308,10 @@ export class AuthController {
   @Post('/register')
   @ApiResponse({ type: RegisterDto })
   async register(@Body() body: RegisterBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
+    const origin = this.browserSessionOrigin(req);
     const { sessionId } = await this.authService.register(body);
 
-    await this.setSessionCookie(res, sessionId, req);
+    this.publishBrowserSession(res, sessionId, req, origin);
 
     return RegisterDto.parse({ success: true }, { reportOnly: true });
   }
@@ -341,9 +321,10 @@ export class AuthController {
     const domain = this.authService.getCookieDomain(this.getRequestHost(req));
     res.clearCookie(SESSION_COOKIE_NAME);
     if (domain) {
+      res.clearCookie(SESSION_COOKIE_NAME, { domain });
       res.clearCookie(FORWARD_AUTH_COOKIE_NAME, { domain });
     }
-    const sessionId = req.authMethod === 'session' ? (req.dashboardSessionId ?? req.cookies[SESSION_COOKIE_NAME]) : undefined;
+    const sessionId = req.authMethod === 'session' ? req.dashboardSessionId : undefined;
     const forwardAuthSessionId = req.cookies[FORWARD_AUTH_COOKIE_NAME];
 
     if (forwardAuthSessionId) {
@@ -363,7 +344,7 @@ export class AuthController {
   @Post('/forward-auth')
   @UseGuards(AuthGuard)
   async forwardAuth(@Body() body: ForwardAuthBody, @Req() req: Request, @Res() res: Response) {
-    const sessionId = req.dashboardSessionId ?? req.cookies[SESSION_COOKIE_NAME];
+    const sessionId = req.dashboardSessionId;
 
     if (req.authMethod !== 'session' || !sessionId) {
       throw new UnauthorizedException();

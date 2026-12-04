@@ -5,7 +5,7 @@ import type { UserRepository } from '@/modules/user/user.repository';
 import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthMiddleware } from '../auth.middleware';
-import { browserSessionMatches, issueBrowserSession, parseBrowserSession } from '../browser-session';
+import { browserSessionMatches, issueBrowserSession, parseBrowserSession, readForwardAuthAccount } from '../browser-session';
 import { SessionManager } from '../session.manager';
 import { randomUUID } from 'node:crypto';
 
@@ -65,11 +65,14 @@ describe('dashboard origin-bound browser sessions', () => {
     expect((await request(lanOrigin, { cookie: sessionId })).user).toBeUndefined();
   });
 
-  it('keeps legacy compatibility separate while the browser transport is being integrated', async () => {
-    const { sessions, user, request } = fixture();
+  it('rejects legacy dashboard cookies even when their original cache record still exists', async () => {
+    const { cache, sessions, user, request } = fixture();
     const sessionId = await sessions.createSession(user.id);
-    expect((await request(lanOrigin, { cookie: sessionId })).dashboardSessionId).toBe(sessionId);
+    expect((await request(lanOrigin, { cookie: sessionId })).user).toBeUndefined();
     expect((await request(lanOrigin, { cookie: sessionId, authorization: 'OrbisSession malformed' })).user).toBeUndefined();
+    expect(readForwardAuthAccount(cache, sessionId)).toBeUndefined();
+    sessions.bindBrowserSession(sessionId, lanOrigin);
+    expect(readForwardAuthAccount(cache, sessionId)).toBe(user.id);
   });
 
   it('revokes the browser verifier and its dashboard session together', async () => {

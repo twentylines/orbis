@@ -716,6 +716,10 @@ def fence(name, pin):
         os.close(descriptor)
 
 
+BROWSER_AUTHORIZATION = re.compile(r'OrbisSession [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.[A-Za-z0-9_-]{43}')
+AUTH_ISSUERS = {'/api/auth/login', '/api/auth/register', '/api/auth/verify-totp'}
+
+
 def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maximum=2 * 1024 * 1024):
     routes = {'/api/health': 'health', '/api/user-context': 'setup-context', '/api/auth/register': 'register',
               '/api/auth/login': 'login', '/api/auth/logout': 'logout', '/api/system/build': 'build',
@@ -729,8 +733,11 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
     kind = routes.get(path, 'app-install' if path.startswith('/api/app-lifecycle/') else 'other')
     connection = HTTPConnection('127.0.0.1', PORT, timeout=timeout)
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{PORT}'}
+    issuing = method == 'POST' and path in AUTH_ISSUERS
+    if issuing:
+        headers['X-Orbis-Session-Transport'] = 'authorization-v1'
     if cookie:
-        headers['Cookie'] = cookie
+        headers['Authorization' if BROWSER_AUTHORIZATION.fullmatch(cookie) else 'Cookie'] = cookie
     if body is not None:
         body = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
@@ -767,8 +774,14 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
                             ]
             raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status, **reason)
         mime = (response.getheader('Content-Type') or '').split(';')[0]
+        cookies = [value for name, value in response.getheaders() if name.lower() == 'set-cookie']
+        if issuing:
+            authorization = [value for name, value in response.getheaders() if name.lower() == 'x-orbis-session-authorization']
+            require(len(authorization) <= 1 and all(BROWSER_AUTHORIZATION.fullmatch(value) for value in authorization),
+                    'fixture-browser-authorization-refused')
+            cookies.extend(authorization)
         return (json.loads(data) if data and mime == 'application/json' else None,
-                [value for name, value in response.getheaders() if name.lower() == 'set-cookie'])
+                cookies)
     except (OSError, HTTPException) as error:
         if isinstance(error, TimeoutError):
             outcome = 'timeout'
@@ -963,6 +976,7 @@ def session(operation, credential):
     body, cookies = http('POST', '/api/auth/' + operation, body=credential, expect=(200, 201), timeout=timeout)
     selected = [cookie.split(';', 1)[0] for cookie in cookies if re.match(r'^runtipi-sid=[^;\r\n]+;', cookie)
                 and not re.search(r'(?:^|;)\s*Domain=', cookie, re.I)]
+    selected.extend(value for value in cookies if BROWSER_AUTHORIZATION.fullmatch(value))
     require(body.get('success') is True and len(selected) == 1, 'fixture-authentication-refused')
     return selected[0]
 

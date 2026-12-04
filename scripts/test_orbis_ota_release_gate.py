@@ -29,6 +29,44 @@ CASES = gate.REQUIRED_CASES
 RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
 
 
+class DashboardTransportTests(unittest.TestCase):
+    def test_reads_older_cookie_and_current_header_without_sending_either_to_issuers(self):
+        authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
+        legacy = 'runtipi-sid=legacy-fixture'
+        for headers, expected, header in (
+                ([('Set-Cookie', legacy + '; Path=/; HttpOnly')], legacy, 'Cookie'),
+                ([('Set-Cookie', 'runtipi-sid=; Path=/'), ('X-Orbis-Session-Authorization', authorization)],
+                 authorization, 'Authorization')):
+            with self.subTest(header=header), patch.object(runtime, 'HTTPConnection') as connection:
+                transport = connection.return_value
+                response = transport.getresponse.return_value
+                response.status = 201
+                response.read.return_value = b'{"success":true}'
+                response.getheader.return_value = 'application/json'
+                response.getheaders.return_value = headers
+                self.assertEqual(runtime.session('login', {'username': 'fixture', 'password': 'fixture-proof'}), expected)
+                sent = transport.request.call_args.args[3]
+                self.assertEqual(sent['X-Orbis-Session-Transport'], 'authorization-v1')
+                self.assertNotIn('Cookie', sent)
+                self.assertNotIn('Authorization', sent)
+                response.status = 200
+                runtime.http('GET', '/api/system/build', cookie=expected)
+                self.assertEqual(transport.request.call_args.args[3][header], expected)
+                self.assertNotIn('X-Orbis-Session-Transport', transport.request.call_args.args[3])
+
+    def test_rejects_issuers_that_return_two_live_dashboard_credentials(self):
+        authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
+        with patch.object(runtime, 'HTTPConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 201
+            response.read.return_value = b'{"success":true}'
+            response.getheader.return_value = 'application/json'
+            response.getheaders.return_value = [('Set-Cookie', 'runtipi-sid=legacy-fixture; Path=/'),
+                                                 ('X-Orbis-Session-Authorization', authorization)]
+            with self.assertRaisesRegex(runtime.Refused, 'fixture-authentication-refused'):
+                runtime.session('login', {'username': 'fixture', 'password': 'fixture-proof'})
+
+
 class ExecutedLauncherCustodyTests(unittest.TestCase):
     def verify_layout(self, *, reusable, wrong_slot=False, extra_selection=False):
         launcher = runtime.load('orbis-host-upgrade-launcher')

@@ -1,4 +1,4 @@
-import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from '@/common/constants';
+import { FORWARD_AUTH_COOKIE_NAME } from '@/common/constants';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { Injectable, type NestMiddleware } from '@nestjs/common';
@@ -8,7 +8,7 @@ import { installationHeld } from '@/common/installation-mode';
 import { UserRepository } from '../user/user.repository';
 import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
 import { getRequestOrigin } from './auth.guard';
-import { readBrowserSession } from './browser-session';
+import { readBrowserSession, readForwardAuthAccount } from './browser-session';
 import { nativeDownloadField, nativeDownloadRequestPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 
 @Injectable()
@@ -48,7 +48,6 @@ export class AuthMiddleware implements NestMiddleware {
 
   async use(req: Request, _: Response, next: NextFunction) {
     if (installationHeld()) return next();
-    const sessionId = req.cookies[SESSION_COOKIE_NAME];
     const forwardAuthSessionId = req.cookies[FORWARD_AUTH_COOKIE_NAME];
     const bearerToken = req.headers.authorization;
     const isTraefikAuthRequest = this.isTraefikAuthRequest(req);
@@ -64,12 +63,11 @@ export class AuthMiddleware implements NestMiddleware {
       const target = forwardedAuthOrigin(req.headers['x-forwarded-host'], req.headers['x-forwarded-proto']);
       const userId =
         forwardAuthSession && target && forwardAuthSessionMatches(forwardAuthSession, target)
-          ? this.cache.get(`session:${forwardAuthSession.sessionId}`)
+          ? readForwardAuthAccount(this.cache, forwardAuthSession.sessionId)
           : undefined;
-      const numericUserId = Number(userId);
 
-      if (!Number.isNaN(numericUserId)) {
-        const user = await this.userRepository.getUserDtoById(numericUserId);
+      if (userId !== undefined) {
+        const user = await this.userRepository.getUserDtoById(userId);
         req.user = user;
         req.authMethod = 'forward-auth';
       }
@@ -89,19 +87,6 @@ export class AuthMiddleware implements NestMiddleware {
           }
         }
       }
-      return next();
-    }
-
-    if (sessionId && !isTraefikAuthRequest) {
-      if (this.cache.get(`browser-session:${sessionId}`) !== undefined) return next();
-      const userId = this.cache.get(`session:${sessionId}`);
-      if (!Number.isNaN(Number(userId))) {
-        const user = await this.userRepository.getUserDtoById(Number(userId));
-        req.user = user;
-        req.authMethod = 'session';
-        req.dashboardSessionId = sessionId;
-      }
-
       return next();
     }
 

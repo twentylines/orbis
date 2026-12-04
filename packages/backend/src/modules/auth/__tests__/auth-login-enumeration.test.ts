@@ -61,12 +61,21 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
 
     const unknown = await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .send({ username: 'unknown@example.invalid', password: 'wrong-fixture-password' });
     const wrongPassword = await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .send({ username: knownUser.username, password: 'wrong-fixture-password' });
     const unknownAgain = await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .send({ username: 'unknown-again@example.invalid', password: 'wrong-fixture-password' });
 
     expect(unknown.status).toBe(400);
@@ -95,13 +104,25 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
     for (let index = 0; index < 9; index++) {
       await request(app.getHttpServer())
         .post('/auth/login')
+        .set('Host', 'dashboard.example')
+        .set('Origin', 'http://dashboard.example')
+        .set('X-Orbis-Session-Transport', 'authorization-v1')
         .send({ username: `  ${knownUser.username.toUpperCase()}  `, password: 'wrong-fixture-password' })
         .expect(400);
     }
-    await request(app.getHttpServer()).post('/auth/login').send({ username: knownUser.username, password: 'wrong-fixture-password' }).expect(429);
+    await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
+      .send({ username: knownUser.username, password: 'wrong-fixture-password' })
+      .expect(429);
     expect(verify).toHaveBeenCalledTimes(12);
     await request(app.getHttpServer())
       .post('/auth/login')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
       .send({ username: 'another@example.invalid', password: 'wrong-fixture-password' })
       .expect(400);
   } finally {
