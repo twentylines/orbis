@@ -125,9 +125,36 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
             request.chmod(0o600)
             (root / 'review.json').symlink_to(request.name)
             (root / 'intent.json').mkdir()
-            self.assertEqual(recovery.edge_record_kinds(root), {
+            self.assertEqual(recovery.record_kinds(root, recovery.EDGE_RECORDS), {
                 'request.json': 'private-regular', 'review.json': 'other', 'approval.json': 'missing',
                 'intent.json': 'other', 'complete.json': 'missing',
+            })
+
+    def test_partial_registration_keeps_the_original_install_failure_after_retry(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            product = Mock(ORIGIN_LOCAL_REVIEWS='local-recovery-reviews')
+            product._origin_read_file.side_effect = lambda path, limit: path.read_bytes()
+            operation = root / product.ORIGIN_LOCAL_REVIEWS / ('a' * 64)
+            operation.mkdir(parents=True)
+            request = operation / 'request.json'
+            request.write_text('private test data')
+            request.chmod(0o600)
+            result = {'localRecoveryInstallerPhases': {'recoveryWorker': 'origin-preparation-pending'}}
+
+            def complete_registration(*args):
+                for name in recovery.REGISTRATION_RECORDS[1:]:
+                    (operation / name).touch(mode=0o600)
+
+            with patch.object(recovery, 'retry_pending_registration', side_effect=complete_registration) as retry:
+                with self.assertRaisesRegex(runtime.Refused, 'local-recovery-registration-readback-refused'):
+                    recovery.read_registration(runtime, product, root, 'a' * 64, root, root, result)
+            retry.assert_called_once_with(runtime, product, root, 'a' * 64, root, result)
+            self.assertEqual(result['localRecoveryRegistrationError'], 'ENOENT')
+            self.assertEqual(result['localRecoveryRegistrationRecords'], {
+                'request.json': 'private-regular', 'review.json': 'missing', 'approval.json': 'missing',
+                'ingress-receipt.json': 'missing',
             })
 
 

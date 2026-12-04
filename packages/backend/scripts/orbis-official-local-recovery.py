@@ -18,13 +18,14 @@ RECOVERY_RESULT_FIELDS = {
     'recoveryMaintenance': {'maintenance-setup-pending', 'runtime-current', 'runtime-verified'},
 }
 EDGE_RECORDS = ('request.json', 'review.json', 'approval.json', 'intent.json', 'complete.json')
+REGISTRATION_RECORDS = ('request.json', 'review.json', 'approval.json', 'ingress-receipt.json')
 RECOVERY_ERRNOS = {errno.EACCES, errno.EINVAL, errno.EIO, errno.ELOOP, errno.EMFILE, errno.ENFILE, errno.ENOENT,
                    errno.ENOTDIR, errno.EPERM, errno.ESTALE}
 
 
-def edge_record_kinds(directory):
+def record_kinds(directory, names):
     kinds = {}
-    for name in EDGE_RECORDS:
+    for name in names:
         try:
             info = (directory / name).lstat()
             if stat.S_ISREG(info.st_mode):
@@ -74,7 +75,7 @@ def retry_pending_registration(runtime, product, selection, selection_sha, root,
         report['phase'] = 'active-transport'
         generation = product._active_edge_generation()
         edge = product.ORIGIN_EDGE_ROOT / 'operations' / generation
-        report['edgeRecords'] = edge_record_kinds(edge)
+        report['edgeRecords'] = record_kinds(edge, EDGE_RECORDS)
         receipt = product._origin_read_file(edge / 'complete.json', 65536)
         report['phase'] = 'host-service'
         service_module = runtime.load('orbis-host-service', source)
@@ -100,6 +101,27 @@ def retry_pending_registration(runtime, product, selection, selection_sha, root,
                 report['descriptorLimit'] = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
 
 
+def read_registration(runtime, product, selection, selection_sha, root, namespace, result):
+    drafts = namespace / product.ORIGIN_LOCAL_REVIEWS
+    operation = None
+    try:
+        operations = list(drafts.iterdir())
+        runtime.require(len(operations) == 1 and product.valid_hash(operations[0].name),
+                        'local-recovery-review-count-refused')
+        operation = operations[0]
+        records = [product._origin_read_file(operation / name, 65536) for name in REGISTRATION_RECORDS]
+    except (OSError, ValueError, RuntimeError) as error:
+        if operation is not None:
+            result['localRecoveryRegistrationRecords'] = record_kinds(operation, REGISTRATION_RECORDS)
+        if isinstance(error, OSError):
+            result['localRecoveryRegistrationError'] = (
+                errno.errorcode[error.errno] if error.errno in RECOVERY_ERRNOS else 'other')
+        if result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'origin-preparation-pending':
+            retry_pending_registration(runtime, product, selection, selection_sha, root, result)
+        raise runtime.Refused('local-recovery-registration-readback-refused') from None
+    return operation, records
+
+
 def verify(runtime, release, target, baseline, result):
     result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
     result['localRecoveryReadback'] = 'installer-selection'
@@ -117,19 +139,9 @@ def verify(runtime, release, target, baseline, result):
     scope = SimpleNamespace(root=root, context='default', HOST=host)
     namespace = host.AUTHORITY.LAYOUT.namespace(root)
 
-    def read(name):
-        return product._origin_read_file(operation / name, 65536)
-
     result['localRecoveryReadback'] = 'installation-review'
-    try:
-        drafts = list((namespace / product.ORIGIN_LOCAL_REVIEWS).iterdir())
-    except FileNotFoundError:
-        if result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'origin-preparation-pending':
-            retry_pending_registration(runtime, product, selection, selection_sha, root, result)
-        raise runtime.Refused('local-recovery-review-missing') from None
-    runtime.require(len(drafts) == 1 and product.valid_hash(drafts[0].name), 'local-recovery-review-count-refused')
-    operation = drafts[0]
-    request_body, review_body, approved_body = (read(name) for name in ('request.json', 'review.json', 'approval.json'))
+    operation, records = read_registration(runtime, product, selection, selection_sha, root, namespace, result)
+    request_body, review_body, approved_body, ingress_body = records
     request, review, approved = map(json.loads, (request_body, review_body, approved_body))
     observed = product.OriginObservations(scope)
     daemon = observed.local_daemon()
@@ -158,7 +170,7 @@ def verify(runtime, release, target, baseline, result):
         runtime.require(retained == review['custody'], 'local-recovery-source-custody-refused')
         result['localRecoveryReadback'] = 'trusted-local-edge'
         edge = observed.registered_edge(request, live=True)
-        ingress = json.loads(read('ingress-receipt.json'))
+        ingress = json.loads(ingress_body)
         runtime.require(
             edge == review['edge']
             and ingress == {'schema': product.ORIGIN_INGRESS, **binding, 'approvalSha256': runtime.sha(approved_body),
