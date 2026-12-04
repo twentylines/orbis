@@ -638,6 +638,34 @@ class ArtifactTests(unittest.TestCase):
         with mock.patch.object(SCAN.urllib.request, 'urlopen', side_effect=missing()):
             self.assertIsNone(SCAN.github_json('git/ref/tags/' + tag, 'synthetic', missing=True))
 
+    def test_internal_beta_iterations_only_write_their_run_bound_registry_references(self):
+        auth = self.root / 'auth.json'
+        auth.write_text('{}')
+        tag = 'v0.6.0-beta.1'
+        main = {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': COMMIT}}
+        raw = b'candidate index'
+        env = {'GH_TOKEN': 'synthetic', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': COMMIT,
+               'GITHUB_RUN_ID': '123'}
+        for attempt in ('1', '2'):
+            registry_tag = 'orbis-build-123-' + attempt
+            missing = urllib.error.HTTPError('https://example.test', 404, 'absent', {}, None)
+            token = contextlib.nullcontext(io.BytesIO(encoded({'token': 'synthetic'})))
+            with self.subTest(attempt=attempt), mock.patch.dict(os.environ, {**env, 'GITHUB_RUN_ATTEMPT': attempt}), \
+                    mock.patch.object(SCAN.urllib.request, 'urlopen', side_effect=[missing, token, missing]) as read, \
+                    mock.patch.object(SCAN, 'github_json', side_effect=[main, None]) as api, \
+                    mock.patch.object(SCAN.subprocess, 'run', side_effect=[
+                        mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=raw)]) as run:
+                SCAN.publish_image(self.oci, 'sha256:' + SCAN.sha(raw), tag, auth, COMMIT,
+                                   candidate=True, candidate_ref=registry_tag)
+                with self.assertRaisesRegex(SCAN.Rejected, 'invalid-candidate-publication'):
+                    SCAN.publish_image(self.oci, 'sha256:' + SCAN.sha(raw), tag, auth, COMMIT,
+                                       candidate=True, candidate_ref='orbis-build-999-1')
+            self.assertEqual(api.call_args_list, [mock.call('git/ref/heads/main', 'synthetic'),
+                                                  mock.call('git/ref/tags/' + registry_tag, 'synthetic', missing=True)])
+            self.assertTrue(read.call_args_list[0].args[0].full_url.endswith('/releases/tags/' + registry_tag))
+            self.assertEqual(run.call_args_list[0].args[0][-1], 'docker://ghcr.io/twentylines/orbis:' + registry_tag)
+            self.assertEqual(run.call_count, 2)
+
     def test_registry_and_release_unknown_or_existing_states_do_not_copy(self):
         auth = self.root / 'auth.json'
         auth.write_text('{}')

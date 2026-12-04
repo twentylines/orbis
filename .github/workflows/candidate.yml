@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'New immutable candidate tag, for example v0.8.0-rc.1'
+        description: 'Version under test, for example v0.9.14-beta.1. Repeat builds keep this version.'
         required: true
         type: string
       runtipi_412:
@@ -33,11 +33,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image-digest: ${{ steps.identity.outputs.digest }}
+      build-ref: ${{ steps.identity.outputs.build_ref }}
     permissions:
       contents: read
       packages: write
     concurrency:
-      group: orbis-release-${{ inputs.tag }}
+      group: orbis-internal-build-${{ github.run_id }}
       cancel-in-progress: false
     env:
       RELEASE_DIR: ${{ github.workspace }}/.orbis-candidate-artifacts
@@ -46,6 +47,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
       DOCKER_BUILD_SUMMARY: 'false'
       RELEASE_TAG: ${{ inputs.tag }}
+      BUILD_REF: orbis-build-${{ github.run_id }}-${{ github.run_attempt }}
       RUNTIPI_COMPATIBILITY: ${{ inputs.runtipi_412 && '4.12.0' || '4.10.1' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -56,7 +58,7 @@ jobs:
       - name: Validate candidate identity
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(beta|rc)\.[0-9]+$ ]]
 
       - name: Prepare local candidate files
         run: |
@@ -76,7 +78,9 @@ jobs:
         id: identity
         env:
           RELEASE_SHA: ${{ github.sha }}
-        run: python3 scripts/release-artifact-privacy.py identity --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --github-output "$GITHUB_OUTPUT"
+        run: |
+          python3 scripts/release-artifact-privacy.py identity --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --github-output "$GITHUB_OUTPUT"
+          printf 'build_ref=%s\n' "$BUILD_REF" >> "$GITHUB_OUTPUT"
 
       - name: Record candidate metadata
         env:
@@ -106,6 +110,9 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
 
+      - name: Scan both candidate Linux images for actionable package vulnerabilities
+        run: bash .github/scripts/orbis-image-security.sh "$RELEASE_DIR/image.oci.tar" release-manifest.json "$RELEASE_DIR/image-security"
+
       - name: Log in to GitHub Container Registry after inspection
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -117,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.sha }}
-        run: python3 scripts/release-artifact-privacy.py publish-candidate --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json"
+        run: python3 scripts/release-artifact-privacy.py publish-candidate --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --candidate-ref "$BUILD_REF" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json"
 
       - name: Report candidate product metadata
         run: cat release-manifest.json
@@ -127,6 +134,7 @@ jobs:
     uses: ./.github/workflows/host-storage-runtime.yml
     with:
       tag: ${{ inputs.tag }}
+      candidate_ref: ${{ needs.publish.outputs.build-ref }}
       commit: ${{ github.sha }}
       digest: ${{ needs.publish.outputs.image-digest }}
       normal_setup: ${{ inputs.runtipi_412 || inputs.qualify_installed }}

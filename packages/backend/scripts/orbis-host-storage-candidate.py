@@ -52,9 +52,13 @@ def validate_source(source, commit):
             raise ValueError('The image and fixture production sources differ')
 
 
-def verify(source, tag, commit, digest):
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+', tag):
-        raise ValueError('Expected an immutable candidate tag')
+def verify(source, tag, commit, digest, candidate_ref=None):
+    if candidate_ref is None:
+        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+', tag):
+            raise ValueError('Expected an immutable legacy candidate tag')
+    elif (not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-(?:beta|rc)\.[0-9]+', tag)
+          or not re.fullmatch(r'orbis-build-[1-9][0-9]{0,19}-[1-9][0-9]{0,9}', candidate_ref)):
+        raise ValueError('Invalid internal build identity')
     if not re.fullmatch(r'[a-f0-9]{40}', commit) or not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
         raise ValueError('Invalid candidate identity')
     validate_source(source, commit)
@@ -72,7 +76,7 @@ def verify(source, tag, commit, digest):
             raise ValueError('Registry response identity mismatch')
         return json.loads(body)
 
-    index = get('manifests/' + tag, digest)
+    index = get('manifests/' + (candidate_ref or tag), digest)
     if get('manifests/' + digest, digest) != index:
         raise ValueError('Candidate tag changed')
     platforms = [item for item in index['manifests'] if item.get('platform', {}).get('os') == 'linux']
@@ -108,12 +112,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--tag', required=True)
+    parser.add_argument('--candidate-ref')
     parser.add_argument('--commit', required=True)
     parser.add_argument('--digest', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
-        manifest = verify(args.source, args.tag, args.commit, args.digest)
+        manifest = verify(args.source, args.tag, args.commit, args.digest, args.candidate_ref)
         with args.output.open('x') as output:
             json.dump(manifest, output, sort_keys=True)
             output.write('\n')

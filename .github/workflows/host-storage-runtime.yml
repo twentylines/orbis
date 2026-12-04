@@ -6,6 +6,9 @@ on:
       tag:
         required: true
         type: string
+      candidate_ref:
+        required: false
+        type: string
       commit:
         required: true
         type: string
@@ -31,8 +34,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Previously qualified candidate tag'
+        description: 'Version under test or legacy candidate tag'
         required: true
+        type: string
+      candidate_ref:
+        description: 'Internal registry build reference, if present'
+        required: false
         type: string
       commit:
         description: 'Exact candidate source commit'
@@ -76,6 +83,7 @@ jobs:
       BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.orbis-host-cache/bun
       BUN_RUNTIME_TRANSPILER_CACHE_PATH: ${{ github.workspace }}/.orbis-host-cache/transpiler
       CANDIDATE_TAG: ${{ inputs.tag }}
+      CANDIDATE_REF: ${{ inputs.candidate_ref }}
       CANDIDATE_SHA: ${{ inputs.commit }}
       CANDIDATE_DIGEST: ${{ inputs.digest }}
       ORBIS_HOST_STORAGE_TRACE: ${{ inputs.trace && '1' || '0' }}
@@ -101,10 +109,15 @@ jobs:
       - name: Verify runtime fixture boundaries
         run: python3 -B packages/backend/scripts/test_orbis_host_storage_runtime.py
 
-      - name: Verify the public candidate and matching production sources
+      - name: Verify the candidate image and matching production sources
         run: |
+          build_ref=()
+          if [[ -n "$CANDIDATE_REF" ]]; then
+            build_ref=(--candidate-ref "$CANDIDATE_REF")
+          fi
           python3 -B packages/backend/scripts/orbis-host-storage-candidate.py \
             --source "$GITHUB_WORKSPACE" --tag "$CANDIDATE_TAG" \
+            "${build_ref[@]}" \
             --commit "$CANDIDATE_SHA" --digest "$CANDIDATE_DIGEST" \
             --output "$XDG_CACHE_HOME/verified-candidate.json"
 

@@ -705,16 +705,30 @@ def ensure_release_tag(tag, commit, token, create):
         reject('release-tag-mismatch')
 
 
-def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False):
-    if candidate and (create_tag or not re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', tag)):
+def candidate_registry_tag(tag, candidate_ref):
+    if candidate_ref is None:
+        if re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', tag):
+            return tag
+    elif (re.fullmatch(r'v\d+\.\d+\.\d+-(?:beta|rc)\.\d+', tag)
+          and re.fullmatch(r'orbis-build-[1-9][0-9]{0,19}-[1-9][0-9]{0,9}', candidate_ref)):
+        run = os.environ.get('GITHUB_RUN_ID')
+        attempt = os.environ.get('GITHUB_RUN_ATTEMPT')
+        if candidate_ref == f'orbis-build-{run}-{attempt}':
+            return candidate_ref
+    reject('invalid-candidate-publication')
+
+
+def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None):
+    if (candidate and create_tag) or (not candidate and candidate_ref is not None):
         reject('invalid-candidate-publication')
+    registry_tag = candidate_registry_tag(tag, candidate_ref) if candidate else tag
     if not authfile or authfile.is_symlink() or not authfile.is_file():
         reject('missing-registry-authentication')
     token = os.environ.get('GH_TOKEN')
     if not token:
         reject('missing-release-authentication')
     request = urllib.request.Request(
-        f'https://api.github.com/repos/twentylines/orbis/releases/tags/{tag}',
+        f'https://api.github.com/repos/twentylines/orbis/releases/tags/{registry_tag}',
         headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'},
     )
     try:
@@ -727,7 +741,7 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
     with urllib.request.urlopen('https://ghcr.io/token?scope=repository:twentylines/orbis:pull&service=ghcr.io', timeout=15) as response:
         pull_token = json.loads(response.read(16384))['token']
     request = urllib.request.Request(
-        f'https://ghcr.io/v2/twentylines/orbis/manifests/{tag}', method='HEAD',
+        f'https://ghcr.io/v2/twentylines/orbis/manifests/{registry_tag}', method='HEAD',
         headers={'Authorization': 'Bearer ' + pull_token, 'Accept': INDEX},
     )
     try:
@@ -744,11 +758,11 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
         target = main.get('object', {})
         if main.get('ref') != 'refs/heads/main' or target.get('type') != 'commit' or target.get('sha') != commit:
             reject('main-advanced-before-publication')
-        if github_json('git/ref/tags/' + tag, token, missing=True) is not None:
+        if github_json('git/ref/tags/' + registry_tag, token, missing=True) is not None:
             reject('candidate-git-tag-already-exists')
     else:
         ensure_release_tag(tag, commit, token, create_tag)
-    target = f'docker://ghcr.io/twentylines/orbis:{tag}'
+    target = f'docker://ghcr.io/twentylines/orbis:{registry_tag}'
     result = subprocess.run(
         ['skopeo', 'copy', '--all', '--preserve-digests', '--authfile', str(authfile), 'oci-archive:' + str(oci.resolve()), target],
         capture_output=True,
@@ -773,12 +787,17 @@ def main(argv=None):
     parser.add_argument('--github-output', type=Path)
     parser.add_argument('--registry-auth', type=Path)
     parser.add_argument('--create-tag', action='store_true')
+    parser.add_argument('--candidate-ref')
     args = parser.parse_args(argv)
     image = None
     stage = 'image-read'
     try:
-        if args.mode == 'publish-candidate' and (args.create_tag or not re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', args.tag)):
+        if args.candidate_ref is not None and args.mode != 'publish-candidate':
             reject('invalid-candidate-publication')
+        if args.mode == 'publish-candidate':
+            if args.create_tag:
+                reject('invalid-candidate-publication')
+            candidate_registry_tag(args.tag, args.candidate_ref)
         if not RELEASE_TAG.fullmatch(args.tag) or not re.fullmatch(r'[a-f0-9]{40}', args.commit):
             reject('invalid-release-identity')
         if args.mode == 'draft-scope':
@@ -821,7 +840,8 @@ def main(argv=None):
                 publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit, args.create_tag)
             elif args.mode == 'publish-candidate':
                 stage = 'image-publication'
-                publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit, candidate=True)
+                publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit,
+                              candidate=True, candidate_ref=args.candidate_ref)
         if args.github_output:
             with args.github_output.open('a') as output:
                 output.write(f'digest={digest}\n')

@@ -256,8 +256,9 @@ class CandidateBoundaries(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'production sources differ'):
                 C.validate_source(Path('/checkout'), 'a' * 40)
 
-    def registry(self, *, missing_arm=False, wrong_commit=False, corrupt_blob=False, bases=None):
-        tag, commit = 'v0.9.2-rc.3', 'a' * 40
+    def registry(self, *, missing_arm=False, wrong_commit=False, corrupt_blob=False, bases=None,
+                 tag='v0.9.2-rc.3', candidate_ref=None):
+        commit = 'a' * 40
         entries, objects = [], {}
         def blob(value):
             body = json.dumps(value, sort_keys=True).encode()
@@ -283,7 +284,7 @@ class CandidateBoundaries(unittest.TestCase):
             if url.startswith('https://ghcr.io/token?'):
                 return b'{"token":"synthetic-in-memory-only"}', {}
             selected = url.rsplit('/', 1)[-1]
-            digest = index['digest'] if selected == tag else selected
+            digest = index['digest'] if selected == (candidate_ref or tag) else selected
             return objects[digest], {'Docker-Content-Digest': digest}
         return tag, commit, index['digest'], read
 
@@ -303,6 +304,22 @@ class CandidateBoundaries(unittest.TestCase):
                 patch.object(C.subprocess, 'check_output', return_value=b'f' * 64 + b'\n'):
             result = C.verify(self.source, tag, commit, digest)
             self.assertEqual(result['runtipiCompatibility'], '4.12.0')
+
+    def test_internal_registry_ref_preserves_the_beta_version_and_exact_digest(self):
+        candidate_ref = 'orbis-build-123-2'
+        tag, commit, digest, reader = self.registry(tag='v0.9.14-beta.1', candidate_ref=candidate_ref)
+        with patch.object(C, 'validate_source'), patch.object(C, 'read', side_effect=reader) as read, \
+                patch.object(C.subprocess, 'check_output', return_value=b'f' * 64 + b'\n'):
+            result = C.verify(self.source, tag, commit, digest, candidate_ref)
+            self.assertEqual(result['tag'], tag)
+            self.assertEqual(result['digest'], digest)
+            self.assertEqual(result['platforms'], ['linux/amd64', 'linux/arm64'])
+            self.assertTrue(read.call_args_list[1].args[0].endswith('/manifests/' + candidate_ref))
+        with patch.object(C, 'read') as read:
+            for invalid in ('v0.9.14-beta.1', 'orbis-build-0-2', 'orbis-build-123-2/extra'):
+                with self.assertRaisesRegex(ValueError, 'Invalid internal build identity'):
+                    C.verify(self.source, tag, commit, digest, invalid)
+            read.assert_not_called()
 
     def test_registry_refuses_missing_platform_wrong_revision_and_corruption(self):
         for options in ({'missing_arm': True}, {'wrong_commit': True}, {'corrupt_blob': True},

@@ -664,7 +664,9 @@ class Runtime:
         fixture.SOURCE = self.source
         prepared = self.prepare_installation(fixture)
         self.manifest = prepared['manifest']
-        require(self.manifest['image'] == IMAGE and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+', self.manifest['tag']), 'candidate-required')
+        require(self.manifest['image'] == IMAGE
+                and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-(?:beta|rc)\.[0-9]+', self.manifest['tag']),
+                'candidate-required')
         # The workflow verifies the registry index/platform/config against the
         # publication receipt before this runner touches Docker.
         self.references = {name: value['image'] for name, value in prepared['config']['services'].items()}
