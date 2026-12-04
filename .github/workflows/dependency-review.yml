@@ -24,21 +24,51 @@ jobs:
   app-migration-runtime:
     uses: ./.github/workflows/app-migration-runtime.yml
 
+  app-update-integration:
+    uses: ./.github/workflows/integration-tests.yml
+
+  backup-and-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check backup, rollback and recovery boundaries
+        run: |
+          umask 077
+          tmp="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-dep.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          export TMPDIR="$tmp"
+          umask 022
+          cd scripts
+          python3 -B -m unittest \
+            test_orbis_backup_archive_capability \
+            test_orbis_host_retained_restore \
+            test_orbis_host_recovery_admission \
+            test_orbis_host_recovery_origin \
+            test_orbis_sentinel_install_flow
+
   release-image-check:
     uses: ./.github/workflows/release-image-check.yml
 
   dependency-acceptance:
     name: Dependency acceptance
     if: always()
-    needs: [dependency-review, app-migration-runtime, release-image-check]
+    needs: [dependency-review, app-migration-runtime, app-update-integration, backup-and-recovery, release-image-check]
     runs-on: ubuntu-latest
     steps:
-      - name: Require dependency, migration and release-image checks
+      - name: Require compatibility, migration, app update, backup and recovery
         env:
           REVIEW: ${{ needs.dependency-review.result }}
           MIGRATION: ${{ needs.app-migration-runtime.result }}
+          UPDATE: ${{ needs.app-update-integration.result }}
+          RECOVERY: ${{ needs.backup-and-recovery.result }}
           IMAGE: ${{ needs.release-image-check.result }}
         run: |
           test "$REVIEW" = success
           test "$MIGRATION" = success
+          test "$UPDATE" = success
+          test "$RECOVERY" = success
           test "$IMAGE" = success
