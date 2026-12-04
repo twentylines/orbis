@@ -26,7 +26,7 @@ import { OwnershipWriteError } from '../sentinel-recovery/ownership-authority';
 const TOTP_SESSION_EXPIRATION = 60 * 5;
 const MAX_TOTP_ATTEMPTS = 5;
 
-export type OperatorActionRequest = Pick<Request, 'authMethod' | 'cookies'> & {
+export type OperatorActionRequest = Pick<Request, 'authMethod' | 'cookies' | 'dashboardSessionId'> & {
   user?: Pick<NonNullable<Request['user']>, 'id' | 'operator'>;
 };
 
@@ -224,6 +224,10 @@ export class AuthService {
   public logout = async (sessionId: string) => {
     await this.sessionManager.deleteSession(sessionId);
   };
+
+  public bindBrowserSession(sessionId: string, origin: string) {
+    return this.sessionManager.bindBrowserSession(sessionId, origin);
+  }
 
   /**
    * Change the username of the currently logged in user.
@@ -428,7 +432,7 @@ export class AuthService {
 
   public async operatorActionContext(request: OperatorActionRequest) {
     this.assertSecurityChangeAllowed();
-    const session = request.cookies?.[SESSION_COOKIE_NAME];
+    const session = request.dashboardSessionId ?? request.cookies?.[SESSION_COOKIE_NAME];
     if (request.authMethod !== 'session' || request.user?.operator !== true || typeof session !== 'string' || session.length > 256)
       throw new UnauthorizedException('Sign in again before confirming this action.');
     const user = await this.userRepository.getUserById(request.user.id);

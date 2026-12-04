@@ -9,6 +9,7 @@ import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthGuard, getRequestOrigin } from './auth.guard';
 import { AuthService } from './auth.service';
+import { BROWSER_SESSION_RESPONSE_HEADER, BROWSER_SESSION_TRANSPORT, BROWSER_SESSION_TRANSPORT_HEADER } from './browser-session';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
   ChangePasswordBody,
@@ -105,6 +106,18 @@ export class AuthController {
 
   private async setSessionCookie(res: Response, sessionId: string, req: Request, requireSecure = false) {
     const host = this.getRequestHost(req);
+    if (req.headers[BROWSER_SESSION_TRANSPORT_HEADER] === BROWSER_SESSION_TRANSPORT) {
+      const origin = getRequestOrigin(req);
+      if (!origin || req.headers.origin !== origin || (requireSecure && !origin.startsWith('https://'))) {
+        throw new UnauthorizedException();
+      }
+      const domain = this.authService.getCookieDomain(host);
+      res.clearCookie(SESSION_COOKIE_NAME);
+      if (domain) res.clearCookie(SESSION_COOKIE_NAME, { domain });
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader(BROWSER_SESSION_RESPONSE_HEADER, this.authService.bindBrowserSession(sessionId, origin));
+      return;
+    }
     const proto = req.headers['x-forwarded-proto'] as string | undefined;
     const secure = requireSecure || proto === 'https' || req.headers.origin?.startsWith('https://') === true;
 
@@ -298,7 +311,7 @@ export class AuthController {
     if (domain) {
       res.clearCookie(FORWARD_AUTH_COOKIE_NAME, { domain });
     }
-    const sessionId = req.cookies[SESSION_COOKIE_NAME];
+    const sessionId = req.authMethod === 'session' ? (req.dashboardSessionId ?? req.cookies[SESSION_COOKIE_NAME]) : undefined;
     const forwardAuthSessionId = req.cookies[FORWARD_AUTH_COOKIE_NAME];
 
     if (forwardAuthSessionId) {
@@ -306,7 +319,7 @@ export class AuthController {
     }
 
     if (!sessionId) {
-      return;
+      return res.status(204).send();
     }
 
     await this.revokeForwardAuthForSession(sessionId);
@@ -318,7 +331,7 @@ export class AuthController {
   @Post('/forward-auth')
   @UseGuards(AuthGuard)
   async forwardAuth(@Body() body: ForwardAuthBody, @Req() req: Request, @Res() res: Response) {
-    const sessionId = req.cookies[SESSION_COOKIE_NAME];
+    const sessionId = req.dashboardSessionId ?? req.cookies[SESSION_COOKIE_NAME];
 
     if (req.authMethod !== 'session' || !sessionId) {
       throw new UnauthorizedException();

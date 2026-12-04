@@ -152,6 +152,7 @@ export class TimeMachineCorePreparationService implements OnModuleDestroy, OnMod
       authMethod: request.authMethod,
       user: request.user ? { id: request.user.id, operator: request.user.operator } : undefined,
       cookies: { [SESSION_COOKIE_NAME]: request.cookies?.[SESSION_COOKIE_NAME] },
+      dashboardSessionId: request.dashboardSessionId,
     } as unknown as Request;
   }
   private wrapper(records: Records, state: string, progress: Progress = {}) {

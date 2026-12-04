@@ -5,6 +5,7 @@ declare global {
     interface Request {
       user?: UserDto;
       authMethod?: 'session' | 'forward-auth' | 'cli';
+      dashboardSessionId?: string;
     }
   }
 }

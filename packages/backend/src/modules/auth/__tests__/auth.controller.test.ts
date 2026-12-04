@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -87,6 +88,7 @@ describe('AuthController reset-password security', () => {
   beforeEach(() => {
     logger.debug.mockReset();
     authService.login.mockReset();
+    authService.bindBrowserSession.mockReset();
     authService.changeOperatorPassword.mockReset();
     authService.cancelPasswordChangeRequest.mockReset();
     authService.checkPasswordChangeRequest.mockReset();
@@ -98,6 +100,26 @@ describe('AuthController reset-password security', () => {
     cache.getByPrefix.mockReset();
     platformAccess.privateAppRoute.mockReset();
     config.get.mockReset();
+  });
+
+  it('issues negotiated dashboard authorization without setting a live session cookie', async () => {
+    const origin = 'http://orbis.example.test:18486';
+    const authorization = 'authorization-fixture';
+    const sessionId = randomUUID();
+    authService.login.mockResolvedValue({ sessionId });
+    authService.bindBrowserSession.mockReturnValue(authorization);
+    const response = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('Host', 'orbis.example.test:18486')
+      .set('Origin', origin)
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
+      .send({ username: 'operator-fixture', password: 'fixture-password' });
+    expect(response.status).toBe(201);
+    expect(response.headers['x-orbis-session-authorization']).toBe(authorization);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['set-cookie']).toEqual(expect.arrayContaining([expect.stringContaining(`${SESSION_COOKIE_NAME}=;`)]));
+    expect(response.headers['set-cookie']).not.toEqual(expect.arrayContaining([expect.stringContaining(`${SESSION_COOKIE_NAME}=${sessionId}`)]));
+    expect(authService.bindBrowserSession).toHaveBeenCalledWith(sessionId, origin);
   });
 
   it('sets a session cookie without logging raw authentication headers', async () => {

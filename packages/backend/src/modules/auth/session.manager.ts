@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { Injectable } from '@nestjs/common';
+import { issueBrowserSession } from './browser-session';
 
 @Injectable()
 export class SessionManager {
-  private COOKIE_MAX_AGE = 60 * 60 * 24; // 1 day
+  private readonly sessionLifetime = 60 * 60 * 24 * 7;
 
   constructor(private cache: CacheService) {}
 
@@ -17,8 +18,8 @@ export class SessionManager {
     const sessionId = crypto.randomUUID();
     const sessionKey = `session:${sessionId}`;
 
-    this.cache.set(sessionKey, userId.toString(), this.COOKIE_MAX_AGE * 7);
-    this.cache.set(`session:${userId}:${sessionId}`, sessionKey, this.COOKIE_MAX_AGE * 7);
+    this.cache.set(sessionKey, userId.toString(), this.sessionLifetime);
+    this.cache.set(`session:${userId}:${sessionId}`, sessionKey, this.sessionLifetime);
 
     return sessionId;
   }
@@ -31,6 +32,18 @@ export class SessionManager {
     return this.cache.get(`session:${sessionId}`) === String(userId);
   }
 
+  public bindBrowserSession(sessionId: string, origin: string) {
+    const key = `browser-session:${sessionId}`;
+    if (!this.cache.get(`session:${sessionId}`) || this.cache.get(key)) {
+      throw new Error('Browser session could not be registered');
+    }
+    const { authorization, record } = issueBrowserSession(sessionId, origin);
+    // Retain the transport binding for the lifetime of the session. A browser
+    // credential expiring must never restore cookie authentication.
+    this.cache.set(key, record, this.sessionLifetime);
+    return authorization;
+  }
+
   /**
    * Delete a session by its ID.
    * @param sessionId - The ID of the session to delete.
@@ -40,6 +53,7 @@ export class SessionManager {
     const userId = this.cache.get(sessionKey);
 
     this.cache.del(sessionKey);
+    this.cache.del(`browser-session:${sessionId}`);
     if (userId) {
       this.cache.del(`session:${userId}:${sessionId}`);
     }
@@ -62,6 +76,7 @@ export class SessionManager {
       sessions.map(async (session) => {
         // Keep the index until revocation succeeds so a failed deletion remains retryable.
         if (session.val) this.cache.del(session.val);
+        this.cache.del(`browser-session:${session.key.slice(`session:${userId}:`.length)}`);
         this.cache.del(session.key);
       }),
     );

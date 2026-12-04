@@ -138,11 +138,11 @@ export class PasskeyService {
     }
   }
   private browser(req: Request) {
-    if (req.authMethod !== 'session' || !req.user?.id || typeof req.cookies?.[SESSION_COOKIE_NAME] !== 'string')
+    const sessionId = req.dashboardSessionId ?? req.cookies?.[SESSION_COOKIE_NAME];
+    if (req.authMethod !== 'session' || !req.user?.id || typeof sessionId !== 'string')
       throw new UnauthorizedException('A browser session is required.');
-    if (!this.sessions.isSessionForUser(req.cookies[SESSION_COOKIE_NAME], req.user.id))
-      throw new UnauthorizedException('Sign in again before managing passkeys.');
-    return { userId: req.user.id, sessionId: req.cookies[SESSION_COOKIE_NAME] as string };
+    if (!this.sessions.isSessionForUser(sessionId, req.user.id)) throw new UnauthorizedException('Sign in again before managing passkeys.');
+    return { userId: req.user.id, sessionId };
   }
   private prune() {
     for (const [id, value] of this.challenges) if (value.expires <= Date.now()) this.challenges.delete(id);

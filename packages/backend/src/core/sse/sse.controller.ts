@@ -42,7 +42,7 @@ export class SSEController {
   ) {}
 
   private liveSession(request: Request, source: Observable<MessageEvent>, response?: Response) {
-    const session = request.cookies?.[SESSION_COOKIE_NAME];
+    const session = request.dashboardSessionId ?? request.cookies?.[SESSION_COOKIE_NAME];
     const userId = request.user?.id;
     const authorize =
       request.authMethod === 'session'

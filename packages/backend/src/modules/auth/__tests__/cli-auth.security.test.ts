@@ -62,7 +62,7 @@ test.each(['absent-key', 'absent-operator', 'wrong-subject', 'expired', 'wrong-s
 
 test('preserves browser-session precedence without reading the CLI key', async () => {
   const { middleware, config, users, cache } = setup();
-  cache.get.mockReturnValue('1');
+  cache.get.mockImplementation((key) => (key === 'session:session-fixture' ? '1' : undefined));
   users.getUserDtoById.mockResolvedValue(user as never);
   const req = { cookies: { [SESSION_COOKIE_NAME]: 'session-fixture' }, headers: { authorization: 'Bearer invalid' } } as unknown as Request;
   await middleware.use(req, {} as Response, vi.fn());

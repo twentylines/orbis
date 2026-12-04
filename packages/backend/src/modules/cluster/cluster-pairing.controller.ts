@@ -72,7 +72,7 @@ export class ClusterPairingController {
 
   private actor(request: Request) {
     this.ingress(request);
-    const session: unknown = request.cookies?.[SESSION_COOKIE_NAME];
+    const session: unknown = request.dashboardSessionId ?? request.cookies?.[SESSION_COOKIE_NAME];
     if (request.authMethod !== 'session' || !request.user?.operator || typeof session !== 'string' || !/^[a-f0-9-]{36}$/.test(session))
       throw new ForbiddenException('An operator session is required for pairing.');
     return { userId: request.user.id, session: digest(session) };

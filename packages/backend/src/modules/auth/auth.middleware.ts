@@ -7,6 +7,8 @@ import jsonwebtoken from 'jsonwebtoken';
 import { installationHeld } from '@/common/installation-mode';
 import { UserRepository } from '../user/user.repository';
 import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
+import { getRequestOrigin } from './auth.guard';
+import { readBrowserSession } from './browser-session';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
@@ -45,12 +47,29 @@ export class AuthMiddleware implements NestMiddleware {
       return next();
     }
 
+    if (bearerToken && /^OrbisSession(?:\s|$)/i.test(bearerToken)) {
+      if (!isTraefikAuthRequest) {
+        const session = readBrowserSession(this.cache, bearerToken, getRequestOrigin(req));
+        if (session) {
+          const user = await this.userRepository.getUserDtoById(session.userId);
+          if (user) {
+            req.user = user;
+            req.authMethod = 'session';
+            req.dashboardSessionId = session.sessionId;
+          }
+        }
+      }
+      return next();
+    }
+
     if (sessionId && !isTraefikAuthRequest) {
+      if (this.cache.get(`browser-session:${sessionId}`) !== undefined) return next();
       const userId = this.cache.get(`session:${sessionId}`);
       if (!Number.isNaN(Number(userId))) {
         const user = await this.userRepository.getUserDtoById(Number(userId));
         req.user = user;
         req.authMethod = 'session';
+        req.dashboardSessionId = sessionId;
       }
 
       return next();
