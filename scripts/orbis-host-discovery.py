@@ -4798,7 +4798,9 @@ def tailscale_setup_guidance(status):
             "Review any existing Serve route on this host before retrying setup.")
 
 # Dedicated ingress for installs whose public proxy predates private listeners.
-INGRESS_IMAGE = "traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d"  # renovate: tag=v3.6.25
+INGRESS_IMAGE = "traefik@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28"  # renovate: tag=v3.7.20
+# Retain custody of the existing gateway through a signed host upgrade.
+INGRESS_PREDECESSORS = {"traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d"}
 INGRESS_CONTAINER_DIRECTORY = "/etc/orbis-tailnet"
 INGRESS_STATIC = "traefik.yml"
 INGRESS_DYNAMIC = "dynamic"
@@ -5035,7 +5037,10 @@ def ingress_owned_container(root, data, *, transaction=None):
     if (not isinstance(lease, str) or not re.fullmatch(r"[a-f0-9]{32}", lease) or (transaction is not None and lease != transaction)
             or {key: value for key, value in labels.items() if key.startswith(INGRESS_LABEL_PREFIX)} != ingress_owner_labels(root, lease)):
         return False
-    if (config.get("User") != "0:0" or config.get("Image") != INGRESS_IMAGE or config.get("Entrypoint") != [INGRESS_BINARY]
+    image = config.get("Image")
+    if (type(image) is not str or image not in (INGRESS_IMAGE, *INGRESS_PREDECESSORS)
+            or (transaction is not None and image != INGRESS_IMAGE)
+            or config.get("User") != "0:0" or config.get("Entrypoint") != [INGRESS_BINARY]
             or config.get("Cmd") != list(INGRESS_ARGUMENTS) or data.get("Path") != INGRESS_BINARY or data.get("Args") != list(INGRESS_ARGUMENTS)
             or config.get("Tty") is not False or config.get("OpenStdin") is not False
             or any(not isinstance(value, str) or not value.startswith("PATH=") for value in (config.get("Env") or []))):
@@ -5063,7 +5068,7 @@ def ingress_owned_container(root, data, *, transaction=None):
             or binding.get("ReadOnly") is not True or (binding.get("BindOptions") or {}).get("NonRecursive") is not True):
         return False
     actual = data.get("Image")
-    known = ingress_docker("image", "inspect", INGRESS_IMAGE, "--format", "{{.Id}}").strip()
+    known = ingress_docker("image", "inspect", image, "--format", "{{.Id}}").strip()
     return isinstance(actual, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", actual) is not None and actual == known
 
 

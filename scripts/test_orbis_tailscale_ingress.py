@@ -54,6 +54,8 @@ class GatewayTests(unittest.TestCase):
             self.commands.append(arguments)
             if arguments[:3] == ("image", "inspect", INGRESS.INGRESS_IMAGE):
                 return IMAGE_ID + "\n"
+            if arguments[:2] == ("image", "inspect") and arguments[2] in INGRESS.INGRESS_PREDECESSORS:
+                return "sha256:" + "d" * 64 + "\n"
             if arguments[:2] == ("container", "create"):
                 label = next(argument for argument in arguments if argument.startswith(INGRESS.INGRESS_LABEL_PREFIX + "transaction="))
                 self.data = container(self.root, label.partition("=")[2])
@@ -200,6 +202,21 @@ class GatewayTests(unittest.TestCase):
         other = copy.deepcopy(good)
         other["Mounts"].append({"Destination": "/var/run/docker.sock"})
         self.assertFalse(INGRESS.ingress_owned_container(self.root, other))
+
+    def test_existing_exact_predecessor_is_verified_without_replacing_the_gateway(self):
+        self.assertEqual(INGRESS.ingress_ensure(self.root, "default"), self.result)
+        predecessor, = INGRESS.INGRESS_PREDECESSORS
+        self.data["Config"]["Image"] = predecessor
+        self.data["Image"] = "sha256:" + "d" * 64
+        self.commands.clear()
+        self.assertEqual(INGRESS.ingress_ensure(self.root, "default"), self.result)
+        self.assertTrue(self.commands)
+        self.assertTrue(all(command[:3] == ("image", "inspect", predecessor) for command in self.commands))
+        self.assertFalse(INGRESS.ingress_owned_container(self.root, self.data, transaction="0" * 32))
+        self.data["Image"] = IMAGE_ID
+        self.assertIsNone(INGRESS.ingress_inspect(self.root, "default"))
+        self.data["Config"]["Image"] = "traefik@sha256:" + "e" * 64
+        self.assertIsNone(INGRESS.ingress_inspect(self.root, "default"))
 
     def test_custom_dynamic_file_or_symlink_cannot_gain_the_gateway(self):
         self.assertEqual(INGRESS.ingress_ensure(self.root, "default"), self.result)
