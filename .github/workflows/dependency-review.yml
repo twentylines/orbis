@@ -19,4 +19,26 @@ jobs:
         with:
           persist-credentials: false
       - name: 'Dependency Review'
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
+
+  app-migration-runtime:
+    uses: ./.github/workflows/app-migration-runtime.yml
+
+  release-image-check:
+    uses: ./.github/workflows/release-image-check.yml
+
+  dependency-acceptance:
+    name: Dependency acceptance
+    if: always()
+    needs: [dependency-review, app-migration-runtime, release-image-check]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require dependency, migration and release-image checks
+        env:
+          REVIEW: ${{ needs.dependency-review.result }}
+          MIGRATION: ${{ needs.app-migration-runtime.result }}
+          IMAGE: ${{ needs.release-image-check.result }}
+        run: |
+          test "$REVIEW" = success
+          test "$MIGRATION" = success
+          test "$IMAGE" = success

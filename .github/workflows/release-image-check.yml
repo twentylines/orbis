@@ -2,6 +2,7 @@ name: Release image check
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -27,7 +28,7 @@ defaults:
 
 jobs:
   inspect-image:
-    if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
+    if: github.repository == 'twentylines/orbis' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
