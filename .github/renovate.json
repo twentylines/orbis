@@ -114,9 +114,34 @@
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/app-migration-runtime\\.yml$/",
+        "/^packages\\/backend\\/scripts\\/orbis-host-storage-runtime\\.py$/",
+        "/^packages\\/backend\\/src\\/modules\\/backups\\/__tests__\\/app-migration-engine\\.linux\\.spec\\.ts$/",
+        "/^packages\\/backend\\/src\\/modules\\/host-updates\\/__tests__\\/app-storage-controller\\.linux\\.probe\\.ts$/"
+      ],
+      "matchStrings": [
+        "docker\\.io/library/postgres@(?<currentDigest>sha256:[a-f0-9]{64})[\\x27\"]?;?[ \\t]+(?:#|//) renovate: tag=(?<currentValue>[^\\s]+)"
+      ],
+      "depNameTemplate": "docker.io/library/postgres",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker",
+      "depTypeTemplate": "migration-fixture"
     }
   ],
   "packageRules": [
+    {
+      "matchDepTypes": [
+        "migration-fixture"
+      ],
+      "matchPackageNames": [
+        "docker.io/library/postgres"
+      ],
+      "groupName": "PostgreSQL migration test image"
+    },
     {
       "matchPackageNames": [
         "bun",

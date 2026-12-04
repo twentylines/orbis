@@ -142,7 +142,7 @@ async function qualify() {
 
 // These cases join the real Host witness and Engine. They do not qualify Main's worker or SQL ledger.
 async function qualifyHostEngine() {
-  const image = 'docker.io/library/postgres@sha256:09f23e02d76670d3b346a3c00aa33a27cf57aab8341eedfcdaed41459d14f5c4';
+  const image = 'docker.io/library/postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37'; // renovate: tag=16.16-bookworm
   const scopeLabel = 'io.orbis.runtime-test.scope';
   const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
   let appUrn: string;

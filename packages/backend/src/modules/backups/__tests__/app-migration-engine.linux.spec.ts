@@ -14,7 +14,7 @@ import Dockerode from 'dockerode';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
 
-const image = 'docker.io/library/postgres@sha256:09f23e02d76670d3b346a3c00aa33a27cf57aab8341eedfcdaed41459d14f5c4';
+const image = 'docker.io/library/postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37'; // renovate: tag=16.16-bookworm
 const enabled = process.platform === 'linux' && process.geteuid?.() === 0 && process.env.ORBIS_MIGRATION_ENGINE_TEST === '1';
 const scopeLabel = 'io.orbis.runtime-test.scope';
 const docker = new Dockerode({ socketPath: '/var/run/docker.sock' });
