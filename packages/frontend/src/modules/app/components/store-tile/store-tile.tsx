@@ -90,9 +90,7 @@ export function StoreTile({
             </h3>
           </div>
           <p id={`${id}-description`} className="orbis-store-tile-description">
-            <Skeleton loading={isLoading}>
-              <WrapWords text={app.short_desc} />
-            </Skeleton>
+            <Skeleton loading={isLoading}>{app.short_desc}</Skeleton>
           </p>
           <div className="orbis-store-tile-footer">
             {catalogueInstallAllowed(app) ? (

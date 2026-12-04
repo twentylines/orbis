@@ -48,11 +48,7 @@ export const AppTile = memo(
               </span>
               {opensInTab ? <AppTabIndicator /> : null}
             </div>
-            {info.short_desc ? (
-              <div className="text-muted app-tile-description">
-                <WrapWords text={info.short_desc} />
-              </div>
-            ) : null}
+            {info.short_desc ? <div className="text-muted app-tile-description">{info.short_desc}</div> : null}
             <div className="app-tile-health">
               {status === 'running' && ['unhealthy', 'partial'].includes(health.state) ? (
                 <span className="app-tile-health-warning">

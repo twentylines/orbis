@@ -300,7 +300,6 @@
 .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-description {
   min-height: 2.9em;
   line-height: 1.45;
-  overflow-wrap: normal;
   word-break: normal;
 }
 .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-footer {
