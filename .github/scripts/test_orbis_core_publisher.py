@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('publisher', Path(__file__).with_name('orbis-core-publisher.py'))
 publisher = importlib.util.module_from_spec(spec)
@@ -60,6 +61,28 @@ class PublisherPolicyTests(unittest.TestCase):
         self.result['verifiedTimestamps'][0]['timestamp'] = (NOW + timedelta(minutes=3)).isoformat()
         with self.assertRaises(ValueError):
             self.verify()
+
+    def test_promotion_binds_the_downloaded_manifest_to_the_completed_attempt(self):
+        manifest = Path('qualified-release-manifest.json')
+        publication = {
+            'run_started_at': (NOW - timedelta(minutes=15)).isoformat(),
+            'updated_at': (NOW + timedelta(minutes=30)).isoformat(),
+            'run_attempt': int(ATTEMPT),
+        }
+        other_attempt = copy.deepcopy(self.result)
+        other_attempt['signature']['certificate']['runInvocationURI'] = publisher.PREFIX + '/actions/runs/1234/attempts/1'
+        with patch.object(publisher, 'verified_attestations',
+                          return_value=[{'verificationResult': other_attempt}, {'verificationResult': self.result}]) as verify:
+            publisher.verify_published(manifest, self.files, COMMIT, RUN, publication)
+            verify.assert_called_once_with(manifest, COMMIT, manifest.parent)
+        with patch.object(publisher, 'verified_attestations', return_value=[{'verificationResult': other_attempt}]):
+            with self.assertRaisesRegex(ValueError, 'No valid attestation'):
+                publisher.verify_published(manifest, self.files, COMMIT, RUN, publication)
+        for wrong_time in (NOW - timedelta(hours=1), NOW + timedelta(hours=1)):
+            self.result['verifiedTimestamps'][0]['timestamp'] = wrong_time.isoformat()
+            with patch.object(publisher, 'verified_attestations', return_value=[{'verificationResult': self.result}]):
+                with self.assertRaisesRegex(ValueError, 'No valid attestation'):
+                    publisher.verify_published(manifest, self.files, COMMIT, RUN, publication)
 
     def test_exact_files_are_hashed_and_symbolic_or_hard_links_refuse(self):
         with tempfile.TemporaryDirectory() as temp:

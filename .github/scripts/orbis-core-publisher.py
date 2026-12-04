@@ -77,6 +77,53 @@ def verify_claims(records, expected, commit, run, attempt, *, now, maximum_age):
         raise ValueError('Attestation timestamp is outside the approved publishing window.')
 
 
+
+def verified_attestations(manifest, commit, work, *, bundle=None):
+    gh = shutil.which('gh')
+    if gh is None:
+        raise ValueError('GitHub attestation verifier is unavailable.')
+    with tempfile.TemporaryDirectory(dir=work) as temporary, tempfile.TemporaryFile(dir=temporary) as output:
+        environment = {
+            'PATH': os.defpath, 'TMPDIR': temporary, 'XDG_CACHE_HOME': temporary, 'GH_CONFIG_DIR': temporary,
+            'XDG_CONFIG_HOME': temporary, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1',
+            'GH_NO_UPDATE_NOTIFIER': '1', 'GH_NO_EXTENSION_UPDATE_NOTIFIER': '1',
+        }
+        source = ['--bundle', str(bundle)] if bundle is not None else ['--limit', '10']
+        if bundle is None:
+            environment['GH_TOKEN'] = os.environ['GH_TOKEN']
+        command = [gh, 'attestation', 'verify', str(manifest), *source, '--repo', REPOSITORY,
+                   '--signer-workflow', WORKFLOW, '--source-digest', commit, '--signer-digest', commit,
+                   '--source-ref', REF, '--cert-oidc-issuer', ISSUER, '--predicate-type', PREDICATE,
+                   '--deny-self-hosted-runners', '--format', 'json']
+        subprocess.run(command, env=environment, cwd=work, stdout=output, stderr=subprocess.DEVNULL,
+                       stdin=subprocess.DEVNULL, check=True, timeout=60)
+        output.seek(0)
+        result = output.read(2 * 1024 * 1024 + 1)
+        if len(result) > 2 * 1024 * 1024:
+            raise ValueError('Verification output exceeded its limit.')
+        return json.loads(result)
+
+
+def verify_published(manifest, expected, commit, run, publication):
+    started = datetime.fromisoformat(publication['run_started_at'].replace('Z', '+00:00'))
+    finished = datetime.fromisoformat(publication['updated_at'].replace('Z', '+00:00'))
+    attempt = str(publication['run_attempt'])
+    if (not COMMIT.fullmatch(commit) or not RUN_ID.fullmatch(run) or not RUN_ID.fullmatch(attempt)
+            or started.tzinfo is None or finished.tzinfo is None or finished < started):
+        raise ValueError('Invalid publisher completion window.')
+    records = verified_attestations(manifest, commit, manifest.parent)
+    if not isinstance(records, list) or not 1 <= len(records) <= 10:
+        raise ValueError('Expected a bounded set of verified Core release attestations.')
+    for record in records:
+        try:
+            verify_claims([record], expected, commit, run, attempt, now=finished,
+                          maximum_age=(finished - started).total_seconds() + 120)
+        except (KeyError, TypeError, ValueError):
+            continue
+        return
+    raise ValueError('No valid attestation covers the qualified Core publisher and assets.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--assets', type=Path, required=True)
@@ -96,27 +143,9 @@ def main():
             raise ValueError('Attestation files must stay within the release workspace.')
         files = subjects(assets)
         manifest, = files.keys() & MANIFESTS
-        gh = shutil.which('gh')
-        if gh is None:
-            raise ValueError('GitHub attestation verifier is unavailable.')
-        with tempfile.TemporaryDirectory(dir=work / 'tmp') as temporary, tempfile.TemporaryFile(dir=temporary) as output:
-            environment = {
-                'PATH': os.defpath, 'TMPDIR': temporary, 'XDG_CACHE_HOME': temporary, 'GH_CONFIG_DIR': temporary,
-                'XDG_CONFIG_HOME': temporary, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1',
-                'GH_NO_UPDATE_NOTIFIER': '1', 'GH_NO_EXTENSION_UPDATE_NOTIFIER': '1',
-            }
-            command = [gh, 'attestation', 'verify', str(assets / manifest), '--bundle', str(bundle), '--repo', REPOSITORY,
-                       '--signer-workflow', WORKFLOW, '--source-digest', args.commit, '--signer-digest', args.commit,
-                       '--source-ref', REF, '--cert-oidc-issuer', ISSUER, '--predicate-type', PREDICATE,
-                       '--deny-self-hosted-runners', '--format', 'json']
-            subprocess.run(command, env=environment, cwd=work, stdout=output, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, check=True, timeout=60)
-            output.seek(0)
-            result = output.read(2 * 1024 * 1024 + 1)
-            if len(result) > 2 * 1024 * 1024:
-                raise ValueError('Verification output exceeded its limit.')
-            verify_claims(json.loads(result), files, args.commit, args.run, args.attempt,
-                          now=datetime.now(timezone.utc), maximum_age=1800)
+        records = verified_attestations(assets / manifest, args.commit, work / 'tmp', bundle=bundle)
+        verify_claims(records, files, args.commit, args.run, args.attempt,
+                      now=datetime.now(timezone.utc), maximum_age=1800)
         if subjects(assets) != files:
             raise ValueError('Reviewed Core release assets changed.')
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):

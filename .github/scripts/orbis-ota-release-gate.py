@@ -413,9 +413,10 @@ def load_script(name):
     return module
 
 
-def release(identity, commit, base, expected_draft, directory, reader):
+def release(identity, commit, base, expected_draft, directory, reader, *, require_attestation=False):
     tag = identity["tag"]
-    need(workflow(identity["publisher"], PUBLISH_WORKFLOW)["head_sha"] == commit, "The publisher source changed.")
+    publication = workflow(identity["publisher"], PUBLISH_WORKFLOW)
+    need(publication["head_sha"] == commit, "The publisher source changed.")
     need(reader.git_tag_commit(tag) == commit, "The release tag source changed.")
     metadata = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "tagName,isDraft,isPrerelease,assets"))
     manifest = "release-manifest.json" if base == "4.10.1" else "qualified-release-manifest.json"
@@ -444,6 +445,16 @@ def release(identity, commit, base, expected_draft, directory, reader):
         == (tag, commit, identity["digest"], base, f"ghcr.io/{REPO}"),
         "The release manifest does not match the installed rehearsals.",
     )
+    if require_attestation:
+        publisher = Path(__file__).with_name("orbis-core-publisher.py")
+        spec = spec_from_file_location("orbis_core_publisher", publisher)
+        verifier = module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        expected = {name: {"sha256": digest.removeprefix("sha256:")} for name, digest in identity["assets"].items()}
+        try:
+            verifier.verify_published(path, expected, commit, str(identity["publisher"]), publication)
+        except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+            raise Refused("Core publisher attestation could not be verified for the qualified assets.") from None
     if not draft:
         checked = reader.check(tag)
         need((checked["commit"], checked["image"], checked["runtipiCompatibility"], checked.get("installationProtocol"))
@@ -476,8 +487,10 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
         release(bridge, source_commit, "4.12.0", False, directory / "bridge", reader)
         bridge_draft = False
     else:
-        bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge", reader)
-    target_draft = release(target, commit, "4.12.0", None if first_phase else False, directory / "target", reader)
+        bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge",
+                               reader, require_attestation=True)
+    target_draft = release(target, commit, "4.12.0", None if first_phase else False, directory / "target",
+                           reader, require_attestation=True)
     need(reader.PLAN.POLICY.version_order(bridge["tag"], target["tag"]) == -1, "The bridge must precede the target.")
     need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
          "Main changed while the OTA qualifications were being checked.")

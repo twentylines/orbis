@@ -398,6 +398,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 gate.promote(RUNS, public_run, directory / "output", directory)
                 expected_visibility = [True, None] if public_run is None else [None, False]
                 self.assertEqual([call.args[3] for call in release.call_args_list], expected_visibility)
+                self.assertTrue(all(call.kwargs["require_attestation"] for call in release.call_args_list))
                 self.assertEqual(gh.call_args.args[:3], ("release", "edit", expected))
 
     def test_resuming_after_a_lost_publication_reply_does_not_publish_twice(self):
@@ -408,7 +409,8 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             draft = {"bridge": True, "target": public_run is None}
             edits = []
 
-            def observe(identity, _commit, _base, expected, _directory, _reader):
+            def observe(identity, _commit, _base, expected, _directory, _reader, *, require_attestation):
+                self.assertTrue(require_attestation)
                 current = draft["bridge" if identity is pair["bridge"] else "target"]
                 if expected is not None:
                     self.assertIs(current, expected)
@@ -769,6 +771,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 gate.promote(runs, public_run, output, directory, approval)
                 command.assert_any_call("git", "merge-base", "--is-ancestor", "2" * 40, SOURCE)
                 self.assertEqual(release.call_args_list[0].args[:4], (pair["bridge"], "2" * 40, "4.12.0", False))
+                self.assertEqual([call.kwargs for call in release.call_args_list], [{}, {"require_attestation": True}])
                 self.assertIn("public_case=" + gate.SAME_RUNTIME_PUBLIC, output.read_text())
                 if public_run is None:
                     self.assertEqual(gh.call_args.args[:3], ("release", "edit", ENV["DRAFT_TARGET_TAG"]))
@@ -812,6 +815,51 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(gate.Refused, "Public release readback"):
                             gate.release(identity, SOURCE, "4.12.0", None, directory, reader)
+
+    def test_rehearsed_assets_without_a_verified_attestation_are_ineligible(self):
+        identity = seal("adopted-layout-updates")["target"]
+        manifest = "qualified-release-manifest.json"
+        value = {"tag": identity["tag"], "commit": SOURCE, "digest": identity["digest"],
+                 "runtipiCompatibility": "4.12.0", "image": f"ghcr.io/{gate.REPO}"}
+        body = json.dumps(value).encode()
+        identity["assets"][manifest] = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        metadata = {"tagName": identity["tag"], "isDraft": True, "isPrerelease": True,
+                    "assets": [{"name": name, "size": len(body) if name == manifest else 10, "digest": digest}
+                               for name, digest in identity["assets"].items()]}
+        reader = Mock()
+        reader.git_tag_commit.return_value = SOURCE
+        reader.PLAN.validate_manifest.side_effect = lambda raw: raw
+        publication = {"head_sha": SOURCE, "run_attempt": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "candidate"
+
+            def github(*arguments):
+                if arguments[:2] == ("release", "view"):
+                    return json.dumps(metadata)
+                self.assertEqual(arguments[:2], ("release", "download"))
+                (directory / manifest).write_bytes(body)
+
+            with patch.object(gate, "gh", side_effect=github), patch.object(gate, "workflow", return_value=publication):
+                for valid in (False, True):
+                    directory = Path(tmp) / str(valid)
+                    loader = Mock()
+                    verifier = Mock()
+                    loader.loader.exec_module.side_effect = lambda _: None
+                    if not valid:
+                        verifier.verify_published.side_effect = ValueError("missing")
+                    with (patch.object(gate, "spec_from_file_location", return_value=loader),
+                          patch.object(gate, "module_from_spec", return_value=verifier)):
+                        if valid:
+                            self.assertTrue(gate.release(identity, SOURCE, "4.12.0", True, directory, reader,
+                                                         require_attestation=True))
+                        else:
+                            with self.assertRaisesRegex(gate.Refused, "Core publisher attestation"):
+                                gate.release(identity, SOURCE, "4.12.0", True, directory, reader,
+                                             require_attestation=True)
+                    verifier.verify_published.assert_called_once_with(
+                        directory / manifest,
+                        {name: {"sha256": digest.removeprefix("sha256:")} for name, digest in identity["assets"].items()},
+                        SOURCE, str(identity["publisher"]), publication)
 
     def test_moved_main_refuses_publication_even_after_all_rehearsals_pass(self):
         reader = Mock()
