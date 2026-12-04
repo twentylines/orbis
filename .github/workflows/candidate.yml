@@ -28,8 +28,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/integration-tests.yml
 
+  source-security:
+    uses: ./.github/workflows/source-security.yml
+
   publish:
-    needs: [verify, integration]
+    needs: [verify, integration, source-security]
     runs-on: ubuntu-latest
     outputs:
       image-digest: ${{ steps.identity.outputs.digest }}

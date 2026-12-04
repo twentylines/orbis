@@ -21,6 +21,9 @@ jobs:
       - name: 'Dependency Review'
         uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
 
+  source-security:
+    uses: ./.github/workflows/source-security.yml
+
   app-migration-runtime:
     uses: ./.github/workflows/app-migration-runtime.yml
 
@@ -56,18 +59,20 @@ jobs:
   dependency-acceptance:
     name: Dependency acceptance
     if: always()
-    needs: [dependency-review, app-migration-runtime, app-update-integration, backup-and-recovery, release-image-check]
+    needs: [dependency-review, source-security, app-migration-runtime, app-update-integration, backup-and-recovery, release-image-check]
     runs-on: ubuntu-latest
     steps:
       - name: Require compatibility, migration, app update, backup and recovery
         env:
           REVIEW: ${{ needs.dependency-review.result }}
+          SOURCE: ${{ needs.source-security.result }}
           MIGRATION: ${{ needs.app-migration-runtime.result }}
           UPDATE: ${{ needs.app-update-integration.result }}
           RECOVERY: ${{ needs.backup-and-recovery.result }}
           IMAGE: ${{ needs.release-image-check.result }}
         run: |
           test "$REVIEW" = success
+          test "$SOURCE" = success
           test "$MIGRATION" = success
           test "$UPDATE" = success
           test "$RECOVERY" = success

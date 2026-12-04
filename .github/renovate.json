@@ -27,6 +27,13 @@
   "customManagers": [
     {
       "customType": "regex",
+      "managerFilePatterns": ["/^\\.github\\/scripts\\/orbis-source-security\\.sh$/"],
+      "matchStrings": ["image=\"(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>v[0-9][^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "managerFilePatterns": ["/^Dockerfile(?:\\.dev)?$/"],
       "matchStrings": ["ARG BUN_IMAGE=\"oven/bun:(?<currentValue>[^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
       "depNameTemplate": "oven/bun",

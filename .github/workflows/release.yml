@@ -71,8 +71,11 @@ jobs:
     needs: metadata
     uses: ./.github/workflows/integration-tests.yml
 
+  source-security:
+    uses: ./.github/workflows/source-security.yml
+
   publish:
-    needs: [metadata, verify, integration]
+    needs: [metadata, verify, integration, source-security]
     runs-on: ubuntu-latest
     permissions:
       contents: write
