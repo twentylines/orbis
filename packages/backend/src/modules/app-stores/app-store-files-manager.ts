@@ -4,7 +4,8 @@ import { readAppPackageAsset } from '@/modules/app-stores/app-package-links';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { loadUmbrelPackage, materializeUmbrelPackage } from '@/modules/app-stores/umbrel-package';
+import git from 'isomorphic-git';
+import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
 import { withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -17,7 +18,11 @@ import { appInfoSchema, convertLegacyToYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 
+type UmbrelMetadata = Pick<Awaited<ReturnType<typeof loadUmbrelPackage>>, 'info' | 'compose'>;
+
 export class AppStoreFilesManager {
+  private readonly umbrelMetadata = new Map<AppUrn, { revision: string; metadata: UmbrelMetadata }>();
+
   constructor(
     private readonly configuration: ConfigurationService,
     private readonly filesystem: FilesystemService,
@@ -53,20 +58,49 @@ export class AppStoreFilesManager {
     return path.join(this.getRepoRoot(), appName);
   }
 
-  private async readUmbrelPackage(appUrn: AppUrn, directory: string, retainAssets = true) {
+  private async umbrelTranslationInputs(appUrn: AppUrn) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const previousPath = path.join(appInstalledDir, 'config.json');
     const previous = (await this.filesystem.isFile(previousPath))
       ? await this.filesystem.readJsonFile<{ catalog_revision?: string; tipi_version?: number }>(previousPath)
       : null;
     const official = /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '');
-    return loadUmbrelPackage(directory, appUrn, previous ?? undefined, official, { retainAssets });
+    return { previous: previous ?? undefined, official };
+  }
+
+  private async readUmbrelPackage(appUrn: AppUrn, directory: string) {
+    const { previous, official } = await this.umbrelTranslationInputs(appUrn);
+    return loadUmbrelPackage(directory, appUrn, previous, official);
+  }
+
+  private async umbrelRepositoryIdentity(repository: string, directory: string) {
+    if (!path.resolve(directory).startsWith(repository + path.sep)) return;
+    const head = await git.resolveRef({ fs, dir: repository, ref: 'HEAD' }).catch(() => undefined);
+    if (!head) return;
+    const source = await umbrelMetadataIdentity(directory);
+    if (source) return `${head}:${source}`;
   }
 
   private getUmbrelMetadata(appUrn: AppUrn, directory: string) {
-    return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
-      const { info, compose } = await this.readUmbrelPackage(appUrn, directory, false);
-      return { info, compose };
+    const repository = path.resolve(this.getRepoRoot());
+    return withAppRepositoryCustody(repository, async () => {
+      const { previous, official } = await this.umbrelTranslationInputs(appUrn);
+      const identity = await this.umbrelRepositoryIdentity(repository, directory);
+      const revision = JSON.stringify([identity, previous?.catalog_revision, previous?.tipi_version, official]);
+      const cached = this.umbrelMetadata.get(appUrn);
+      if (identity && cached?.revision === revision) return structuredClone(cached.metadata);
+
+      const { info, compose } = await loadUmbrelPackage(directory, appUrn, previous, official, { retainAssets: false });
+      const metadata = { info, compose };
+      this.umbrelMetadata.delete(appUrn);
+      if (identity && info.available && identity === (await this.umbrelRepositoryIdentity(repository, directory))) {
+        this.umbrelMetadata.set(appUrn, { revision, metadata: structuredClone(metadata) });
+        if (this.umbrelMetadata.size > 256) {
+          const oldest = this.umbrelMetadata.keys().next().value;
+          if (oldest) this.umbrelMetadata.delete(oldest);
+        }
+      }
+      return metadata;
     });
   }
 

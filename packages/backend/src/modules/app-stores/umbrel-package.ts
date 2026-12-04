@@ -26,6 +26,61 @@ export async function readUmbrelFile(file: string, limit: number): Promise<Buffe
   }
 }
 
+async function visitUmbrelAssets(
+  directory: string,
+  issues: string[],
+  visit: (relative: string, limit: number, stat?: fs.BigIntStats) => Promise<number>,
+) {
+  let total = 0;
+  let entries = 0;
+  const walk = async (relative: string, depth: number) => {
+    if (depth > 20) throw new Error('Umbrel package directory nesting exceeds its limit.');
+    const names = (await fs.promises.readdir(path.join(directory, relative))).sort();
+    for (const name of names) {
+      if (++entries > 2000) throw new Error('Umbrel package has too many files.');
+      if (/[\0\r\n]/.test(name)) throw new Error('Invalid Umbrel package filename.');
+      const rel = path.join(relative, name);
+      const absolute = path.join(directory, rel);
+      const stat = await fs.promises.lstat(absolute, { bigint: true });
+      if (stat.isDirectory()) await walk(rel, depth + 1);
+      else if (stat.isFile()) {
+        if (name.endsWith('.template')) throw new Error('Umbrel data templates require platform integration.');
+        total += await visit(rel, Math.min(4 * 1024 * 1024, UMBREL_ASSET_LIMIT - total), stat);
+      } else throw new Error('Umbrel package contains symbolic links or special files.');
+    }
+  };
+  const top = await fs.promises.readdir(directory);
+  if (top.some((name) => name === 'exports.sh' || name === 'hooks' || name.endsWith('.sh')))
+    issues.push('Umbrel lifecycle hooks or dependency exports require platform integration.');
+  if (top.includes('data')) {
+    if (!(await fs.promises.lstat(path.join(directory, 'data'))).isDirectory()) throw new Error('Invalid Umbrel data directory.');
+    await walk('data', 0);
+  }
+  for (const icon of ['icon.svg', 'icon.png', 'icon.jpg']) {
+    if (top.includes(icon)) await visit(icon, 1024 * 1024);
+  }
+}
+
+export async function umbrelMetadataIdentity(directory: string) {
+  try {
+    if (!(await fs.promises.lstat(directory)).isDirectory()) return;
+    const digest = crypto.createHash('sha256');
+    const record = async (relative: string, limit: number, observed?: fs.BigIntStats) => {
+      const stat = observed ?? (await fs.promises.lstat(path.join(directory, relative), { bigint: true }));
+      if (!stat.isFile() || stat.size > BigInt(limit)) throw new Error('Umbrel metadata source cannot be reused.');
+      digest.update([relative, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('\0')).update('\0');
+      return Number(stat.size);
+    };
+    await record('umbrel-app.yml', UMBREL_TEXT_LIMIT);
+    await record('docker-compose.yml', UMBREL_TEXT_LIMIT);
+    const issues: string[] = [];
+    await visitUmbrelAssets(directory, issues, record);
+    if (!issues.length) return digest.digest('hex');
+  } catch {
+    // A changed or unsupported tree goes through the full reader and its usual compatibility checks.
+  }
+}
+
 export async function loadUmbrelPackage(
   directory: string,
   urn: AppUrn,
@@ -39,41 +94,13 @@ export async function loadUmbrelPackage(
   const assets = new Map<string, Buffer>();
   const issues: string[] = [];
   const digest = crypto.createHash('sha256');
-  let total = 0;
-  let entries = 0;
-  const walk = async (relative: string, depth: number) => {
-    if (depth > 20) throw new Error('Umbrel package directory nesting exceeds its limit.');
-    const names = (await fs.promises.readdir(path.join(directory, relative))).sort();
-    for (const name of names) {
-      if (++entries > 2000) throw new Error('Umbrel package has too many files.');
-      if (/[\0\r\n]/.test(name)) throw new Error('Invalid Umbrel package filename.');
-      const rel = path.join(relative, name);
-      const absolute = path.join(directory, rel);
-      const stat = await fs.promises.lstat(absolute);
-      if (stat.isDirectory()) await walk(rel, depth + 1);
-      else if (stat.isFile()) {
-        if (name.endsWith('.template')) throw new Error('Umbrel data templates require platform integration.');
-        const data = await readUmbrelFile(absolute, Math.min(4 * 1024 * 1024, UMBREL_ASSET_LIMIT - total));
-        total += data.length;
-        digest.update(rel).update('\0').update(data).update('\0');
-        if (retainAssets) assets.set(rel, data);
-      } else throw new Error('Umbrel package contains symbolic links or special files.');
-    }
-  };
   try {
-    const top = await fs.promises.readdir(directory);
-    if (top.some((name) => name === 'exports.sh' || name === 'hooks' || name.endsWith('.sh')))
-      issues.push('Umbrel lifecycle hooks or dependency exports require platform integration.');
-    if (top.includes('data')) {
-      if (!(await fs.promises.lstat(path.join(directory, 'data'))).isDirectory()) throw new Error('Invalid Umbrel data directory.');
-      await walk('data', 0);
-    }
-    for (const icon of ['icon.svg', 'icon.png', 'icon.jpg'])
-      if (top.includes(icon)) {
-        const bytes = await readUmbrelFile(path.join(directory, icon), 1024 * 1024);
-        digest.update(icon).update('\0').update(bytes);
-        if (retainAssets) assets.set(icon, bytes);
-      }
+    await visitUmbrelAssets(directory, issues, async (relative, limit) => {
+      const bytes = await readUmbrelFile(path.join(directory, relative), limit);
+      digest.update(relative).update('\0').update(bytes).update('\0');
+      if (retainAssets) assets.set(relative, bytes);
+      return bytes.length;
+    });
   } catch (error) {
     issues.push(error instanceof Error ? error.message : 'Invalid Umbrel package assets.');
   }

@@ -236,6 +236,54 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     expect(await fs.promises.readFile(refPath, 'utf8')).toBe(newSha);
   });
 
+  it('serves retained package reads during a slow fetch and waits for those reads before checkout', async () => {
+    await writeCheckout(repoPath);
+    const fetching = deferred();
+    const allowFetch = deferred();
+    const reading = deferred();
+    const allowRead = deferred();
+    git.fetch.mockImplementation(async () => {
+      fetching.resolve();
+      await allowFetch.promise;
+      return { fetchHead: newSha };
+    });
+    const resolvedTarget = deferred();
+    git.resolveRef.mockImplementation(async ({ ref }: { ref: string }) => {
+      if (ref === 'origin/main') {
+        resolvedTarget.resolve();
+        return newSha;
+      }
+      return oldSha;
+    });
+    const refresh = helpers.pullRepo(repoUrl, slug);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await fetching.promise;
+    const read = withAppRepositoryCustody(repoPath, async () => {
+      reading.resolve();
+      await allowRead.promise;
+      return fs.promises.readFile(configPath, 'utf8');
+    });
+    try {
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('A retained package read waited for its remote repository.')), 1000);
+      });
+      await Promise.race([reading.promise, deadline]);
+      allowFetch.resolve();
+      await resolvedTarget.promise;
+      expect(git.branch).not.toHaveBeenCalled();
+      expect(git.checkout).not.toHaveBeenCalled();
+      allowRead.resolve();
+      expect(await read).toBe(oldConfig);
+      expect((await refresh).success).toBe(true);
+      expect(git.checkout).toHaveBeenCalledOnce();
+    } finally {
+      clearTimeout(timer);
+      allowFetch.resolve();
+      allowRead.resolve();
+      await Promise.all([refresh, read]);
+    }
+  });
+
   it('restores the previous branch and catalogue after a checkout partially fails', async () => {
     await writeCheckout(repoPath);
     git.branch.mockImplementation(async ({ object }: { object: string }) => {

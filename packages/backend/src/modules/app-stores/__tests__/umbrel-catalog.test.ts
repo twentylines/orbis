@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import git from 'isomorphic-git';
 import { DATA_DIR, APP_DATA_DIR, APP_DIR } from '@/common/constants';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { AppStore } from '@/core/database/drizzle/types';
@@ -322,6 +323,51 @@ describe('Umbrel catalog integration', () => {
     }
     expect((await store.getAppInfoFromAppStore(urn))?.description).toBe(details);
     expect(await store.getAppInfoFromAppStore(urn, { includeDescription: false })).toEqual({ ...captured.info, description: '' });
+  });
+
+  it('reuses verified bytes for a catalogue preview and still captures fresh assets for installs and changed revisions', async () => {
+    const { store, installed, repository } = managers();
+    await packageFiles(repository);
+    const dir = path.dirname(repository);
+    const asset = path.join(repository, 'data', 'initial.txt');
+    const bytes = 'a'.repeat(2 * 1024 * 1024);
+    const author = { name: 'Test author', email: 'fixture@example.invalid' };
+    await write(asset, bytes);
+    await git.init({ fs, dir, defaultBranch: 'main' });
+    await git.add({ fs, dir, filepath: path.basename(repository) });
+    await git.commit({ fs, dir, author, message: 'Add verified catalogue package' });
+
+    const open = vi.spyOn(fs.promises, 'open');
+    const assetReads = () => open.mock.calls.filter(([file]) => file === asset).length;
+    try {
+      const preview = await store.getAppInfoFromAppStore(urn, { includeDescription: false });
+      expect(preview?.available).toBe(true);
+      expect(assetReads()).toBe(1);
+      expect(await store.getAppInfoFromAppStore(urn, { includeDescription: false })).toEqual(preview);
+      expect(assetReads()).toBe(1);
+
+      await write(path.join(dir, 'README.md'), 'New repository revision');
+      await git.add({ fs, dir, filepath: 'README.md' });
+      await git.commit({ fs, dir, author, message: 'Update catalogue checkout' });
+      const readsAfterCommit = assetReads();
+      expect(await store.getAppInfoFromAppStore(urn, { includeDescription: false })).toEqual(preview);
+      expect(assetReads()).toBe(readsAfterCommit + 1);
+
+      await store.copyAppFromRepoToInstalled(urn);
+      expect(assetReads()).toBe(readsAfterCommit + 2);
+      const installedPath = path.join(installed.getAppPaths(urn).appInstalledDir, 'data', 'initial.txt');
+      expect(await fs.promises.readFile(installedPath, 'utf8')).toBe(bytes);
+      await store.getAppUpdateInfo(urn);
+      const warmReads = assetReads();
+      const replacement = path.join(repository, 'new-data.txt');
+      await write(replacement, 'b'.repeat(bytes.length));
+      await fs.promises.rename(replacement, asset);
+      expect((await store.getAppUpdateInfo(urn)).latestVersion).toBe(2);
+      expect(assetReads()).toBe(warmReads + 1);
+      expect(await fs.promises.readFile(installedPath, 'utf8')).toBe(bytes);
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('detects root catalogs and installs Orbis config/Compose/data while preserving source and revisions', async () => {

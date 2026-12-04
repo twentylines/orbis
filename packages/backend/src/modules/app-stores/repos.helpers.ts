@@ -7,7 +7,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
 import git from 'isomorphic-git';
 import { withGitHttp } from './git-http';
-import { withAppRepositoryCustody } from './app-store-lock';
+import { withAppRepositoryCustody, withAppRepositoryWriter } from './app-store-lock';
 
 @Injectable()
 export class ReposHelpers {
@@ -17,9 +17,9 @@ export class ReposHelpers {
     private readonly filesystem: FilesystemService,
   ) {}
 
-  private async withRepoLock<T>(id: string, operation: () => Promise<T>): Promise<T> {
+  private repoPath(id: string) {
     const { dataDir } = this.configuration.get('directories');
-    return withAppRepositoryCustody(path.resolve(dataDir, 'repos', id), operation);
+    return path.resolve(dataDir, 'repos', id);
   }
 
   /**
@@ -81,7 +81,7 @@ export class ReposHelpers {
    * @param {string} url
    */
   public async cloneRepo(url: string, id: string) {
-    return this.withRepoLock(id, () => this.cloneRepoUnlocked(url, id));
+    return withAppRepositoryWriter(this.repoPath(id), () => this.cloneRepoUnlocked(url, id));
   }
 
   private async cloneRepoUnlocked(url: string, id: string) {
@@ -121,7 +121,7 @@ export class ReposHelpers {
         }),
       );
 
-      await fs.promises.rename(stagingPath, repoPath);
+      await withAppRepositoryCustody(path.resolve(repoPath), () => fs.promises.rename(clonePath, repoPath));
       stagingPath = undefined;
 
       this.logger.info(`Cloned repo ${repoUrl} to ${repoPath}`);
@@ -139,7 +139,7 @@ export class ReposHelpers {
    * @param {string} repoUrl
    */
   public async pullRepo(repoUrl: string, slug: string) {
-    return this.withRepoLock(slug, () => this.pullRepoUnlocked(repoUrl, slug));
+    return withAppRepositoryWriter(this.repoPath(slug), () => this.pullRepoUnlocked(repoUrl, slug));
   }
 
   private async pullRepoUnlocked(repoUrl: string, slug: string) {
@@ -189,14 +189,19 @@ export class ReposHelpers {
         ref: remoteBranchRef,
       });
       this.logger.debug('Target SHA:', targetSha);
-      try {
-        await git.branch({ fs, dir: repoPath, ref: currentBranch, object: targetSha, force: true });
-        await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
-      } catch (error) {
-        await git.branch({ fs, dir: repoPath, ref: currentBranch, object: previousSha, force: true });
-        await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
-        throw error;
-      }
+      await withAppRepositoryCustody(path.resolve(repoPath), async () => {
+        const activeBranch = await git.currentBranch({ fs, dir: repoPath, fullname: false });
+        const activeSha = await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+        if (activeBranch !== currentBranch || activeSha !== previousSha) throw new Error('The retained app catalogue changed during fetch.');
+        try {
+          await git.branch({ fs, dir: repoPath, ref: currentBranch, object: targetSha, force: true });
+          await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+        } catch (error) {
+          await git.branch({ fs, dir: repoPath, ref: currentBranch, object: previousSha, force: true });
+          await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+          throw error;
+        }
+      });
 
       this.logger.debug(`Pulled repo ${repoUrl} to ${repoPath}`);
       return { success: true, message: '' };
@@ -209,7 +214,8 @@ export class ReposHelpers {
    * Given a repo id, delete it from the repos folder
    */
   public async deleteRepo(id: string) {
-    return this.withRepoLock(id, () => this.deleteRepoUnlocked(id));
+    const repository = this.repoPath(id);
+    return withAppRepositoryWriter(repository, () => withAppRepositoryCustody(repository, () => this.deleteRepoUnlocked(id)));
   }
 
   private async deleteRepoUnlocked(id: string) {
