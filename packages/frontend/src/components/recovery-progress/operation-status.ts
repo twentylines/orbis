@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export type OperationStatus = {
   state: 'idle' | 'restoring' | 'updating' | 'downgrading' | 'resetting' | 'recovery' | 'checking';
   operation?: 'restore' | 'update' | 'downgrade';
@@ -55,7 +56,7 @@ export function parseOperationStatus(value: unknown): OperationStatus {
   return record as OperationStatus;
 }
 export type OperationStatusTransport = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
-export async function readOperationStatus(signal?: AbortSignal, transport: OperationStatusTransport = fetch): Promise<OperationSnapshot> {
+export async function readOperationStatus(signal?: AbortSignal, transport: OperationStatusTransport = dashboardFetch): Promise<OperationSnapshot> {
   const response = await transport('/api/system/operation-status?client=1', {
     credentials: 'same-origin',
     cache: 'no-store',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 import { digestCapturedPreview } from './historical-preview-task';
 import {
@@ -124,7 +125,7 @@ export async function boundedBody(response: Response, limit: number): Promise<Ui
 }
 async function request(path: string, method: 'GET' | 'POST' | 'PUT', body: unknown, signal: AbortSignal) {
   signal.throwIfAborted();
-  const response = await fetch(`${root}${path}`, {
+  const response = await dashboardFetch(`${root}${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -336,7 +337,7 @@ export async function readHistoricalWallpaper(point: TimeMachinePoint, signal: A
   if (!path || !preview?.available || !preview.wallpaperAsset.available || !timeMachineHashSchema.allows(preview.wallpaperAsset.identity))
     throw new Error('No historical wallpaper was captured.');
   const asset = preview.wallpaperAsset;
-  const response = await fetch(path, {
+  const response = await dashboardFetch(path, {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

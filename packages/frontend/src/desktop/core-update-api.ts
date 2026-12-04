@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 
 export type ReleaseCompatibility = {
@@ -10,7 +11,7 @@ export type ReleaseCompatibility = {
 };
 
 export async function hostRequest<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/host-updates/${path}`, {
+  const response = await dashboardFetch(`/api/host-updates/${path}`, {
     method: body ? 'POST' : 'GET',
     credentials: 'same-origin',
     headers: body ? { 'Content-Type': 'application/json' } : undefined,

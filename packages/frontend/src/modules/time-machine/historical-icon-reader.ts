@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { timeMachineIdSchema, type TimeMachinePoint } from '@runtipi/common/schemas/time-machine';
 import { historicalIconLimits, historicalIconsAssetSchema } from '@runtipi/common/schemas/time-machine-icons';
 import { decodeCapturedIcons } from './historical-preview-task';
@@ -8,7 +9,7 @@ export async function readHistoricalAppIcons(point: TimeMachinePoint, signal: Ab
   if (point.status !== 'sealed' || !timeMachineIdSchema.allows(point.id)) throw fail();
   historicalIconsAssetSchema.assert(asset);
   signal.throwIfAborted();
-  const response = await fetch(`/api/system-backups/time-machine/points/${point.id}/icons/${asset.identity}`, {
+  const response = await dashboardFetch(`/api/system-backups/time-machine/points/${point.id}/icons/${asset.identity}`, {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

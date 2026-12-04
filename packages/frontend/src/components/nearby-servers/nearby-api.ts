@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 
 const nic = type({ id: 'string', address: 'string', prefixLength: 'number' });
@@ -93,7 +94,7 @@ export function parseNearby(value: unknown, kind: 'interfaces' | 'scan') {
 }
 
 async function request(action: 'interfaces' | 'scan' | 'advertise' | 'disable', body?: object, signal?: AbortSignal) {
-  const response = await fetch(`/api/nearby-discovery/${action}`, {
+  const response = await dashboardFetch(`/api/nearby-discovery/${action}`, {
     method: body === undefined ? 'GET' : 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

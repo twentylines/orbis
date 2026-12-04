@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useEffect } from 'react';
 import { useWindowVisible } from './window-visibility';
 
@@ -12,7 +13,7 @@ export function useBrowserPresence(needed: boolean) {
       if (stopped) return;
       request = new AbortController();
       try {
-        const response = await fetch('/api/monitoring/presence', {
+        const response = await dashboardFetch('/api/monitoring/presence', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },

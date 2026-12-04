@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useUserContext } from '@/context/user-context';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import {
@@ -23,7 +24,7 @@ type AppearanceChange = { expectedRevision: number; selection: FrameworkThemePre
 
 export async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
   if (change && !frameworkSelectionUpdateSchema.allows(change)) throw new Error('Choose a supported workspace appearance.');
-  const response = await fetch('/api/theme-framework/appearance', {
+  const response = await dashboardFetch('/api/theme-framework/appearance', {
     method: change ? 'PUT' : 'GET',
     credentials: 'same-origin',
     cache: 'no-store',

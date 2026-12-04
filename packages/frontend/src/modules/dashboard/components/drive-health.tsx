@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -72,7 +73,7 @@ export function DriveHealthView() {
   const query = useQuery<DriveHealthSample>({
     queryKey: ['drive-health', path],
     queryFn: async ({ signal }) => {
-      const response = await fetch(path, { credentials: 'include', signal });
+      const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('Drive health could not be loaded.');
       return response.json();
     },

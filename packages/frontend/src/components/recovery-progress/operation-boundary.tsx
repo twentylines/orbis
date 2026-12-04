@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
@@ -83,7 +84,10 @@ async function readCoreStatus(signal: AbortSignal) {
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
   };
-  const [statusResponse, buildResponse] = await Promise.all([fetch('/api/host-updates/status', options), fetch('/api/system/build', options)]);
+  const [statusResponse, buildResponse] = await Promise.all([
+    dashboardFetch('/api/host-updates/status', options),
+    dashboardFetch('/api/system/build', options),
+  ]);
   if ([statusResponse.status, buildResponse.status].some((status) => status === 401 || status === 403)) throw new OperationSessionUnavailable();
   if (!statusResponse.ok || !buildResponse.ok) throw new Error('Operation status is unavailable.');
   const status: CoreUpdateStatus = await statusResponse.json();
@@ -94,7 +98,7 @@ async function readCoreStatus(signal: AbortSignal) {
 }
 async function normalControllerReady(signal: AbortSignal) {
   try {
-    const response = await fetch('/api/health', {
+    const response = await dashboardFetch('/api/health', {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
 import { useQuery } from '@tanstack/react-query';
 import { useWindowVisible } from './window-visibility';
@@ -11,7 +12,7 @@ export const useContainerTelemetry = (view: 'health' | 'metrics' = 'metrics', en
     enabled: visible && enabled,
     queryKey: [...containerTelemetryKey, path],
     queryFn: async ({ signal }) => {
-      const response = await fetch(path, { credentials: 'include', signal });
+      const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('Docker telemetry is unavailable');
       return response.json();
     },

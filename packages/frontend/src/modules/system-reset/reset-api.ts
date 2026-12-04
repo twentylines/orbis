@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
@@ -38,7 +39,7 @@ export function resetPayload(accounts: ResetAccounts, confirmation: string, proo
   return { accounts, confirmation: 'RESET ORBIS', ...proof };
 }
 async function request(path: '' | '/recover' | '/passkey-options', body: unknown, signal: AbortSignal) {
-  const response = await fetch(`/api/system-reset${path}`, {
+  const response = await dashboardFetch(`/api/system-reset${path}`, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { OrbisReleaseChannel, OrbisReleaseChannelStatus } from '@runtipi/common/schemas/orbis-release-channel';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
@@ -70,7 +71,7 @@ export function releaseChannelErrorMessage(error: unknown, fallback: string): st
 }
 
 async function request<T>(path: string, method: 'POST' | 'PUT', body: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/host-updates/${path}`, {
+  const response = await dashboardFetch(`/api/host-updates/${path}`, {
     method,
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -96,7 +97,7 @@ export const orbisReleaseChannelsOptions = () =>
   queryOptions({
     queryKey: ['orbis-release-channels'],
     queryFn: async ({ signal }): Promise<OrbisReleaseChannelStatus> => {
-      const response = await fetch('/api/system/orbis-release-channels', {
+      const response = await dashboardFetch('/api/system/orbis-release-channels', {
         credentials: 'same-origin',
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });

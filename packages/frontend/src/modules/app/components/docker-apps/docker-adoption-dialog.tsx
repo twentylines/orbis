@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DockerApp } from '@runtipi/common/schemas';
@@ -30,7 +31,7 @@ function loadTarget(id: string): PreparedApp | null {
 }
 
 async function adoptionRequest<T>(id: string, action: 'status' | 'prepare' | 'review' | 'apply' | 'cancel', input?: object): Promise<T> {
-  const response = await fetch(`/api/docker-apps/${id}/adoption/${action}`, {
+  const response = await dashboardFetch(`/api/docker-apps/${id}/adoption/${action}`, {
     method: input ? 'POST' : 'GET',
     credentials: 'include',
     cache: 'no-store',

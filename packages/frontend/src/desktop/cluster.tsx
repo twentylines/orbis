@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -38,7 +39,7 @@ export type ClusterContextValue = {
 export const clusterQueryKey = ['orbis-cluster'] as const;
 
 export async function clusterRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`/api/cluster${path}`, {
+  const response = await dashboardFetch(`/api/cluster${path}`, {
     method,
     credentials: 'include',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { advanceCoreUpdate, coreUpdatePhaseMessage, validCoreUpdate, type CoreUpdateWatch } from './core-update-state';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
 
@@ -65,7 +66,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
 }
 
 export async function readCoreOperationProgress(signal?: AbortSignal): Promise<CoreOperationProgress> {
-  const response = await fetch('/api/system/core-update-progress', {
+  const response = await dashboardFetch('/api/system/core-update-progress', {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

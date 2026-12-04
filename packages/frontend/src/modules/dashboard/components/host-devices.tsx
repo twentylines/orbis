@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
@@ -32,7 +33,7 @@ function HistoryButton({ kind, name, onHistory }: { kind: 'network' | 'disk'; na
 }
 
 async function loadHostDevices(signal: AbortSignal, path: string): Promise<HostTelemetry> {
-  const response = await fetch(path, { credentials: 'include', signal });
+  const response = await dashboardFetch(path, { credentials: 'include', signal });
   if (!response.ok) throw new Error('Unable to read host devices');
   return response.json();
 }

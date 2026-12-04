@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { confirmedSourceCertificate, type SourceCertificate } from './source-certificate';
@@ -88,7 +89,7 @@ export function sourceOrigin(value: string) {
   return url.origin;
 }
 async function request(path: string, method: 'GET' | 'POST', body: unknown, signal?: AbortSignal) {
-  const response = await fetch(transferEndpoint(path), {
+  const response = await dashboardFetch(transferEndpoint(path), {
     method,
     credentials: 'same-origin',
     cache: 'no-store',

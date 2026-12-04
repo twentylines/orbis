@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
@@ -9,7 +10,7 @@ import { resourceBytes } from '@/components/container-resources/container-resour
 import './host-processes.css';
 
 async function loadProcesses(signal: AbortSignal, path: string): Promise<HostProcesses> {
-  const response = await fetch(path, { credentials: 'include', signal });
+  const response = await dashboardFetch(path, { credentials: 'include', signal });
   if (!response.ok) throw new Error('Unable to read host processes');
   return response.json();
 }

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 
 const states = ['unknown', 'healthy', 'unavailable', 'updating', 'recovering'] as const;
@@ -44,7 +45,7 @@ export async function readSentinelJson(
   signal: AbortSignal,
   maxBytes = 4096,
 ): Promise<unknown> {
-  const response = await fetch(endpoint, {
+  const response = await dashboardFetch(endpoint, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',

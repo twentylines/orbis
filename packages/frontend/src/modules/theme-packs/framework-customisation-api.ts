@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import {
   frameworkSettingsMatch,
@@ -20,7 +21,7 @@ export async function frameworkCustomisationRequest(
   update?: { expectedRevision: number; values: FrameworkSettingValues },
 ): Promise<FrameworkCustomisationSnapshot> {
   if (!frameworkThemeReferenceSchema.allows(theme)) throw new Error('Choose a valid theme version.');
-  const response = await fetch(`/api/theme-framework/installed/${theme.id}/${theme.version}/settings`, {
+  const response = await dashboardFetch(`/api/theme-framework/installed/${theme.id}/${theme.version}/settings`, {
     method: update ? 'PUT' : 'GET',
     credentials: 'same-origin',
     redirect: 'error',

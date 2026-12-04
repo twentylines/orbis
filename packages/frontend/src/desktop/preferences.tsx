@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useThemePack } from '@/modules/theme-packs/use-theme-pack';
 import { applyThemePackRuntime, themePackAppearance } from '@/modules/theme-packs/theme-pack-runtime';
@@ -524,7 +525,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     setLoadError(false);
     Promise.all(
       ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
-        const response = await fetch(url, {
+        const response = await dashboardFetch(url, {
           credentials: 'include',
           cache: 'no-store',
           signal: AbortSignal.any([controller.signal, sessionAbortSignal]),
@@ -595,7 +596,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       try {
         const [value, setup] = await Promise.all(
           ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
-            const response = await fetch(url, {
+            const response = await dashboardFetch(url, {
               credentials: 'include',
               cache: 'no-store',
               signal: AbortSignal.any([controller.signal, sessionAbortSignal, AbortSignal.timeout(10_000)]),
@@ -712,7 +713,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const save = async () => {
         if (superseded || !canSave() || saveRevision !== revision.current || generation !== resetGeneration.current) return;
         try {
-          const response = await fetch('/api/desktop-preferences', {
+          const response = await dashboardFetch('/api/desktop-preferences', {
             method: 'PUT',
             credentials: 'include',
             keepalive: true,
@@ -765,7 +766,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const value = makePatch(baseline);
       const next = { ...baseline, ...value };
       if (!isPreferences(next)) throw new Error('Invalid settings. Try again.');
-      const response = await fetch('/api/desktop-preferences', {
+      const response = await dashboardFetch('/api/desktop-preferences', {
         method: 'PUT',
         credentials: 'include',
         signal: requestSignal(),
@@ -858,7 +859,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     const save = async () => {
       if (!canSave()) throw new Error('Your session changed. Reload your settings before saving.');
       if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
-      const saved = await fetch('/api/desktop-preferences', {
+      const saved = await dashboardFetch('/api/desktop-preferences', {
         method: 'PUT',
         credentials: 'include',
         signal: requestSignal(),
@@ -871,7 +872,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const captureCompletedSetup = capture ? await capture() : false;
       if (!isCurrentSession()) throw new Error('Your session changed. Reload your settings before saving.');
       if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
-      const completed = await fetch('/api/desktop-preferences/onboarding', {
+      const completed = await dashboardFetch('/api/desktop-preferences/onboarding', {
         method: captureCompletedSetup ? 'GET' : 'POST',
         credentials: 'include',
         signal: requestSignal(),

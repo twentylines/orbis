@@ -1,10 +1,11 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { themePackSnapshotSchema, type ThemePackSnapshot, type ThemePackReference } from '@runtipi/common/schemas/theme-pack';
 
 export const themePacksChanged = 'orbis-theme-packs-changed';
 export async function themePacksRequest(action = '', method = 'GET', body?: unknown, signal?: AbortSignal): Promise<ThemePackSnapshot> {
   if (action !== '' && !/^\/(?:install|selection|[a-z][a-z0-9-]{2,47}(?:\/(?:update|rollback))?)$/.test(action))
     throw new Error('Invalid theme action.');
-  const response = await fetch(`/api/theme-packs${action}`, {
+  const response = await dashboardFetch(`/api/theme-packs${action}`, {
     method,
     credentials: 'same-origin',
     cache: 'no-store',

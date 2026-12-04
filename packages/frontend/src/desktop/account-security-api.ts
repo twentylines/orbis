@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { accountSecuritySchema, accountSecurityUpdateSchema } from '@runtipi/common/schemas/account-security';
 import { type } from 'arktype';
 import { boundedBody } from '@/modules/time-machine/time-machine-api';
@@ -5,7 +6,7 @@ import type { BackupCredentials } from '@/modules/system-backups/backup-api';
 
 export const accountSecurityKey = (ownerId: number) => ['account-security', ownerId];
 async function request(method: 'GET' | 'PUT', signal: AbortSignal, body?: unknown) {
-  const response = await fetch('/api/account-security', {
+  const response = await dashboardFetch('/api/account-security', {
     method,
     credentials: 'same-origin',
     cache: 'no-store',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -193,7 +194,7 @@ function HostDeviceHistoryView({
   const query = useQuery<HostDeviceHistory>({
     queryKey: historyQueryKey(basePath, range, device),
     queryFn: async ({ signal }) => {
-      const response = await fetch(path, {
+      const response = await dashboardFetch(path, {
         credentials: 'include',
         signal,
       });

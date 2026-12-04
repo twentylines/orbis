@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 const identifier = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?![\s\S])/;
 const phases = ['planned', 'accepted', 'stopping', 'held', 'return-accepted', 'returning', 'complete', 'cancelled'] as const;
 
@@ -51,7 +52,7 @@ async function request(action: 'plan' | 'apply' | 'status', portalUrl: string, s
   if (action !== 'plan' && (!planId || !identifier.test(planId))) throw new ControllerHandoffError();
   const status = action === 'status';
   const endpoint = status ? `${planId}/status` : action;
-  const response = await fetch(`/api/system/sentinel/controller-handoff/${endpoint}`, {
+  const response = await dashboardFetch(`/api/system/sentinel/controller-handoff/${endpoint}`, {
     method: status ? 'GET' : 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

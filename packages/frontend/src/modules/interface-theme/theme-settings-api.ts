@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { interfaceThemeIdentitySchema, interfaceThemeSettingsEntryAllows } from '@runtipi/common/schemas/interface-theme';
 import { builtinInterfaceTheme, legacyThemeVersions, registeredInterfaceTheme } from '@runtipi/common/schemas/interface-theme-registry';
 import { resolveInterfaceThemeSettings, type ResolvedInterfaceThemeSettings } from '@runtipi/common/schemas/interface-theme-resolution';
@@ -69,7 +70,9 @@ export interface ThemeSettingsClient {
   update(value: ThemeSettingsUpdate, signal?: AbortSignal): Promise<ThemeSettingsSnapshot>;
 }
 
-export function createThemeSettingsClient(fetcher: typeof fetch = fetch): ThemeSettingsClient {
+export function createThemeSettingsClient(
+  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = dashboardFetch,
+): ThemeSettingsClient {
   const request = async (method: 'GET' | 'PUT' | 'POST', body?: unknown, signal?: AbortSignal) => {
     const response = await fetcher(`/api/theme-settings${method === 'POST' ? '/migrate' : ''}`, {
       method,

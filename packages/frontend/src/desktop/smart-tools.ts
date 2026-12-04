@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { SmartToolsPlan } from '@runtipi/common/schemas/drive-health';
 
 export type SmartToolsJob = {
@@ -21,7 +22,7 @@ export async function smartToolsRequest<T>(
   action: 'plan' | 'apply' | 'status',
   payload: Record<string, unknown>,
   serverId?: string | null,
-  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  request: (url: string, init: RequestInit) => Promise<Response> = dashboardFetch,
 ): Promise<T> {
   const status = action === 'status';
   const response = await request(

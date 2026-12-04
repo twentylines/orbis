@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ClusterContext } from './cluster-context';
@@ -129,7 +130,7 @@ export function usePairedPlatformAccess(needed: boolean) {
     queryKey: [pairedPlatformAccessKey, dashboardUrl, current?.id, peers.map(({ id, url, certificateSha256 }) => [id, url, certificateSha256])],
     queryFn: async ({ signal }): Promise<unknown> => {
       const combined = AbortSignal.any([signal, ...(sessionSignal ? [sessionSignal] : []), AbortSignal.timeout(16_000)]);
-      const response = await fetch('/api/cluster/platform-access/apps', {
+      const response = await dashboardFetch('/api/cluster/platform-access/apps', {
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',

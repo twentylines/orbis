@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export type ClusterFreshAuth = { password: string; totpCode?: string };
 export type ClusterInvitation = { code: string; expiresAt: string };
 export type ClusterPairRequest = ClusterFreshAuth & {
@@ -88,7 +89,7 @@ async function post(path: '/invite' | '/pair' | '/pairing/connect' | '/pairing/c
   const fallback = path === '/invite' ? 'The pairing code could not be created. Try again and check this server’s status.' : genericMessage;
   let response: Response;
   try {
-    response = await fetch(`/api/cluster${path}`, {
+    response = await dashboardFetch(`/api/cluster${path}`, {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
@@ -220,7 +221,7 @@ export async function clusterPairingAccess(): Promise<ClusterPairingAccess> {
   if (typeof location !== 'undefined' && location.protocol !== 'https:') return { available: false, message: 'Use HTTPS for account pairing.' };
   let response: Response;
   try {
-    response = await fetch('/api/cluster/pairing/access', {
+    response = await dashboardFetch('/api/cluster/pairing/access', {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',

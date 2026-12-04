@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { validateThemeFrameworkCatalogue, type ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 
 export type FrameworkCatalogueResponse = {
@@ -8,7 +9,7 @@ export type FrameworkCatalogueResponse = {
 };
 
 export async function readFrameworkCatalogue(signal: AbortSignal): Promise<FrameworkCatalogueResponse> {
-  const response = await fetch('/api/theme-framework/catalogue', {
+  const response = await dashboardFetch('/api/theme-framework/catalogue', {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 
 export type Telemetry = {
@@ -48,7 +49,7 @@ export function telemetryOptions(visible: boolean, path = '/api/system/telemetry
       path === '/api/system/telemetry' ? telemetryQueryKey : serverId ? ['cluster-server', serverId, 'telemetry'] : [...telemetryQueryKey, path],
     queryFn: async ({ signal }) => {
       if (path === '/api/system/telemetry') return loadTelemetry(signal);
-      const response = await fetch(path, { credentials: 'include', signal });
+      const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('The selected server is unavailable');
       return response.json();
     },
@@ -60,7 +61,7 @@ export function telemetryOptions(visible: boolean, path = '/api/system/telemetry
 }
 
 export async function loadTelemetry(signal: AbortSignal): Promise<Telemetry> {
-  const response = await fetch('/api/system/telemetry', { credentials: 'include', signal });
+  const response = await dashboardFetch('/api/system/telemetry', { credentials: 'include', signal });
   if (!response.ok) throw new Error('Unable to read system telemetry');
   return response.json() as Promise<Telemetry>;
 }

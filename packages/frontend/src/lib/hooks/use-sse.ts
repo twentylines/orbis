@@ -1,6 +1,7 @@
 import type { SSE, Topic } from '@runtipi/common/schemas';
 import { useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { openDashboardEventStream } from '../dashboard-event-stream';
 
 type Props<T> = {
   topic: T;
@@ -35,7 +36,7 @@ export const useSSE = <T extends Topic>({
   useEffect(() => {
     if (!visible) return;
     let disposed = false;
-    let stream: EventSource | null = null;
+    let stream: (() => void) | undefined;
     let timer: number | undefined;
     let reconnectTimer: number | undefined;
     let retries = 0;
@@ -55,63 +56,60 @@ export const useSSE = <T extends Topic>({
       }, 4000);
     };
     const closeStream = () => {
-      if (!stream) return;
-      stream.onmessage = null;
-      stream.onopen = null;
-      stream.onerror = null;
-      stream.close();
-      stream = null;
+      stream?.();
+      stream = undefined;
     };
     const connect = () => {
-      if (disposed || (stream && stream.readyState !== EventSource.CLOSED)) return;
+      if (disposed || stream) return;
       clearRetry();
       const url = new URL(`/api/sse/${topic}`, window.location.origin);
       url.search = query;
-      const source = new EventSource(url);
-      stream = source;
       if (!hasConnected.current) setStatus('connecting');
-      source.onmessage = (event) => {
-        if (disposed || source !== stream) return;
-        try {
-          handlers.current.onEvent(JSON.parse(event.data));
-        } catch (error) {
-          console.error('Failed to handle SSE message:', error);
-        }
-      };
-      source.onopen = () => {
-        if (disposed || source !== stream) return;
-        retries = 0;
-        hasConnected.current = true;
-        clearReconnectTimer();
-        setStatus('connected');
-        handlers.current.onOpen?.();
-      };
-      source.addEventListener('desktop-preferences', () => {
-        if (!disposed && source === stream) handlers.current.onPreferencesChanged?.();
-      });
-      source.addEventListener('client-status', () => {
-        if (!disposed && source === stream) handlers.current.onClientStatusChanged?.();
-      });
-      source.addEventListener('tasks-changed', () => {
-        if (!disposed && source === stream) handlers.current.onTasksChanged?.();
-      });
-      source.onerror = (error) => {
-        if (disposed || source !== stream) return;
-        handlers.current.onError?.(error);
-        closeStream();
-        clearRetry();
-        if (retries < 5) {
-          retries += 1;
-          scheduleReconnecting();
-          timer = window.setTimeout(connect, 2 ** retries * 1000);
-        } else {
+      const stop = openDashboardEventStream(url, {
+        event: (event) => {
+          if (disposed || stream !== stop) return;
+          const callbacks: Record<string, (() => void) | undefined> = {
+            'desktop-preferences': handlers.current.onPreferencesChanged,
+            'client-status': handlers.current.onClientStatusChanged,
+            'tasks-changed': handlers.current.onTasksChanged,
+          };
+          if (Object.hasOwn(callbacks, event.type)) {
+            callbacks[event.type]?.();
+          } else if (event.type === 'message') {
+            try {
+              handlers.current.onEvent(JSON.parse(event.data));
+            } catch (error) {
+              console.error('Failed to handle SSE message:', error);
+            }
+          }
+        },
+        open: () => {
+          if (disposed || stream !== stop) return;
+          retries = 0;
+          hasConnected.current = true;
           clearReconnectTimer();
-          setStatus('disconnected');
-        }
-      };
+          setStatus('connected');
+          handlers.current.onOpen?.();
+        },
+        error: (error) => {
+          if (disposed || stream !== stop) return;
+          handlers.current.onError?.(error);
+          closeStream();
+          clearRetry();
+          if (retries < 5) {
+            retries += 1;
+            scheduleReconnecting();
+            timer = window.setTimeout(connect, 2 ** retries * 1000);
+          } else {
+            clearReconnectTimer();
+            setStatus('disconnected');
+          }
+        },
+      });
+      stream = stop;
     };
     const reconnect = () => {
-      if (!stream || stream.readyState === EventSource.CLOSED) {
+      if (!stream) {
         retries = 0;
         connect();
       }

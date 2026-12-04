@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 const applicationPath = /^\/(?:dashboard|apps|app-store|monitor|updates|settings|tasks)(?:[/?#]|$)/;
 
 export function safeReturnTo(value: string | null): string | null {
@@ -42,7 +43,7 @@ export function publicSecureAccessOrigin(hostname: unknown, sslPort: unknown = 4
 }
 
 export async function readLocalCertificate(signal: AbortSignal): Promise<Blob> {
-  const response = await fetch('/api/system/certificate', { signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+  const response = await dashboardFetch('/api/system/certificate', { signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   if (!response.ok) throw new Error('The local certificate is not available. Check certificate setup on the server, then try again.');
   const reader = response.body?.getReader();
   if (!reader) throw new Error('The local certificate is unavailable.');

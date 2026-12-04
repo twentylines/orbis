@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { capsuleJobSchema, capsuleListSchema } from '@runtipi/common/schemas/time-machine-capsule';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export function capsuleEndpoint(path: string) {
@@ -14,7 +15,7 @@ export function capsuleEndpoint(path: string) {
   return root + path;
 }
 export async function capsuleRequest(path: string, method: 'GET' | 'POST' | 'DELETE', body: unknown, signal: AbortSignal) {
-  const response = await fetch(capsuleEndpoint(path), {
+  const response = await dashboardFetch(capsuleEndpoint(path), {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
@@ -67,7 +68,7 @@ export async function capsuleAction(path: string, body: unknown, signal: AbortSi
 export async function uploadCapsule(id: string, file: File, signal: AbortSignal) {
   if (!uuid.test(id) || file.size < 64 || file.size > 128 * 1024 ** 3 + 8 * 1024 ** 2)
     throw new Error('Choose a Time Machine capture file within the supported size limit.');
-  const response = await fetch(capsuleEndpoint(`/imports/${id}/file`), {
+  const response = await dashboardFetch(capsuleEndpoint(`/imports/${id}/file`), {
     method: 'PUT',
     credentials: 'same-origin',
     cache: 'no-store',

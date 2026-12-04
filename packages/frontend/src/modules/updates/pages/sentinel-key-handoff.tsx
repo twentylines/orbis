@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 
@@ -22,7 +23,7 @@ export function parseSentinelKeyHandoff(source: string): Handoff {
 }
 
 async function send(action: 'save-key' | 'confirm-key', value: Handoff & { recoveryKey?: string }, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(`/api/system/sentinel/enrollment/${action}`, {
+  const response = await dashboardFetch(`/api/system/sentinel/enrollment/${action}`, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

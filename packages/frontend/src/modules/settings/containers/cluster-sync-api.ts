@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 
 export const syncCategoryNames = {
@@ -95,7 +96,7 @@ export function syncEndpoint(path: string) {
   return `/api/cluster/settings-sync${path}`;
 }
 async function request(path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown, signal?: AbortSignal) {
-  const response = await fetch(syncEndpoint(path), {
+  const response = await dashboardFetch(syncEndpoint(path), {
     method,
     credentials: 'same-origin',
     cache: 'no-store',

@@ -1,3 +1,4 @@
+import { authorizeDashboardUpload, dashboardFetch } from '@/lib/dashboard-session-transport';
 import {
   exportJobSchema,
   exportListSchema,
@@ -146,7 +147,7 @@ function endpoint(path: string) {
   return `${root}${path}`;
 }
 export async function backupRequest(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<unknown> {
-  const response = await fetch(endpoint(path), {
+  const response = await dashboardFetch(endpoint(path), {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
@@ -199,7 +200,9 @@ export function uploadBackup(
 ): Promise<ImportJob> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open('PUT', endpoint(`/imports/${id}/file`));
+    const url = endpoint(`/imports/${id}/file`);
+    request.open('PUT', url);
+    authorizeDashboardUpload(request, 'PUT', url);
     request.withCredentials = true;
     request.setRequestHeader('Content-Type', 'application/octet-stream');
     const abort = () => request.abort();

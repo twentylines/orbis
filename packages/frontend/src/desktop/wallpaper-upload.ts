@@ -1,4 +1,5 @@
 import { imageDimensionsFromData } from 'image-dimensions';
+import { authorizeDashboardUpload } from '@/lib/dashboard-session-transport';
 import { wallpaperFileLimit } from './wallpaper-cache';
 
 export function wallpaperRequestError(status: number, value?: unknown) {
@@ -59,6 +60,7 @@ export function sendWallpaper(file: File, signal: AbortSignal, progress: (percen
     };
     const aborted = () => request.abort();
     request.open('POST', '/api/desktop-preferences/wallpaper');
+    authorizeDashboardUpload(request, 'POST', '/api/desktop-preferences/wallpaper');
     request.withCredentials = true;
     request.timeout = 120000;
     request.upload.onprogress = (event) => progress(event.lengthComputable ? Math.min(100, Math.round((event.loaded / event.total) * 100)) : null);

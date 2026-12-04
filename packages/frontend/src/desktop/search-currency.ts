@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { convertCurrency } from './search-calculator';
 
 export type LocalCurrency = { code: string; reason: string };
@@ -163,7 +164,7 @@ export function parseCurrencyQuery(query: string, local: LocalCurrency | null): 
 export type ExchangeRates = { base: 'EUR'; asOf: string; source: 'ECB'; sourceUrl: string; stale: boolean; rates: Record<string, string> };
 export const exchangeSource = 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html';
 export async function readExchangeRates(signal?: AbortSignal): Promise<ExchangeRates> {
-  const response = await fetch('/api/system/exchange-rates', {
+  const response = await dashboardFetch('/api/system/exchange-rates', {
     credentials: 'same-origin',
     signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
   });

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { LoginDto } from '@/api-client';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
@@ -16,7 +17,7 @@ class PasskeyRequestError extends Error {
 }
 
 async function request<T>(path: string, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
-  const response = await fetch(`/api/auth/passkeys${path}`, {
+  const response = await dashboardFetch(`/api/auth/passkeys${path}`, {
     method: body === undefined ? 'GET' : method,
     credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

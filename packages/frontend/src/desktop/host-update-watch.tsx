@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
@@ -52,7 +53,7 @@ export function rememberAcceptedCoreUpdate(id: string, targetTag: string, operat
 }
 
 async function readHost<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/host-updates/${path}`, {
+  const response = await dashboardFetch(`/api/host-updates/${path}`, {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useSignInBoot } from '@/components/startup/use-sign-in-boot';
 import { firstSetupAfterSignIn } from '@/components/startup/sign-in-onboarding';
 import {
@@ -60,7 +61,7 @@ const isSafeRedirect = (url: string) => {
 };
 
 const createForwardAuthSession = async (redirectUrl: string) => {
-  const response = await fetch('/api/auth/forward-auth', {
+  const response = await dashboardFetch('/api/auth/forward-auth', {
     body: JSON.stringify({ redirectUrl }),
     headers: { 'Content-Type': 'application/json' },
     method: 'POST',

@@ -1,5 +1,6 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export async function firstSetupAfterSignIn(
-  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch,
+  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = dashboardFetch,
 ): Promise<boolean | undefined> {
   try {
     const response = await fetcher('/api/desktop-preferences/onboarding', {

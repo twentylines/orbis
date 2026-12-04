@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { TailscaleAccessSettings } from '@/desktop/tailscale-access';
@@ -16,7 +17,7 @@ type DockerIntegrations = {
 };
 
 async function loadDockerIntegrations(signal: AbortSignal): Promise<DockerIntegrations> {
-  const response = await fetch('/api/system/docker-integrations', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+  const response = await dashboardFetch('/api/system/docker-integrations', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
   if (!response.ok) throw new Error('Docker status could not be read.');
   return response.json();
 }

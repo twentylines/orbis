@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import type { HostSensors, HostTelemetry } from '@runtipi/common/schemas';
 import { IconBrandGithub } from '@tabler/icons-react';
@@ -170,7 +171,7 @@ function operatingSystemLabel(software?: HostSoftware) {
 }
 
 async function readHardware<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/system/${path}`, { credentials: 'same-origin', signal });
+  const response = await dashboardFetch(`/api/system/${path}`, { credentials: 'same-origin', signal });
   if (!response.ok) throw new Error('Hardware details are unavailable');
   return response.json();
 }

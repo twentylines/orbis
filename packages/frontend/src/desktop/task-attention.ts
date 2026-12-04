@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/schemas/task-history';
 import { type } from 'arktype';
 import { gt, lte, valid } from 'semver';
@@ -55,7 +56,7 @@ export function clearRecoveredHistoryAcknowledgement(storage: Pick<Storage, 'get
   }
 }
 export type TaskAttentionRequest = (url: string, options: RequestInit) => Promise<Response>;
-export async function requestTaskAcknowledgements(signal: AbortSignal, keys?: readonly string[], request: TaskAttentionRequest = fetch) {
+export async function requestTaskAcknowledgements(signal: AbortSignal, keys?: readonly string[], request: TaskAttentionRequest = dashboardFetch) {
   signal.throwIfAborted();
   const response = await request('/api/tasks/attention', {
     method: keys ? 'POST' : 'GET',

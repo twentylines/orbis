@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useUserContext } from '@/context/user-context';
 import { visibleThemePresets, presetLabels, presetWallpaperPreviews } from '@/desktop/wallpaper-presets';
@@ -49,7 +50,7 @@ export function WallpaperSettings() {
     if (matchesPreset) return;
     const controller = new AbortController();
     const revision = mutationRevision.current;
-    void fetch(`/api/desktop-preferences/wallpaper/info?refresh=${infoAttempt}`, {
+    void dashboardFetch(`/api/desktop-preferences/wallpaper/info?refresh=${infoAttempt}`, {
       credentials: 'include',
       cache: 'no-store',
       signal: controller.signal,
@@ -166,7 +167,7 @@ export function WallpaperSettings() {
     request.current = controller;
     const timeout = window.setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), 30000);
     try {
-      const response = await fetch('/api/desktop-preferences/wallpaper', { method: 'DELETE', credentials: 'include', signal });
+      const response = await dashboardFetch('/api/desktop-preferences/wallpaper', { method: 'DELETE', credentials: 'include', signal });
       if (!response.ok) throw new Error(wallpaperRequestError(response.status, await response.json().catch(() => null)));
       await forgetBrowserWallpaper();
       signal.throwIfAborted();

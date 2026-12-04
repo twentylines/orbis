@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
@@ -25,7 +26,7 @@ const status = type({
 });
 export type NearbyVisibilityState = { available: false; sharing: null; reasonCode?: NearbyUnavailableCode } | typeof status.infer;
 export async function readNearbyVisibility(signal?: AbortSignal): Promise<NearbyVisibilityState> {
-  const response = await fetch('/api/nearby-discovery', {
+  const response = await dashboardFetch('/api/nearby-discovery', {
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
@@ -59,7 +60,7 @@ export async function readNearbyVisibility(signal?: AbortSignal): Promise<Nearby
   return { ...value, sharing: { ...value.sharing, origin: nearbyOrigin(value.sharing.origin) } };
 }
 export async function setNearbyVisibility(enabled: boolean, signal?: AbortSignal) {
-  const response = await fetch('/api/nearby-discovery/policy', {
+  const response = await dashboardFetch('/api/nearby-discovery/policy', {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

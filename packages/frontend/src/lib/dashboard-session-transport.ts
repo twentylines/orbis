@@ -3,6 +3,7 @@ const SESSION_TRANSPORT_HEADER = 'x-orbis-session-transport';
 const SESSION_RESPONSE_HEADER = 'x-orbis-session-authorization';
 const SESSION_TRANSPORT = 'authorization-v1';
 const SESSION_ISSUERS = new Set(['/api/auth/login', '/api/auth/register', '/api/auth/verify-totp', '/api/auth/passkeys/login/verify']);
+const SESSION_REMOVALS = new Set(['POST /api/auth/logout', 'POST /api/auth/passkeys/remove', 'PATCH /api/auth/password', 'PATCH /api/auth/username']);
 const AUTHORIZATION = /^OrbisSession [a-f0-9-]{36}\.[A-Za-z0-9_-]{43}$/;
 
 type SessionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -58,13 +59,56 @@ export function createDashboardSessionTransport(origin: string, storage: () => S
       const requested = dashboardApi(request.url);
       if (!requested || !response.ok || response.redirected || !response.url) return response;
       const returned = dashboardApi(response.url);
-      if (requested.href !== returned?.href || request.method !== 'POST') return response;
-      if (requested.pathname === '/api/auth/logout') save();
-      if (SESSION_ISSUERS.has(requested.pathname) && request.headers.get(SESSION_TRANSPORT_HEADER) === SESSION_TRANSPORT) {
+      if (requested.href !== returned?.href) return response;
+      if (SESSION_REMOVALS.has(`${request.method} ${requested.pathname}`) && get() === request.headers.get('authorization')) save();
+      if (
+        request.method === 'POST' &&
+        SESSION_ISSUERS.has(requested.pathname) &&
+        request.headers.get(SESSION_TRANSPORT_HEADER) === SESSION_TRANSPORT
+      ) {
         const authorization = response.headers.get(SESSION_RESPONSE_HEADER);
         if (authorization && AUTHORIZATION.test(authorization)) save(authorization);
       }
       return response;
     },
   };
+}
+
+let browserSession: { origin: string; transport: ReturnType<typeof createDashboardSessionTransport> } | undefined;
+
+function currentTransport() {
+  if (typeof window === 'undefined' || !window.location?.origin || window.location.origin === 'null') return undefined;
+  const { origin } = window.location;
+  if (browserSession?.origin !== origin) {
+    browserSession = { origin, transport: createDashboardSessionTransport(origin, () => window.localStorage) };
+  }
+  return browserSession.transport;
+}
+
+export function prepareDashboardRequest(request: Request) {
+  return currentTransport()?.request(request) ?? request;
+}
+
+export function observeDashboardResponse(request: Request, response: Response) {
+  return currentTransport()?.response(request, response) ?? response;
+}
+
+export async function dashboardFetch(input: RequestInfo | URL, init?: RequestInit, fetcher = globalThis.fetch) {
+  const transport = currentTransport();
+  if (!transport) return fetcher(input, init);
+  const url = input instanceof Request ? input : new URL(String(input), window.location.href || window.location.origin);
+  // Keep the original arguments for unprivileged traffic. In particular, public
+  // assets and pre-authentication probes retain their existing cache settings.
+  const request = input instanceof Request && !init ? input : new Request(url, init);
+  const prepared = transport.request(request);
+  const response = prepared === request && !(input instanceof Request && init) ? await fetcher(input, init) : await fetcher(prepared);
+  return transport.response(prepared, response);
+}
+
+export function authorizeDashboardUpload(upload: XMLHttpRequest, method: string, path: string) {
+  const transport = currentTransport();
+  if (!transport) return;
+  const request = new Request(new URL(path, window.location.origin), { method });
+  const authorization = transport.request(request).headers.get('authorization');
+  if (authorization) upload.setRequestHeader('Authorization', authorization);
 }

@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { Alert, AlertDescription } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useTasks, taskLabels, taskStates } from '@/desktop/tasks';
@@ -54,7 +55,7 @@ export function AppOperations({ appUrn }: { appUrn: string }) {
     enabled: visible && user.operator,
     queryKey: ['app-install-recovery-review', user.id, appUrn],
     queryFn: async ({ signal }) => {
-      const response = await fetch(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, {
+      const response = await dashboardFetch(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, {
         credentials: 'include',
         cache: 'no-store',
         signal,

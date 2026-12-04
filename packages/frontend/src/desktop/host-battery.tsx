@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { HostBattery, HostTelemetry } from '@runtipi/common/schemas';
 import { useQuery } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -224,7 +225,7 @@ export function HostBatteryIndicator() {
   const query = useQuery<HostTelemetry>({
     queryKey: ['host-telemetry', path],
     queryFn: async ({ signal }) => {
-      const response = await fetch(path, { credentials: 'include', signal });
+      const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('Unable to read host devices');
       return response.json() as Promise<HostTelemetry>;
     },

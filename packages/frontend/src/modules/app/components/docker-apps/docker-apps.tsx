@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DockerAdoptionDialog } from './docker-adoption-dialog';
 import { useAppContext } from '@/context/app-context';
 import { useRef, useState } from 'react';
@@ -14,7 +15,7 @@ import { selectLibraryApps, type LibraryFilters } from '@/desktop/app-library';
 
 const inventoryKey = ['docker-apps'] as const;
 async function read<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { credentials: 'include', signal, cache: 'no-store' });
+  const response = await dashboardFetch(url, { credentials: 'include', signal, cache: 'no-store' });
   if (!response.ok) throw new Error('Docker apps could not be loaded. Refresh to try again.');
   return response.json();
 }
@@ -45,7 +46,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   });
   const uninstall = useMutation({
     mutationFn: async (plan: DockerAppRemoval) => {
-      const response = await fetch(`/api/docker-apps/${plan.app.id}/uninstall`, {
+      const response = await dashboardFetch(`/api/docker-apps/${plan.app.id}/uninstall`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

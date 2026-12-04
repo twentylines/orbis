@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export type SourceCertificate = { pem: string; sha256: string; confirmed: boolean };
 export const sourceCertificateLimit = 64 * 1024;
 
@@ -36,7 +37,7 @@ export function confirmedSourceCertificate(value: SourceCertificate | null) {
 async function inspectSourceCertificate(certificatePem: string): Promise<string> {
   let response: Response;
   try {
-    response = await fetch('/api/system-backups/transfers/certificates/fingerprint', {
+    response = await dashboardFetch('/api/system-backups/transfers/certificates/fingerprint', {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',

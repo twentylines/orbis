@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { timeMachineStorageSchema, type TimeMachineStorage } from '@runtipi/common/schemas/time-machine-storage';
 
 // Warn below 5 GiB of actual filesystem availability; capture needs vary by server.
@@ -5,7 +6,7 @@ export const timeMachineLowStorageBytes = 5 * 1024 ** 3;
 export const isTimeMachineStorageLow = (value: TimeMachineStorage) => value.availableBytes < timeMachineLowStorageBytes;
 
 export async function readTimeMachineStorage(signal: AbortSignal): Promise<TimeMachineStorage> {
-  const response = await fetch('/api/system-backups/time-machine/storage', {
+  const response = await dashboardFetch('/api/system-backups/time-machine/storage', {
     credentials: 'same-origin',
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),

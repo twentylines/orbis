@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export type AccessMode = 'lan' | 'custom-domain' | 'tailscale';
 const connectionStates = [
   'not-installed',
@@ -266,7 +267,7 @@ export async function readPlatformAccess<T>(part: '' | '/apps', parse: (value: u
       signal.addEventListener('abort', abort, { once: true });
     }
     assertActive();
-    const response = await fetch(`/api/system/platform-access${part}`, {
+    const response = await dashboardFetch(`/api/system/platform-access${part}`, {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',

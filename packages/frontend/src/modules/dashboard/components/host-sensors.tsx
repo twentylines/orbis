@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
@@ -10,7 +11,7 @@ import { sensorRefreshInterval } from './system-readings';
 import { highTemperature, temperatureLimit } from './system-health';
 
 async function loadSensors(signal: AbortSignal, path: string): Promise<HostSensors> {
-  const response = await fetch(path, { credentials: 'include', signal });
+  const response = await dashboardFetch(path, { credentials: 'include', signal });
   if (!response.ok) throw new Error('Unable to read hardware sensors');
   return response.json();
 }

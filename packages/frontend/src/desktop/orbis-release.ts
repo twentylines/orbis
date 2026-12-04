@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 import { gt, lte, rcompare, valid } from 'semver';
 import type { OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
@@ -46,7 +47,7 @@ export function orbisReleaseErrorMessage(error: unknown, fallback: string): stri
 }
 
 async function readSystem<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/system/${path}`, {
+  const response = await dashboardFetch(`/api/system/${path}`, {
     credentials: 'same-origin',
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
   });

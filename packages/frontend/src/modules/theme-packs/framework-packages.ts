@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 import { frameworkIdSchema } from '@runtipi/common/schemas/theme-framework-contract';
 import { compareThemeVersions } from './theme-catalogue';
@@ -39,7 +40,7 @@ function decodeInstalledThemes(value: unknown): InstalledFrameworkThemes {
 }
 
 async function packagesRequest(path: string, method: 'GET' | 'POST' | 'DELETE', signal: AbortSignal, timeout: number) {
-  const response = await fetch(`/api/theme-framework/${path}`, {
+  const response = await dashboardFetch(`/api/theme-framework/${path}`, {
     method,
     cache: 'no-store',
     credentials: 'same-origin',

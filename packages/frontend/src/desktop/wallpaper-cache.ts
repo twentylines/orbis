@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export const wallpaperFileLimit = 32 * 1024 * 1024;
 export const wallpaperCacheEvent = 'orbis-wallpaper-cache-changed';
 const databaseName = 'orbis-browser-wallpaper';
@@ -65,7 +66,7 @@ export async function readWallpaperImage(hash: string, authenticated: boolean, r
   signal.throwIfAborted();
   if (cached) return { blob: cached, cached: true };
   if (!authenticated) return null;
-  const response = await fetch(wallpaperUrl(hash, revision), { credentials: 'include', cache: 'no-store', signal });
+  const response = await dashboardFetch(wallpaperUrl(hash, revision), { credentials: 'include', cache: 'no-store', signal });
   if (!response.ok) throw new Error('Wallpaper unavailable');
   const blob = await response.blob();
   if (!isCachedWallpaper({ hash, blob })) throw new Error('Invalid wallpaper');

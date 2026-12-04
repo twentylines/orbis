@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import type { AppLaunchRequest } from './app-window-state';
@@ -45,7 +46,7 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
       const params = new URLSearchParams({ destination: url, parentOrigin: origin });
       if (refresh?.()) params.set('refresh', 'true');
       try {
-        const response = await fetch(`/api/apps/${encodeURIComponent(urn)}/embedding-compatibility?${params}`, {
+        const response = await dashboardFetch(`/api/apps/${encodeURIComponent(urn)}/embedding-compatibility?${params}`, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
         });
         if (!response.ok) return { status: 'unknown', reason: 'check-unavailable' };

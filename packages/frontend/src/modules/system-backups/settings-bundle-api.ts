@@ -1,3 +1,4 @@
+import { authorizeDashboardUpload, dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 import { settingsBackupJobSchema, settingsBackupRestoreSelectionSchema, type SettingsBackupSelection } from '@runtipi/common/schemas/settings-backup';
 import {
@@ -56,7 +57,7 @@ async function readBody(response: Response) {
   }
 }
 export async function settingsBundleRequest(url: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
-  const response = await fetch(path(url), {
+  const response = await dashboardFetch(path(url), {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
@@ -140,6 +141,7 @@ export async function uploadSettingsImport(id: string, file: File, onProgress: (
   return new Promise<ReturnType<typeof settingsBackupImportJobSchema.assert>>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('PUT', url);
+    authorizeDashboardUpload(request, 'PUT', url);
     request.timeout = 30 * 60_000;
     request.withCredentials = true;
     request.setRequestHeader('Content-Type', 'application/octet-stream');

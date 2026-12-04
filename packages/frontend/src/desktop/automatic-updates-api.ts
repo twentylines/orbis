@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions, type MutationFunctionContext } from '@tanstack/react-query';
 
 export type AutomaticUpdateSettings = {
@@ -81,7 +82,7 @@ export function formatAutomaticUpdateServerTime(value: AutomaticUpdateServerTime
 
 async function automaticRequest<T>(suffix = '', body?: object, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
-  const response = await fetch(`/api/host-updates/automatic${suffix}`, {
+  const response = await dashboardFetch(`/api/host-updates/automatic${suffix}`, {
     method: body === undefined ? 'GET' : 'PUT',
     credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
