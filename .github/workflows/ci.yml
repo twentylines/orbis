@@ -58,6 +58,9 @@ jobs:
             bunx biome ci . --changed --since=origin/main --error-on-warnings --no-errors-on-unmatched
           fi
 
+      - name: Verify controller bootstrap probe bundle
+        run: bun packages/backend/scripts/build-controller-bootstrap-profile.ts --check
+
       - name: Install theme media decoders
         run: |
           sudo apt-get update
@@ -72,9 +75,6 @@ jobs:
 
       - name: Verify maintenance proxy streaming
         run: node --test scripts/test-orbis-maintenance-proxy.mjs
-
-      - name: Verify controller bootstrap probe bundle
-        run: bun packages/backend/scripts/build-controller-bootstrap-profile.ts --check
 
       - name: Check release labels
         run: bun test packages/frontend/src/desktop/orbis-version.test.ts

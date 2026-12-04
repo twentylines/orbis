@@ -3,7 +3,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { assertNoPrivateBuildPaths } from './production-artifact-privacy';
 
-if (Bun.version !== '1.3.0') throw new Error('Build the host probe with pinned Bun 1.3.0.');
+const { packageManager } = await Bun.file(new URL('../../../package.json', import.meta.url)).json();
+if (packageManager !== `bun@${Bun.version}`) throw new Error(`Build the host probe with the pinned package manager: ${packageManager}.`);
 const require = createRequire(import.meta.url);
 const versions = { yaml: '2.9.1', dotenv: '17.2.3', validator: '13.15.35' };
 const licenses: string[] = [];
