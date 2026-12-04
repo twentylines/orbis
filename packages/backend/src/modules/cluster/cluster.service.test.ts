@@ -14,7 +14,7 @@ it('keeps paired app library fields while excluding private saved configuration'
   config.get.mockReturnValue(fromAny({ localDomain: 'peer.local', sslPort: 443 }));
   apps.getInstalledApps.mockResolvedValue([
     {
-      app: createMockApp({ createdAt: 1_790_000_000, config: { PASSWORD: 'saved-private-value' } }),
+      app: createMockApp({ createdAt: 1_790_000_000, status: 'updating', config: { PASSWORD: 'saved-private-value' } }),
       info: createMockAppInfo({ categories: ['utilities'] }),
       metadata: { latestVersion: 1, latestDockerVersion: '1.0.0', localSubdomain: 'paired-app' },
     },
@@ -44,7 +44,7 @@ it('keeps paired app library fields while excluding private saved configuration'
   const result = await service.read('local-server', 'apps');
 
   expect(result).toMatchObject({
-    installed: [{ app: { createdAt: 1_790_000_000 }, info: { categories: ['utilities'] } }],
+    installed: [{ app: { createdAt: 1_790_000_000, status: 'updating' }, info: { categories: ['utilities'] } }],
     addresses: { localDomain: 'peer.local', sslPort: 443 },
   });
   expect(result).not.toHaveProperty('installed.0.app.config');
@@ -56,11 +56,12 @@ const peerFixture = () => {
   const activity = mock<Dependencies[16]>();
   const drives = mock<Dependencies[17]>();
   const updates = mock<Dependencies[12]>();
+  const lifecycle = mock<Dependencies[3]>();
   const service = new ClusterService(
     state,
     mock<Dependencies[1]>(),
     mock<Dependencies[2]>(),
-    mock<Dependencies[3]>(),
+    lifecycle,
     mock<Dependencies[4]>(),
     mock<Dependencies[5]>(),
     mock<Dependencies[6]>(),
@@ -77,8 +78,23 @@ const peerFixture = () => {
     drives,
     mock<Dependencies[18]>(),
   );
-  return { state, activity, drives, updates, service };
+  return { state, activity, drives, updates, lifecycle, service };
 };
+
+it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {
+  const { state, lifecycle, service } = peerFixture();
+  state.authorize.mockResolvedValue(true);
+  const info = createMockAppInfo({ id: 'ready' });
+  lifecycle.getAppsWithAvailableUpdates.mockResolvedValue([
+    { app: createMockApp({ status: 'stopped' }), info, metadata: { latestVersion: 2, latestDockerVersion: '2', localSubdomain: 'ready' } },
+  ]);
+  await expect(service.peer({}, { action: 'command', command: 'update-apps', payload: {} })).resolves.toEqual({
+    queued: 1,
+    failed: 0,
+    results: [{ urn: info.urn, accepted: true }],
+  });
+  expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: info.urn, performBackup: true });
+});
 
 it('renews remote sampling only after peer authentication and valid monitoring parameters', async () => {
   const { state, activity, service } = peerFixture();

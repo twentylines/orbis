@@ -442,12 +442,18 @@ export class AppLifecycleService {
     return this.admitAppRequest(params.appUrn, () => this.restoreAppHandler.execute(params.appUrn, { filename: params.filename }));
   }
 
-  async updateAllApps() {
+  async getAppsWithAvailableUpdates() {
     const installedApps = await this.appsService.getInstalledApps();
-    const availableUpdates = installedApps.filter(
-      ({ app, metadata }) => Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion,
+    return installedApps.filter(
+      ({ app, metadata }) =>
+        (app.status === 'running' || app.status === 'stopped') &&
+        Number(app.version) < Number(metadata.latestVersion) &&
+        app.ignoredVersion !== metadata.latestVersion,
     );
+  }
 
+  async updateAllApps() {
+    const availableUpdates = await this.getAppsWithAvailableUpdates();
     for (const { app } of availableUpdates) {
       try {
         const appUrn = createAppUrn(app.appName, app.appStoreSlug);

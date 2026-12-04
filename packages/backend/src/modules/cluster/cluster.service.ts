@@ -314,9 +314,7 @@ export class ClusterService {
       case 'install-app':
         return this.installs.install(payload);
       case 'update-apps': {
-        const apps = (await this.apps.getInstalledApps()).filter(
-          ({ app, metadata }) => Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion,
-        );
+        const apps = await this.lifecycle.getAppsWithAvailableUpdates();
         const results: { urn: string; accepted: boolean }[] = [];
         for (const { info } of apps) {
           try {

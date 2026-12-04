@@ -24,6 +24,9 @@
   margin-top: 8px;
   line-height: 1.6;
 }
+.cluster-update-count {
+  white-space: nowrap;
+}
 .cluster-update-section {
   min-width: 0;
   padding: clamp(20px, 3vw, 32px);
@@ -51,6 +54,10 @@
   gap: 8px 24px;
   padding-left: 20px;
   margin: 16px 0 0;
+}
+.cluster-app-update-state {
+  margin-inline-start: 0.5em;
+  color: var(--desktop-muted);
 }
 .cluster-update-outcomes {
   display: grid;

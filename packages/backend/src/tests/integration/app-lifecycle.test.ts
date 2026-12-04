@@ -699,7 +699,9 @@ describe('Retained-storage app lifecycle', () => {
       });
 
       await createAppInStore('test', { id: 'app1', tipi_version: 2 });
+      await createAppInStore('test', { id: 'app2', tipi_version: 3 });
       await createAppInStore('test', { id: 'app3', tipi_version: 4 });
+      await db.update(appTable).set({ status: 'updating' }).where(eq(appTable.appName, app2Info.id)).execute();
 
       // act
       await appLifecycleService.updateAllApps();
@@ -726,7 +728,7 @@ describe('Retained-storage app lifecycle', () => {
       expect(app3?.version).toBe(4);
 
       expect(app1?.status).toBe('running');
-      expect(app2?.status).toBe('running');
+      expect(app2?.status).toBe('updating');
       expect(app3?.status).toBe('running');
 
       const tree = (await snapshotTree()).replace(
