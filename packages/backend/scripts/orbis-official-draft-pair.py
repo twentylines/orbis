@@ -1,15 +1,18 @@
 """Acquire and authenticate the two draft candidates for a disposable rehearsal."""
 
 from base64 import b64decode
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import pwd
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 
 INPUT = Path('/run/orbis-official-draft-input')
@@ -17,6 +20,7 @@ REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
+STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH)
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
                       NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
@@ -28,6 +32,7 @@ def selection(environment):
     bridge_tag, target_tag = (environment.get(f'DRAFT_{role}_TAG', '') for role in ('BRIDGE', 'TARGET'))
     bridge_run, target_run = (environment.get(f'DRAFT_{role}_RUN', '') for role in ('BRIDGE', 'TARGET'))
     case = environment.get('DRAFT_UPGRADE_CASE')
+    staged = environment.get('DRAFT_STAGED_TARGET', 'false')
     same_runtime = case in SAME_RUNTIME_CASES
     tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?'
     if not (re.fullmatch(r'[a-f0-9]{40}', harness) and re.fullmatch(r'[a-f0-9]{40}', commit)
@@ -35,11 +40,62 @@ def selection(environment):
             and (same_runtime or all('-' in tag for tag in (bridge_tag, target_tag)))
             and (case != STABLE_FRESH or '-' not in target_tag)
             and (case != NIGHTLY_FRESH_RESTORE or '-' in target_tag)
+            and staged in ('false', 'true')
+            and (staged == 'false' or case in STAGED_CASES and '-beta.' in target_tag)
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
         raise ValueError('draft-selection-refused')
     bridge_base = '4.12.0' if same_runtime else '4.10.1'
     return commit, ((bridge_tag, bridge_base, int(bridge_run)), (target_tag, '4.12.0', int(target_run)))
+
+
+def acquire_staged_target(runtime, reader, gh, directory, tag, publication, commit, run):
+    require = runtime.require
+    attempt = publication.get('run_attempt')
+    require(type(attempt) is int and 0 < attempt < 10**9
+            and publication.get('id') == run and publication.get('head_branch') == 'main'
+            and publication.get('head_repository', {}).get('full_name') == REPO, 'staged-publisher-scope-refused')
+    name = f'orbis-signed-rehearsal-{run}-{attempt}'
+    reply = json.loads(gh('api', f'repos/{REPO}/actions/runs/{run}/artifacts?name={name}', limit=65536))
+    artifacts = reply['artifacts']
+    require(reply.get('total_count') == len(artifacts) == 1, 'staged-artifact-count-refused')
+    artifact, = artifacts
+    identifier, length = artifact.get('id'), artifact.get('size_in_bytes')
+    owner = artifact.get('workflow_run', {})
+    limits = dict(runtime.ASSETS)
+    limits[runtime.QUALIFIED_CORE_MANIFEST] = limits.pop(runtime.CORE_MANIFEST)
+    maximum = sum(limits.values()) + 65536
+    require(artifact.get('name') == name and artifact.get('expired') is False
+            and type(identifier) is int and identifier > 0 and type(length) is int and 0 < length <= maximum
+            and owner.get('id') == run and owner.get('head_sha') == commit and owner.get('head_branch') == 'main'
+            and owner.get('head_repository_id') == owner.get('repository_id') == publication['head_repository']['id'],
+            'staged-artifact-identity-refused')
+    archive = gh('api', f'repos/{REPO}/actions/artifacts/{identifier}/zip', limit=length)
+    require(len(archive) == length and artifact.get('digest') == 'sha256:' + runtime.sha(archive),
+            'staged-artifact-digest-refused')
+    assets = []
+    with ZipFile(BytesIO(archive)) as package:
+        entries = package.infolist()
+        require(len(entries) == len(limits) and {entry.filename for entry in entries} == limits.keys(),
+                'staged-artifact-members-refused')
+        for entry in entries:
+            filename = entry.filename
+            require(stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                    and 0 < entry.file_size <= limits[filename], 'staged-artifact-file-refused')
+            body = package.read(entry)
+            require(len(body) == entry.file_size, 'staged-artifact-size-refused')
+            (directory / filename).write_bytes(body)
+            assets.append({'name': filename, 'size': len(body), 'digest': 'sha256:' + runtime.sha(body)})
+    publisher = runtime.load('orbis-core-publisher', runtime.SCRIPTS.parent / '.github' / 'scripts')
+    expected = publisher.subjects(directory)
+    publisher.verify_published(directory / runtime.QUALIFIED_CORE_MANIFEST, expected, commit, str(run), publication)
+    require(publisher.subjects(directory) == expected, 'staged-verified-assets-changed')
+    # The test-only API replay presents the attested installation source as a
+    # release. Its fixture ref never goes to GitHub or the installed product.
+    ref = {'ref': 'refs/tags/' + tag, 'object': {'type': 'commit', 'sha': commit}}
+    require(reader.tag_commit(ref, None) == commit, 'staged-ref-fixture-refused')
+    (directory / 'ref.json').write_text(json.dumps(ref), encoding='ascii')
+    return assets
 
 
 def acquire_tag_readback(runtime, reader, gh, root, tag, commit):
@@ -172,6 +228,7 @@ def acquire(runtime, environment):
         require(history.returncode == 0, 'draft-source-is-not-harness-ancestor')
     case = environment.get('DRAFT_UPGRADE_CASE')
     public_target = case in (runtime.PUBLIC_DISCOVERY_CASE, runtime.SAME_RUNTIME_PUBLIC)
+    staged_target = environment.get('DRAFT_STAGED_TARGET') == 'true'
     sentinel_run = environment.get('DRAFT_SENTINEL_PACKAGE_RUN', '')
     require(not sentinel_run or (not public_target and re.fullmatch(r'[1-9][0-9]{0,19}', sentinel_run)),
             'sentinel-preview-draft-scope-refused')
@@ -206,22 +263,26 @@ def acquire(runtime, environment):
         require((run_info.get('head_sha'), run_info.get('conclusion'), run_info.get('event'),
                  run_info.get('path', '').partition('@')[0])
                 == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
-        require(reader.git_tag_commit(tag) == selected_commit, 'draft-tag-commit-refused')
-        release = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,assets'))
-        assets = release['assets']
-        require((release['tagName'], release['isDraft'], release['isPrerelease']) == (tag, is_draft, '-' in tag),
-                'draft-asset-metadata-refused')
+        directory = INPUT / tag
+        directory.mkdir()
+        if staged_target and index == 1:
+            assets = acquire_staged_target(runtime, reader, gh, directory, tag, run_info, selected_commit, run)
+        else:
+            require(reader.git_tag_commit(tag) == selected_commit, 'draft-tag-commit-refused')
+            release = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'tagName,isDraft,isPrerelease,assets'))
+            assets = release['assets']
+            require((release['tagName'], release['isDraft'], release['isPrerelease']) == (tag, is_draft, '-' in tag),
+                    'draft-asset-metadata-refused')
         limits = runtime.release_asset_limits(assets, base)
         require(is_draft or runtime.QUALIFIED_CORE_MANIFEST in limits, 'public-qualified-manifest-required')
         for item in assets:
             name = item['name']
             require(type(item['size']) is int and 0 < item['size'] <= limits[name]
                     and runtime.DIGEST.fullmatch(item['digest']), 'draft-asset-size-refused')
-        directory = INPUT / tag
-        directory.mkdir()
-        acquire_tag_readback(runtime, reader, gh, directory, tag, selected_commit)
-        gh('release', 'download', tag, '--repo', REPO, '--dir', str(directory),
-           *(argument for name in sorted(limits) for argument in ('--pattern', name)))
+        if not staged_target or index == 0:
+            acquire_tag_readback(runtime, reader, gh, directory, tag, selected_commit)
+            gh('release', 'download', tag, '--repo', REPO, '--dir', str(directory),
+               *(argument for name in sorted(limits) for argument in ('--pattern', name)))
         files = {}
         for item in assets:
             name = item['name']

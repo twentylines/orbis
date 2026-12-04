@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 from urllib.request import Request
+from zipfile import ZipFile
 
 
 spec = importlib.util.spec_from_file_location("gate", Path(__file__).resolve().parents[1] / ".github/scripts/orbis-ota-release-gate.py")
@@ -1334,6 +1335,62 @@ class DraftSentinelReplayTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve() / "sentinel"
+
+    def test_staged_installer_is_limited_to_disposable_beta_cases(self):
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.14-beta.1",
+                       "DRAFT_STAGED_TARGET": "true"}
+        for case in (gate.SAME_RUNTIME, self.pair.LOCAL_RECOVERY_FRESH):
+            self.assertEqual(self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": case})[1][1],
+                             ("v0.9.14-beta.1", "4.12.0", 21))
+        for changes in ({"DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME_PUBLIC}, {"DRAFT_TARGET_TAG": "v0.9.14-rc.1"},
+                        {"DRAFT_TARGET_TAG": "v0.9.14"}, {"DRAFT_STAGED_TARGET": "yes"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "draft-selection-refused"):
+                self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME, **changes})
+
+    def test_staged_assets_require_exact_run_archive_and_publisher_before_replay(self):
+        run, attempt, artifact_id = 21, 2, 39
+        tag = "v0.9.14-beta.1"
+        names = set(runtime.ASSETS) - {runtime.CORE_MANIFEST} | {runtime.QUALIFIED_CORE_MANIFEST}
+        publication = {"id": run, "run_attempt": attempt, "head_branch": "main",
+                       "head_repository": {"id": 11, "full_name": runtime.REPO}}
+        reader = runtime.load("orbis-release-check")
+        publisher = runtime.load("orbis-core-publisher", runtime.SCRIPTS.parent / ".github" / "scripts")
+        for failure in (None, "workflow", "expired", "archive-digest", "members", "attestation"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory(dir=self.temporary.name) as folder:
+                directory = Path(folder)
+                stream = BytesIO()
+                with ZipFile(stream, "w") as archive:
+                    for name in sorted(names):
+                        archive.writestr(name, name.encode())
+                    if failure == "members":
+                        archive.writestr("../unexpected", b"fixture")
+                raw = stream.getvalue()
+                name = f"orbis-signed-rehearsal-{run}-{attempt}"
+                item = {"id": artifact_id, "name": name, "size_in_bytes": len(raw),
+                        "digest": "sha256:" + (("b" * 64) if failure == "archive-digest" else runtime.sha(raw)),
+                        "expired": failure == "expired", "workflow_run": {
+                            "id": run, "head_branch": "main", "head_sha": "b" * 40 if failure == "workflow" else SOURCE,
+                            "head_repository_id": 11, "repository_id": 11,
+                        }}
+                gh = Mock(side_effect=[json.dumps({"total_count": 1, "artifacts": [item]}).encode(), raw])
+                fixture = Mock(wraps=runtime)
+                fixture.ASSETS, fixture.SCRIPTS = runtime.ASSETS, runtime.SCRIPTS
+                fixture.CORE_MANIFEST, fixture.QUALIFIED_CORE_MANIFEST = runtime.CORE_MANIFEST, runtime.QUALIFIED_CORE_MANIFEST
+                fixture.load.return_value = publisher
+                refusal = ValueError("fixture attestation refused") if failure == "attestation" else None
+                with patch.object(publisher, "verify_published", side_effect=refusal) as attestation:
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, "staged-artifact|fixture attestation"):
+                            self.pair.acquire_staged_target(fixture, reader, gh, directory, tag, publication, SOURCE, run)
+                        self.assertFalse((directory / "ref.json").exists())
+                        self.assertEqual(attestation.call_count, int(failure == "attestation"))
+                    else:
+                        assets = self.pair.acquire_staged_target(fixture, reader, gh, directory, tag, publication, SOURCE, run)
+                        self.assertEqual({entry["name"] for entry in assets}, names)
+                        self.assertEqual(reader.tag_commit(json.loads((directory / "ref.json").read_bytes())), SOURCE)
+                        attestation.assert_called_once_with(directory / runtime.QUALIFIED_CORE_MANIFEST,
+                            {asset: {"sha256": runtime.sha(asset.encode())} for asset in names}, SOURCE, str(run), publication)
+                gh.assert_any_call("api", f"repos/{runtime.REPO}/actions/runs/{run}/artifacts?name={name}", limit=65536)
 
     def test_local_recovery_fresh_rehearsal_accepts_beta_without_changing_stable_gates(self):
         environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.15-beta.1"}

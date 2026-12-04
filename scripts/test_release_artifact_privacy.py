@@ -927,7 +927,8 @@ class ArtifactTests(unittest.TestCase):
         start = workflow.index('          mkdir -m 700 "$RELEASE_DIR/attested-assets"')
         end = workflow.index('\n\n      - name: Fetch the pinned GitHub attestation signer', start)
         prepare = workflow[start:end]
-        start = workflow.index('          (cd "$RELEASE_DIR/attested-assets"')
+        public_step = workflow.index('      - name: Create an unpublished update candidate')
+        start = workflow.index('          (cd "$RELEASE_DIR/attested-assets"', public_step)
         end = workflow.index('\n\n      - name: Verify the GitHub candidate is a draft', start)
         publish = workflow[start:end]
         original = b'{"schema":"approved fixture manifest"}\n'
@@ -954,6 +955,20 @@ class ArtifactTests(unittest.TestCase):
         self.assertLess(workflow.index('privacy.py scan '), workflow.index('uses: ./.github/actions/attest-release'))
         self.assertLess(workflow.index('orbis-core-publisher.py --assets'), workflow.index('privacy.py publish '))
         self.assertLess(workflow.index('orbis-core-publisher.py --assets'), workflow.index('gh release create '))
+
+    def test_rehearsal_only_publishes_signed_assets_without_creating_a_release(self):
+        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
+        start = workflow.index('      - name: Publish the scanned image under an internal build reference')
+        end = workflow.index('      - name: Create an unpublished update candidate', start)
+        staging = workflow[start:end]
+        self.assertIn('privacy.py publish-candidate ', staging)
+        self.assertIn('orbis-signed-rehearsal-', staging)
+        self.assertNotIn('--create-tag', staging)
+        self.assertNotIn('gh release', staging)
+        self.assertLess(workflow.index('orbis-core-publisher.py --assets'), start)
+        for step in ('Publish the same scanned OCI archive without rebuilding',
+                     'Create an unpublished update candidate', 'Verify the GitHub candidate is a draft'):
+            self.assertIn(f'- name: {step}\n        if: ${{{{ !inputs.rehearsal_only }}}}', workflow)
 
 
 if __name__ == '__main__':

@@ -19,6 +19,10 @@ on:
         description: 'Verified digest of an archived unpublished image when reusing its version'
         type: string
         required: false
+      rehearsal_only:
+        description: 'Retain signed installer assets for a disposable beta rehearsal'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,13 +88,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify the draft publication scope before building
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCHIVED_IMAGE_DIGEST: ${{ inputs.archived_image_digest }}
+          REHEARSAL_ONLY: ${{ inputs.rehearsal_only }}
         run: |
           python3 scripts/release-artifact-privacy.py draft-scope --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          if [[ "$REHEARSAL_ONLY" == true ]]; then
+            [[ -z "$ARCHIVED_IMAGE_DIGEST" && "$RELEASE_TAG" == *-beta.* && "$RUNTIPI_COMPATIBILITY" == 4.12.0 ]]
+          fi
           if [[ -n "$ARCHIVED_IMAGE_DIGEST" ]]; then
             [[ "$ARCHIVED_IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
@@ -105,9 +114,13 @@ jobs:
           sudo apt-get install --no-install-recommends -y skopeo
 
       - name: Prepare an unpushed local candidate ref for source-bound metadata
+        env:
+          REHEARSAL_ONLY: ${{ inputs.rehearsal_only }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+          if [[ "$REHEARSAL_ONLY" == true ]]; then
+            git update-ref "refs/tags/$RELEASE_TAG" "$GITHUB_SHA"
+          elif git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
           else
             git tag "$RELEASE_TAG" "$GITHUB_SHA"
@@ -230,6 +243,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish the same scanned OCI archive without rebuilding
+        if: ${{ !inputs.rehearsal_only }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.sha }}
@@ -241,7 +255,28 @@ jobs:
           fi
           python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" --create-tag "${archived_image[@]}"
 
+      - name: Publish the scanned image under an internal build reference
+        if: ${{ inputs.rehearsal_only }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/release-artifact-privacy.py publish-candidate --oci "$RELEASE_DIR/image.oci.tar" \
+            --tag "$RELEASE_TAG" --candidate-ref "orbis-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --commit "$GITHUB_SHA" \
+            --manifest release-manifest.json --installer installer-assets --notes release-notes.md \
+            --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json"
+          (cd "$RELEASE_DIR/attested-assets" && sha256sum --check "$RELEASE_DIR/core-release.sha256")
+
+      - name: Retain the attested installer for the isolated rehearsal
+        if: ${{ inputs.rehearsal_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbis-signed-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.RELEASE_DIR }}/attested-assets/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Create an unpublished update candidate
+        if: ${{ !inputs.rehearsal_only }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPLAY_VERSION: ${{ needs.metadata.outputs.displayVersion }}
@@ -256,6 +291,7 @@ jobs:
           gh release create "$RELEASE_TAG" "$RELEASE_DIR"/attested-assets/* "${flags[@]}" --draft --latest=false
 
       - name: Verify the GitHub candidate is a draft
+        if: ${{ !inputs.rehearsal_only }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

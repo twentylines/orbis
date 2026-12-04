@@ -19,6 +19,10 @@ on:
         description: Successful release workflow run for the target
         required: true
         type: string
+      staged_target:
+        description: Verify the target from a signed rehearsal-only workflow artifact
+        type: boolean
+        default: false
       release_commit:
         description: Exact target source commit, required if it differs from the workflow source
         required: false
@@ -79,6 +83,7 @@ jobs:
       DRAFT_BRIDGE_RUN: ${{ inputs.bridge_run }}
       DRAFT_TARGET_TAG: ${{ inputs.target_tag }}
       DRAFT_TARGET_RUN: ${{ inputs.target_run }}
+      DRAFT_STAGED_TARGET: ${{ inputs.staged_target }}
       DRAFT_RELEASE_COMMIT: ${{ inputs.release_commit }}
       DRAFT_SENTINEL_PACKAGE_RUN: ${{ inputs.sentinel_package_run }}
       DRAFT_VERIFY_APP_RESTORE: ${{ inputs.rehearsal == 'nightly-fresh-restore' || inputs.verify_app_restore }}
@@ -95,7 +100,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN \
+          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_STAGED_TARGET \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py --acquire-drafts
 
       - name: Rehearse the signed draft pair
@@ -103,7 +108,7 @@ jobs:
         run: |
           umask 077
           mkdir .orbis-upgrade-qualification
-          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_VERIFY_APP_RESTORE \
+          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_VERIFY_APP_RESTORE,DRAFT_STAGED_TARGET \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence
@@ -130,7 +135,7 @@ jobs:
       - name: Retain installed upgrade evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: orbis-ota-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          name: orbis-${{ inputs.staged_target && 'ota-staged' || 'ota' }}-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
           path: .orbis-upgrade-qualification/rehearsal.json
           include-hidden-files: true
           if-no-files-found: error

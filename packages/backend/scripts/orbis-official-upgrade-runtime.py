@@ -28,6 +28,7 @@ import traceback
 from urllib.error import HTTPError
 from urllib.parse import quote
 import uuid
+from zipfile import BadZipFile
 from zoneinfo import ZoneInfo
 
 
@@ -1970,6 +1971,8 @@ def fixture(environment, result, resources):
         shutil.copytree(private_input, WORK / 'draft-release-responses')
         resources.enter_context(transport.activate())
         result['draftTransport'] = True
+        if environment.get('DRAFT_STAGED_TARGET') == 'true':
+            result['draftStagedTarget'] = True
         result['draftRehearsal'] = draft_case
         result['rehearsalArchitecture'] = environment.get('DRAFT_ARCHITECTURE', 'amd64')
         result['draftPublisherRuns'] = [predecessor[4], target[4]]
@@ -2695,7 +2698,7 @@ def main():
         except Refused as error:
             print(json.dumps({'phase': 'draft-acquisition', 'passed': False, 'error': str(error)}))
             return 1
-        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        except (OSError, ValueError, TypeError, KeyError, BadZipFile, subprocess.SubprocessError):
             print(json.dumps({'phase': 'draft-acquisition', 'passed': False, 'error': 'draft-acquisition-refused'}))
             return 1
         print(json.dumps({'phase': 'draft-acquisition', 'passed': True}))
