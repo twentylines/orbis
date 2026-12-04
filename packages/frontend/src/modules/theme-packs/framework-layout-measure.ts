@@ -9,24 +9,36 @@ export function frameworkFontFamily(family: string, verifiedFont?: string) {
   return verifiedFont ? `"${verifiedFont}", ${frameworkSystemFont}` : frameworkSystemFont;
 }
 
-export function createFrameworkMeter(element: HTMLElement, verifiedFont?: string): FrameworkProjectionHost['measureText'] {
+const measurementLimit = 512;
+
+export function createFrameworkMeter(element: HTMLElement, verifiedFont?: string) {
   const cache = new Map<string, FrameworkMeasurement>();
-  return (text, width, scale, family) => {
-    const key = JSON.stringify([text, width, scale, family]);
-    const previous = cache.get(key);
-    if (previous) return previous;
-    // Projection may revisit a group while resolving a dock or float. Bound the
-    // number of actual synchronous browser measurements as well as node work.
-    if (cache.size >= 512) throw new RangeError('projection-work-budget');
-    element.textContent = text;
-    element.style.fontFamily = frameworkFontFamily(family, verifiedFont);
-    element.style.fontSize = `${16 * scale}px`;
-    element.style.width = 'min-content';
-    const minWidth = element.getBoundingClientRect().width;
-    element.style.width = `${Math.max(1, width)}px`;
-    const height = Math.max(1, element.getBoundingClientRect().height);
-    const result = { minWidth, height };
-    cache.set(key, result);
-    return result;
+  return {
+    forProjection(language: string | null, pixelRatio: number): FrameworkProjectionHost['measureText'] {
+      let measured = 0;
+      return (text, width, scale, family) => {
+        const key = JSON.stringify([text, width, scale, family, language, pixelRatio]);
+        const previous = cache.get(key);
+        if (previous) return previous;
+        if (measured++ >= measurementLimit) throw new RangeError('projection-work-budget');
+        element.textContent = text;
+        element.style.fontFamily = frameworkFontFamily(family, verifiedFont);
+        element.style.fontSize = `${16 * scale}px`;
+        element.style.width = 'min-content';
+        const minWidth = element.getBoundingClientRect().width;
+        element.style.width = `${Math.max(1, width)}px`;
+        const height = Math.max(1, element.getBoundingClientRect().height);
+        const result = { minWidth, height };
+        if (cache.size >= measurementLimit) {
+          const oldest = cache.keys().next();
+          if (!oldest.done) cache.delete(oldest.value);
+        }
+        cache.set(key, result);
+        return result;
+      };
+    },
+    clear() {
+      cache.clear();
+    },
   };
 }

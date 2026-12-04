@@ -182,6 +182,7 @@ export function FrameworkRenderer({
     const measurement = meter.current;
     const safeArea = insets.current;
     if (!element || !measurement || !safeArea || !computed || !font.ready || failedAsset === document) return;
+    const textMeter = createFrameworkMeter(measurement, font.name);
     let frame = 0;
     function measure() {
       if (!element || !measurement || !safeArea) return;
@@ -199,7 +200,7 @@ export function FrameworkRenderer({
             bottom: Number.parseFloat(safe.paddingBottom),
             left: Number.parseFloat(safe.paddingLeft),
           },
-          measureText: createFrameworkMeter(measurement, font.name),
+          measureText: textMeter.forProjection(measurement.closest('[lang]')?.getAttribute('lang') ?? null, window.devicePixelRatio),
           measureCore,
         });
         setLayout({ document, projection });
@@ -214,15 +215,21 @@ export function FrameworkRenderer({
         measure();
       });
     }
+    function fontsChanged() {
+      textMeter.clear();
+      schedule();
+    }
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     observer?.observe(element);
     window.addEventListener('resize', schedule);
-    window.document.fonts?.addEventListener?.('loadingdone', schedule);
+    window.document.fonts?.addEventListener?.('loadingdone', fontsChanged);
+    window.document.fonts?.addEventListener?.('loadingerror', fontsChanged);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', schedule);
-      window.document.fonts?.removeEventListener?.('loadingdone', schedule);
+      window.document.fonts?.removeEventListener?.('loadingdone', fontsChanged);
+      window.document.fonts?.removeEventListener?.('loadingerror', fontsChanged);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [document, values, textScale, mode, computed, font.ready, font.name, measureCore, failedAsset]);
