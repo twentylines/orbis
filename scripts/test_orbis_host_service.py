@@ -490,6 +490,14 @@ class HostServiceTests(unittest.TestCase):
                 finalize.assert_not_called()
                 self.assertEqual(self.service.job_file.read_bytes(), original)
 
+    def test_status_reports_update_signature_policy_without_checking_a_release(self):
+        with mock.patch.object(SERVICE, 'manifest_for_tag') as verify_release:
+            status = self.service.status()
+        verify_release.assert_not_called()
+        self.assertEqual(status['publisherSignatureRequiredFrom'], SERVICE.POLICY.FIRST_SIGNED_RELEASE)
+        self.assertTrue(SERVICE.POLICY.require_signature(status['publisherSignatureRequiredFrom'], SERVICE.POLICY.version_order))
+        self.assertFalse(SERVICE.POLICY.require_signature('v0.9.13', SERVICE.POLICY.version_order))
+
     def test_status_admits_only_one_exit_observer_and_hides_abort_until_drain_finishes(self):
         identifier = str(uuid.uuid4())
         job = {'schema': 'orbis.host-service-job.v1', 'id': identifier, 'state': 'running',

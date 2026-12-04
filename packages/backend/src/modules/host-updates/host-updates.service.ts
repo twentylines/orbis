@@ -90,6 +90,7 @@ export type HostDownloadProgress = {
 export type HostUpdateStatus = {
   available: boolean;
   capabilities?: string[];
+  publisherSignatureRequiredFrom?: string;
   enrolled?: boolean;
   currentTag?: string | null;
   currentDigest?: string | null;

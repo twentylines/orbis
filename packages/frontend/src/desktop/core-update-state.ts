@@ -16,6 +16,7 @@ export type CoreUpdateJob = {
 export type CoreUpdateStatus = {
   available: boolean;
   capabilities?: string[];
+  publisherSignatureRequiredFrom?: string;
   enrolled?: boolean;
   currentTag?: string | null;
   coreState?: string;
@@ -55,6 +56,11 @@ export type CoreUpdateEvent =
 
 const jobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const releaseTag = /^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/;
+export function corePublisherSignatureRequiredFrom(host: CoreUpdateStatus | undefined): string | undefined {
+  const tag = host?.available === true ? host.publisherSignatureRequiredFrom : undefined;
+  return typeof tag === 'string' && tag.length <= 64 && releaseTag.test(tag) && valid(tag) ? tag : undefined;
+}
+
 export const coreJobIsActive = (job?: CoreUpdateJob | null) => ['queued', 'running', 'recovering'].includes(job?.state ?? '');
 export const coreHostCanPlan = (host: CoreUpdateStatus | undefined, installed: string | undefined) =>
   Boolean(

@@ -106,6 +106,7 @@ function renderLocalUpdates({
   includeAppUpdate = false,
   appUpdating = false,
   releaseEligible = true,
+  signatureRequiredFrom,
 }: {
   operator?: boolean;
   legacyHelper?: boolean;
@@ -124,6 +125,7 @@ function renderLocalUpdates({
   includeAppUpdate?: boolean;
   appUpdating?: boolean;
   releaseEligible?: boolean;
+  signatureRequiredFrom?: string;
 } = {}) {
   const client = queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
@@ -187,6 +189,7 @@ function renderLocalUpdates({
         ? { id: 'core', state: 'running', message: 'Downloading image' }
         : null,
     capabilities: legacyHelper ? ['restart.v1'] : ['restart.v1', 'packages.refresh.v1'],
+    publisherSignatureRequiredFrom: signatureRequiredFrom,
   });
   client.setQueryData(['orbis-host-packages'], {
     available: true,
@@ -471,4 +474,13 @@ test('an active task keeps its app visible after the installed version matches t
   expect(markup).toContain('aria-label="Notes: Verifying application" aria-disabled="true"');
   expect(markup).not.toContain('Version 3 to 3');
   expect(markup).not.toContain('aria-label="Update Notes"');
+});
+
+test('installed build details report the Host signature policy without claiming verification', () => {
+  const displayed = renderLocalUpdates({ signatureRequiredFrom: 'v0.9.14-beta.1' });
+  expect(displayed).toContain('Publisher signatures required from 0.9.14 beta 1');
+  expect(displayed).not.toContain('Update signature policy unavailable');
+  expect(renderLocalUpdates({ legacyHelper: true })).toContain('Update signature policy unavailable');
+  expect(renderLocalUpdates({ signatureRequiredFrom: '/private/diagnostic' })).toContain('Update signature policy unavailable');
+  expect(renderLocalUpdates({ operator: false, signatureRequiredFrom: 'v0.9.14-beta.1' })).not.toContain('Publisher signatures required');
 });

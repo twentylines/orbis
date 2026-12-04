@@ -37,6 +37,7 @@ import { compatibilityReviewTime, useCompatibilityResult } from './orbis-downgra
 import { rememberAcceptedCoreUpdate, useHostUpdateWatch, serverRestartQueryKey, type ServerRestartStatus } from '@/desktop/host-update-watch';
 import {
   coreHostCanPlan,
+  corePublisherSignatureRequiredFrom,
   type CoreUpdateStatus,
   coreUpdatePhaseMessage,
   coreUpdateTitle,
@@ -319,6 +320,7 @@ function LocalUpdates() {
     refetchInterval: (query) => (['running', 'recovering'].includes(query.state.data?.job?.state ?? '') ? 4000 : 30_000),
     retry: 1,
   });
+  const signatureRequiredFrom = corePublisherSignatureRequiredFrom(host.isSuccess ? host.data : undefined);
   const installedBase = build.data?.runtipiCompatibility?.replace(/^v/, '') ?? '';
   const hostCanChangeBase = host.data?.capabilities?.includes('runtipi-412-update.v1') === true;
   const eligibilityOptions = orbisUpdateEligibilityOptions(latest?.tag ?? '', user.id, build.data?.version ?? '', installedBase, hostCanChangeBase);
@@ -896,6 +898,15 @@ function LocalUpdates() {
                       ) : (
                         <span>Image digest unavailable.</span>
                       )}
+                      {user.operator ? (
+                        <span>
+                          {host.isPending
+                            ? 'Checking update signature policy…'
+                            : signatureRequiredFrom
+                              ? `Publisher signatures required from ${formatOrbisVersion(signatureRequiredFrom)}`
+                              : 'Update signature policy unavailable'}
+                        </span>
+                      ) : null}
                     </section>
                   </div>
                 ) : null}

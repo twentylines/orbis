@@ -2285,6 +2285,7 @@ class HostService:
             return self.credential_status()
         capabilities = ["restart.v1", "packages.refresh.v1", "release-channels.v1", "controller-config.v1",
                         "controller-update-no-backup.v1", "runtipi-412-update.v1"]
+        publisher_signature_required_from = POLICY.FIRST_SIGNED_RELEASE
         if PACKAGES.smart_tools_supported():
             capabilities.append("drives.tools-install.v1")
         saved = HOST.saved_state(self.root)
@@ -2340,6 +2341,7 @@ class HostService:
                         write_private(self.job_file, job)
                         return {
                             "available": True, "capabilities": capabilities,
+                            "publisherSignatureRequiredFrom": publisher_signature_required_from,
                             "serviceRole": "administration", "credentialProtocol": 1,
                             "enrolled": enrolled, "currentTag": saved.get("tag"), "currentDigest": saved.get("digest"),
                             "coreState": core.get("state"), "coreHealth": core.get("health"), "imageMatches": True,
@@ -2376,6 +2378,7 @@ class HostService:
             "available": True,
             "serviceRole": "administration", "credentialProtocol": 1,
             "capabilities": capabilities,
+            "publisherSignatureRequiredFrom": publisher_signature_required_from,
             "enrolled": enrolled,
             "currentTag": publication.get("tag"),
             "currentDigest": publication.get("digest"),
