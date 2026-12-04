@@ -763,6 +763,7 @@ def interrupt_unowned_worker(service, job, *, wait_for_service=False):
                 saved = {**saved, 'state': 'interrupted',
                          'message': 'Update worker dispatch needs reconciliation; its execution records were preserved.'}
                 service_module.write_private(service.job_file, saved)
+                return saved
         except (OSError, ValueError, RuntimeError):
             # A held worker lock or uncertain runtime observation preserves
             # the accepted job until a later observer has positive evidence.
@@ -772,7 +773,7 @@ def interrupt_unowned_worker(service, job, *, wait_for_service=False):
 
 
 def observe_worker_exit(service, job):
-    """Report a stopped dispatched worker as unknown, never as a retry permit."""
+    """Settle the original release when a claimed worker failed before installation."""
     operator()
     require(type(job) is dict and job.get('state') == 'running')
     supervision = load_sibling('orbis-host-upgrade-supervision.py', 'orbis_worker_exit_observer')
@@ -796,7 +797,12 @@ def observe_worker_exit(service, job):
         schema = 'orbis.host-upgrade-launch.v1'
     require(receipt == {'schema': schema, 'requestSha256': reference['requestSha256'],
                         'unitSha256': sha(supervision.unit_body(service.state_dir, operation))})
-    interrupt_unowned_worker(service, job)
+    interrupted = interrupt_unowned_worker(service, job)
+    if interrupted is None or not before_component_stage(root):
+        return
+    bootstrap = ReconciliationBootstrap(service.state_dir, operation, reference, allow_unclaimed=True)
+    if bootstrap.original_claim is not None and bootstrap.verify_files() == interrupted:
+        abort_before_execution(service, interrupted, bootstrap)
 
 
 

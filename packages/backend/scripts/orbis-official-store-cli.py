@@ -147,7 +147,8 @@ def verify_installed_operator_reset(runtime, credential, target):
 
 STAGE_READBACK = r"""
 const fs = require('node:fs');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
+const http = require('node:http');
 const path = require('node:path');
 const [request, directory, appUrn, hostSource] = process.argv.slice(1);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -155,6 +156,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const phases = new Set(['staged', 'target-ready', 'switching', 'prepared', 'activation-attempted',
                         'committing', 'rolling-back', 'rolled-back', 'commit-verified']);
 const freshPhases = new Set(['allocating', 'prepared', 'baseline-intent', 'baselined']);
+const freshSeeds = new Set(['pending', 'intent', 'ready']);
+const urn = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 
 function readPrivate(location, limit) {
   if (fs.realpathSync(location) !== location) throw new Error();
@@ -205,6 +208,12 @@ function publicationReadback(journal, staging) {
 }
 function freshBindReadback(journal, fresh) {
   const result = {pendingNamedAllocations: Object.values(fresh?.allocations ?? {}).filter(row => row?.phase !== 'created').length};
+  const entries = journal.prepared?.entries;
+  if (Array.isArray(entries)) {
+    result.preparedDataRoot = entries.some(row => row?.name === 'data' && row?.directory === true);
+    result.preparedDataEntryCount = entries.filter(row => typeof row?.name === 'string' &&
+      (row.name === 'data' || row.name.startsWith('data/'))).length;
+  }
   const pull = journal.freshPreparation?.pullPlan;
   const config = pull?.configuration;
   const services = config?.services;
@@ -228,8 +237,75 @@ function freshBindReadback(journal, fresh) {
   }
   return result;
 }
+const canonical = value => {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value !== null && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+};
+async function readStorageWitness(journal) {
+  const result = {checked: false};
+  const local = '/app-data/' + appUrn.split(':').reverse().join('/');
+  const nonce = randomBytes(32).toString('hex');
+  const payload = JSON.stringify({appUrn, nonce});
+  try {
+    if (process.env.ORBIS_HOST_SOCKET !== '/run/orbis/host.sock') return result;
+    result.checked = true;
+    const body = await new Promise((resolve, reject) => {
+      const req = http.request({socketPath: '/run/orbis/host.sock', path: '/v1/app-storage/observe', method: 'POST',
+        signal: AbortSignal.timeout(6_000), agent: false,
+        headers: {Host: 'orbis', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Connection: 'close'}}, res => {
+        if (Number.isInteger(res.statusCode) && res.statusCode >= 100 && res.statusCode <= 599) result.hostStatus = res.statusCode;
+        const length = res.headers['content-length'];
+        if (res.statusCode !== 200 || res.headers['content-type'] !== 'application/json' ||
+            typeof length !== 'string' || !/^[1-9][0-9]{0,4}$/.test(length) || Number(length) > 16384) {
+          res.destroy();
+          reject(new Error());
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on('data', part => {
+          size += part.length;
+          if (size > Number(length)) {
+            res.destroy();
+            reject(new Error());
+          } else chunks.push(part);
+        });
+        res.once('error', reject);
+        res.once('aborted', reject);
+        res.once('end', () => size === Number(length) ? resolve(Buffer.concat(chunks)) : reject(new Error()));
+      });
+      req.once('error', reject);
+      req.end(payload);
+    });
+    const {bindingSha256, ...observed} = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(body));
+    const schema = 'orbis.app-storage-observation.v1';
+    result.metadataBound = observed.schema === schema && observed.appUrn === appUrn && observed.nonce === nonce &&
+      hash(schema + '\n' + canonical(observed)) === bindingSha256;
+    if (!result.metadataBound) return result;
+    result.hostPathMatches = observed.hostPath === path.dirname(hostSource);
+    const {device, inode, uid, gid, mode} = observed.directory;
+    const directory = fs.lstatSync(local, {bigint: true});
+    result.directoryMatches = observed.containerPath === local && directory.isDirectory() && device === String(directory.dev) &&
+      inode === String(directory.ino) && uid === Number(directory.uid) && gid === Number(directory.gid) && mode === Number(directory.mode & 0o7777n);
+    const socket = fs.lstatSync('/var/run/docker.sock', {bigint: true});
+    result.engineSocketMatches = socket.isSocket() && observed.dockerSocket.device === String(socket.dev) &&
+      observed.dockerSocket.inode === String(socket.ino);
+    const retained = hash(JSON.stringify({appUrn: observed.appUrn, daemonSha256: observed.daemonSha256,
+      dockerSocket: observed.dockerSocket, hostBasePath: observed.hostBasePath, hostPath: observed.hostPath,
+      containerPath: observed.containerPath, directory: observed.directory, mountTablesSha256: observed.mountTablesSha256}));
+    result.preparationStorageMatches = retained === journal.freshPreparation?.storageSha256;
+    result.allocationStorageMatches = retained === journal.freshInstall?.storageSha256;
+  } catch (error) {
+    if (!result.hostStatus) result.transport = ['ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'ENOENT', 'EACCES', 'ETIMEDOUT'].includes(error.code) ? error.code : 'unavailable';
+  }
+  return result;
+}
+async function readStage() {
 try {
-  if (!uuid.test(request) || !path.isAbsolute(directory) || path.normalize(directory) !== directory) throw new Error();
+  if (!uuid.test(request) || !urn.test(appUrn) || !path.isAbsolute(directory) || path.normalize(directory) !== directory) throw new Error();
   const guardFile = path.join(directory, hash(appUrn) + '.update.json');
   const bytes = readPrivate(guardFile, 64 * 1024);
   const guard = JSON.parse(bytes);
@@ -246,17 +322,23 @@ try {
   const imageId = journal.pulledImages?.imageIds?.web;
   const binding = /^sha256:[a-f0-9]{64}$/.test(imageId) ? {stageId: guard.id, imageId} : null;
   const freshDetails = fresh ? {freshPhase: fresh.phase, createAttempted: fresh.createAttempted,
-    recordedContainers: fresh.containers.length, pinnedImages: Boolean(fresh.imagePinsSha256)} : {};
+    recordedContainers: fresh.containers.length, pinnedImages: Boolean(fresh.imagePinsSha256),
+    freshSeed: freshSeeds.has(fresh.seed) ? fresh.seed : 'unobserved'} : {};
   const freshPlan = journal.freshPreparation ? {
     freshContextRecorded: journal.context?.purpose === 'fresh-install',
     pulledImagesRecorded: Boolean(binding),
     ...freshBindReadback(journal, fresh),
   } : {};
+  const witness = fresh && fresh.phase === 'allocating' && !fresh.createAttempted ?
+    {storageWitnessReadback: await readStorageWitness(journal)} : {};
+  if (!bytes.equals(readPrivate(guardFile, 64 * 1024))) throw new Error();
   process.stdout.write(JSON.stringify({readback: 'bound', stage: guard.phase,
-    ...freshDetails, ...freshPlan, binding, ...publicationReadback(journal, staging)}));
+    ...freshDetails, ...freshPlan, ...witness, binding, ...publicationReadback(journal, staging)}));
 } catch (error) {
   process.stdout.write(JSON.stringify({readback: error.code === 'ENOENT' ? 'absent' : 'unverified'}));
 }
+}
+void readStage();
 """
 
 
@@ -326,7 +408,7 @@ def app_stage_readback(runtime, request, urn):
     source = runtime.ROOT / 'app-data' / store / app / 'data'
     try:
         output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'node', '-e', STAGE_READBACK, request,
-            '/data/state/time-machine/image-pins', urn, str(source)], timeout=10)
+            '/data/state/time-machine/image-pins', urn, str(source)], timeout=12)
         evidence = json.loads(output)
     except (runtime.Refused, OSError, ValueError):
         evidence = {'readback': 'unavailable'}

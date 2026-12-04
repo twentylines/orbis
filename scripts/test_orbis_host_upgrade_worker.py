@@ -555,6 +555,40 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'interrupted')
         self.assertEqual(self.effects, [])
 
+    def test_status_settles_a_claimed_pre_install_failure_using_original_publication(self):
+        L.launch_worker(self.service, self.job)
+        frame = {'requestSha256': self.job['worker']['requestSha256'], **self.frame,
+                 'unitSha256': L.sha(S.unit_body(self.state, self.operation))}
+        L.write_exclusive(self.operation_dir / 'claim.json', L.canonical({
+            'schema': 'orbis.host-upgrade-claim.v1', **frame}))
+        L.write_exclusive(self.operation_dir / 'execution-intent.json', L.canonical({
+            'schema': 'orbis.host-upgrade-execution.v1', **frame}))
+        (self.operation_dir / 'component-journal').mkdir(mode=0o700)
+        self.observer.side_effect = ValueError('unit no longer has a live process')
+        L.observe_worker_exit(self.service, self.job)
+        settled = SERVICE.read_private(self.service.job_file)
+        self.assertEqual(settled['state'], 'failed')
+        self.assertEqual(settled['current'], self.job['current'])
+        self.assertIn('The original release is intact.', settled['message'])
+        self.overlay.verify_pre_effect_source.assert_called_once()
+        self.service.core_operation_maintenance.assert_called_once()
+        self.assertEqual(self.effects, [])
+
+    def test_status_preserves_claimed_worker_with_recorded_component_stage(self):
+        L.launch_worker(self.service, self.job)
+        frame = {'requestSha256': self.job['worker']['requestSha256'], **self.frame,
+                 'unitSha256': L.sha(S.unit_body(self.state, self.operation))}
+        L.write_exclusive(self.operation_dir / 'claim.json', L.canonical({
+            'schema': 'orbis.host-upgrade-claim.v1', **frame}))
+        stage = self.operation_dir / 'component-journal'
+        stage.mkdir(mode=0o700)
+        L.write_exclusive(stage / '00-staged.json', b'{}')
+        self.observer.side_effect = ValueError('unit no longer has a live process')
+        L.observe_worker_exit(self.service, self.job)
+        self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'interrupted')
+        self.overlay.verify_pre_effect_source.assert_not_called()
+        self.service.core_operation_maintenance.assert_not_called()
+
     def test_systemctl_start_timeout_is_ambiguous_and_can_later_be_reconciled(self):
         def launch(action, unit=None):
             if action == 'daemon-reload':
