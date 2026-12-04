@@ -544,12 +544,12 @@ class ChannelLauncherTests(unittest.TestCase):
             self.assertEqual((directory / "release-manifest.json").read_bytes(), release_bytes)
 
     def test_signed_targets_handoff_to_the_exact_channel_launcher_and_require_proof_before_execution(self):
-        tag = "v0.9.14-beta.4"
+        tag = "v0.9.14-beta.1"
         identity = {"tag": tag, "commit": "a" * 40, "manifestSha256": "c" * 64}
         launcher = BUILD.release_launcher(Path(BOOT.__file__).read_bytes(), identity)
         record = {"tag": tag, "commit": identity["commit"], "launcherSha256": BUILD.sha(launcher)}
         catalog = {**self.catalog, "channels": {"stable": None, "nightly": record}}
-        for current, required in (("v0.9.13", False), ("v0.9.14-beta.3", False), (tag, True),
+        for current, required in (("v0.9.13", False), (tag, True), ("v0.9.14-beta.2", True), ("v0.9.14-beta.4", True),
                                   ("v0.9.14-rc.1", True), ("v0.9.14", True), ("v0.9.15", True)):
             with self.subTest(current=current):
                 self.assertIs(BOOT.requires_release_publisher(current), required)

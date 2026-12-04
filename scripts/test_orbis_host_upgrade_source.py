@@ -93,12 +93,12 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(L.decoded(staged.descriptor)['gitTreeSha'],'f'*40)
 
     def test_targets_at_the_signing_transition_require_the_exact_publisher_before_staging(self):
-        for tag, required in (('v0.9.13', False), ('v0.9.14-beta.3', False), ('v0.9.14-beta.4', True),
+        for tag, required in (('v0.9.13', False), ('v0.9.14-beta.1', True), ('v0.9.14-beta.2', True), ('v0.9.14-beta.4', True),
                               ('v0.9.14-rc.1', True), ('v0.9.14', True)):
             policy = PLAN.POLICY
             with self.subTest(tag=tag):
                 self.assertIs(policy.require_signature(tag, PLAN.POLICY.version_order), required)
-        self.target['tag'] = 'v0.9.14-beta.4'
+        self.target['tag'] = 'v0.9.14-beta.1'
         self.target['runtipiCompatibility'] = '4.12.0'
         self.scope.target = copy.deepcopy(self.target)
         self.build_inputs()

@@ -124,11 +124,8 @@ def release_channel(tag):
 
 def requires_release_publisher(tag):
     release_channel(tag)
-    base, separator, suffix = tag[1:].partition("-")
-    numbers = tuple(map(int, base.split(".")))
-    if numbers != (0, 9, 14):
-        return numbers > (0, 9, 14)
-    return not separator or suffix.startswith("rc.") or int(suffix.removeprefix("beta.")) >= 4
+    base = tag[1:].partition("-")[0]
+    return tuple(map(int, base.split("."))) >= (0, 9, 14)
 
 
 def display_release(tag):

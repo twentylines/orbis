@@ -166,7 +166,7 @@ def run_verifier(command, work, *, maximum=2 * 1024 * 1024, environment=None):
     return result
 
 
-FIRST_SIGNED_RELEASE = 'v0.9.14-beta.4'
+FIRST_SIGNED_RELEASE = 'v0.9.14-beta.1'
 BUNDLE_LIMIT = 4 * 1024 * 1024
 ROOT_LIMIT = 1024 * 1024
 
