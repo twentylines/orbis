@@ -76,7 +76,7 @@ async function fixture(
     readonlyVolume?: boolean;
     profiles?: boolean;
     links?: boolean;
-    unseededBind?: { createHostPath: boolean };
+    unseededBind?: { createHostPath?: unknown; bind?: unknown };
   } = {},
 ) {
   const data = path.join(root, 'app-data/store/demo');
@@ -211,7 +211,11 @@ async function fixture(
       source: host + '/data',
       target: '/config',
       read_only: false,
-      ...(options.unseededBind ? { bind: { create_host_path: options.unseededBind.createHostPath } } : {}),
+      ...(options.unseededBind && ('bind' in options.unseededBind || 'createHostPath' in options.unseededBind)
+        ? {
+            bind: 'bind' in options.unseededBind ? options.unseededBind.bind : { create_host_path: options.unseededBind.createHostPath },
+          }
+        : {}),
     },
   ];
   if (options.named || options.oldVolume || options.readonlyVolume)
@@ -436,6 +440,30 @@ it.each([false, true])('prepares an unseeded Compose bind source before activati
 
 it('keeps a missing bind source absent when the Compose configuration forbids creation', async () => {
   const f = await fixture({ unseededBind: { createHostPath: false } });
+  expect(await f.execute()).toMatchObject({ success: false });
+  await expect(fs.lstat(path.join(f.data, 'data'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(f.starts()).toBe(0);
+  expect(f.sql.row().migrations_baselined).toBe(false);
+});
+
+it.each([false, true])('prepares the canonical Compose bind: {} default before activation, skipRun=%s', async (skipRun) => {
+  const f = await fixture({ skipRun, unseededBind: { bind: {} } });
+  await expect(fs.lstat(path.join(f.data, 'data'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await f.execute()).toMatchObject({ success: true, updateStatus: skipRun ? 'stopped' : 'running' });
+  expect((await fs.lstat(path.join(f.data, 'data'))).isDirectory()).toBe(true);
+  expect(f.starts()).toBe(skipRun ? 0 : 1);
+});
+
+it.each([
+  {},
+  { bind: null },
+  { bind: [] },
+  { bind: { create_host_path: false } },
+  { bind: { create_host_path: 'true' } },
+  { bind: { create_host_path: 1 } },
+  { bind: { create_host_path: null } },
+])('keeps an unseeded bind absent without a valid canonical create permission: %j', async (unseededBind) => {
+  const f = await fixture({ unseededBind });
   expect(await f.execute()).toMatchObject({ success: false });
   await expect(fs.lstat(path.join(f.data, 'data'))).rejects.toMatchObject({ code: 'ENOENT' });
   expect(f.starts()).toBe(0);

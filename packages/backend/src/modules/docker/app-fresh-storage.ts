@@ -499,7 +499,9 @@ export class FreshAppStorage {
             if (mount.writable)
               writableBinds.push({
                 relative: mount.source.slice(observed.hostPath.length),
-                createHostPath: record(configured.bind) && configured.bind.create_host_path === true,
+                // Compose keeps the bind object when omitting the default true value.
+                createHostPath:
+                  record(configured.bind) && (configured.bind.create_host_path === undefined || configured.bind.create_host_path === true),
               });
           } else if (mount.type === 'volume') {
             if (typeof mount.name !== 'string' || !volumeName.test(mount.name)) throw fail();
