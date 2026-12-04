@@ -801,9 +801,9 @@ class ArtifactTests(unittest.TestCase):
             with self.subTest(prerelease=prerelease):
                 environment = {
                     **os.environ,
+                    'RELEASE_DIR': str(self.root),
                     'RELEASE_TAG': TAG,
                     'CANDIDATE_ONLY': 'false',
-                    'core_manifest_asset': 'release-manifest.json',
                     'IS_PRERELEASE': str(prerelease).lower(),
                     'DISPLAY_VERSION': '0.9.2',
                 }
@@ -832,22 +832,36 @@ class ArtifactTests(unittest.TestCase):
 
     def test_coordinated_drafts_upload_only_the_qualified_manifest_name(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
-        start = workflow.index('          core_manifest_asset=release-manifest.json')
+        start = workflow.index('          mkdir -m 700 "$RELEASE_DIR/attested-assets"')
+        end = workflow.index('\n\n      - name: Fetch the pinned GitHub attestation signer', start)
+        prepare = workflow[start:end]
+        start = workflow.index('          (cd "$RELEASE_DIR/attested-assets"')
         end = workflow.index('\n\n      - name: Verify the GitHub candidate is a draft', start)
-        shell = 'gh() { printf "%s\\n" "$@"; }\n' + workflow[start:end]
+        publish = workflow[start:end]
         original = b'{"schema":"approved fixture manifest"}\n'
         (self.root / 'release-manifest.json').write_bytes(original)
+        installer = self.root / 'installer-assets'
+        installer.mkdir()
+        for artifact in ('install-orbis.py', 'orbis-installer-manifest.json', 'orbis-installer.tar.gz'):
+            (installer / artifact).write_text('fixture contents\n')
         for base, asset in (('4.10.1', 'release-manifest.json'), ('4.12.0', 'qualified-release-manifest.json')):
             with self.subTest(base=base):
+                work = self.root / base
+                work.mkdir()
+                shell = 'gh() { printf "%s\\n" "$@"; }\n' + prepare + '\ncd "$SOURCE_FIXTURE"\n' + publish
                 result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-eu', '-c', shell],
                                         cwd=self.root, capture_output=True, check=True, text=True,
-                                        env={**os.environ, 'RELEASE_DIR': str(self.root), 'RELEASE_TAG': TAG,
+                                        env={**os.environ, 'SOURCE_FIXTURE': str(self.root), 'RELEASE_DIR': str(work), 'RELEASE_TAG': TAG,
                                              'RUNTIPI_COMPATIBILITY': base, 'DISPLAY_VERSION': TAG,
                                              'IS_PRERELEASE': 'true'})
                 filenames = [Path(line).name for line in result.stdout.splitlines() if line.endswith('release-manifest.json')]
                 self.assertEqual(filenames, [asset])
-                self.assertEqual((self.root / asset).read_bytes(), original)
+                self.assertEqual((work / 'attested-assets' / asset).read_bytes(), original)
                 self.assertIn('--draft', result.stdout.splitlines())
+
+        self.assertLess(workflow.index('privacy.py scan '), workflow.index('uses: ./.github/actions/attest-release'))
+        self.assertLess(workflow.index('orbis-core-publisher.py --assets'), workflow.index('privacy.py publish '))
+        self.assertLess(workflow.index('orbis-core-publisher.py --assets'), workflow.index('gh release create '))
 
 
 if __name__ == '__main__':

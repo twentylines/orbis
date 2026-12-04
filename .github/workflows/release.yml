@@ -32,6 +32,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      attestations: write
+      id-token: write
     concurrency:
       group: orbis-release-${{ inputs.tag || github.ref_name }}
       cancel-in-progress: false
@@ -125,6 +127,46 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
 
+      - name: Prepare the exact asset set for publisher attestation
+        run: |
+          python3 scripts/release-artifact-privacy.py verify --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
+          mkdir -m 700 "$RELEASE_DIR/attested-assets"
+          core_manifest_asset=release-manifest.json
+          if [[ "$RUNTIPI_COMPATIBILITY" == 4.12.0 ]]; then
+            # Only send the coordinated manifest under its new public filename.
+            # The older installer and Updates catalogue only read the legacy name.
+            core_manifest_asset=qualified-release-manifest.json
+          fi
+          cp -- release-manifest.json "$RELEASE_DIR/attested-assets/$core_manifest_asset"
+          cmp -s release-manifest.json "$RELEASE_DIR/attested-assets/$core_manifest_asset"
+          for asset in install-orbis.py orbis-installer-manifest.json orbis-installer.tar.gz; do
+            cp -- "installer-assets/$asset" "$RELEASE_DIR/attested-assets/$asset"
+            cmp -s "installer-assets/$asset" "$RELEASE_DIR/attested-assets/$asset"
+          done
+          cd "$RELEASE_DIR/attested-assets"
+          sha256sum "$core_manifest_asset" install-orbis.py orbis-installer-manifest.json orbis-installer.tar.gz > "$RELEASE_DIR/core-release.sha256"
+
+      - name: Fetch the pinned GitHub attestation signer
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: actions/attest
+          ref: 1e69f48acb82d1966a394da916b4c1698aa569d6
+          path: .orbis-release-artifacts/attest-tool
+          persist-credentials: false
+
+      - name: Attest the four verified Core release assets
+        id: attestation
+        uses: ./.github/actions/attest-release
+        with:
+          subject-checksums: ${{ env.RELEASE_DIR }}/core-release.sha256
+
+      - name: Verify the attested Core publisher before uploading release assets
+        env:
+          CORE_ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
+        run: |
+          python3 .github/scripts/orbis-core-publisher.py --assets "$RELEASE_DIR/attested-assets" --bundle "$CORE_ATTESTATION" \
+            --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+
       - name: Log in to GitHub Container Registry after inspection
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -144,23 +186,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPLAY_VERSION: ${{ steps.metadata.outputs.displayVersion }}
           IS_PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
-          RELEASE_SHA: ${{ github.sha }}
         run: |
-          python3 scripts/release-artifact-privacy.py verify --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
-          core_manifest_asset=release-manifest.json
-          if [[ "$RUNTIPI_COMPATIBILITY" == 4.12.0 ]]; then
-            # Only send the coordinated manifest under its new public filename.
-            # The older installer and Updates catalogue only read the legacy name.
-            core_manifest_asset="$RELEASE_DIR/qualified-release-manifest.json"
-            cp -- release-manifest.json "$core_manifest_asset"
-            cmp -s release-manifest.json "$core_manifest_asset"
-          fi
+          (cd "$RELEASE_DIR/attested-assets" && sha256sum --check "$RELEASE_DIR/core-release.sha256")
           flags=(--verify-tag --title "Orbis $DISPLAY_VERSION" --notes-file release-notes.md)
           if [[ "$IS_PRERELEASE" == true ]]; then
             flags+=(--prerelease)
           fi
           # Public rollout requires installed qualification of these exact assets.
-          gh release create "$RELEASE_TAG" "$core_manifest_asset" installer-assets/install-orbis.py installer-assets/orbis-installer-manifest.json installer-assets/orbis-installer.tar.gz "${flags[@]}" --draft --latest=false
+          gh release create "$RELEASE_TAG" "$RELEASE_DIR"/attested-assets/* "${flags[@]}" --draft --latest=false
 
       - name: Verify the GitHub candidate is a draft
         env:
