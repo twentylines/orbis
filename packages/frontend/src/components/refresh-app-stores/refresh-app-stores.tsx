@@ -1,10 +1,6 @@
-import {
-  getAllAppStoresQueryKey,
-  getEnabledAppStoresQueryKey,
-  pullAppStoresMutation,
-  searchAppsQueryKey,
-} from '@/api-client/@tanstack/react-query.gen';
+import { pullAppStoresMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
+import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import type { TranslatableError } from '@/types/error.types';
 import { IconRefresh } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -20,12 +16,10 @@ export function RefreshAppStoresButton() {
   const refresh = useMutation({
     ...pullAppStoresMutation(),
     retry: false,
+    meta: { invalidates: false },
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: getAllAppStoresQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: getEnabledAppStoresQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: searchAppsQueryKey() }),
-      ]);
+      const affectsCatalogue = appStoreMutationInvalidation();
+      await queryClient.invalidateQueries({ predicate: ({ queryKey }) => affectsCatalogue(queryKey) });
       toast.success('App stores refreshed.');
     },
     onError: (error: TranslatableError) => toast.error(t(error.message, error.intlParams)),

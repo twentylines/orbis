@@ -139,7 +139,10 @@ test('a review can still refresh its own resource explicitly', async () => {
   }
 });
 
-test('a store change refreshes related details and catalogue views without touching other stores or settings', async () => {
+test.each([
+  { description: 'changing one store', store: 'custom', allStores: 0 },
+  { description: 'refreshing all stores', store: undefined, allStores: 1 },
+])('$description updates the affected catalogue without refreshing settings', async ({ store, allStores }) => {
   const client = createAppQueryClient();
   const observed = [
     { key: [{ _id: 'getAllAppStores' }], reads: 1 },
@@ -148,9 +151,13 @@ test('a store change refreshes related details and catalogue views without touch
     { key: [{ _id: 'getGuestApps' }], reads: 1 },
     { key: [{ _id: 'searchApps', _infinite: true, query: { search: 'music' } }], reads: 1 },
     { key: [{ _id: 'searchApps', _infinite: true, query: { storeId: 'custom' } }], reads: 1 },
-    { key: [{ _id: 'searchApps', _infinite: true, query: { storeId: 'other' } }], reads: 0 },
+    { key: [{ _id: 'searchApps', _infinite: true, query: { storeId: 'other' } }], reads: allStores },
     { key: [{ _id: 'getApp', path: { urn: 'media:custom' } }], reads: 1 },
-    { key: [{ _id: 'getApp', path: { urn: 'media:other' } }], reads: 0 },
+    { key: [{ _id: 'getApp', path: { urn: 'media:other' } }], reads: allStores },
+    { key: [{ _id: 'getAppConfigDiff', path: { urn: 'media:other' } }], reads: allStores },
+    { key: [{ _id: 'getAppComposeDiff', path: { urn: 'media:other' } }], reads: allStores },
+    { key: ['template-diff', 'adopted:_user'], reads: allStores },
+    { key: [{ _id: 'appContext' }], reads: 0 },
     { key: [{ _id: 'getUserConfig', path: { urn: 'media:custom' } }], reads: 0 },
     { key: ['framework-workspace-appearance', 7, 1], reads: 0 },
     { key: ['drive-health', '/api/system/drives'], reads: 0 },
@@ -168,7 +175,7 @@ test('a store change refreshes related details and catalogue views without touch
   try {
     await client
       .getMutationCache()
-      .build(client, { meta: { invalidates: appStoreMutationInvalidation('custom') }, mutationFn: async () => true })
+      .build(client, { meta: { invalidates: appStoreMutationInvalidation(store) }, mutationFn: async () => true })
       .execute(undefined);
     expect(subscriptions.map(({ requests }) => requests())).toEqual(subscriptions.map(({ reads }) => reads));
   } finally {
