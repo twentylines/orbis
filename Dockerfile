@@ -54,7 +54,7 @@ FROM builder_base AS builder
 
 WORKDIR /app
 
-COPY ./bun.lock ./
+COPY ./bun.lock ./bunfig.toml ./
 COPY ./package.json ./
 COPY ./packages/backend/package.json ./packages/backend/package.json
 COPY ./packages/frontend/package.json ./packages/frontend/package.json

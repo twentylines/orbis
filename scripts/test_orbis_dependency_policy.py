@@ -20,8 +20,10 @@ class DependencyPolicyTests(unittest.TestCase):
         self.assertGreaterEqual(tuple(map(int, version.split('.'))), (1, 4, 4))
         setup = ROOT / '.github/actions/install-dependencies/action.yml'
         self.assertRegex(setup.read_text(), rf'(?m)^\s+bun-version: "{re.escape(version)}"$')
+        self.assertRegex((ROOT / 'bunfig.toml').read_text(), r'(?m)^linker = "isolated"$')
         images = []
         for path in DOCKERFILES:
+            self.assertIn('COPY ./bun.lock ./bunfig.toml ./', path.read_text())
             found = re.search(rf'(?m)^ARG BUN_IMAGE="(oven/bun:{re.escape(version)}-alpine@sha256:[a-f0-9]{{64}})"$',
                               path.read_text())
             self.assertIsNotNone(found, path.name)
