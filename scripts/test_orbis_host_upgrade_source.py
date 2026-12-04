@@ -92,6 +92,25 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(L.decoded(staged.descriptor)['core'],self.target)
         self.assertEqual(L.decoded(staged.descriptor)['gitTreeSha'],'f'*40)
 
+    def test_targets_at_the_signing_transition_require_the_exact_publisher_before_staging(self):
+        for tag, required in (('v0.9.13', False), ('v0.9.14-beta.3', False), ('v0.9.14-beta.4', True),
+                              ('v0.9.14-rc.1', True), ('v0.9.14', True)):
+            policy = PLAN.POLICY
+            with self.subTest(tag=tag):
+                self.assertIs(policy.require_signature(tag, PLAN.POLICY.version_order), required)
+        self.target['tag'] = 'v0.9.14-beta.4'
+        self.target['runtipiCompatibility'] = '4.12.0'
+        self.scope.target = copy.deepcopy(self.target)
+        self.build_inputs()
+        with mock.patch.object(L, 'verify_source_publisher', side_effect=ValueError('missing proof')) as verify:
+            with self.assertRaisesRegex(ValueError, 'missing proof'):
+                self.stage()
+            self.assertFalse((S.operation_directory(self.state, self.operation) / 'selection').exists())
+            self.assertEqual(verify.call_args.args[-1], {
+                'install-orbis.py': self.launcher, BOOT.MANIFEST: self.assets[BOOT.MANIFEST],
+                BOOT.ARCHIVE: self.assets[BOOT.ARCHIVE], 'release-manifest.json': self.core_body,
+            })
+
     def test_qualified_manifest_keeps_the_same_verified_installer_receipt(self):
         from urllib.error import HTTPError
 

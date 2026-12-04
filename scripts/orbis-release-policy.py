@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Shared Orbis release-channel and downgrade policy."""
+"""Shared release channel, downgrade and publisher verification policy."""
 
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
 import re
+import subprocess
+import tempfile
 
 
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
@@ -81,3 +87,169 @@ def downgrade_allowed_on_channel(target: object, installed: object, channel: obj
     if current is None or candidate is None or version_order(target, installed) != -1:
         return False
     return candidate["prerelease"] is None or (channel == "nightly" and candidate["base"] == current["base"])
+
+
+REPOSITORY = 'twentylines/orbis'
+REPOSITORY_ID, OWNER_ID = '1419897175', '46835486'
+WORKFLOW = REPOSITORY + '/.github/workflows/release.yml'
+REF = 'refs/heads/main'
+ISSUER = 'https://token.actions.githubusercontent.com'
+PREDICATE = 'https://slsa.dev/provenance/v1'
+PREFIX = 'https://github.com/' + REPOSITORY
+ASSET_NAMES = {'install-orbis.py', 'orbis-installer-manifest.json', 'orbis-installer.tar.gz'}
+MANIFESTS = {'release-manifest.json', 'qualified-release-manifest.json'}
+COMMIT = re.compile(r'[a-f0-9]{40}')
+RUN_ID = re.compile(r'[1-9][0-9]{0,17}')
+
+
+
+def verify_claims(records, expected, commit, run, attempt, *, now, maximum_age):
+    if not isinstance(records, list) or len(records) != 1:
+        raise ValueError('Expected one verified Core release attestation.')
+    verified = records[0]['verificationResult']
+    certificate = verified['signature']['certificate']
+    if run is None and attempt is None:
+        identity = re.fullmatch(re.escape(PREFIX) + r'/actions/runs/([1-9][0-9]{0,17})/attempts/([1-9][0-9]{0,17})',
+                                certificate.get('runInvocationURI', ''))
+        if identity is None:
+            raise ValueError('Unknown publisher invocation.')
+        run, attempt = identity.groups()
+    workflow_uri = 'https://github.com/' + WORKFLOW + '@' + REF
+    required = {
+        'issuer': ISSUER, 'sourceRepositoryURI': PREFIX, 'sourceRepositoryIdentifier': REPOSITORY_ID,
+        'sourceRepositoryOwnerIdentifier': OWNER_ID, 'sourceRepositoryDigest': commit, 'sourceRepositoryRef': REF,
+        'buildSignerURI': workflow_uri, 'buildConfigURI': workflow_uri, 'buildSignerDigest': commit,
+        'buildConfigDigest': commit, 'runnerEnvironment': 'github-hosted', 'buildTrigger': 'workflow_dispatch',
+        'runInvocationURI': f'{PREFIX}/actions/runs/{run}/attempts/{attempt}',
+    }
+    if any(certificate.get(key) != value for key, value in required.items()):
+        raise ValueError('Attestation does not match the fixed Core publisher.')
+    statement = verified['statement']
+    if statement['_type'] != 'https://in-toto.io/Statement/v1' or statement['predicateType'] != PREDICATE:
+        raise ValueError('Unexpected Core attestation statement.')
+    signed = statement['subject']
+    if len(signed) != len(expected) or {item['name']: item['digest'] for item in signed} != expected:
+        raise ValueError('Attestation does not cover the exact Core release assets.')
+    times = [datetime.fromisoformat(item['timestamp'].replace('Z', '+00:00')) for item in verified['verifiedTimestamps']
+             if item.get('type') == 'Tlog']
+    if not any(stamped.tzinfo is not None and -120 <= (now - stamped).total_seconds()
+               and (maximum_age is None or (now - stamped).total_seconds() <= maximum_age) for stamped in times):
+        raise ValueError('Attestation timestamp is outside the approved publishing window.')
+
+
+
+
+def verifier_environment(work):
+    return {
+        'PATH': os.defpath, 'TMPDIR': str(work), 'XDG_CACHE_HOME': str(work),
+        'GH_CONFIG_DIR': str(work), 'XDG_CONFIG_HOME': str(work), 'GH_HOST': 'github.com',
+        'GH_PROMPT_DISABLED': '1', 'GH_NO_UPDATE_NOTIFIER': '1', 'GH_NO_EXTENSION_UPDATE_NOTIFIER': '1',
+    }
+
+
+def release_verification_args(verifier, manifest, commit, source):
+    return [str(verifier), 'attestation', 'verify', str(manifest), *source, '--repo', REPOSITORY,
+            '--signer-workflow', WORKFLOW, '--source-digest', commit, '--signer-digest', commit,
+            '--source-ref', REF, '--cert-oidc-issuer', ISSUER, '--predicate-type', PREDICATE,
+            '--deny-self-hosted-runners', '--format', 'json']
+
+
+def run_verifier(command, work, *, maximum=2 * 1024 * 1024, environment=None):
+    with tempfile.TemporaryFile(dir=work) as output:
+        subprocess.run(command, env=environment if environment is not None else verifier_environment(work),
+                       cwd=work, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                       check=True, timeout=60)
+        output.seek(0)
+        result = output.read(maximum + 1)
+    if not 0 < len(result) <= maximum:
+        raise ValueError('Verification output exceeded its limit or was empty.')
+    return result
+
+
+FIRST_SIGNED_RELEASE = 'v0.9.14-beta.4'
+BUNDLE_LIMIT = 4 * 1024 * 1024
+ROOT_LIMIT = 1024 * 1024
+
+
+def require_signature(tag, version_order):
+    order = version_order(tag, FIRST_SIGNED_RELEASE)
+    if order is None:
+        raise ValueError('Unknown release version for Core publisher verification.')
+    return order >= 0
+
+
+def _json_line_bundles(response):
+    records = json.loads(response)['attestations']
+    if not isinstance(records, list) or not 1 <= len(records) <= 10:
+        raise ValueError('Core release publisher proof is unavailable.')
+    bundles = [item.get('bundle') for item in records]
+    if any(not isinstance(item, dict) or not item for item in bundles):
+        raise ValueError('Core release publisher proof is invalid.')
+    body = b''.join((json.dumps(item, separators=(',', ':'), allow_nan=False) + '\n').encode() for item in bundles)
+    if len(body) > BUNDLE_LIMIT:
+        raise ValueError('Core release publisher proof exceeded its limit.')
+    return body
+
+
+def _trusted_roots(verifier, work):
+    result = run_verifier([str(verifier), 'attestation', 'trusted-root'], work, maximum=ROOT_LIMIT)
+    roots = [json.loads(line) for line in result.splitlines() if line.strip()]
+    if not 1 <= len(roots) <= 4 or not any(isinstance(root, dict) and root.get('tlogs') for root in roots):
+        raise ValueError('Sigstore public transparency trust is unavailable.')
+    return result
+
+
+def _write_proof(path, body):
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(descriptor, 'wb') as stream:
+        stream.write(body)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def verify_retained(work, verifier, assets, commit, *, now=None):
+    if not COMMIT.fullmatch(commit) or assets.keys() != (ASSET_NAMES | {'release-manifest.json'}):
+        raise ValueError('Unexpected verified Core target identity.')
+    manifest = work / 'release-manifest.json'
+    if manifest.read_bytes() != assets['release-manifest.json']:
+        raise ValueError('The retained Core manifest changed.')
+    roots = work / 'trust-root.jsonl'
+    bundle = work / 'attestations.jsonl'
+    args = release_verification_args(verifier, manifest, commit,
+                                     ['--bundle', str(bundle), '--custom-trusted-root', str(roots)])
+    records = json.loads(run_verifier(args, work))
+    if not isinstance(records, list) or not 1 <= len(records) <= 10:
+        raise ValueError('Core publisher verification returned no valid proof.')
+    expected = {name: {'sha256': hashlib.sha256(body).hexdigest()} for name, body in assets.items()}
+    for record in records:
+        for name in MANIFESTS:
+            wanted = {key: value for key, value in expected.items() if key != 'release-manifest.json'}
+            wanted[name] = expected['release-manifest.json']
+            try:
+                verify_claims([record], wanted, commit, None, None, now=now or datetime.now(timezone.utc), maximum_age=None)
+            except (KeyError, TypeError, ValueError):
+                continue
+            return
+    raise ValueError('The authenticated Core publisher did not attest to these exact assets.')
+
+
+def prepare_proof(work, verifier, fetch, assets, commit):
+    manifest = assets['release-manifest.json']
+    digest = hashlib.sha256(manifest).hexdigest()
+    url = f'https://api.github.com/repos/{REPOSITORY}/attestations/sha256:{digest}?per_page=10'
+    bundle = _json_line_bundles(fetch(url, BUNDLE_LIMIT))
+    roots = _trusted_roots(verifier, work)
+    for name, body in {'attestations.jsonl': bundle, 'trust-root.jsonl': roots, 'release-manifest.json': manifest}.items():
+        _write_proof(work / name, body)
+    verify_retained(work, verifier, assets, commit)
+
+
+def prepare_component_proof(work, cache, bootstrap, fetch, assets, commit):
+    with bootstrap.Directory(work, private=True) as directory:
+        for name in ('toolkit', 'inputs', 'tmp', 'cache', 'config', 'state', 'data'):
+            directory.mkdir(name)
+        verifier, files = bootstrap._prepare_verifier(work, cache)
+        bootstrap._check_files(files)
+        prepare_proof(work, verifier, fetch, assets, commit)
+        bootstrap._check_files(files)
+        directory.check()

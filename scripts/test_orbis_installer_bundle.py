@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -542,6 +543,37 @@ class ChannelLauncherTests(unittest.TestCase):
             self.assertIn("--accept-nightly", args)
             self.assertEqual((directory / "release-manifest.json").read_bytes(), release_bytes)
 
+    def test_signed_targets_handoff_to_the_exact_channel_launcher_and_require_proof_before_execution(self):
+        tag = "v0.9.14-beta.4"
+        identity = {"tag": tag, "commit": "a" * 40, "manifestSha256": "c" * 64}
+        launcher = BUILD.release_launcher(Path(BOOT.__file__).read_bytes(), identity)
+        record = {"tag": tag, "commit": identity["commit"], "launcherSha256": BUILD.sha(launcher)}
+        catalog = {**self.catalog, "channels": {"stable": None, "nightly": record}}
+        for current, required in (("v0.9.13", False), ("v0.9.14-beta.3", False), (tag, True),
+                                  ("v0.9.14-rc.1", True), ("v0.9.14", True), ("v0.9.15", True)):
+            with self.subTest(current=current):
+                self.assertIs(BOOT.requires_release_publisher(current), required)
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            remaining = ["--yes", "--accept-nightly"]
+            with (mock.patch.object(BOOT, "EXPECTED_RELEASE", None),
+                  mock.patch.object(BOOT, "INSTALLER", {"commit": "b" * 40, "manifestSha256": "d" * 64}),
+                  mock.patch.object(BOOT, "fetch", side_effect=[json.dumps(catalog).encode(), launcher]) as fetch,
+                  mock.patch.object(BOOT, "private_directory", return_value=parent),
+                  mock.patch.object(BOOT, "_exec_channel_launcher") as execute):
+                BOOT.run_published_installer(SimpleNamespace(channel="nightly", work_dir=parent), remaining)
+                execute.assert_called_once_with(parent, launcher, "nightly", remaining)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertTrue(fetch.call_args.args[0].endswith(f"/{tag}/install-orbis.py"))
+            with (mock.patch.object(BOOT, "_verify_installer_publisher", side_effect=ValueError("missing proof")),
+                  mock.patch.object(BOOT, "_exec_verified_installer") as execute):
+                with self.assertRaisesRegex(ValueError, "missing proof"):
+                    BOOT._stage_and_run_installer(parent, "fresh-", mode="release", identity=identity,
+                        channel="nightly", release=b"manifest", manifest=b"installer manifest", archive=b"archive",
+                        files={}, remaining=remaining)
+                execute.assert_not_called()
+                self.assertEqual(list(parent.iterdir()), [])
+
     def test_exact_release_launcher_hands_selected_nightly_to_guided_stable_artifact(self):
         release = {"schema": "orbis.release.v1", "image": "ghcr.io/twentylines/orbis", "tag": "v1.0.0", "commit": "a" * 40, "digest": "sha256:" + "b" * 64, "installationProtocol": "orbis.installation-state.v1", "runtipiCompatibility": "4.10.1"}
         release_bytes = json.dumps(release).encode()
@@ -549,10 +581,12 @@ class ChannelLauncherTests(unittest.TestCase):
         files["scripts/install-orbis.py"] = Path(BOOT.__file__).read_bytes()
         assets = BUILD.build(files, release_bytes)
         identity = {"tag": release["tag"], "commit": release["commit"], "manifestSha256": BUILD.sha(assets[BUILD.MANIFEST])}
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER), mock.patch.object(BOOT, "EXPECTED_RELEASE", identity), mock.patch.object(BOOT.sys, "platform", "linux"), mock.patch.object(BOOT.os, "geteuid", return_value=0), mock.patch.object(BOOT.sys, "argv", ["install", "--channel", "nightly", "--yes", "--accept-nightly"]), mock.patch.object(BOOT, "fetch", side_effect=[assets[BUILD.MANIFEST], release_bytes, assets[BUILD.ARCHIVE]]) as fetch, mock.patch.object(BOOT, "private_directory", return_value=Path(folder)), mock.patch.object(BOOT.os, "execv") as execute:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(BOOT, "OWNER", FIXTURE_OWNER), mock.patch.object(BOOT, "EXPECTED_RELEASE", identity), mock.patch.object(BOOT.sys, "platform", "linux"), mock.patch.object(BOOT.os, "geteuid", return_value=0), mock.patch.object(BOOT.sys, "argv", ["install", "--channel", "nightly", "--yes", "--accept-nightly"]), mock.patch.object(BOOT, "fetch", side_effect=[assets[BUILD.MANIFEST], release_bytes, assets[BUILD.ARCHIVE]]) as fetch, mock.patch.object(BOOT, "private_directory", return_value=Path(folder)), mock.patch.object(BOOT, "_verify_installer_publisher") as publisher, mock.patch.object(BOOT.os, "execv") as execute:
             with contextlib.redirect_stdout(io.StringIO()): BOOT.main()
             args = execute.call_args.args[1]
             self.assertEqual(fetch.call_count, 3)
+            publisher.assert_called_once()
+            self.assertEqual(publisher.call_args.args[1], identity)
             directory = self.continue_held(args)
             self.assertEqual(args[7], "nightly")
             self.assertIn("--accept-nightly", args)

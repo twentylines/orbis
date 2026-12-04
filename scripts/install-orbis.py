@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -119,6 +120,15 @@ def release_channel(tag):
     if not isinstance(tag, str) or len(tag) > 80 or not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?", tag) or any(int(number) > 9_007_199_254_740_991 for number in re.findall(r"[0-9]+", tag)):
         raise ValueError("The selected release tag is invalid")
     return "nightly" if "-" in tag else "stable"
+
+
+def requires_release_publisher(tag):
+    release_channel(tag)
+    base, separator, suffix = tag[1:].partition("-")
+    numbers = tuple(map(int, base.split(".")))
+    if numbers != (0, 9, 14):
+        return numbers > (0, 9, 14)
+    return not separator or suffix.startswith("rc.") or int(suffix.removeprefix("beta.")) >= 4
 
 
 def display_release(tag):
@@ -615,7 +625,33 @@ def _reuse_verified_installer(parent, remaining, **inputs):
             os.close(lock)
 
 
+def _verify_installer_publisher(parent, identity, release, manifest, archive, files):
+    def verified_module(name):
+        filename = "scripts/" + name + ".py"
+        module = ModuleType(name.replace("-", "_"))
+        module.__file__ = filename
+        # Only source already matched to the running release launcher's exact
+        # archive and manifest digest can load this next verification layer.
+        exec(compile(files[filename], filename, "exec"), module.__dict__)
+        return module
+
+    policy = verified_module("orbis-release-policy")
+    bootstrap = verified_module("orbis-sentinel-install")
+    assets = {"install-orbis.py": _render_installer("release", identity, files["scripts/install-orbis.py"]),
+              MANIFEST: manifest, ARCHIVE: archive, "release-manifest.json": release}
+    with tempfile.TemporaryDirectory(prefix="core-publisher-", dir=parent) as temporary:
+        work = Path(temporary)
+        cache = work / "verifier"
+        cache.mkdir(mode=0o700)
+        try:
+            policy.prepare_component_proof(work, cache, bootstrap, fetch, assets, identity["commit"])
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+            raise ValueError("Orbis could not verify the publisher of this release. Try again before installing.") from None
+
+
 def _stage_and_run_installer(parent, prefix, *, mode, identity, channel, release, manifest, archive, files, remaining):
+    if mode == "release" and requires_release_publisher(identity["tag"]):
+        _verify_installer_publisher(parent, identity, release, manifest, archive, files)
     if (mode == "release" and "--inspect" not in remaining
             and _template_supports(files["scripts/install-orbis.py"], "INSTALLER_REUSABLE_SELECTION")):
         return _reuse_verified_installer(parent, remaining, mode=mode, identity=identity, channel=channel,
@@ -809,6 +845,17 @@ def _continue_verified_installer(arguments):
         os.close(directory)
 
 
+def _exec_channel_launcher(parent, data, channel, remaining):
+    with tempfile.TemporaryFile(dir=parent) as launcher:
+        launcher.write(data)
+        launcher.flush()
+        launcher.seek(0)
+        descriptor = launcher.fileno()
+        os.set_inheritable(descriptor, True)
+        os.execv(sys.executable, [sys.executable, "-I", "-B", f"/proc/self/fd/{descriptor}",
+                 "--work-dir", str(parent), "--channel", channel, *remaining])
+
+
 def run_published_installer(args, remaining):
     if not isinstance(INSTALLER, dict) or set(INSTALLER) != {"commit", "manifestSha256"} or not re.fullmatch(r"[0-9a-f]{40}", str(INSTALLER.get("commit", ""))) or not re.fullmatch(r"[0-9a-f]{64}", str(INSTALLER.get("manifestSha256", ""))):
         raise ValueError("Download the installer from the published Orbis installer endpoint")
@@ -838,6 +885,12 @@ def run_published_installer(args, remaining):
             raise ValueError("Unattended Nightly installation requires --accept-nightly")
         if prompted:
             remaining.append("--accept-nightly")
+    if requires_release_publisher(record["tag"]):
+        launcher_data = fetch(f"https://github.com/twentylines/orbis/releases/download/{record['tag']}/install-orbis.py",
+                              1024 * 1024)
+        verify_selected_launcher(launcher_data, record)
+        _exec_channel_launcher(private_directory(args.work_dir), launcher_data, channel, remaining)
+        return
     release_data = fetch_release_manifest(f"https://github.com/twentylines/orbis/releases/download/{record['tag']}/")
     release = json.loads(release_data)
     if not isinstance(release, dict) or any(release.get(key) != record[key] for key in ("tag", "commit")):
@@ -943,14 +996,7 @@ def main():
                 remaining.append("--accept-nightly")
         # Only the release-bound second stage needs durable source custody.
         # The selector itself can pass the checked launcher in an anonymous file.
-        with tempfile.TemporaryFile(dir=private_directory(args.work_dir)) as launcher:
-            launcher.write(data)
-            launcher.flush()
-            launcher.seek(0)
-            descriptor = launcher.fileno()
-            os.set_inheritable(descriptor, True)
-            os.execv(sys.executable, [sys.executable, "-I", "-B", f"/proc/self/fd/{descriptor}",
-                     "--work-dir", str(args.work_dir), "--channel", channel, *remaining])
+        _exec_channel_launcher(private_directory(args.work_dir), data, channel, remaining)
         return
     if not isinstance(EXPECTED_RELEASE, dict):
         raise ValueError("Download the installer from a published Orbis release")

@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import os
@@ -17,24 +19,24 @@ NOW = datetime(2026, 12, 4, tzinfo=timezone.utc)
 
 class PublisherPolicyTests(unittest.TestCase):
     def setUp(self):
-        self.files = {name: {'sha256': 'a' * 64} for name in publisher.ASSET_NAMES | {'qualified-release-manifest.json'}}
-        workflow = publisher.PREFIX + '/.github/workflows/release.yml@refs/heads/main'
+        self.files = {name: {'sha256': 'a' * 64} for name in publisher.POLICY.ASSET_NAMES | {'qualified-release-manifest.json'}}
+        workflow = publisher.POLICY.PREFIX + '/.github/workflows/release.yml@refs/heads/main'
         self.certificate = {
-            'issuer': publisher.ISSUER, 'sourceRepositoryURI': publisher.PREFIX, 'sourceRepositoryIdentifier': publisher.REPOSITORY_ID,
-            'sourceRepositoryOwnerIdentifier': publisher.OWNER_ID, 'sourceRepositoryDigest': COMMIT,
+            'issuer': publisher.POLICY.ISSUER, 'sourceRepositoryURI': publisher.POLICY.PREFIX, 'sourceRepositoryIdentifier': publisher.POLICY.REPOSITORY_ID,
+            'sourceRepositoryOwnerIdentifier': publisher.POLICY.OWNER_ID, 'sourceRepositoryDigest': COMMIT,
             'sourceRepositoryRef': 'refs/heads/main', 'buildConfigURI': workflow, 'buildSignerURI': workflow,
             'buildConfigDigest': COMMIT, 'buildSignerDigest': COMMIT, 'runnerEnvironment': 'github-hosted',
-            'buildTrigger': 'workflow_dispatch', 'runInvocationURI': publisher.PREFIX + '/actions/runs/1234/attempts/2',
+            'buildTrigger': 'workflow_dispatch', 'runInvocationURI': publisher.POLICY.PREFIX + '/actions/runs/1234/attempts/2',
         }
         self.statement = {
-            '_type': 'https://in-toto.io/Statement/v1', 'predicateType': publisher.PREDICATE,
+            '_type': 'https://in-toto.io/Statement/v1', 'predicateType': publisher.POLICY.PREDICATE,
             'subject': [{'name': name, 'digest': digest} for name, digest in self.files.items()],
         }
         self.result = {'signature': {'certificate': self.certificate}, 'statement': self.statement,
                        'verifiedTimestamps': [{'type': 'Tlog', 'timestamp': NOW.isoformat()}]}
 
     def verify(self):
-        publisher.verify_claims([{'verificationResult': self.result}], self.files, COMMIT, RUN, ATTEMPT, now=NOW, maximum_age=1800)
+        publisher.POLICY.verify_claims([{'verificationResult': self.result}], self.files, COMMIT, RUN, ATTEMPT, now=NOW, maximum_age=1800)
 
     def test_verified_publisher_and_exact_subject_set(self):
         self.verify()
@@ -70,7 +72,7 @@ class PublisherPolicyTests(unittest.TestCase):
             'run_attempt': int(ATTEMPT),
         }
         other_attempt = copy.deepcopy(self.result)
-        other_attempt['signature']['certificate']['runInvocationURI'] = publisher.PREFIX + '/actions/runs/1234/attempts/1'
+        other_attempt['signature']['certificate']['runInvocationURI'] = publisher.POLICY.PREFIX + '/actions/runs/1234/attempts/1'
         with patch.object(publisher, 'verified_attestations',
                           return_value=[{'verificationResult': other_attempt}, {'verificationResult': self.result}]) as verify:
             publisher.verify_published(manifest, self.files, COMMIT, RUN, publication)
@@ -83,6 +85,39 @@ class PublisherPolicyTests(unittest.TestCase):
             with patch.object(publisher, 'verified_attestations', return_value=[{'verificationResult': self.result}]):
                 with self.assertRaisesRegex(ValueError, 'No valid attestation'):
                     publisher.verify_published(manifest, self.files, COMMIT, RUN, publication)
+
+    def test_host_retains_trusted_root_and_proof_for_offline_verification(self):
+        names = publisher.POLICY.ASSET_NAMES | {'release-manifest.json'}
+        assets = {name: f'bytes for {name}'.encode() for name in names}
+        self.statement['subject'] = [
+            {'name': name if name != 'release-manifest.json' else 'qualified-release-manifest.json',
+             'digest': {'sha256': hashlib.sha256(body).hexdigest()}}
+            for name, body in assets.items()
+        ]
+        proof = json.dumps([{'verificationResult': self.result}]).encode()
+        bundle = json.dumps({'attestations': [{'bundle': {'opaque': 'signed fixture'}}]}).encode()
+        root = b'{"tlogs":[{}],"certificateAuthorities":[{}]}\n'
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            with patch.object(publisher.POLICY, 'run_verifier', side_effect=[root, proof, proof, proof]) as run:
+                with patch.object(publisher.POLICY, 'datetime', wraps=datetime) as clock:
+                    clock.now.return_value = NOW
+                    clock.fromisoformat.side_effect = datetime.fromisoformat
+                    publisher.POLICY.prepare_proof(work, Path('/pinned/gh'), lambda *_: bundle, assets, COMMIT)
+                self.assertTrue(all((work / file).stat().st_mode & 0o777 == 0o600
+                                    for file in ('release-manifest.json', 'attestations.jsonl', 'trust-root.jsonl')))
+                publisher.POLICY.verify_retained(work, Path('/pinned/gh'), assets, COMMIT, now=NOW)
+                call = run.call_args.args[0]
+                self.assertIn('--custom-trusted-root', call)
+                self.assertIn('--bundle', call)
+                with self.assertRaisesRegex(ValueError, 'did not attest'):
+                    publisher.POLICY.verify_retained(work, Path('/pinned/gh'),
+                        {**assets, 'install-orbis.py': b'changed launcher'}, COMMIT, now=NOW)
+            empty = lambda *_: b'{"attestations":[]}'
+            with patch.object(publisher.POLICY, 'run_verifier') as run:
+                with self.assertRaisesRegex(ValueError, 'proof is unavailable'):
+                    publisher.POLICY.prepare_proof(work, Path('/pinned/gh'), empty, assets, COMMIT)
+                run.assert_not_called()
 
     def test_exact_files_are_hashed_and_symbolic_or_hard_links_refuse(self):
         with tempfile.TemporaryDirectory() as temp:

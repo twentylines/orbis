@@ -210,6 +210,18 @@ def source_protocol(body, *, legacy=False):
     return value
 
 
+def verify_source_publisher(plan, scope, operation_directory, fetch, target, assets):
+    policy = plan.POLICY
+    if not policy.require_signature(target['tag'], plan.POLICY.version_order):
+        return
+    sentinel = load_sibling('orbis-sentinel-install.py', 'orbis_core_verifier_bootstrap')
+    work = make_directory(operation_directory, 'publisher-proof')
+    cache = make_directory(scope.state_directory, 'core-attestation-verifiers', existing=True)
+    scope.verify_bootstrap()
+    policy.prepare_component_proof(work, cache, sentinel, fetch, assets, target['commit'])
+    scope.verify_bootstrap()
+
+
 def stage_source(boot, plan, supervision, scope, state_directory, operation, request_sha, target, channel, *, legacy=False):
     operator()
     scope.verify_bootstrap()
@@ -249,6 +261,10 @@ def stage_source(boot, plan, supervision, scope, state_directory, operation, req
     protocol = source_protocol(files['scripts/orbis-install.py'], legacy=legacy)
     require(boot._custody_template(files['scripts/install-orbis.py'])
             and boot._render_installer('release', identity, files['scripts/install-orbis.py']) == launcher)
+    verify_source_publisher(plan, scope, directory.parent, fetch, target, {
+        'install-orbis.py': launcher, boot.MANIFEST: manifest_body,
+        boot.ARCHIVE: archive, 'release-manifest.json': core_body,
+    })
     scope.verify_bootstrap()
     boot.private_directory(directory.parent)
     os.mkdir(directory, 0o700)

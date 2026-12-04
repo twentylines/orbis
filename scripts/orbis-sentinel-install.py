@@ -808,6 +808,52 @@ def _prepare(state_dir, release, *, pinned):
         return prepared
 
 
+def _prepare_verifier(work, verifiers):
+    files = []
+    for name, (size, digest) in TOOLKIT.items():
+        source = name if name == 'LICENSE' else 'packaging/' + name
+        url = 'https://raw.githubusercontent.com/twentylines/orbis-sentinel/' + TOOLKIT_COMMIT + '/' + source
+        files.append(_download(work, work / 'toolkit' / name, url, size, size=size, digest=digest))
+    _check_files(files)
+    spec = _json(_run(work, 'verifier-spec',
+        "import json,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps(b.verifier_spec()))",
+        [work / 'toolkit']))
+    if (not isinstance(spec, dict) or spec.get('version') != GH_VERIFIER_VERSION or spec.get('architecture') not in {'amd64', 'arm64'}
+            or type(spec.get('archiveBytes')) is not int or not 0 < spec['archiveBytes'] < 32 * 1024 * 1024
+            or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('archiveSha256', '')))
+            or type(spec.get('binaryBytes')) is not int or not 0 < spec['binaryBytes'] < 64 * 1024 * 1024
+            or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('binarySha256', '')))
+            or spec.get('url') != f"https://github.com/cli/cli/releases/download/v{GH_VERIFIER_VERSION}/gh_{GH_VERIFIER_VERSION}_linux_{spec['architecture']}.tar.gz"):
+        raise SentinelInstallError('Pinned verifier metadata is unavailable')
+    archive = work / 'inputs' / 'github-cli.tar.gz'
+    generation = "gh-{version}-linux-{architecture}-{digest}".format(
+        version=spec['version'], architecture=spec['architecture'], digest=spec['archiveSha256'][:12])
+    # The pinned bootstrapper authenticates the full cache generation, including
+    # its receipt and licence. It opens the input archive only on a cache miss.
+    downloaded = None
+    if not os.path.lexists(verifiers / generation):
+        downloaded = _download(work, archive, spec['url'], spec['archiveBytes'],
+                               size=spec['archiveBytes'], digest=spec['archiveSha256'])
+    _check_files(files)
+    result = _json(_run(work, 'bootstrap-verifier',
+        "import json,pathlib,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps({'verifier':str(b.bootstrap_verifier(pathlib.Path(sys.argv[2]),pathlib.Path(sys.argv[3])))}))",
+        [work / 'toolkit', archive, verifiers]))
+    verifier = Path(result['verifier'])
+    if not verifier.is_absolute() or not verifier.is_relative_to(verifiers):
+        raise SentinelInstallError('Prepared verifier is outside its protected cache')
+    files.append(_file(verifier, spec['binaryBytes'], spec['binarySha256'], mode=0o555))
+    if downloaded is not None:
+        # Only this invocation's compressed verifier input is spent. Keep
+        # the verifier, Sentinel package, proofs and rollback records.
+        with Directory(archive.parent, private=True) as inputs:
+            inputs.check()
+            if _seal(os.stat(archive.name, dir_fd=inputs.fd, follow_symlinks=False)) != downloaded['identity']:
+                raise SentinelInstallError('Verifier input changed before cleanup')
+            os.unlink(archive.name, dir_fd=inputs.fd)
+            os.fsync(inputs.fd)
+    return verifier, files
+
+
 def _prepare_files(state_dir, release, *, pinned):
     with Directory(state_dir, private=True) as state:
         work = state.mkdir('sentinel-install-' + uuid.uuid4().hex)
@@ -815,48 +861,7 @@ def _prepare_files(state_dir, release, *, pinned):
     with Directory(work, private=True) as directory:
         for name in ('toolkit', 'inputs', 'tmp', 'cache', 'config', 'state', 'data', 'validated-releases'):
             directory.mkdir(name)
-        files = []
-        for name, (size, digest) in TOOLKIT.items():
-            source = name if name == 'LICENSE' else 'packaging/' + name
-            url = 'https://raw.githubusercontent.com/twentylines/orbis-sentinel/' + TOOLKIT_COMMIT + '/' + source
-            files.append(_download(work, work / 'toolkit' / name, url, size, size=size, digest=digest))
-        _check_files(files)
-        spec = _json(_run(work, 'verifier-spec',
-            "import json,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps(b.verifier_spec()))",
-            [work / 'toolkit']))
-        if (not isinstance(spec, dict) or spec.get('version') != GH_VERIFIER_VERSION or spec.get('architecture') not in {'amd64', 'arm64'}
-                or type(spec.get('archiveBytes')) is not int or not 0 < spec['archiveBytes'] < 32 * 1024 * 1024
-                or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('archiveSha256', '')))
-                or type(spec.get('binaryBytes')) is not int or not 0 < spec['binaryBytes'] < 64 * 1024 * 1024
-                or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('binarySha256', '')))
-                or spec.get('url') != f"https://github.com/cli/cli/releases/download/v{GH_VERIFIER_VERSION}/gh_{GH_VERIFIER_VERSION}_linux_{spec['architecture']}.tar.gz"):
-            raise SentinelInstallError('Pinned verifier metadata is unavailable')
-        archive = work / 'inputs' / 'github-cli.tar.gz'
-        generation = "gh-{version}-linux-{architecture}-{digest}".format(
-            version=spec['version'], architecture=spec['architecture'], digest=spec['archiveSha256'][:12])
-        # The pinned bootstrapper authenticates the full cache generation, including
-        # its receipt and licence. It opens the input archive only on a cache miss.
-        downloaded = None
-        if not os.path.lexists(verifiers / generation):
-            downloaded = _download(work, archive, spec['url'], spec['archiveBytes'],
-                                   size=spec['archiveBytes'], digest=spec['archiveSha256'])
-        _check_files(files)
-        result = _json(_run(work, 'bootstrap-verifier',
-            "import json,pathlib,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps({'verifier':str(b.bootstrap_verifier(pathlib.Path(sys.argv[2]),pathlib.Path(sys.argv[3])))}))",
-            [work / 'toolkit', archive, verifiers]))
-        verifier = Path(result['verifier'])
-        if not verifier.is_absolute() or not verifier.is_relative_to(verifiers):
-            raise SentinelInstallError('Prepared verifier is outside its protected cache')
-        files.append(_file(verifier, spec['binaryBytes'], spec['binarySha256'], mode=0o555))
-        if downloaded is not None:
-            # Only this invocation's compressed verifier input is spent. Keep
-            # the verifier, Sentinel package, proofs and rollback records.
-            with Directory(archive.parent, private=True) as inputs:
-                inputs.check()
-                if _seal(os.stat(archive.name, dir_fd=inputs.fd, follow_symlinks=False)) != downloaded['identity']:
-                    raise SentinelInstallError('Verifier input changed before cleanup')
-                os.unlink(archive.name, dir_fd=inputs.fd)
-                os.fsync(inputs.fd)
+        verifier, files = _prepare_verifier(work, verifiers)
         filename = 'orbis-sentinel-' + release['version'] + '.tar.gz'
         url = 'https://github.com/twentylines/orbis-sentinel/releases/download/v' + release['version'] + '/' + filename
         files.append(_download(work, work / 'inputs' / filename, url, 72 * 1024 * 1024, digest=release['sha256']))
