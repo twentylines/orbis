@@ -3578,6 +3578,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if getattr(self.server.service, 'credentials_only', False) is True:
             return CredentialHandler.do_POST(self)
+        if self.path == '/v1/ingress/attest':
+            self.close_connection = True
+            if not trusted_capture_peer(self.connection):
+                self.send_json(403, {'error': 'Ingress attestation is unavailable.'})
+                return
+            lengths = self.headers.get_all('Content-Length', [])
+            if (self.headers.get_all('Host', []) != ['orbis']
+                    or self.headers.get_all('Content-Type', []) != ['application/json']
+                    or any(name in self.headers for name in ('Transfer-Encoding', 'Content-Encoding'))
+                    or len(lengths) != 1 or not re.fullmatch(r'[1-9][0-9]{0,2}', lengths[0])
+                    or int(lengths[0]) > 256):
+                self.send_json(400, {'error': 'Invalid ingress attestation request.'})
+                return
+            try:
+                self.connection.settimeout(2)
+                length = int(lengths[0])
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError('Incomplete ingress attestation request.')
+                request = DISCOVERY.unique_json(body)
+                service = self.server.service
+                verified = DISCOVERY.ingress_attest_connection(service.root, service.context, request)
+            except (OSError, ValueError, TypeError):
+                verified = False
+            self.send_json(200, {'version': 1, 'verified': verified})
+            return
         if self.path == '/v1/tailscale/enroll-apps':
             self.close_connection = True
             authority = load_script('orbis-host-controller-handoff.py', 'orbis_tailscale_enrollment_peer')

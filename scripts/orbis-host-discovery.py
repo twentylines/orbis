@@ -5075,21 +5075,21 @@ def ingress_proc_text(path, maximum):
     return value
 
 
-def ingress_running_listeners(pid, ports):
+def ingress_process_sockets(pid):
     if type(pid) is not int or pid <= 1:
-        return False
+        return None
     proc = Path("/proc")
     process = proc / str(pid)
     if (os.readlink(process / "ns/net") != os.readlink(proc / "self/ns/net")
             or os.readlink(process / "ns/user") != os.readlink(proc / "self/ns/user")
             or os.readlink(process / "ns/pid") == os.readlink(proc / "self/ns/pid")
             or os.readlink(process / "exe") != INGRESS_BINARY):
-        return False
+        return None
     fields = dict(line.split(":", 1) for line in ingress_proc_text(process / "status", 32 * 1024).splitlines() if ":" in line)
     if (any(fields.get(key, "").split() != ["0"] * 4 for key in ("Uid", "Gid"))
             or any(int(fields.get(key, "-1").strip(), 16) != INGRESS_CAP_BIND_SERVICE for key in ("CapPrm", "CapEff", "CapBnd"))
             or fields.get("NoNewPrivs", "").strip() != "1" or fields.get("Seccomp", "").strip() != "2"):
-        return False
+        return None
     sockets = set()
     with os.scandir(process / "fd") as descriptors:
         for descriptor in descriptors:
@@ -5100,7 +5100,12 @@ def ingress_running_listeners(pid, ports):
             match = re.fullmatch(r"socket:\[([0-9]+)\]", name)
             if match:
                 sockets.add(match[1])
-    return ingress_exact_listeners(process / "net", sockets, ports)
+    return process, sockets
+
+
+def ingress_running_listeners(pid, ports):
+    process = ingress_process_sockets(pid)
+    return bool(process and ingress_exact_listeners(process[0] / "net", process[1], ports))
 
 
 def ingress_exact_listeners(net, sockets, ports):
@@ -5173,6 +5178,54 @@ def ingress_inspect(root, context):
     except INGRESS_OPERATION_FAILURES:
         pass
     return None
+
+
+def ingress_connection_inode(net, sockets, source, destination):
+    """Match the client side of an established Core connection to a held gateway fd."""
+    expected_source = f"{source[0].packed[::-1].hex().upper()}:{source[1]:04X}"
+    expected_destination = f"{destination[0].packed[::-1].hex().upper()}:{destination[1]:04X}"
+    matches = []
+    for row in ingress_proc_text(net / "tcp", 8 * 1024 * 1024).splitlines()[1:]:
+        columns = row.split()
+        if len(columns) < 10:
+            return None
+        if columns[1:4] == [expected_source, expected_destination, "01"]:
+            matches.append(columns[9])
+    return matches[0] if len(matches) == 1 and matches[0] in sockets else None
+
+
+def ingress_attest_connection(root, context, request):
+    try:
+        if (type(request) is not dict or set(request) != {"source", "sourcePort", "destination", "destinationPort"}
+                or not all(type(request[key]) is str and len(request[key]) <= 15 for key in ("source", "destination"))
+                or type(request["sourcePort"]) is not int or not 1 <= request["sourcePort"] <= 65535
+                or type(request["destinationPort"]) is not int or request["destinationPort"] != 3000):
+            return False
+        source = ipaddress.IPv4Address(request["source"]), request["sourcePort"]
+        destination = ipaddress.IPv4Address(request["destination"]), request["destinationPort"]
+        if not (private_ip(str(source[0])) and private_ip(str(destination[0]))) or source[0] == destination[0]:
+            return False
+        core, _ = owned_core_container(root, context)
+        if core is None or private_controller_address(root, context, core) != str(destination[0]):
+            return False
+        gateway = ingress_inspect(root, context)
+        data = ingress_named_container(root) if gateway else None
+        if not data or data.get("Id") != gateway.id or not ingress_owned_container(root, data):
+            return False
+        pid = data.get("State", {}).get("Pid")
+        process = ingress_process_sockets(pid)
+        if not process:
+            return False
+        inode = ingress_connection_inode(process[0] / "net", process[1], source, destination)
+        if not inode:
+            return False
+        current = ingress_named_container(root)
+        if not current or current.get("Id") != gateway.id or current.get("State") != data.get("State"):
+            return False
+        latest = ingress_process_sockets(pid)
+        return bool(latest and ingress_connection_inode(latest[0] / "net", latest[1], source, destination) == inode)
+    except INGRESS_OPERATION_FAILURES:
+        return False
 
 
 @contextmanager

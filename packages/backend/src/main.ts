@@ -10,6 +10,9 @@ import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
 import { APP_DIR, DATA_DIR } from './common/constants';
+import { installVerifiedIngress } from './common/verified-ingress';
+import { ConfigurationService } from './core/config/configuration.service';
+import { TransferIngress } from './modules/host-transfer/transfer-ingress';
 import { coreCaptureRecoveryRequired } from './common/backup-maintenance';
 import { inspectCoreCaptureSourceHold } from './modules/system-backups/time-machine-core-source-hold';
 import { continueCoreCaptureAfterListen } from './modules/system-backups/time-machine-core-bootstrap';
@@ -125,7 +128,8 @@ async function bootstrap() {
   });
   if (!coreCaptureRecoveryRequired()) await verifierDiagnostics.run('activation', () => activation.resumeApps());
 
-  app.set('trust proxy', true);
+  const ingress = app.get(TransferIngress);
+  installVerifiedIngress(app, app.get(ConfigurationService).get('traefik').trustedProxyIps, (address) => ingress.addresses(address));
   app.setGlobalPrefix('/api');
   app.useGlobalPipes(new ValidationPipe());
   app.enableCors();

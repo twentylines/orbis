@@ -1421,11 +1421,12 @@ class HostServiceTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
-        def request(method: str, path: str, data: dict | None = None):
+        def request(method: str, path: str, data: dict | None = None, *, host="localhost", content_type=None):
             body = json.dumps(data).encode() if data is not None else b""
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             client.connect(str(socket_path))
-            message = f"{method} {path} HTTP/1.0\r\nHost: localhost\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+            mime = f"Content-Type: {content_type}\r\n" if content_type else ""
+            message = f"{method} {path} HTTP/1.0\r\nHost: {host}\r\n{mime}Content-Length: {len(body)}\r\n\r\n".encode() + body
             client.sendall(message)
             result = bytearray()
             while block := client.recv(4096):
@@ -1435,6 +1436,17 @@ class HostServiceTests(unittest.TestCase):
             return int(header.split(b" ")[1]), json.loads(payload)
 
         self.assertEqual(request("GET", "/v1/unknown")[0], 404)
+        attest_path = "/v1/ingress/attest"
+        attest_request = {"source": "172.20.1.1", "sourcePort": 53781, "destination": "172.20.1.2", "destinationPort": 3000}
+        send_attestation = lambda: request("POST", attest_path, attest_request, host="orbis", content_type="application/json")
+        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=False):
+            self.assertEqual(send_attestation()[0], 403)
+        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True), \
+                mock.patch.object(SERVICE.DISCOVERY, 'ingress_attest_connection', return_value=True) as attest:
+            self.assertEqual(request("POST", attest_path, attest_request)[0], 400)
+            self.assertEqual(request("GET", attest_path)[0], 404)
+            self.assertEqual(send_attestation(), (200, {"version": 1, "verified": True}))
+            attest.assert_called_once_with(self.root, self.service.context, attest_request)
         progress_job = {'id': str(uuid.uuid4()), 'state': 'running', 'targetTag': TARGET['tag'], 'phase': 'starting'}
         update_progress = {'version': 1, 'job': progress_job}
         for version, phase in ((1, 'restarting'), (2, 'starting')):

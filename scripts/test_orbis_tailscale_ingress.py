@@ -252,6 +252,32 @@ class GatewayTests(unittest.TestCase):
             payload[0]["address"] = f"0.0.0.0:{PORTS[0]}"
             self.assertFalse(original.ingress_api_agrees(PORTS))
 
+    def test_attests_only_an_established_flow_owned_by_the_verified_gateway(self):
+        source = {"source": "172.20.1.1", "sourcePort": 53781, "destination": "172.20.1.2", "destinationPort": 3000}
+        kernel_row = "0: 010114AC:D215 020114AC:0BB8 01 0:0 0:0 0 0 0 404"
+        directory = Path("/proc/140/net")
+        gateway = INGRESS.DedicatedGateway("b" * 64, *PORTS)
+        process = (directory.parent, {"404"})
+        state = {"Id": gateway.id, "State": {"Pid": 140, "Running": True}}
+        with (patch.object(INGRESS, "owned_core_container", return_value=({"id": "a" * 64}, None)),
+              patch.object(INGRESS, "private_controller_address", return_value=source["destination"]),
+              patch.object(INGRESS, "ingress_inspect", return_value=gateway),
+              patch.object(INGRESS, "ingress_named_container", return_value=state),
+              patch.object(INGRESS, "ingress_owned_container", return_value=True),
+              patch.object(INGRESS, "ingress_process_sockets", return_value=process) as descriptors,
+              patch.object(INGRESS, "ingress_proc_text", return_value=f"header\n{kernel_row}") as kernel):
+            self.assertTrue(INGRESS.ingress_attest_connection(self.root, "default", source))
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", {**source, "sourcePort": 53782}))
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", {**source, "destinationPort": 443}))
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", {**source, "destination": "172.20.1.3"}))
+            kernel.return_value = f"header\n{kernel_row}\n{kernel_row}"
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", source))
+            kernel.return_value = f"header\n{kernel_row.replace(' 01 ', ' 06 ')}"
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", source))
+            kernel.return_value = f"header\n{kernel_row}"
+            descriptors.side_effect = [process, (directory.parent, {"405"})]
+            self.assertFalse(INGRESS.ingress_attest_connection(self.root, "default", source))
+
 
 if __name__ == "__main__":
     unittest.main()
