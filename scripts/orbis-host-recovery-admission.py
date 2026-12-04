@@ -29,6 +29,7 @@ import sys
 import time
 from contextlib import ExitStack, contextmanager
 from types import ModuleType, SimpleNamespace
+from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
 
@@ -1227,6 +1228,13 @@ class Admission:
             pins.append(v1_authorization)
             if (digest(env_file.body) != ready['envSha256'] or digest(v1_authorization.body) != authorization_sha256):
                 raise fail()
+            if (enrollment := _origin_enrollment_binding(review)) is not None:
+                enrollment_file = C.PinnedFile(self.service.root / self.host.STATE_NAME,
+                                              limit=ORIGIN_MAX_ENROLLMENT, private=True)
+                resources.callback(enrollment_file.close)
+                if digest(enrollment_file.body) != enrollment['successorSha256']:
+                    raise fail()
+                pins.append(enrollment_file)
             owner = _OriginAdmission(_ORIGIN_OWNER, self.service, guard, ready, plan, tuple(pins), tuple(absent), successor, reused)
             owner.verify(self.service, guard, plan['dependencies'], approved_plan_sha256)
             return self._apply_locked(guard, request, approved_plan_sha256, authorization, authorization_sha256, owner)
@@ -1745,6 +1753,8 @@ ORIGIN_ABORT = 'orbis.recovery-origin-abort.v1'
 ORIGIN_EDGE_ROOT = Path('/var/lib/orbis-sentinel/recovery-https')
 ORIGIN_KEY = 'ORBIS_SENTINEL_RECOVERY_ORIGIN'
 ORIGIN_MAX_ENV = 1024 * 1024
+ORIGIN_MAX_ENROLLMENT = 16384
+ORIGIN_PRIOR_ENROLLMENT = 'prior-host-enrollment.json'
 ORIGIN_PROXY_NAMES = ('runtipi-reverse-proxy',)
 ORIGIN_TRAEFIK_VERSIONS = ('3.6.12', '3.6.5')
 ORIGIN_GUARD_FILE = 'orbis-sentinel-recovery-host.json'
@@ -2152,6 +2162,46 @@ def _origin_environment(body, origin, old_origin):
             updated.append(b'\n')
         updated.append(key + b"='" + origin_bytes + b"'\n")
     return b''.join(updated), bool(matches)
+
+
+class _OriginFile(NamedTuple):
+    name: str
+    prior: bytes
+    successor: bytes
+    current: bytes
+    pending_name: str
+    pending: bytes | None
+    maximum: int
+
+
+def _origin_enrollment_successor(body, root, context, before, after):
+    saved = _metadata(body)
+    required = {'docker-compose.yml', '.env', 'user-config/tipi-compose.yml', 'orbis-compose.yml'}
+    files = saved.get('files')
+    if (set(saved) != {'schema', 'root', 'dockerContext', 'tag', 'digest', 'files'}
+            or saved['schema'] != 'orbis.host.v1' or saved['root'] != str(root)
+            or saved['dockerContext'] != context or type(files) is not dict
+            or not required <= set(files) <= required | {'orbis-host-compose.yml'}
+            or any(not valid_hash(files[name]) for name in files.keys() - {'user-config/tipi-compose.yml'})
+            or (files['user-config/tipi-compose.yml'] is not None and not valid_hash(files['user-config/tipi-compose.yml']))
+            or files['.env'] != before or not valid_hash(after)
+            or type(saved['tag']) is not str or not saved['tag']
+            or type(saved['digest']) is not str or not re.fullmatch(r'sha256:[a-f0-9]{64}', saved['digest'])):
+        raise _origin_fail()
+    return _encoded({**saved, 'files': {**files, '.env': after}})
+
+
+def _origin_enrollment_binding(review, *, legacy_abort=False):
+    binding = review.get('hostEnrollment')
+    if review['oldEnvironmentSha256'] == review['newEnvironmentSha256'] or (legacy_abort and binding is None):
+        if 'hostEnrollment' in review:
+            raise _origin_fail()
+        return None
+    if (type(binding) is not dict or set(binding) != {'priorSha256', 'successorSha256'}
+            or not all(valid_hash(value) for value in binding.values())
+            or binding['priorSha256'] == binding['successorSha256']):
+        raise _origin_fail()
+    return binding
 
 
 def _origin_dashboard_hosts(raw, env):
@@ -2679,6 +2729,69 @@ class OriginTransition:
             raise _origin_fail()
         return body
 
+    def _enrollment_transition(self, directory, root_fd, review, *, capture=False, legacy_abort=False):
+        binding = _origin_enrollment_binding(review, legacy_abort=legacy_abort)
+        prior = self._read(directory, ORIGIN_PRIOR_ENROLLMENT, ORIGIN_MAX_ENROLLMENT)
+        name = self.admission.host.STATE_NAME
+        if binding is None:
+            if prior is not None or self._read(root_fd, '.' + name + '.pending', ORIGIN_MAX_ENROLLMENT) is not None:
+                raise _origin_fail()
+            return None
+        if prior is None:
+            if not capture or (digest(self._required(root_fd, '.env', ORIGIN_MAX_ENV)) != review['oldEnvironmentSha256']
+                    or self._read(root_fd, '..env.pending', ORIGIN_MAX_ENV) is not None
+                    or self._read(root_fd, '.' + name + '.pending', ORIGIN_MAX_ENROLLMENT) is not None):
+                raise _origin_fail()
+            prior = self._required(root_fd, name, ORIGIN_MAX_ENROLLMENT)
+        successor = _origin_enrollment_successor(prior, self.root, self.context,
+            review['oldEnvironmentSha256'], review['newEnvironmentSha256'])
+        if (digest(prior), digest(successor)) != (binding['priorSha256'], binding['successorSha256']):
+            raise _origin_fail()
+        return prior, successor
+
+    def _deployed_origin_files(self, root_fd, old_env, new_env, enrollment, *, resume_abort=False):
+        def observe(name, old, new, maximum):
+            current = self._required(root_fd, name, maximum)
+            pending_name = '.' + name + '.pending'
+            pending = self._read(root_fd, pending_name, maximum)
+            expected = (old, new) if resume_abort else (new,)
+            if current not in (old, new) or (pending is not None and (pending not in expected or pending == current)):
+                raise _origin_fail()
+            return _OriginFile(name, old, new, current, pending_name, pending, maximum)
+
+        dotenv = observe('.env', old_env, new_env, ORIGIN_MAX_ENV)
+        if enrollment is None:
+            return (dotenv,)
+        state = observe(self.admission.host.STATE_NAME, *enrollment, ORIGIN_MAX_ENROLLMENT)
+        # Stage replaces dotenv before enrollment. Abort reverses that order.
+        if ((dotenv.current == old_env and state.current != state.prior)
+                or (dotenv.pending is not None and state.pending is not None)
+                or (state.pending is not None and dotenv.current != new_env)
+                or (dotenv.pending is not None and state.current != state.prior)):
+            raise _origin_fail()
+        hashes = _metadata(enrollment[0])['files']
+        for name, expected in hashes.items():
+            if name != '.env' and self.admission.host.file_digest(self.root / name) != expected:
+                raise _origin_fail()
+        if (('orbis-host-compose.yml' in hashes) !=
+                os.path.lexists(self.root / 'orbis-host-compose.yml')):
+            raise _origin_fail()
+        return (dotenv, state)
+
+    def _move_origin_files(self, root_fd, files, verify, guard, binding, *, rollback=False):
+        for file in (reversed(files) if rollback else files):
+            target = file.prior if rollback else file.successor
+            verify()
+            guard.check(binding['operationId'], binding['reviewSha256'])
+            if (self._required(root_fd, file.name, file.maximum) != file.current
+                    or self._read(root_fd, file.pending_name, file.maximum) != file.pending):
+                raise _origin_fail()
+            if file.pending is not None and file.current == target:
+                os.unlink(file.pending_name, dir_fd=root_fd)
+                os.fsync(root_fd)
+            elif file.current != target:
+                _write_storage(self.authority, root_fd, file.name, target, previous=file.current)
+
     def _guard(self, request, review):
         target = Path(review['ingress']['configurationDirectory']) / 'dynamic'
         config = canonical(_origin_guard_spec(_parse_prospective_origin(request['origin']).hostname))
@@ -2923,8 +3036,11 @@ class OriginTransition:
                 review['oldEnvironmentSha256'], review['newEnvironmentSha256']) or current not in (old_env, new_env)):
             raise _origin_fail()
         if guard.read() is None and any(self._read(directory, name) is not None for name in (
-                'intent.json', 'create-intent.json', 'v1-plan.json', 'v1-ready.json', 'complete.json', 'aborted.json')):
+                'intent.json', 'create-intent.json', 'v1-plan.json', 'v1-ready.json', 'complete.json', 'aborted.json',
+                ORIGIN_PRIOR_ENROLLMENT)):
             raise _origin_fail()
+        enrollment = self._enrollment_transition(directory, root_fd, review, capture=True)
+        files = self._deployed_origin_files(root_fd, old_env, new_env, enrollment)
         verify()
         guard.begin(operation, binding['reviewSha256'])
         self._save(directory, 'intent.json', {'schema': ORIGIN_INTENT, **binding})
@@ -2933,11 +3049,10 @@ class OriginTransition:
                 self._save(directory, name, previous)
             elif self._read(directory, name) is not None:
                 raise _origin_fail()
+        if enrollment is not None:
+            self._save(directory, ORIGIN_PRIOR_ENROLLMENT, enrollment[0])
         self._save(directory, 'prior-environment.json', old_env)
-        if current != new_env:
-            verify()
-            guard.check(operation, binding['reviewSha256'])
-            _write_storage(self.authority, root_fd, '.env', new_env, previous=old_env)
+        self._move_origin_files(root_fd, files, verify, guard, binding)
         stage_name = 'runtipi-origin-stage-' + operation[:32]
         prior_name = 'runtipi-origin-prior-' + operation[:32]
         reused = (review['oldOrigin'] == request['origin']
@@ -2995,6 +3110,9 @@ class OriginTransition:
         guard.check(operation, binding['reviewSha256'])
         plan_request = self.admission.request('unmanaged', request['origin'], unmanaged_adoption=True)
         dependencies, modules = self.admission.supervisor.snapshot(plan_request)
+        files = self._deployed_origin_files(root_fd, old_env, new_env, enrollment)
+        if any(file.current != file.successor or file.pending is not None for file in files):
+            raise _origin_fail()
         if (dependencies['installationId'] != request['installationId'] or
                 {key: dependencies['main'][key] for key in ('id', 'definitionSha256')} !=
                 {key:successor[key] for key in ('id', 'definitionSha256')}):
@@ -3021,6 +3139,7 @@ class OriginTransition:
                       'planSha256': digest(plan)}
                 or self._required(directory, 'intent.json') != canonical({'schema': ORIGIN_INTENT, **binding})):
             raise _origin_fail()
+        enrollment = self._enrollment_transition(directory, root_fd, review)
         approval = self.namespace / 'recovery-admission-approvals' / (operation + '.json')
         terminal = self._read(directory, 'complete.json')
         candidate = self._read(directory, 'candidate.json')
@@ -3036,8 +3155,14 @@ class OriginTransition:
                 raise _origin_fail()
             (_origin_never_started if candidate is not None else _origin_stopped)(raw)
             if (digest(_origin_networks(raw, self.observed.network)) != expected_networks or raw['Id'] != ready['main']['id'] or _origin_definition(raw) != ready['main']['definitionSha256']
-                    or digest(self._required(root_fd, '.env', ORIGIN_MAX_ENV)) != ready['envSha256']):
+                    or digest(self._required(root_fd, '.env', ORIGIN_MAX_ENV)) != ready['envSha256']
+                    or self._read(root_fd, '..env.pending', ORIGIN_MAX_ENV) is not None):
                 raise _origin_fail()
+            if enrollment is not None:
+                name = self.admission.host.STATE_NAME
+                if (self._required(root_fd, name, ORIGIN_MAX_ENROLLMENT) != enrollment[1]
+                        or self._read(root_fd, '.' + name + '.pending', ORIGIN_MAX_ENROLLMENT) is not None):
+                    raise _origin_fail()
 
         def completed():
             stable()
@@ -3079,6 +3204,10 @@ class OriginTransition:
         # The immutable old V1 history/selector must still be live. Once V1 is
         # pending or either dependency has advanced, only forward commit applies.
         old_env = self._required(directory, 'prior-environment.json', ORIGIN_MAX_ENV)
+        new_env, _ = _origin_environment(old_env, request['origin'], review['oldOrigin'])
+        if digest(new_env) != review['newEnvironmentSha256']:
+            raise _origin_fail()
+        enrollment = self._enrollment_transition(directory, root_fd, review, legacy_abort=True)
         old_history, old_config = self._v1(namespace, state)
         op = binding['operationId']
         approval = self._required(directory, 'abort.json')
@@ -3108,6 +3237,8 @@ class OriginTransition:
             raise _origin_fail()
         self._stopped(directory, request, review, binding, removed=removed)
         if abort_record is None:
+            files = self._deployed_origin_files(root_fd, old_env, new_env, enrollment,
+                                                resume_abort=existing_abort is not None)
             verify()
             guard.check(op, binding['reviewSha256'])
             self._save(directory, 'abort-intent.json', terminal)
@@ -3141,23 +3272,7 @@ class OriginTransition:
                 verify()
                 guard.check(op, binding['reviewSha256'])
                 self.observed.rename(old_id, 'runtipi')
-            seen = self._required(root_fd, '.env', ORIGIN_MAX_ENV)
-            staged = self._read(root_fd, '..env.pending', ORIGIN_MAX_ENV)
-            if staged is not None and digest(staged) == review['newEnvironmentSha256'] and staged != old_env:
-                verify()
-                guard.check(op, binding['reviewSha256'])
-                if seen != old_env or self._read(root_fd, '..env.pending', ORIGIN_MAX_ENV) != staged:
-                    raise _origin_fail()
-                os.unlink('..env.pending', dir_fd=root_fd)
-                os.fsync(root_fd)
-            elif staged is not None and (staged != old_env or seen == old_env):
-                raise _origin_fail()
-            if seen != old_env:
-                if digest(seen) != review['newEnvironmentSha256']:
-                    raise _origin_fail()
-                verify()
-                guard.check(op, binding['reviewSha256'])
-                _write_storage(self.authority, root_fd, '.env', old_env, previous=seen)
+            self._move_origin_files(root_fd, files, verify, guard, binding, rollback=True)
             if target is not None and not removed:
                 with _directory(target) as dynamic:
                     verify()
@@ -3177,9 +3292,9 @@ class OriginTransition:
                 raise _origin_fail()
             _origin_stopped(main)
             _origin_same_definition(main, review['priorMain'], self.observed.network)
+            files = self._deployed_origin_files(root_fd, old_env, new_env, enrollment)
             return (self._read(directory, 'aborted.json') == canonical(terminal)
-                    and self._required(root_fd, '.env', ORIGIN_MAX_ENV) == old_env
-                    and self._read(root_fd, '..env.pending', ORIGIN_MAX_ENV) is None
+                    and all(file.current == file.prior and file.pending is None for file in files)
                     and self._v1(namespace, state) == (old_history, old_config))
         guard.finish(op, binding['reviewSha256'], verify_completed=completed)
         return {'phase': 'aborted', 'receiptSha256': digest(terminal)}
@@ -3337,6 +3452,17 @@ class OriginTransition:
                                                 'container': origin is not None and ORIGIN_KEY + '=' + origin in main['Config']['Env']},
                           'oldHistorySha256': _origin_previous_hash(history), 'oldAdmissionSha256': _origin_previous_hash(admission),
                           'oldEnvironmentSha256': digest(env), 'newEnvironmentSha256': digest(new_env)}
+                if env != new_env:
+                    name = self.admission.host.STATE_NAME
+                    prior_enrollment = self._required(root_fd, name, ORIGIN_MAX_ENROLLMENT)
+                    successor_enrollment = _origin_enrollment_successor(prior_enrollment, self.root, self.context,
+                        review['oldEnvironmentSha256'], review['newEnvironmentSha256'])
+                    self.service.current_manifest()
+                    if (self._required(root_fd, name, ORIGIN_MAX_ENROLLMENT) != prior_enrollment
+                            or self._required(root_fd, '.env', ORIGIN_MAX_ENV) != env):
+                        raise _origin_fail()
+                    review['hostEnrollment'] = {'priorSha256': digest(prior_enrollment),
+                                                'successorSha256': digest(successor_enrollment)}
                 verify()
                 self._save(directory, 'review.json', review)
                 return {'phase': 'awaits-origin-approval', 'reviewSha256': digest(review)}

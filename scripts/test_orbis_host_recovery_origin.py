@@ -307,6 +307,16 @@ class ProtectedOriginTests(unittest.TestCase):
         self.origin_dir.mkdir(mode=0o700)
         self.environment = self.root / '.env'
         self.write(self.environment, OLD_ENV)
+        self.published = {'schema': 'orbis.release.v1', 'image': self.host.PLAN.IMAGE, 'tag': 'v0.9.13',
+                          'commit': 'd' * 40, 'digest': 'sha256:' + 'a' * 64,
+                          'runtipiCompatibility': self.host.PLAN.LEGACY_BASE}
+        self.enrollment_file = self.root / self.host.STATE_NAME
+        self.write(self.root / 'docker-compose.yml', b'services: {}\n')
+        self.write(self.root / 'orbis-compose.yml', self.host.STAGE.staged_content(self.published).encode())
+        self.write(self.root / 'VERSION', self.host.PLAN.LEGACY_BASE.encode() + b'\n')
+        self.patch(self.host.PLAN, 'plan')
+        self.host.write_state(self.root, self.host.published_installation_fingerprint(self.root, self.published, 'local'))
+        self.prior_enrollment = self.enrollment_file.read_bytes()
         self.installation = P.digest({'root': str(self.root), 'context':'local', 'daemon':'fixture-daemon',
                                       'rootIdentity': P._origin_identity(self.root)})
         runtime_dir = P.ROOT / 'releases' / '0.9.0' / 'src/orbis_sentinel'
@@ -385,6 +395,13 @@ class ProtectedOriginTests(unittest.TestCase):
 
     def docker(self, context, arguments, root):
         self.assertEqual((context, root), ('local', self.root))
+        if arguments[:2] == ['image', 'inspect']:
+            reference = f"{self.published['image']}@{self.published['digest']}"
+            self.assertEqual(arguments[-1], reference)
+            labels = {'org.opencontainers.image.source': 'https://github.com/twentylines/orbis',
+                      'org.opencontainers.image.version': self.published['tag'],
+                      'org.opencontainers.image.revision': self.published['commit']}
+            return SimpleNamespace(returncode=0, stdout=json.dumps({'labels': labels, 'digests': [reference]}))
         self.assertEqual(arguments[-2:], ['--format','{{json .}}'])
         budget = self.host.CAPTURE_READ_DEADLINE.get()
         self.assertIsNotNone(budget)
@@ -396,7 +413,14 @@ class ProtectedOriginTests(unittest.TestCase):
             raw = self.objects[arguments[2]]
         return SimpleNamespace(returncode=0, stdout=json.dumps(raw))
 
+    def use_published_reader(self):
+        del self.service.current_manifest
+        self.assertEqual(self.service.current_manifest(), self.published)
+        self.published_reader = True
+
     def snapshot(self, request):
+        if getattr(self, 'published_reader', False):
+            self.assertEqual(self.service.current_manifest(), self.published)
         dependencies = copy.deepcopy(self.dependencies)
         value = self.named('runtipi')
         dependencies['main'] = {'id':value['Id'], 'definitionSha256':P._origin_definition(value)}
@@ -788,6 +812,176 @@ class InitialOriginTests(unittest.TestCase):
         self.fixture = ProtectedOriginTests('runTest')
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp(with_predecessor=False)
+
+    def start_published_origin(self):
+        f = self.fixture
+        f.use_published_reader()
+        f.select_local()
+        f.review_and_ingress()
+        f.stop(f.main)
+        review = json.loads((f.origin_dir / 'review.json').read_bytes())
+        self.assertEqual(review['hostEnrollment']['priorSha256'], P.digest(f.prior_enrollment))
+        return f, review
+
+    def capture_file_write(self, phase, name, position):
+        f = self.fixture
+        writer = P._write_storage
+
+        def interrupt(authority, directory, candidate, body, *, previous):
+            if candidate != name:
+                return writer(authority, directory, candidate, body, previous=previous)
+            f.check_guard()
+            if position == 'before-rename':
+                f.write(f.root / ('.' + name + '.pending'), body)
+            else:
+                writer(authority, directory, candidate, body, previous=previous)
+            raise OSError('simulated stopped writer')
+
+        with (mock.patch.object(P, '_write_storage', side_effect=interrupt),
+              self.assertRaisesRegex(OSError, 'stopped writer')):
+            f.run_phase(*phase)
+
+    def test_published_reader_accepts_exact_successor_after_dotenv_write_interruption(self):
+        f, review = self.start_published_origin()
+        self.capture_file_write(('stage',), '.env', 'after-rename')
+        self.assertEqual(P.digest(f.environment.read_bytes()), review['newEnvironmentSha256'])
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        with self.assertRaisesRegex(ValueError, 'not enrolled'):
+            f.service.current_manifest()
+        result = f.run_phase('stage')
+        self.assertEqual(f.run_phase('stage'), result)
+        successor = f.enrollment_file.read_bytes()
+        self.assertEqual(P.digest(successor), review['hostEnrollment']['successorSha256'])
+        expected = json.loads(f.prior_enrollment)
+        expected['files']['.env'] = review['newEnvironmentSha256']
+        self.assertEqual(json.loads(successor), expected)
+        self.assertEqual(f.service.current_manifest(), f.published)
+        f.authorization = f.authorization.with_name(OPERATION + '.json')
+        plan = json.loads((f.origin_dir / 'v1-plan.json').read_bytes())
+        self.assertEqual(admission_fixture.authorize(f, plan), result['planSha256'])
+        complete = f.run_phase('commit', f.authorization_sha)
+        self.assertEqual(f.run_phase('commit', f.authorization_sha), complete)
+        self.assertEqual(f.service.current_manifest(), f.published)
+        self.assertEqual(f.enrollment_file.read_bytes(), successor)
+
+    def test_published_reader_resumes_exact_pending_dotenv(self):
+        f, review = self.start_published_origin()
+        self.capture_file_write(('stage',), '.env', 'before-rename')
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertEqual(f.service.current_manifest(), f.published)
+        f.run_phase('stage')
+        self.assertEqual(P.digest(f.environment.read_bytes()), review['newEnvironmentSha256'])
+        self.assertFalse((f.root / '..env.pending').exists())
+        self.assertEqual(f.service.current_manifest(), f.published)
+
+    def test_published_commit_refuses_same_contents_with_unapproved_bytes(self):
+        f, _ = self.start_published_origin()
+        result = f.run_phase('stage')
+        plan = json.loads((f.origin_dir / 'v1-plan.json').read_bytes())
+        f.authorization = f.authorization.with_name(OPERATION + '.json')
+        self.assertEqual(admission_fixture.authorize(f, plan), result['planSha256'])
+        successor = f.enrollment_file.read_bytes()
+        f.write(f.enrollment_file, successor + b' ')
+        self.assertEqual(f.service.current_manifest(), f.published)
+        with self.assertRaises(ValueError):
+            f.run_phase('commit', f.authorization_sha)
+        self.assertFalse((f.config / P.C.CONFIG_NAME).exists())
+        f.check_guard()
+        f.write(f.enrollment_file, successor)
+        self.assertEqual(f.run_phase('commit', f.authorization_sha)['phase'], 'complete')
+
+    def test_published_reader_resumes_exact_pending_enrollment(self):
+        f, review = self.start_published_origin()
+        self.capture_file_write(('stage',), f.host.STATE_NAME, 'before-rename')
+        self.assertEqual(f.effects, [])
+        f.run_phase('stage')
+        self.assertEqual(f.service.current_manifest(), f.published)
+        self.assertEqual(P.digest(f.enrollment_file.read_bytes()), review['hostEnrollment']['successorSha256'])
+        self.assertFalse((f.root / ('.' + f.host.STATE_NAME + '.pending')).exists())
+
+    def test_published_reader_recovers_rollback_interrupted_after_restoring_enrollment(self):
+        f, _ = self.start_published_origin()
+        f.run_phase('stage')
+        body = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,
+                            'installationId': f.installation, 'reviewSha256': f.review_sha,
+                            'approvalSha256': f.approval_sha, 'approvalId': '5' * 64})
+        f.write(f.origin_dir / 'abort.json', body)
+        abort = ('abort', P.digest(body))
+        self.capture_file_write(abort, f.host.STATE_NAME, 'after-rename')
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertNotEqual(f.environment.read_bytes(), OLD_ENV)
+        f.check_guard()
+        receipt = f.run_phase(*abort)
+        self.assertEqual(f.run_phase(*abort), receipt)
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.service.current_manifest(), f.published)
+        self.assertFalse(f.fence.exists())
+
+    def test_published_reader_aborts_exact_pending_stage_enrollment(self):
+        f, _ = self.start_published_origin()
+        self.capture_file_write(('stage',), f.host.STATE_NAME, 'before-rename')
+        pending = f.root / ('.' + f.host.STATE_NAME + '.pending')
+        staged = pending.read_bytes()
+        body = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,
+                            'installationId': f.installation, 'reviewSha256': f.review_sha,
+                            'approvalSha256': f.approval_sha, 'approvalId': '5' * 64})
+        f.write(f.origin_dir / 'abort.json', body)
+        f.write(pending, staged + b' ')
+        with self.assertRaises(ValueError):
+            f.run_phase('abort', P.digest(body))
+        self.assertEqual(pending.read_bytes(), staged + b' ')
+        self.assertFalse((f.origin_dir / 'abort-intent.json').exists())
+        f.write(pending, staged)
+        f.run_phase('abort', P.digest(body))
+        self.assertFalse(pending.exists())
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(f.service.current_manifest(), f.published)
+
+    def test_abort_resumes_exact_pending_dotenv_restore(self):
+        f, _ = self.start_published_origin()
+        f.run_phase('stage')
+        body = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,
+                            'installationId': f.installation, 'reviewSha256': f.review_sha,
+                            'approvalSha256': f.approval_sha, 'approvalId': '5' * 64})
+        f.write(f.origin_dir / 'abort.json', body)
+        abort = ('abort', P.digest(body))
+        self.capture_file_write(abort, '.env', 'before-rename')
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertEqual((f.root / '..env.pending').read_bytes(), OLD_ENV)
+        f.run_phase(*abort)
+        self.assertFalse((f.root / '..env.pending').exists())
+        self.assertEqual(f.service.current_manifest(), f.published)
+
+    def test_changed_dotenv_does_not_rebind_retained_enrollment(self):
+        f = self.fixture
+        f.select_local()
+        unsupported = json.loads(f.prior_enrollment)
+        unsupported['schema'] = f.host.IDENTITY.RETAINED_SCHEMA
+        f.write(f.enrollment_file, P._encoded(unsupported))
+        with self.assertRaises(ValueError):
+            f.run_phase('review')
+        self.assertEqual(f.environment.read_bytes(), OLD_ENV)
+        self.assertEqual(json.loads(f.enrollment_file.read_bytes()), unsupported)
+        self.assertFalse(f.fence.exists())
+        self.assertEqual(f.effects, [])
+
+    def test_published_origin_refuses_unreviewed_state_and_other_configuration(self):
+        f, _ = self.start_published_origin()
+        f.write(f.enrollment_file, f.prior_enrollment + b' ')
+        with self.assertRaises(ValueError):
+            f.run_phase('stage')
+        self.assertFalse(f.fence.exists())
+        f.write(f.enrollment_file, f.prior_enrollment)
+        self.capture_file_write(('stage',), '.env', 'after-rename')
+        f.write(f.root / 'docker-compose.yml', b'services: {foreign: {}}\n')
+        with self.assertRaises(ValueError):
+            f.run_phase('stage')
+        self.assertEqual(f.enrollment_file.read_bytes(), f.prior_enrollment)
+        self.assertEqual(f.effects, [])
+        f.check_guard()
 
     def test_reports_local_transport_only_after_verifying_the_held_certificate_and_live_endpoint(self):
         fixture = self.fixture
