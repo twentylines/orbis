@@ -1,7 +1,8 @@
 import { expect, mock } from 'bun:test';
 import { act, Children, isValidElement, type ReactNode } from 'react';
 import type { SettingToggle } from '../hooks/use-autosaved-toggle';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { createAppQueryClient } from '@/lib/query-client';
 import type { AutomaticUpdateStatus, SystemUpdateSchedule } from '@/desktop/automatic-updates-api';
 const events = new EventTarget();
 // React mounts its real provider/hooks; the null-output host does not model browser layout.
@@ -116,7 +117,7 @@ let system: SystemUpdateSchedule = {
   settings: { enabled: false, schedule: { time: '06:00', timezone: 'UTC' } },
   shared: { time: '04:00', timezone: 'UTC' },
 };
-const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+const client = createAppQueryClient();
 client.setQueryData(coreKey, core);
 client.setQueryData(systemKey, system);
 type Request = { path: string; method: string; body: Record<string, unknown>; signal: AbortSignal | null | undefined };
@@ -272,6 +273,36 @@ try {
       expect(puts()).toHaveLength(1);
       expect(required(puts()[0]).body).toMatchObject({ apps: { enabled: true }, schedule: { time: '04:00' }, expectedRevision: 1 });
       expect([...switches.values()].map((control) => control.checked)).toEqual([true, true]);
+    } else if (scenario === 'policy-scoped-cache-refresh') {
+      let unrelatedReads = 0;
+      let systemReads = 0;
+      const unrelated = ['framework-workspace-appearance', 7, 1];
+      client.setQueryData(unrelated, 'existing appearance');
+      const releaseTheme = new QueryObserver(client, {
+        queryKey: unrelated,
+        queryFn: async () => {
+          unrelatedReads++;
+          return 'existing appearance';
+        },
+        staleTime: Number.POSITIVE_INFINITY,
+      }).subscribe(() => undefined);
+      const releaseSystem = new QueryObserver(client, {
+        queryKey: systemKey,
+        queryFn: async () => {
+          systemReads++;
+          return system;
+        },
+        staleTime: Number.POSITIVE_INFINITY,
+      }).subscribe(() => undefined);
+      try {
+        await setPolicy('search', true);
+        expect(puts()).toHaveLength(1);
+        expect(unrelatedReads).toBe(0);
+        expect(systemReads).toBe(1);
+      } finally {
+        releaseTheme();
+        releaseSystem();
+      }
     } else if (scenario === 'policy-error-retry') {
       intercept = (request) =>
         request.method === 'PUT' ? Promise.resolve(Response.json({ message: 'Temporarily unavailable' }, { status: 503 })) : undefined;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { QueryObserver } from '@tanstack/react-query';
-import { appMutationInvalidation } from '@/desktop/app-event-cache';
+import { appMutationInvalidation, appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { clearAccountQueries, createAppQueryClient } from './query-client';
 
 function watchedQueries() {
@@ -136,6 +136,44 @@ test('a review can still refresh its own resource explicitly', async () => {
     expect(scope.client.getQueryCache().find({ queryKey: ['inactive'] })?.state.isInvalidated).toBe(false);
   } finally {
     scope.close();
+  }
+});
+
+test('a store change refreshes related details and catalogue views without touching other stores or settings', async () => {
+  const client = createAppQueryClient();
+  const observed = [
+    { key: [{ _id: 'getAllAppStores' }], reads: 1 },
+    { key: [{ _id: 'getEnabledAppStores' }], reads: 1 },
+    { key: [{ _id: 'getInstalledApps' }], reads: 1 },
+    { key: [{ _id: 'getGuestApps' }], reads: 1 },
+    { key: [{ _id: 'searchApps', _infinite: true, query: { search: 'music' } }], reads: 1 },
+    { key: [{ _id: 'searchApps', _infinite: true, query: { storeId: 'custom' } }], reads: 1 },
+    { key: [{ _id: 'searchApps', _infinite: true, query: { storeId: 'other' } }], reads: 0 },
+    { key: [{ _id: 'getApp', path: { urn: 'media:custom' } }], reads: 1 },
+    { key: [{ _id: 'getApp', path: { urn: 'media:other' } }], reads: 0 },
+    { key: [{ _id: 'getUserConfig', path: { urn: 'media:custom' } }], reads: 0 },
+    { key: ['framework-workspace-appearance', 7, 1], reads: 0 },
+    { key: ['drive-health', '/api/system/drives'], reads: 0 },
+  ];
+  const subscriptions = observed.map(({ key, reads }) => {
+    client.setQueryData(key, 0);
+    let requests = 0;
+    const unsubscribe = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: () => ++requests,
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => undefined);
+    return { unsubscribe, requests: () => requests, reads };
+  });
+  try {
+    await client
+      .getMutationCache()
+      .build(client, { meta: { invalidates: appStoreMutationInvalidation('custom') }, mutationFn: async () => true })
+      .execute(undefined);
+    expect(subscriptions.map(({ requests }) => requests())).toEqual(subscriptions.map(({ reads }) => reads));
+  } finally {
+    for (const { unsubscribe } of subscriptions) unsubscribe();
+    client.clear();
   }
 });
 

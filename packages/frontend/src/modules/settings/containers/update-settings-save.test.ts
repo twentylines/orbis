@@ -4,6 +4,7 @@ import { AutomaticUpdatesSettings, UpdateSchedules } from './automatic-updates-s
 import { SystemUpdatesSettings } from './system-updates-settings';
 const scenarios = [
   'policy-shared-auto-save',
+  'policy-scoped-cache-refresh',
   'policy-error-retry',
   'policy-queued-session',
   'apps-queued-session',

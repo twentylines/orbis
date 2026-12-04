@@ -70,8 +70,9 @@ export function DriveHealthView() {
   const [confirmation, setConfirmation] = useState<{ drive: DriveHealth; kind: 'short' | 'extended' | 'abort' } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  const queryKey = ['drive-health', path] as const;
   const query = useQuery<DriveHealthSample>({
-    queryKey: ['drive-health', path],
+    queryKey,
     queryFn: async ({ signal }) => {
       const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('Drive health could not be loaded.');
@@ -83,12 +84,13 @@ export function DriveHealthView() {
     refetchIntervalInBackground: false,
   });
   const test = useMutation({
+    meta: { invalidates: false },
     mutationFn: ({ drive, kind }: NonNullable<typeof confirmation>) =>
       requestDriveSelfTest({ id: drive.id, kind, serverId: server && !server.local ? server.id : null }),
     onSuccess: (message) => {
       setNotice(message);
       setConfirmation(null);
-      void client.invalidateQueries({ queryKey: ['drive-health', path] });
+      void client.invalidateQueries({ queryKey, exact: true });
     },
   });
   useLayoutEffect(() => {

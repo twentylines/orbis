@@ -12,6 +12,7 @@ import { disableUserConfig, enableUserConfig, getUserConfig } from '@/api-client
 import { getUserConfigOptions, getUserConfigQueryKey, updateUserConfigMutation } from '@/api-client/@tanstack/react-query.gen';
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
+import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import toast from 'react-hot-toast';
 import type { TranslatableError } from '@/types/error.types';
 import './app-user-config.css';
@@ -88,6 +89,8 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
         await client.cancelQueries({ queryKey, exact: true });
         signal.throwIfAborted();
         client.setQueryData(queryKey, data);
+        const affectsApp = appMutationInvalidation(info.urn);
+        void client.invalidateQueries({ predicate: ({ queryKey }) => affectsApp(queryKey) });
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Error && error.message === 'APP_ERROR_APP_NOT_FOUND') throw new Error(t(error.message, { id: info.urn }));

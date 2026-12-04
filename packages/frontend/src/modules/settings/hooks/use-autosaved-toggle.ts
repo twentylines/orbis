@@ -48,6 +48,7 @@ export function useAutosavedToggle({
   const error = latest?.status === 'error' ? (latest.error ?? 'This setting could not be saved. Try again.') : (readError ?? null);
   const mutation = useMutation({
     mutationKey,
+    meta: { invalidates: false },
     scope: { id: scope },
     networkMode: 'always',
     retry: false,

@@ -1,5 +1,5 @@
 import { updateUserSettings } from '@/api-client';
-import { appContextQueryKey, userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import { appContextQueryKey, getGuestAppsQueryKey, getGuestLinksQueryKey, userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AppContextDto, UserContextDto } from '@/api-client';
@@ -35,6 +35,8 @@ function useGeneralSettingToggle(id: GeneralToggleId, enabled: boolean) {
         client.setQueryData<UserContextDto>(userContextQueryKey(), (current) =>
           current ? { ...current, isGuestDashboardEnabled: checked } : current,
         );
+        void client.invalidateQueries({ queryKey: getGuestAppsQueryKey(), exact: true });
+        void client.invalidateQueries({ queryKey: getGuestLinksQueryKey(), exact: true });
       }
     },
   });
