@@ -737,8 +737,10 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
               '/api/host-updates/channel': 'update-channel', '/api/system/orbis-release-channels': 'update-channels',
               '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply',
               '/api/host-updates/channel/stable/plan': 'update-plan',
-              '/api/host-updates/channel/stable/apply': 'update-apply'}
-    kind = routes.get(path, 'app-install' if path.startswith('/api/app-lifecycle/') else 'other')
+              '/api/host-updates/channel/stable/apply': 'update-apply',
+              '/api/marketplace/pull': 'catalogue-refresh', '/api/marketplace/create': 'catalogue-create'}
+    prefixes = {'/api/app-lifecycle/': 'app-install', '/api/apps/': 'installed-app', '/api/backups/': 'app-backups'}
+    kind = routes.get(path) or next((name for prefix, name in prefixes.items() if path.startswith(prefix)), 'other')
     connection = HTTPConnection('127.0.0.1', PORT, timeout=timeout)
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{PORT}'}
     issuing = method == 'POST' and path in AUTH_ISSUERS
@@ -780,6 +782,19 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
                             reason['verifiedUpdateRefusalSites'] = [
                                 {'tag': tag, 'site': site} for tag, site in sites[:8]
                             ]
+            if kind == 'catalogue-refresh' and 0 < len(data) <= 4096:
+                try:
+                    catalogue_error = json.loads(data)
+                except (UnicodeError, ValueError):
+                    catalogue_error = None
+                if isinstance(catalogue_error, dict) and catalogue_error.get('message') == 'APP_STORE_REFRESH_ERROR':
+                    params = catalogue_error.get('intlParams')
+                    failed = params.get('stores') if isinstance(params, dict) else None
+                    if isinstance(failed, str):
+                        fixtures = {'Retained Store', 'orbis-qa'}
+                        selected = set(failed.split(', '))
+                        reason['catalogueRefreshFixtureFailed'] = bool(fixtures & selected)
+                        reason['catalogueRefreshOtherStoresFailed'] = bool(selected - fixtures)
             raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status, **reason)
         mime = (response.getheader('Content-Type') or '').split(';')[0]
         cookies = [value for name, value in response.getheaders() if name.lower() == 'set-cookie']

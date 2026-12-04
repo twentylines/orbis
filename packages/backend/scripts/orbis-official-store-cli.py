@@ -1,8 +1,9 @@
 """Exercise the installed CLI through a disposable, two-revision app store."""
 
 from base64 import b64encode
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -414,20 +415,59 @@ def cli_update_job(runtime, cookie, urn):
     one_task(runtime, cookie, jobs[0], 'update', urn)
 
 
+INSTALL_FAILURES = {
+    'The app storage binding could not be verified.': 'storage-witness',
+    'Fresh app storage could not be verified. Existing data and the saved install were kept.': 'fresh-storage',
+    'This app update needs recovery. Its saved files and operation records were kept.': 'staged-publication',
+    'The committed app installation could not be verified.': 'install-commit',
+    'The app install outcome could not be recorded. Review the app before retrying.': 'install-settlement',
+    'Docker Compose could not activate the staged app.': 'compose-activation',
+}
+
+
+def install_failure_event(stream, urn):
+    for _ in range(128):
+        line = stream.readline(8193)
+        if not line or len(line) > 8192:
+            break
+        if not line.startswith(b'data:'):
+            continue
+        event = json.loads(line[5:])
+        if isinstance(event, dict) and (event.get('appUrn'), event.get('event')) == (urn, 'install_error'):
+            message = event.get('error')
+            return INSTALL_FAILURES.get(message, 'other') if isinstance(message, str) else 'other'
+    return 'unobserved'
+
+
 def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token):
     store, _ = runtime.http('POST', '/api/marketplace/create', body={'name': STORE, 'url': STORE_URL}, cookie=cookie,
                             expect=(200, 201), timeout=60)
     runtime.require(store.get('slug') == STORE and store.get('url') == STORE_URL and store.get('enabled') is True,
                     'cli-update-catalogue-source-refused')
-    installed, _ = runtime.http('POST', '/api/app-lifecycle/' + quote(URN, safe='') + '/install',
-                                body={'skipPull': True, 'openPort': False, 'exposed': False, 'exposedLocal': False, 'maxBackups': 2},
-                                cookie=cookie, expect=(200, 201, 202))
-    try:
-        one_task(runtime, cookie, installed['requestId'], 'install', URN)
-    except runtime.Refused as error:
-        if error.evidence.get('cliAppAction') == 'install':
-            error.evidence['cliInstallStage'] = app_stage_readback(runtime, installed['requestId'], URN)
-        raise
+    with closing(HTTPConnection('127.0.0.1', runtime.PORT, timeout=5)) as connection:
+        stream = None
+        try:
+            headers = {'Accept': 'text/event-stream', 'Origin': f'http://127.0.0.1:{runtime.PORT}',
+                       **runtime.dashboard_session_headers(cookie)}
+            connection.request('GET', '/api/sse/app', headers=headers)
+            response = connection.getresponse()
+            if response.status == 200 and response.getheader('Content-Type', '').startswith('text/event-stream'):
+                stream = response
+        except (OSError, HTTPException):
+            pass
+        installed, _ = runtime.http('POST', '/api/app-lifecycle/' + quote(URN, safe='') + '/install',
+                                    body={'skipPull': True, 'openPort': False, 'exposed': False, 'exposedLocal': False, 'maxBackups': 2},
+                                    cookie=cookie, expect=(200, 201, 202))
+        try:
+            one_task(runtime, cookie, installed['requestId'], 'install', URN)
+        except runtime.Refused as error:
+            if error.evidence.get('cliAppAction') == 'install':
+                error.evidence['cliInstallStage'] = app_stage_readback(runtime, installed['requestId'], URN)
+                try:
+                    error.evidence['cliInstallFailureClass'] = install_failure_event(stream, URN) if stream else 'unavailable'
+                except (OSError, HTTPException, ValueError):
+                    error.evidence['cliInstallFailureClass'] = 'unavailable'
+            raise
     original = deployment(runtime, cookie, URN, 1, 1, source_image, token)
     update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
 

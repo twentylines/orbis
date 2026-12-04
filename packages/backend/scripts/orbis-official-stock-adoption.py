@@ -142,9 +142,11 @@ def seed(runtime, target, cookie, marker, *, store_cli=None):
     }}}
     store_url = 'https://example.invalid'
     config = {'id': APP, 'name': 'Retained app', 'version': '1.0.0'}
+    settings = {}
     if store_cli is not None:
         store_url = store_cli.STORE_URL
         config = store_cli.package_info(APP, 1)
+        settings = {'openPort': False, 'exposed': False, 'exposedLocal': False, 'maxBackups': 2}
         compose['services']['web']['volumes'] = [f'{data}:/ota-data']
         compose['services']['web']['labels']['io.orbis.cli-update-revision'] = '1'
     write_file(installed / 'config.json', json.dumps(config).encode())
@@ -154,7 +156,7 @@ def seed(runtime, target, cookie, marker, *, store_cli=None):
       BEGIN;
       INSERT INTO public.app_store (slug, name, url, hash) VALUES ('{STORE}', 'Retained Store', '{store_url}', 'fixture');
       INSERT INTO public.app(app_store_slug,app_name,status,migrations_baselined,config,open_port)
-        VALUES ('{STORE}','{APP}','running',true,'{{}}',{'true' if store_cli is None else 'false'});
+        VALUES ('{STORE}','{APP}','running',true,'{json.dumps(settings)}',{'true' if store_cli is None else 'false'});
       INSERT INTO public.app_migration(app_id,migration_id)
         SELECT id,'2026-baseline' FROM public.app WHERE app_store_slug='{STORE}' AND app_name='{APP}';
       COMMIT;
@@ -544,13 +546,20 @@ def verify_catalogue_update(runtime, store_cli, cookie, original, marker, source
     source_image, target_image = (f'{runtime.IMAGE}@{pin[2]}' for pin in (source, target))
     runtime.require(source_image != target_image, 'stock-catalogue-images-must-differ')
     with store_cli.catalogue_fixture(runtime, APP, source_image, target_image, marker) as (worktree, bare, revisions):
-        store_cli.refresh_catalogue(runtime, cookie)
-        runtime.require(store_cli.deployment(runtime, cookie, URN, 1, 1, source_image, marker) == original[0],
-                        'stock-catalogue-original-app-refused')
+        try:
+            store_cli.refresh_catalogue(runtime, cookie)
+            runtime.require(store_cli.deployment(runtime, cookie, URN, 1, 1, source_image, marker) == original[0],
+                            'stock-catalogue-original-app-refused')
+        except runtime.Refused as error:
+            raise runtime.Refused(str(error), stockCataloguePhase='first-revision', **error.evidence) from None
         store_cli.update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image,
                                     marker, original[0])
         updated = app_data(runtime, marker)
-        runtime.require(updated[0] != original[0] and updated[2] == original[2],
+        # The normal updater fills configuration defaults missing on the stock row.
+        # Preserve the row identity, running state, catalogue and baseline independently.
+        after, before = updated[2], original[2]
+        runtime.require(updated[0] != original[0] and after[:3] == before[:3] and after[4:] == before[4:]
+                        and all(after[3].get(key) == value for key, value in before[3].items()),
                         'stock-catalogue-app-identity-or-ledger-changed')
 
 
