@@ -185,21 +185,26 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
                 (prepared, 1, 'https://fixture.invalid', 'target', 'ca-origin'),
                 (prepared, 1, origin, 'prior', 'operation-changed')):
             with self.subTest(failure=failure, access=access):
-                fixture = Mock(require=runtime.require, HOST=Path('/fixture'))
+                fixture = Mock(require=runtime.require, Refused=runtime.Refused, HOST=Path('/fixture'))
                 fixture.http.side_effect = [({}, []), (pending, []), (access, [])]
                 product = fixture.load.return_value
                 product.LOCAL_RECOVERY_ORIGIN = origin
                 product._active_edge_generation.return_value = 'a' * 64
                 fixture.run.return_value = json.dumps({'origin': ca_origin, 'caCertificatePem': 'fixture CA'})
                 fixture.check_host.return_value = {'job': {'id': job_id, 'state': 'complete'}}
+                diagnosis = {'dashboardState': access['state'], 'check': 'scope'}
                 with (patch.object(recovery.time, 'monotonic', side_effect=[100, 100, 100 + elapsed]),
                       patch.object(recovery.time, 'sleep') as sleep,
+                      patch.object(recovery, 'post_ota_diagnostics', return_value=diagnosis) as diagnostics,
                       patch.object(recovery, 'local_https_leaf') as leaf):
                     if failure is None:
                         recovery.verify_post_ota(fixture, 'fixture session', 'signed-target', 'target')
                     else:
-                        with self.assertRaisesRegex(runtime.Refused, failure):
+                        with self.assertRaisesRegex(runtime.Refused, failure) as caught:
                             recovery.verify_post_ota(fixture, 'fixture session', 'signed-target', 'target')
+                        if failure == 'dashboard-transport':
+                            self.assertEqual(caught.exception.evidence, {'postOtaRecoveryDiagnostics': diagnosis})
+                            diagnostics.assert_called_once_with(fixture, access, 'target')
                     sleep.assert_called_once_with(1)
                     if failure in (None, 'operation-changed'):
                         leaf.assert_called_once_with(fixture, 'fixture CA')
@@ -210,6 +215,15 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
                         call('GET', recovery.RECOVERY_ENDPOINT, expect=(401,)),
                         call('GET', recovery.RECOVERY_ENDPOINT, cookie='fixture session'),
                     ])
+
+    def test_ota_recovery_failure_diagnostics_skip_other_environments_and_hide_values(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        fixture = Mock(REPO='fixture/orbis')
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(recovery.post_ota_diagnostics(fixture, {
+                'state': 'private-fixture-value', 'portalUrl': 'https://private.invalid',
+            }, 'private-fixture-operation'), {'dashboardState': 'unrecognized', 'check': 'scope'})
+        fixture.load.assert_not_called()
 
     def test_dashboard_recovery_reports_verified_transport_without_premature_enrollment(self):
         recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)

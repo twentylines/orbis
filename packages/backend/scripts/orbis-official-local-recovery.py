@@ -246,6 +246,59 @@ def require_unprepared_predecessor(runtime):
                     'ota-local-recovery-predecessor-already-configured')
 
 
+def post_ota_diagnostics(runtime, access, operation):
+    states = ('missing', 'unavailable', 'configured', 'prepared')
+    state = access.get('state') if isinstance(access, dict) else None
+    facts = {'dashboardState': state if state in states else 'unrecognized', 'check': 'scope'}
+    if not (os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+            and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
+            and runtime.ROOT.is_relative_to(runtime.WORK)):
+        return facts
+
+    try:
+        facts['check'] = 'installed-helper'
+        upgrade = runtime.load('orbis-host-service-upgrade', runtime.HOST)
+        state_dir = upgrade.STATE_DIR
+        service = upgrade.SERVICE.HostService(runtime.ROOT, 'default', state_dir.parent / 'snapshots', state_dir,
+                                              recover_interrupted_job=False)
+        facts['check'] = 'completed-job'
+        job = service.read_core_operation_record(service.job_file)
+        facts['maintenanceSettled'] = job.get('maintenanceSettled') is True
+        facts['overlayCleanupRequired'] = job.get('overlayCleanupRequired') is True
+        runtime.require(job.get('id') == operation and job.get('state') == 'complete', 'diagnostic-job-refused')
+        facts['check'] = 'idle-core'
+        service.require_idle_core()
+        facts['check'] = 'completed-selection'
+        source, selection_sha, target = upgrade.completed_recovery_source(service, job)
+        facts['check'] = 'installer-source'
+        with upgrade.SETUP.hold_source_selection(source, selection_sha):
+            runtime.require(upgrade.preflight(service.root, service.context, source)['digest'] == target['digest'],
+                            'diagnostic-target-refused')
+        facts['check'] = 'retained-copy'
+        copies = source.parent / 'host-copy-custody'
+        count = sum(re.fullmatch(r'host-copy-[a-f0-9]{64}\.json', entry.name) is not None for entry in copies.iterdir())
+        facts['hostCopyReceiptPresent'] = count > 0
+        facts['check'] = 'sentinel-capability'
+        sentinel = runtime.load('orbis-sentinel-install', runtime.HOST)
+        facts['activationSupported'] = sentinel.supports_local_recovery_preparation()
+        facts['check'] = 'local-transport'
+        product = runtime.load('orbis-host-recovery-admission', runtime.HOST)
+        facts['activeEdgeExists'] = os.path.lexists(product.ORIGIN_EDGE_ROOT / 'active')
+        facts['socketActive'] = runtime.run(['/usr/bin/systemctl', 'is-active',
+                                             'orbis-sentinel-recovery-https.socket'],
+                                            allowed=(0, 1, 3, 4)) == 'active'
+        if facts['activeEdgeExists']:
+            facts['transportVerified'] = product.prepared_local_transport(service) == PREPARED_ACCESS['portalUrl']
+        facts['check'] = 'complete'
+    except (OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        facts['sites'] = [f'{path.name}:{frame.lineno}' for frame in traceback.extract_tb(error.__traceback__)
+                          if (path := Path(frame.filename)).parent == runtime.HOST][-8:]
+        if isinstance(error, OSError):
+            facts['osError'] = errno.errorcode[error.errno] if error.errno in RECOVERY_ERRNOS else 'other'
+    return facts
+
+
 def verify_post_ota(runtime, cookie, target, operation):
     """Observe the verified target preparing its default route without installer commands."""
     runtime.http('GET', RECOVERY_ENDPOINT, expect=(401,))
@@ -254,9 +307,10 @@ def verify_post_ota(runtime, cookie, target, operation):
         access, _ = runtime.http('GET', RECOVERY_ENDPOINT, cookie=cookie)
         if access == PREPARED_ACCESS:
             break
-        runtime.require(isinstance(access, dict) and access.get('state') in ('missing', 'unavailable')
-                        and access.get('portalUrl') is None and access.get('unitState') is None and time.monotonic() < until,
-                        'ota-local-recovery-dashboard-transport-refused')
+        if not (isinstance(access, dict) and access.get('state') in ('missing', 'unavailable')
+                and access.get('portalUrl') is None and access.get('unitState') is None and time.monotonic() < until):
+            raise runtime.Refused('ota-local-recovery-dashboard-transport-refused',
+                                  postOtaRecoveryDiagnostics=post_ota_diagnostics(runtime, access, operation))
         time.sleep(1)
 
     product = runtime.load('orbis-host-recovery-admission', runtime.HOST)
