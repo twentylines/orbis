@@ -124,6 +124,80 @@ finally:
     if failure and failure[1]:
         sys.stderr.write(prefix + ' '.join((failure[0], *failure[1])) + '\\n')
 """
+
+_WORKER_TRACE_PREFIX = b'paired-worker-review-site '
+_WORKER_ENTRY_SHA = '442dd67c0f8ffb551c06cde35dc170d816b33d81a95f68c24479110a13489719'
+_WORKER_MODULES = {
+    'bootstrap_source', 'bootstrap_supervisor', 'collector_execution', 'credential_floor',
+    'credential_storage', 'host_source_publication', 'orbis-host-credential-service',
+    'orbis-host-recovery-admission', 'orbis-host-service', 'recovery_worker',
+    'recovery_worker_provision', 'runtime', 'staged_host_source', 'writer_journal',
+}
+_WORKER_TRACE = r"""
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+import types
+
+path, expected, csv_modules, *arguments = sys.argv[1:]
+approved = set(csv_modules.split(','))
+prefix = 'paired-worker-review-site '
+try:
+    selected = Path(path).resolve(strict=True)
+    if selected.parent.name != 'bin' or selected.parent.parent.parent != Path('/opt/orbis-sentinel/releases'):
+        raise ValueError()
+    with os.fdopen(os.open(selected, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC), 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        body = stream.read(4097)
+        after = os.fstat(stream.fileno())
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid() or before.st_nlink != 1
+            or before.st_mode & 0o022 or not 0 < before.st_size == len(body) <= 4096
+            or (before.st_dev, before.st_ino, before.st_mtime_ns) != (after.st_dev, after.st_ino, after.st_mtime_ns)
+            or hashlib.sha256(body).hexdigest() != expected or selected != Path(path).resolve(strict=True)):
+        raise ValueError()
+except (OSError, ValueError):
+    sys.stderr.write(prefix + 'entry-refused\n')
+    raise SystemExit(1) from None
+
+failure = None
+kinds = {'FileNotFoundError': 'missing', 'PermissionError': 'permission', 'OSError': 'os',
+         'TimeoutExpired': 'timeout', 'ValueError': 'value', 'TypeError': 'type',
+         'KeyError': 'key', 'RuntimeError': 'runtime', 'CalledProcessError': 'subprocess'}
+
+def observe(frame, event, value):
+    global failure
+    if event == 'exception':
+        kind, _, tb = value
+        sites = []
+        while tb:
+            stem = Path(tb.tb_frame.f_code.co_filename).stem
+            if stem in approved and 0 < tb.tb_lineno <= 9999:
+                sites.append(f'{stem}:{tb.tb_lineno}')
+            tb = tb.tb_next
+        failure = (kinds.get(kind.__name__, 'other'), sites[-3:])
+    return observe
+
+def trace(frame, event, value):
+    if (event == 'call' and frame.f_globals.get('__name__') == 'orbis_sentinel.runtime'
+            and frame.f_code.co_name == '_run_worker_provision'):
+        frame.f_trace_lines = False
+        return observe
+    return None
+
+module = types.ModuleType('__main__')
+module.__file__ = str(selected)
+sys.modules['__main__'] = module
+sys.argv[:] = [path, *arguments]
+sys.settrace(trace)
+try:
+    exec(compile(body, str(selected), 'exec', dont_inherit=True), vars(module))
+finally:
+    sys.settrace(None)
+    if failure and failure[1]:
+        sys.stderr.write(prefix + ' '.join((failure[0], *failure[1])) + '\n')
+"""
 _CACHE_READER_MODULES = {
     'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
     'core_trust_bootstrap.py': 'a3758b8f9337db8bda04cf59a1098500c9ed36addfc16877acd98383641ed08b',
@@ -741,10 +815,40 @@ def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, rev
     return {'operationId': operation, 'receiptSha256': committed['receiptSha256'], 'mainId': terminal['main']['id']}
 
 
-def _worker_listener(runtime, namespace, installation, publisher, origin):
+def _worker_review(runtime, publication, result):
+    command = (*SENTINEL, '--review-recovery-worker', *publication)
+    failure = 'paired-root-worker-review-refused'
+    if result is None:
+        return _call(runtime, command, failure, timeout=120)
+    diagnostic = (*command[:3], '-c', _WORKER_TRACE, command[3], _WORKER_ENTRY_SHA,
+                  ','.join(sorted(_WORKER_MODULES)), *command[4:])
+    observations = []
+
+    def observe(line):
+        if len(observations) >= 2 or not line.startswith(_WORKER_TRACE_PREFIX):
+            return
+        try:
+            kind, *sites = line[len(_WORKER_TRACE_PREFIX):].decode('ascii').split()
+        except (UnicodeDecodeError, ValueError):
+            return
+        if kind == 'entry-refused' and not sites:
+            observations.append({'kind': kind})
+        elif kind in _ORIGIN_SITE_KINDS and 1 <= len(sites) <= 3 and all(
+                site.partition(':')[0] in _WORKER_MODULES
+                and re.fullmatch(r'[1-9][0-9]{0,3}', site.partition(':')[2]) for site in sites):
+            observations.append({'kind': kind, 'sites': sites})
+
+    reply, outcome = _review_process(runtime, diagnostic, timeout=120, observe_stderr=observe)
+    result['localRecoveryWorkerReview'] = {'outcome': outcome}
+    if reply is None and len(observations) == 1:
+        result['localRecoveryWorkerReview'].update(observations[0])
+    runtime.require(reply is not None, failure)
+    return reply
+
+
+def _worker_listener(runtime, namespace, installation, publisher, origin, *, result=None):
     publication = (publisher['operationId'], '--publisher-receipt-sha256', publisher['receiptSha256'])
-    worker_review = _phase(runtime, _call(runtime, (*SENTINEL, '--review-recovery-worker', *publication),
-                          'paired-root-worker-review-refused', timeout=120),
+    worker_review = _phase(runtime, _worker_review(runtime, publication, result),
                           'worker-awaits-approval', {'publisherOperationId', 'reviewSha256'})
     directory = namespace / 'retained-recovery-worker-operations' / publisher['operationId']
     worker = _review(runtime, directory / 'review.json', worker_review['reviewSha256'])
@@ -874,7 +978,7 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
                          selection=selection, source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1], result=result)
         result['localRecoveryRootReadback'] = 'origin-committed'
         listener = _worker_listener(runtime, namespace, review['installationId'], publisher,
-                                    {key: origin[key] for key in ('operationId', 'receiptSha256')})
+                                    {key: origin[key] for key in ('operationId', 'receiptSha256')}, result=result)
         result['localRecoveryRootReadback'] = 'listener-verified'
         return {'publisher': publisher, 'origin': origin, 'listener': listener, 'edgeGeneration': request['edge']['generation'],
                 'installationId': review['installationId']}
