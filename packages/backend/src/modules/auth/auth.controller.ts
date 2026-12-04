@@ -4,12 +4,28 @@ import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { Body, Controller, Get, Optional, Patch, Post, Put, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Optional,
+  Patch,
+  Post,
+  Put,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthGuard, getRequestOrigin } from './auth.guard';
 import { AuthService } from './auth.service';
 import { BROWSER_SESSION_RESPONSE_HEADER, BROWSER_SESSION_TRANSPORT, BROWSER_SESSION_TRANSPORT_HEADER } from './browser-session';
+import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
   ChangePasswordBody,
@@ -27,7 +43,7 @@ import {
   SetupTotpBody,
   VerifyTotpBody,
 } from './dto/auth.dto';
-import { ApiResponse } from '@nestjs/swagger';
+import { ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
 import { PlatformAccessService } from '../platform-access/platform-access.service';
 import {
   forwardedAuthOrigin,
@@ -58,6 +74,22 @@ export class AuthController {
     private readonly passkeys: PasskeyService,
     @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
+
+  @Post('native-download-ticket')
+  @ApiExcludeEndpoint()
+  @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 10, ttl: AUTH_THROTTLE_TTL } })
+  issueNativeDownloadTicket(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const origin = getRequestOrigin(request);
+    if (!origin || request.authMethod !== 'session' || !request.dashboardSessionId || !request.user) throw new ForbiddenException();
+    const path = nativeDownloadPath(body);
+    if (!path) throw new BadRequestException('Choose a valid backup download.');
+    if (nativeDownloadRequiresOperator(path) && !request.user.operator) throw new ForbiddenException();
+    const ticket = nativeDownloadTickets.issue({ origin, path, userId: request.user.id, sessionId: request.dashboardSessionId });
+    if (!ticket) throw new ServiceUnavailableException('Downloads are busy. Try again shortly.');
+    response.setHeader('Cache-Control', 'no-store');
+    return { ticket };
+  }
 
   private getRequestHost(req: Request) {
     const host = (req.headers['x-forwarded-host'] as string | undefined) ?? req.headers.host;

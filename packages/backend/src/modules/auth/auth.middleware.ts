@@ -9,6 +9,7 @@ import { UserRepository } from '../user/user.repository';
 import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
 import { getRequestOrigin } from './auth.guard';
 import { readBrowserSession } from './browser-session';
+import { nativeDownloadField, nativeDownloadRequestPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
@@ -22,12 +23,41 @@ export class AuthMiddleware implements NestMiddleware {
     return [req.path, req.originalUrl, req.url].some((url) => url?.split('?')[0]?.endsWith('/auth/traefik'));
   }
 
+  private async useBackupDownloadTicket(req: Request, downloadPath: string) {
+    const origin = getRequestOrigin(req);
+    if (!origin) return;
+    if (req.headers.origin === undefined) {
+      try {
+        if (!req.headers.referer || new URL(req.headers.referer).origin !== origin) return;
+      } catch {
+        return;
+      }
+    } else if (req.headers.origin !== origin) {
+      return;
+    }
+    const grant = nativeDownloadTickets.consume(req.body[nativeDownloadField], origin, downloadPath);
+    delete req.body[nativeDownloadField];
+    if (!grant || this.cache.get(`session:${grant.sessionId}`) !== String(grant.userId)) return;
+    const user = await this.userRepository.getUserDtoById(grant.userId);
+    if (!user || (nativeDownloadRequiresOperator(downloadPath) && !user.operator)) return;
+    req.user = user;
+    req.authMethod = 'session';
+    req.dashboardSessionId = grant.sessionId;
+    req.nativeDownloadAuthorized = true;
+  }
+
   async use(req: Request, _: Response, next: NextFunction) {
     if (installationHeld()) return next();
     const sessionId = req.cookies[SESSION_COOKIE_NAME];
     const forwardAuthSessionId = req.cookies[FORWARD_AUTH_COOKIE_NAME];
     const bearerToken = req.headers.authorization;
     const isTraefikAuthRequest = this.isTraefikAuthRequest(req);
+
+    const downloadPath = req.method === 'POST' ? nativeDownloadRequestPath(req.originalUrl) : undefined;
+    if (downloadPath && req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.hasOwn(req.body, nativeDownloadField)) {
+      await this.useBackupDownloadTicket(req, downloadPath);
+      return next();
+    }
 
     if (forwardAuthSessionId && isTraefikAuthRequest) {
       const forwardAuthSession = parseForwardAuthSession(this.cache.get(`forward-auth-session:${forwardAuthSessionId}`));

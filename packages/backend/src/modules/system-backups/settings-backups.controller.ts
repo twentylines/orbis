@@ -69,6 +69,9 @@ export class SettingsBackupsController {
   @HttpCode(200)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async download(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('id') id: string, @Body() body: unknown) {
+    if (request.nativeDownloadAuthorized && body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0) {
+      return this.downloadSession(request, response, id);
+    }
     const result = await this.backups.download(id, backupOperator(request), request, backupCredentials(body));
     return this.streamDownload(request, response, id, result);
   }

@@ -6,6 +6,7 @@ declare global {
       user?: UserDto;
       authMethod?: 'session' | 'forward-auth' | 'cli';
       dashboardSessionId?: string;
+      nativeDownloadAuthorized?: true;
     }
   }
 }

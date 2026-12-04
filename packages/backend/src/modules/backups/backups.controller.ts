@@ -13,12 +13,14 @@ import {
   Query,
   Req,
   Res,
+  UnauthorizedException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBody, ApiConsumes, ApiResponse } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -93,6 +95,15 @@ export class BackupsController {
     });
 
     return res.sendFile(filePath);
+  }
+
+  @Post(':urn/:filename/download')
+  @ApiExcludeEndpoint()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async downloadBackupAttachment(@Param('urn') urn: string, @Param('filename') filename: string, @Req() req: Request, @Res() res: Response) {
+    if (!req.nativeDownloadAuthorized) throw new UnauthorizedException();
+    res.setHeader('Cache-Control', 'no-store');
+    return this.downloadBackup(urn, filename, res);
   }
 
   @Post(':urn/upload')

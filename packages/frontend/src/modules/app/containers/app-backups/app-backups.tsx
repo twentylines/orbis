@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { TablePagination } from '@/components/ui/TablePagination/TablePagination';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
+import { downloadAppBackup } from '@/modules/system-backups/backup-api';
 import type { AppBackup, AppInfo, AppStatus } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query';
@@ -29,6 +30,9 @@ export const AppBackups = ({ info, status }: Props) => {
   const { t } = useTranslation();
   const [page, setPage] = React.useState(1);
   const [selectedBackup, setSelectedBackup] = React.useState<AppBackup | null>(null);
+  const stopDownload = React.useRef<(() => void) | undefined>(undefined);
+
+  React.useEffect(() => () => stopDownload.current?.(), []);
 
   const backupModalDisclosure = useDisclosure();
   const restoreModalDisclosure = useDisclosure();
@@ -97,7 +101,12 @@ export const AppBackups = ({ info, status }: Props) => {
   };
 
   const handleDownloadClick = (backup: AppBackup) => {
-    window.open(`/api/backups/${info.urn}/${backup.id}/download`);
+    stopDownload.current?.();
+    try {
+      stopDownload.current = downloadAppBackup(info.urn, backup.id, (message) => toast.error(message));
+    } catch {
+      toast.error('Choose a valid app backup.');
+    }
   };
 
   const disableActions =

@@ -1,4 +1,4 @@
-import { authorizeDashboardUpload, dashboardFetch } from '@/lib/dashboard-session-transport';
+import { authorizeDashboardUpload, dashboardFetch, hasDashboardSessionAuthorization } from '@/lib/dashboard-session-transport';
 import {
   exportJobSchema,
   exportListSchema,
@@ -242,28 +242,16 @@ export function uploadBackup(
 
 // Let the browser stream the attachment to disk instead of building an unbounded Blob in memory.
 let downloadSequence = 0;
-export function downloadBackup(
-  id: string,
-  credentials: Partial<BackupCredentials> | { creationSession: true },
-  onError: (message: string) => void,
-  kind: 'backup' | 'capture' | 'settings' = 'backup',
-): () => void {
+function submitBackupDownload(path: string, fields: Record<string, string | boolean>, onError: (message: string) => void): () => void {
   const frame = document.createElement('iframe');
   frame.hidden = true;
   frame.title = 'Encrypted backup download';
   frame.name = `orbis-backup-download-${Date.now()}-${++downloadSequence}`;
   const form = document.createElement('form');
   form.method = 'POST';
-  if ((kind === 'capture' || kind === 'settings') && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))
-    throw new Error('Choose a valid capture archive.');
-  form.action =
-    kind === 'capture'
-      ? `/api/system-backups/capsules/${id}/download`
-      : kind === 'settings'
-        ? `/api/system-backups/settings-bundles/${id}/download`
-        : endpoint(`/${id}/download`);
+  form.action = path;
   form.target = frame.name;
-  for (const [name, value] of Object.entries(credentials)) {
+  for (const [name, value] of Object.entries(fields)) {
     if (!value) continue;
     const field = document.createElement('input');
     field.type = 'hidden';
@@ -283,10 +271,97 @@ export function downloadBackup(
   };
   document.body.append(frame, form);
   submitted = true;
-  form.submit();
-  for (const field of Array.from(form.elements)) if (field instanceof HTMLInputElement) field.value = '';
-  form.remove();
+  try {
+    form.submit();
+  } catch (error) {
+    frame.remove();
+    throw error;
+  } finally {
+    for (const field of Array.from(form.elements)) if (field instanceof HTMLInputElement) field.value = '';
+    form.remove();
+  }
   return () => frame.remove();
+}
+
+export function downloadBackup(
+  id: string,
+  credentials: Partial<BackupCredentials> | { creationSession: true },
+  onError: (message: string) => void,
+  kind: 'backup' | 'capture' | 'settings' = 'backup',
+): () => void {
+  if ((kind === 'capture' || kind === 'settings') && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))
+    throw new Error('Choose a valid capture archive.');
+  const path =
+    kind === 'capture'
+      ? `/api/system-backups/capsules/${id}/download`
+      : kind === 'settings'
+        ? `/api/system-backups/settings-bundles/${id}/download`
+        : endpoint(`/${id}/download`);
+  if (!hasDashboardSessionAuthorization()) return submitBackupDownload(path, credentials, onError);
+  return prepareBackupDownload(path, { kind, id }, credentials, onError);
+}
+
+export function downloadAppBackup(urn: string, id: string, onError: (message: string) => void) {
+  if (!/^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(urn) || !/^[a-zA-Z0-9._:-]{0,248}\.tar\.gz$/.test(id)) throw new Error('Choose a valid app backup.');
+  const path = `/api/backups/${urn}/${id}/download`;
+  if (!hasDashboardSessionAuthorization()) {
+    window.open(path);
+    return;
+  }
+  return prepareBackupDownload(path, { kind: 'app', urn, id }, {}, onError);
+}
+
+function prepareBackupDownload(
+  path: string,
+  archive: { kind: 'backup' | 'capture' | 'settings'; id: string } | { kind: 'app'; urn: string; id: string },
+  credentials: Record<string, string | boolean>,
+  onError: (message: string) => void,
+) {
+  const controller = new AbortController();
+  let cancelled = false;
+  let removeFrame: (() => void) | undefined;
+  const timeout = setTimeout(() => controller.abort(), 8000);
+
+  void (async () => {
+    try {
+      const response = await dashboardFetch('/api/auth/native-download-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(archive),
+        signal: controller.signal,
+        cache: 'no-store',
+        redirect: 'error',
+      });
+      if (!response.ok) throw new BackupApiError(response.status);
+      const result: unknown = await response.json();
+      if (controller.signal.aborted) throw new Error('Download preparation interrupted.');
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('ticket' in result) ||
+        typeof result.ticket !== 'string' ||
+        !/^[A-Za-z0-9_-]{43}$/.test(result.ticket)
+      )
+        throw new Error('Invalid download authorization.');
+      removeFrame = submitBackupDownload(path, { ...credentials, orbisDownloadTicket: result.ticket }, onError);
+    } catch (error) {
+      if (cancelled) return;
+      if (error instanceof BackupApiError && (error.status === 401 || error.status === 403)) {
+        onError('Sign in again to start this download.');
+      } else {
+        onError('The download could not be prepared. Check backup status and try again.');
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    clearTimeout(timeout);
+    controller.abort();
+    removeFrame?.();
+  };
 }
 
 export async function importSavedBackup(id: string, credentials: BackupCredentials, signal?: AbortSignal) {

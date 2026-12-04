@@ -12,10 +12,12 @@ import { Input } from '@/components/ui/Input';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { preferenceStorageKey } from '@/desktop/appearance-cache';
+import { hasDashboardSessionAuthorization } from '@/lib/dashboard-session-transport';
 import { themePackCacheKey } from '@/modules/theme-packs/theme-pack-cache';
 import type { SettingsBackupRestoreJob } from '@runtipi/common/schemas/settings-backup-import';
 import { readTimeMachinePoints } from '@/modules/time-machine/time-machine-api';
 import { backupFileFamily } from './backup-file-family';
+import { downloadBackup } from './backup-api';
 import { SystemBackupsSettings } from './system-backups-settings';
 import {
   createSettingsBundle,
@@ -117,6 +119,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
   const [acceptedRestore, setAcceptedRestore] = useState<SettingsBackupRestoreJob | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const requestAbort = useRef<AbortController | null>(null);
+  const stopDownload = useRef<(() => void) | undefined>(undefined);
   const sectionHeading = useRef<HTMLHeadingElement | null>(null);
   const formHeading = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -179,6 +182,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
   useEffect(
     () => () => {
       requestAbort.current?.abort();
+      stopDownload.current?.();
     },
     [],
   );
@@ -337,6 +341,11 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
     setBusy(true);
     setError('');
     try {
+      if (hasDashboardSessionAuthorization()) {
+        stopDownload.current?.();
+        stopDownload.current = downloadBackup(id, {}, setError, 'settings');
+        return;
+      }
       const info = await settingsBundleDownloadInfo(id);
       const anchor = document.createElement('a');
       anchor.href = info.href;

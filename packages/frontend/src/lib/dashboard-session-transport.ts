@@ -40,6 +40,7 @@ export function createDashboardSessionTransport(origin: string, storage: () => S
   };
 
   return {
+    hasAuthorization: () => get() !== undefined,
     request(request: Request) {
       const url = dashboardApi(request.url);
       if (!url) {
@@ -87,6 +88,10 @@ function currentTransport() {
 
 export function prepareDashboardRequest(request: Request) {
   return currentTransport()?.request(request) ?? request;
+}
+
+export function hasDashboardSessionAuthorization() {
+  return currentTransport()?.hasAuthorization() === true;
 }
 
 export function observeDashboardResponse(request: Request, response: Response) {
