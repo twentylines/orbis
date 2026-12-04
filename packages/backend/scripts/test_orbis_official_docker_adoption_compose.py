@@ -29,6 +29,8 @@ class Runtime(base.Runtime):
 
     def run(self, command, **kwargs):
         self.calls.append(('command', command))
+        if command[1:4] == ['exec', 'runtipi-db', 'id']:
+            return '70'
         if command[1:3] == ['ps', '-aq'] or command[1:3] == ['network', 'ls']:
             return ''
         if command[1:3] == ['volume', 'ls']:
@@ -62,6 +64,9 @@ class ComposeContracts(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.runtime = Runtime(Path(self.temporary.name))
         self.helper = base.Helper()
+        ownership_patch = patch.object(subject.os, 'chown')
+        self.chown = ownership_patch.start()
+        self.addCleanup(ownership_patch.stop)
 
     def adapter(self, reference=PG):
         with patch.object(single, 'inspect', return_value={'reference': reference, 'image': 'sha256:' + '7' * 64}):

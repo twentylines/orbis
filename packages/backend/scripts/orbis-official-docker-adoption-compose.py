@@ -69,8 +69,14 @@ class ComposeAdapter:
         self.single.check(runtime, not runtime.run(runtime.DOCKER + ['volume', 'ls', '-q', '--filter', 'name=' + VOLUME]),
                           'original-postgres-volume-preexists')
         self.original_runtime = work / 'original-postgres-runtime'
-        # Stock root entrypoint assigns the vendor's postgres UID/GID and mode.
+        # This controller image was verified above; use its vendor account, never a host UID/GID.
+        identity = [runtime.run(runtime.DOCKER + ['exec', 'runtipi-db', 'id', option, 'postgres'],
+                                code='docker-adoption-postgres-vendor-identity-unavailable') for option in ('-u', '-g')]
+        self.single.check(runtime, all(re.fullmatch(r'[1-9][0-9]{0,9}', value) and int(value) < 2**32 - 1
+                                       for value in identity), 'postgres-vendor-identity-refused')
         self.original_runtime.mkdir(mode=0o755)
+        # Stock chown postgres changes only UID. Pre-own this new empty leaf in both dimensions.
+        os.chown(self.original_runtime, int(identity[0]), int(identity[1]), follow_symlinks=False)
         compose['services']['database']['volumes'] = ['pgdata:' + PG_PATH, f'{self.original_runtime}:{PG_RUNTIME}']
         compose['volumes'] = {'pgdata': {'name': VOLUME, 'driver': 'local',
                                        'labels': {'io.orbis.qa.signed-adoption': 'compose'}}}
@@ -123,8 +129,12 @@ class ComposeAdapter:
         rows = result.splitlines()
         self.single.check(runtime, len(rows) == 3 and all(re.fullmatch(r'[0-9]+:[0-9]+:[0-7]{3,4}', row)
                           for row in result.splitlines()), 'postgres-ownership-readback')
-        self.single.check(runtime, rows[2].rsplit(':', 1)[0] == rows[0].rsplit(':', 1)[0]
-                          and rows[2].rsplit(':', 1)[1] == '3775', 'postgres-runtime-ownership')
+        data_owner, runtime_owner = rows[0].split(':'), rows[2].split(':')
+        matches = {'postgresRuntimeUidMatchesData': runtime_owner[0] == data_owner[0],
+                   'postgresRuntimeGidMatchesData': runtime_owner[1] == data_owner[1],
+                   'postgresRuntimeModeMatchesStock': runtime_owner[2] == '3775'}
+        if not all(matches.values()):
+            raise runtime.Refused('docker-adoption-postgres-runtime-ownership', **matches)
         return result
 
     def original_readback(self, runtime, web, data, marker, *, running):

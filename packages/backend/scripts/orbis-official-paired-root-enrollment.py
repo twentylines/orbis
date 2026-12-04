@@ -19,6 +19,8 @@ CASE = 'local-recovery-paired-install'
 SENTINEL_COMMIT = 'a4b6022ddda6d4052ec3d5ddfd6ceb184b36d2c6'
 SENTINEL_PACKAGE_RUN = '47350574927'
 SENTINEL_PACKAGE_SHA = '257b38e8c3d87e2d77b4b3f9d5b2fc552181ed6c17eafe2cce3293a8a815f779'
+SENTINEL_VERSION = '0.1.0-dev.33'
+SENTINEL_ROOT = Path('/opt/orbis-sentinel')
 SENTINEL = ('/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel')
 HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-recovery-admission.py')
 STATE = Path('/var/lib/orbis-sentinel')
@@ -35,6 +37,24 @@ _REVIEW_ERRORS = {
     b'error: Invalid staged Host source review arguments.': 'arguments-refused',
     b'Host source review plan did not complete; retain its private operation.': 'installed-review-refused',
 }
+_CACHE_READER_MODULES = {
+    '__init__.py': 'cca9589f8eea7954dafe489eec28d4d607bb734b810b9e7893221299228eacab',
+    'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
+    'core_trust_bootstrap.py': '14a45663be0d22aa614ed11236ada9001771c45d9ec4bb22631c63784e915b63',
+}
+_CACHE_READER = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from orbis_sentinel import core_trust_bootstrap as trust
+try:
+    architecture = trust._platform()
+except (OSError, ValueError, KeyError):
+    raise SystemExit(10)
+try:
+    trust._cache_verifier(architecture)
+except (OSError, ValueError, KeyError):
+    raise SystemExit(11)
+"""
 
 ID = re.compile(r'[1-9][0-9]{0,17}')
 HASH = re.compile(r'[a-f0-9]{64}')
@@ -60,7 +80,7 @@ def _call(runtime, command, code, *, timeout=60):
     return parsed
 
 
-def _directory(runtime, path, *, create=False):
+def _directory(runtime, path, *, create=False, mode=0o700):
     runtime.require(path.is_absolute() and path.resolve() == path,
                     'paired-root-directory-refused')
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -80,7 +100,7 @@ def _directory(runtime, path, *, create=False):
             fd = child
             info = os.fstat(fd)
             runtime.require(info.st_uid == 0 and not info.st_mode & 0o022, 'paired-root-directory-refused')
-        runtime.require(stat.S_IMODE(os.fstat(fd).st_mode) == 0o700, 'paired-root-directory-refused')
+        runtime.require(stat.S_IMODE(os.fstat(fd).st_mode) == mode, 'paired-root-directory-refused')
         result, fd = fd, None
         return result
     finally:
@@ -282,6 +302,99 @@ def _review_footprint(runtime, directory):
         return 'state-unreadable'
 
 
+def _installed_cache_readback(runtime):
+    # Only execute the read-only cache parser from this exact signed runtime.
+    # Do not invoke vendor TUF or modify either cache or trust material here.
+    try:
+        installed = json.loads(_read(runtime, STATE / 'installed.json', 1024 * 1024))
+        if any(installed.get(name) != value for name, value in (
+                ('sourceCommit', SENTINEL_COMMIT), ('sha256', SENTINEL_PACKAGE_SHA), ('version', SENTINEL_VERSION))):
+            return 'installed-package-pin-refused'
+        pointer = SENTINEL_ROOT / 'current'
+        info = pointer.lstat()
+        if (not stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or os.readlink(pointer) != 'releases/' + SENTINEL_VERSION):
+            return 'installed-package-selector-refused'
+        source_root = SENTINEL_ROOT / 'releases' / SENTINEL_VERSION / 'src'
+        descriptor = _directory(runtime, source_root / 'orbis_sentinel', mode=0o755)
+        try:
+            if os.path.lexists(source_root / 'orbis_sentinel' / '__pycache__'):
+                return 'installed-cache-reader-unverified'
+            for name, expected in _CACHE_READER_MODULES.items():
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+                with os.fdopen(os.open(name, flags, dir_fd=descriptor), 'rb') as module:
+                    before = os.fstat(module.fileno())
+                    if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid() or before.st_nlink != 1
+                            or stat.S_IMODE(before.st_mode) != 0o644 or not 0 < before.st_size <= 65536):
+                        return 'installed-cache-reader-unverified'
+                    body = module.read(before.st_size + 1)
+                    if (len(body) != before.st_size or runtime.sha(body) != expected
+                            or _seal(os.stat(name, dir_fd=descriptor, follow_symlinks=False)) != _seal(before)
+                            or _seal(os.fstat(module.fileno())) != _seal(before)):
+                        return 'installed-cache-reader-unverified'
+        finally:
+            os.close(descriptor)
+    except (AttributeError, OSError, ValueError, RecursionError):
+        return 'installed-cache-reader-unverified'
+    try:
+        child = subprocess.run([*SENTINEL[:3], '-S', '-c', _CACHE_READER, str(source_root)],
+                               cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, env={'PATH': os.defpath, 'LC_ALL': 'C'},
+                               timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 'installed-cache-reader-unavailable'
+    return {0: 'cache-verified-trust-unretained', 10: 'trust-platform-refused',
+            11: 'installed-cache-refused'}.get(child.returncode, 'installed-cache-reader-unavailable')
+
+
+def _trust_footprint(runtime):
+    try:
+        store = _directory(runtime, TRUST)
+    except (OSError, ValueError):
+        return 'trust-store-refused'
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        try:
+            lock = os.open('trust.lock', flags, dir_fd=store)
+        except FileNotFoundError:
+            return 'trust-lock-missing'
+        except OSError:
+            return 'trust-lock-refused'
+        try:
+            info = os.fstat(lock)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                    or info.st_size != 0 or stat.S_IMODE(info.st_mode) != 0o600):
+                return 'trust-lock-refused'
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 'trust-lock-busy'
+            if _seal(os.stat('trust.lock', dir_fd=store, follow_symlinks=False)) != _seal(info):
+                return 'trust-lock-refused'
+            with os.scandir(store) as entries:
+                for count, entry in enumerate(entries):
+                    if count >= 12:
+                        return 'trust-store-inventory-refused'
+                    if entry.name == 'trust.lock':
+                        continue
+                    if entry.name == '.generation.pending':
+                        return 'trust-publication-pending'
+                    if re.fullmatch(r'[a-f0-9]{64}\.json', entry.name):
+                        return 'trust-generation-visible'
+                    if entry.name.startswith('tuf-') and entry.is_dir(follow_symlinks=False):
+                        return 'trust-scratch-remains'
+                    return 'trust-store-inventory-refused'
+            if os.fstatvfs(store).f_flag & getattr(os, 'ST_NOEXEC', 0):
+                return 'trust-scratch-noexec'
+            return _installed_cache_readback(runtime)
+        finally:
+            os.close(lock)
+    except (OSError, ValueError):
+        return 'trust-state-unreadable'
+    finally:
+        os.close(store)
+
+
 def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, result):
     os.close(_directory(runtime, TRUST, create=True))
     bundle_sha = runtime.sha(_read(runtime, bundle, 4 * 1024 * 1024))
@@ -302,7 +415,10 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, resul
         response, reason = None, 'process-unavailable'
     result['localRecoveryPublisherReviewCommand'] = reason
     if response is None:
-        result['localRecoveryPublisherReviewFootprint'] = _review_footprint(runtime, directory)
+        footprint = _review_footprint(runtime, directory)
+        result['localRecoveryPublisherReviewFootprint'] = footprint
+        if footprint == 'operation-created-without-trust':
+            result['localRecoveryPublisherTrustCheck'] = _trust_footprint(runtime)
         raise runtime.Refused('paired-root-publisher-review-command-refused')
     response = _phase(runtime, response, 'review-required', {'schema', 'operationId', 'planSha256'})
     plan = _review(runtime, directory / 'plan.json', response['planSha256'])

@@ -25,9 +25,9 @@ ENV = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
 
 
 class Refused(Exception):
-    def __init__(self, message):
+    def __init__(self, message, **evidence):
         super().__init__(message)
-        self.evidence = {}
+        self.evidence = evidence
 
 
 class Runtime:

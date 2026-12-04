@@ -1,4 +1,5 @@
 import hashlib
+import fcntl
 import importlib.util
 import os
 from os import close as os_close
@@ -96,6 +97,88 @@ class PairedRootTests(unittest.TestCase):
         with patch.object(root, '_directory', side_effect=OSError('private installer path')):
             with self.assertRaisesRegex(Refused, '^paired-root-verifier-cache-provision-refused$'):
                 root._prepare_verifier_cache(self.runtime, self.selection / 'scripts')
+
+    def test_post_failure_trust_footprint_distinguishes_lock_pending_and_cache(self):
+        with TemporaryDirectory() as scratch:
+            store = Path(scratch).resolve()
+            lock = store / 'trust.lock'
+            with (patch.object(root, 'TRUST', store), patch.object(root, '_directory', side_effect=lambda *_:
+                    os.open(store, os.O_RDONLY | os.O_DIRECTORY)),
+                  patch.object(root, '_installed_cache_readback', return_value='installed-cache-refused') as cache,
+                  patch.object(root.os, 'fstatvfs', return_value=SimpleNamespace(f_flag=0))):
+                self.assertEqual(root._trust_footprint(self.runtime), 'trust-lock-missing')
+                lock.write_bytes(b'')
+                lock.chmod(0o644)
+                self.assertEqual(root._trust_footprint(self.runtime), 'trust-lock-refused')
+                lock.chmod(0o600)
+                with lock.open('rb') as busy:
+                    fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertEqual(root._trust_footprint(self.runtime), 'trust-lock-busy')
+                pending = store / '.generation.pending'
+                pending.write_bytes(b'private bytes never read by the diagnostic')
+                self.assertEqual(root._trust_footprint(self.runtime), 'trust-publication-pending')
+                pending.unlink()
+                (store / 'tuf-private-test').mkdir()
+                self.assertEqual(root._trust_footprint(self.runtime), 'trust-scratch-remains')
+                (store / 'tuf-private-test').rmdir()
+                with patch.object(root.os, 'ST_NOEXEC', 8, create=True), patch.object(
+                        root.os, 'fstatvfs', return_value=SimpleNamespace(f_flag=8)):
+                    self.assertEqual(root._trust_footprint(self.runtime), 'trust-scratch-noexec')
+                cache.assert_not_called()
+                self.assertEqual(root._trust_footprint(self.runtime), 'installed-cache-refused')
+                self.assertEqual(list(store.iterdir()), [lock])
+
+    def test_cache_diagnostic_checks_package_and_reader_bytes_before_running(self):
+        with TemporaryDirectory() as scratch:
+            install = Path(scratch).resolve()
+            module = install / 'releases' / root.SENTINEL_VERSION / 'src' / 'orbis_sentinel'
+            module.mkdir(parents=True)
+            path = module / 'core_trust_bootstrap.py'
+            pinned = b'fixture exact source'
+            path.write_bytes(pinned)
+            path.chmod(0o644)
+            (install / 'current').symlink_to('releases/' + root.SENTINEL_VERSION)
+            identity = {'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA,
+                        'version': root.SENTINEL_VERSION}
+            def directory(runtime, target, *, mode):
+                self.assertEqual((target, mode), (module, 0o755))
+                return os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+            with (patch.object(root, 'SENTINEL_ROOT', install), patch.object(root, '_directory', side_effect=directory),
+                  patch.object(root, '_CACHE_READER_MODULES', {path.name: digest(pinned)}),
+                  patch.object(root, '_read', return_value=root._encode({'wrong': 'package'})) as read,
+                  patch.object(root.subprocess, 'run') as invoke):
+                self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-package-pin-refused')
+                invoke.assert_not_called()
+                read.return_value = root._encode(identity)
+                invoke.return_value = SimpleNamespace(returncode=11)
+                self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-cache-refused')
+                proposed = invoke.call_args
+                self.assertEqual(proposed.args[0][-1], str(module.parent))
+                self.assertEqual(proposed.kwargs['stdout'], root.subprocess.DEVNULL)
+                self.assertEqual(proposed.kwargs['stderr'], root.subprocess.DEVNULL)
+                self.assertNotIn('GH_TOKEN', proposed.kwargs['env'])
+                path.write_bytes(b'unmatched reader')
+                self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-cache-reader-unverified')
+                invoke.assert_called_once()
+
+    def test_review_remains_refused_after_recording_only_the_fixed_diagnostic(self):
+        raw = b'fixture staged input'
+        assets = {name: 'sha256:' + digest(raw) for name in root.ASSETS.values()}
+        facts = {}
+        with (patch.object(root, '_directory'), patch.object(root.os, 'close'),
+              patch.object(root, '_read', return_value=raw),
+              patch.object(root, '_review_process', return_value=(None, 'installed-review-refused')),
+              patch.object(root, '_review_footprint', return_value='operation-created-without-trust'),
+              patch.object(root, '_trust_footprint', return_value='cache-verified-trust-unretained') as trust,
+              patch.object(root, '_approve') as approval):
+            with self.assertRaisesRegex(Refused, '^paired-root-publisher-review-command-refused$'):
+                root._source(self.runtime, self.target, '1', self.bundle, self.selection, 'a' * 64, assets, facts)
+        self.assertEqual(facts, {'localRecoveryPublisherInputCheck': 'verified',
+                                 'localRecoveryPublisherReviewCommand': 'installed-review-refused',
+                                 'localRecoveryPublisherReviewFootprint': 'operation-created-without-trust',
+                                 'localRecoveryPublisherTrustCheck': 'cache-verified-trust-unretained'})
+        trust.assert_called_once_with(self.runtime)
+        approval.assert_not_called()
 
     def test_staged_source_carries_exact_detached_publisher_and_distinct_approval(self):
         raw = b'synthetic staged bundle'
