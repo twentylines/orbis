@@ -55,9 +55,9 @@ RECOVERY_TAILSCALE_BOOT_RESULT = 'orbis.sentinel-recovery-tailscale-boot-result.
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
 TOOLKIT_COMMIT = 'a71cf0ffeb8f220a29042ab0812313ffad022193'
 TOOLKIT = {
-    'activate_release.py': (74801, 'd14e979d3fa7ead73ca836472e72d58c1cda573b38a1e371ff69fb5b781d4772'),
+    'activate_release.py': (75338, 'a7ae6fc39558f11389b06ab417052de147ace65f6d5711b9ecd9052edfe8d4ec'),
     'verify_release.py': (14462, '9461fb041d055bbae13cc3ce48f3daf09ff8835ceedb8a77c4bf15c237137629'),
-    'stage_release.py': (25866, '4955cf2efd71f36667e8f861565441574b31af8acbf953dfdfecae3f8c7c9c8a'),
+    'stage_release.py': (27642, 'cbd925e7d8e130623df89728c2e9f6cb5b552094895f69f51a4c490a907d4984'),
     'bootstrap_verifier.py': (13977, '43fe3fc72ca0807dc9ac48d20d2169379894598bb65a26f6f5c2cd2b0af3a758'),
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
