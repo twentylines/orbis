@@ -1,8 +1,8 @@
 ARG NODE_IMAGE="node:22.23.4-alpine3.23@sha256:206878a60dc7014193f418ab9259b6110c15fbd514b3044a267be706509944e4"
 ARG ALPINE_IMAGE="alpine:3.23.6@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0"
-ARG BUN_VERSION="1.3.0"
+ARG BUN_IMAGE="oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 
-FROM oven/bun:${BUN_VERSION}-alpine AS bun_base
+FROM ${BUN_IMAGE} AS bun_base
 FROM ${NODE_IMAGE} AS node_base
 
 COPY packages/backend/scripts/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
@@ -20,20 +20,22 @@ ENV DO_NOT_TRACK=1 \
     TURBO_TELEMETRY_DISABLED=1
 
 ARG TARGETARCH
-ARG DOCKER_COMPOSE_VERSION="v2.40.0"
+ARG DOCKER_COMPOSE_VERSION="v5.8.1"
 ENV TARGETARCH=${TARGETARCH}
 
 RUN apk add --no-cache curl python3 make g++ git && \
     node /usr/local/lib/orbis/verify-node-security.cjs
 
 RUN echo "Building for ${TARGETARCH}"
-RUN if [ "${TARGETARCH}" = "arm64" ]; then \
-      curl -L -o docker-binary "https://github.com/docker/compose/releases/download/$DOCKER_COMPOSE_VERSION/docker-compose-linux-aarch64"; \
-      elif [ "${TARGETARCH}" = "amd64" ]; then \
-      curl -L -o docker-binary "https://github.com/docker/compose/releases/download/$DOCKER_COMPOSE_VERSION/docker-compose-linux-x86_64"; \
-      fi
-
-RUN chmod +x docker-binary
+RUN case "${TARGETARCH}" in \
+      arm64) artifact=docker-compose-linux-aarch64; expected=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce ;; \
+      amd64) artifact=docker-compose-linux-x86_64; expected=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 ;; \
+      *) echo "Unsupported Docker Compose architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl --fail --silent --show-error --location --retry 3 --output docker-binary \
+      "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/${artifact}" && \
+    printf '%s  %s\n' "${expected}" docker-binary | sha256sum -c - && \
+    chmod +x docker-binary
 
 # ---- RUNNER BASE ----
 FROM ${ALPINE_IMAGE} AS runner_base

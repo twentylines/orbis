@@ -32,9 +32,9 @@ OWNERSHIP = REPLACE.load("orbis-host-ownership-bootstrap.py", "orbis_new_ownersh
 INSTALLER_STORAGE_PROTOCOL = 'orbis.installer.storage.v1'
 SCHEMA = "orbis.new-installation.v2"
 IMAGES = {
-    "postgres": "postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",
-    "rabbitmq": "rabbitmq@sha256:8668a6ed4a878a6619213d9d5721dd4983ecb662312fe233816e1d1ff8a96753",
-    "traefik": "traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d",
+    "postgres": "postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",  # renovate: tag=17.11
+    "rabbitmq": "rabbitmq@sha256:8668a6ed4a878a6619213d9d5721dd4983ecb662312fe233816e1d1ff8a96753",  # renovate: tag=4.4.0
+    "traefik": "traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d",  # renovate: tag=v3.6.25
 }
 NETWORK = "runtipi_tipi_main_network"
 CORE_NETWORK = "runtipi_tipi_core_network"

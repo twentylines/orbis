@@ -1,0 +1,210 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "enabledManagers": [
+    "bun",
+    "npm",
+    "github-actions",
+    "dockerfile",
+    "docker-compose",
+    "nodenv",
+    "custom.regex"
+  ],
+  "automerge": false,
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "configMigration": false,
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "minimumReleaseAge": "3 days",
+  "rangeStrategy": "bump",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "automerge": false,
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "prPriority": 100
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  },
+  "docker-compose": {
+    "managerFilePatterns": [
+      "/(^|/)[^/]+\\.compose\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Dockerfile(?:\\.dev)?$/"
+      ],
+      "matchStrings": [
+        "ARG BUN_IMAGE=\"oven/bun:(?<currentValue>[^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "depNameTemplate": "oven/bun",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Dockerfile(?:\\.dev)?$/"
+      ],
+      "matchStrings": [
+        "ARG DOCKER_COMPOSE_VERSION=\"(?<currentValue>v[0-9][^\"\\r\\n]+)\""
+      ],
+      "depNameTemplate": "docker/compose",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts\\/orbis-(?:install-new|host-discovery)\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>postgres|rabbitmq|traefik)@(?<currentDigest>sha256:[a-f0-9]{64})\",?[ \\t]+# renovate: tag=(?<currentValue>[^\\s]+)"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts\\/orbis-sentinel-install\\.py$/"
+      ],
+      "matchStrings": [
+        "RELEASE = \\{'version': '(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "depNameTemplate": "twentylines/orbis-sentinel",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts\\/orbis-sentinel-install\\.py$/"
+      ],
+      "matchStrings": [
+        "GH_VERIFIER_VERSION = '(?<currentValue>[^'\\r\\n]+)'"
+      ],
+      "depNameTemplate": "cli/cli",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "bun",
+        "oven-sh/bun",
+        "oven/bun"
+      ],
+      "groupName": "Bun toolchain",
+      "prPriority": 15
+    },
+    {
+      "matchPackageNames": [
+        "docker/compose"
+      ],
+      "groupName": "bundled Docker Compose",
+      "prPriority": 15
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "traefik"
+      ],
+      "groupName": "Traefik images",
+      "prPriority": 15
+    },
+    {
+      "matchPackageNames": [
+        "node"
+      ],
+      "groupName": "Node.js runtime"
+    },
+    {
+      "matchPackageNames": [
+        "twentylines/orbis-sentinel",
+        "cli/cli"
+      ],
+      "groupName": "Sentinel and its publisher verifier",
+      "addLabels": [
+        "release-custody"
+      ],
+      "ignoreUnstable": false
+    },
+    {
+      "matchManagers": [
+        "bun",
+        "npm"
+      ],
+      "matchDepTypes": [
+        "peerDependencies"
+      ],
+      "rangeStrategy": "widen"
+    },
+    {
+      "matchManagers": [
+        "bun",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@nestjs/*"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "NestJS dependencies"
+    },
+    {
+      "matchManagers": [
+        "bun",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "@types/react",
+        "@types/react-dom"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "React dependencies"
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
+      "matchUpdateTypes": [
+        "major",
+        "replacement"
+      ],
+      "enabled": false
+    }
+  ]
+}

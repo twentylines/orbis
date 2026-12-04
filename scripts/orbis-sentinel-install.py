@@ -54,6 +54,7 @@ TOOLKIT = {
 }
 # The coordinated updater reads this identity without importing the target script.
 RELEASE = {'version': '0.1.0-dev.33', 'sha256': '9fb6cfac563ada088b4c6b2825e8e2843166a4e10995ed064fa7cf417d5f4ea8', 'sourceCommit': '51ee508aa913c48adeb7c8959e789fa8a3022726'}
+GH_VERIFIER_VERSION = '2.103.3'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
 _RETENTIONS = weakref.WeakKeyDictionary()
@@ -823,12 +824,12 @@ def _prepare_files(state_dir, release, *, pinned):
         spec = _json(_run(work, 'verifier-spec',
             "import json,sys;sys.path.insert(0,sys.argv[1]);import bootstrap_verifier as b;print(json.dumps(b.verifier_spec()))",
             [work / 'toolkit']))
-        if (not isinstance(spec, dict) or spec.get('version') != '2.103.3' or spec.get('architecture') not in {'amd64', 'arm64'}
+        if (not isinstance(spec, dict) or spec.get('version') != GH_VERIFIER_VERSION or spec.get('architecture') not in {'amd64', 'arm64'}
                 or type(spec.get('archiveBytes')) is not int or not 0 < spec['archiveBytes'] < 32 * 1024 * 1024
                 or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('archiveSha256', '')))
                 or type(spec.get('binaryBytes')) is not int or not 0 < spec['binaryBytes'] < 64 * 1024 * 1024
                 or not re.fullmatch(r'[0-9a-f]{64}', str(spec.get('binarySha256', '')))
-                or spec.get('url') != 'https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_linux_' + spec['architecture'] + '.tar.gz'):
+                or spec.get('url') != f"https://github.com/cli/cli/releases/download/v{GH_VERIFIER_VERSION}/gh_{GH_VERIFIER_VERSION}_linux_{spec['architecture']}.tar.gz"):
             raise SentinelInstallError('Pinned verifier metadata is unavailable')
         archive = work / 'inputs' / 'github-cli.tar.gz'
         generation = "gh-{version}-linux-{architecture}-{digest}".format(

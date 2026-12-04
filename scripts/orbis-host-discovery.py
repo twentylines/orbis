@@ -4798,7 +4798,7 @@ def tailscale_setup_guidance(status):
             "Review any existing Serve route on this host before retrying setup.")
 
 # Dedicated ingress for installs whose public proxy predates private listeners.
-INGRESS_IMAGE = "traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d"
+INGRESS_IMAGE = "traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d"  # renovate: tag=v3.6.25
 INGRESS_CONTAINER_DIRECTORY = "/etc/orbis-tailnet"
 INGRESS_STATIC = "traefik.yml"
 INGRESS_DYNAMIC = "dynamic"
