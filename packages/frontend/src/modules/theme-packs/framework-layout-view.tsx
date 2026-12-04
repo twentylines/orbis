@@ -1,3 +1,4 @@
+import { isComposingInput } from '@/lib/keyboard-input';
 import type { FrameworkAsset, FrameworkNode, FrameworkSetting, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import {
   frameworkSettingsDefaults,
@@ -211,7 +212,7 @@ function ValueField({ setting, value, assets, onValue }: ValueFieldProps) {
             } else field.value = literal;
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
+            if (event.key === 'Enter' && !isComposingInput(event.nativeEvent)) event.currentTarget.blur();
           }}
         />
       )}
