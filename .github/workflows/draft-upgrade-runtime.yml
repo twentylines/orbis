@@ -28,7 +28,7 @@ on:
         required: false
         type: string
       verify_app_restore:
-        description: Verify file and PostgreSQL restore during a Stable fresh-install rehearsal
+        description: Also verify file and PostgreSQL restore during a Stable fresh-install rehearsal
         type: boolean
         default: false
       architecture:
@@ -81,7 +81,7 @@ jobs:
       DRAFT_TARGET_RUN: ${{ inputs.target_run }}
       DRAFT_RELEASE_COMMIT: ${{ inputs.release_commit }}
       DRAFT_SENTINEL_PACKAGE_RUN: ${{ inputs.sentinel_package_run }}
-      DRAFT_VERIFY_APP_RESTORE: ${{ inputs.verify_app_restore }}
+      DRAFT_VERIFY_APP_RESTORE: ${{ inputs.rehearsal == 'nightly-fresh-restore' || inputs.verify_app_restore }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
