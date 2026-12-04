@@ -1,6 +1,7 @@
 import { useUserContext } from '@/context/user-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { frameworkAppearanceKey, manageFrameworkPackage, readInstalledFrameworkThemes, type FrameworkPackageAction } from './framework-packages';
+import type { WorkspaceAppearanceState } from './framework-workspace-appearance';
 
 export function useFrameworkPackages(accountId: number, active: boolean) {
   const { sessionAbortSignal } = useUserContext();
@@ -10,10 +11,22 @@ export function useFrameworkPackages(accountId: number, active: boolean) {
     mutationFn: (action: FrameworkPackageAction) => manageFrameworkPackage(action, sessionAbortSignal),
     meta: { invalidates: false },
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
-    onSuccess: (data) => {
+    onSuccess: async (data, action) => {
       if (sessionAbortSignal.aborted) return;
       client.setQueryData(queryKey, data);
-      if (data.runtimeAvailable) void client.invalidateQueries({ queryKey: frameworkAppearanceKey(accountId), exact: true });
+      const appearanceKey = frameworkAppearanceKey(accountId, sessionAbortSignal);
+      const appearanceQuery = { queryKey: appearanceKey, exact: true };
+      if (action.kind === 'remove' || !data.runtimeAvailable) {
+        await client.cancelQueries(appearanceQuery);
+        if (sessionAbortSignal.aborted) return;
+        client.setQueryData<WorkspaceAppearanceState>(appearanceKey, (previous) => {
+          const selected = previous?.appearance;
+          if (selected?.mode !== 'framework') return previous;
+          if (data.runtimeAvailable && (selected.document.id !== action.id || selected.document.version !== action.version)) return previous;
+          return { appearance: { mode: 'default', revision: null } };
+        });
+      }
+      if (data.runtimeAvailable) void client.invalidateQueries(appearanceQuery);
     },
     onError: () => {
       if (!sessionAbortSignal.aborted) void client.invalidateQueries({ queryKey, exact: true });

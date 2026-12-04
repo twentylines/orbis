@@ -15,10 +15,9 @@ import {
 import type { FrameworkMode } from '@runtipi/common/schemas/theme-framework-registry';
 import { resolveThemeFrameworkTokens } from '@runtipi/common/schemas/theme-framework-resolution';
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useId, useRef, useState } from 'react';
 import { frameworkCustomisationRequest, type FrameworkCustomisationSnapshot } from './framework-customisation-api';
-import { frameworkAppearanceKey } from './framework-packages';
 import { frameworkAppearanceSelected } from './framework-startup';
 import { useFrameworkAppearance } from './framework-workspace-appearance';
 import './framework-customisation.css';
@@ -151,7 +150,6 @@ function PreferencesForm({
   accountId: number;
 }) {
   const { preferences, workspaceCapabilities } = useDesktopPreferences();
-  const client = useQueryClient();
   const canApply = workspaceCapabilities?.frameworkThemes === true;
   const framework = useFrameworkAppearance(accountId, canApply);
   const [snapshot, setSnapshot] = useState(initial);
@@ -191,7 +189,7 @@ function PreferencesForm({
       setSnapshot(next);
       setDraft(next.values);
       setStatus(kind === 'save' ? 'Theme settings saved.' : 'Saved settings loaded.');
-      if (canApply && kind === 'save') void client.invalidateQueries({ queryKey: frameworkAppearanceKey(accountId), exact: true });
+      if (kind === 'save') framework.refresh();
     },
   });
 
@@ -291,6 +289,16 @@ function PreferencesForm({
         </div>
       ) : null}
       {applyError ? <InlineFeedback>{applyError}</InlineFeedback> : null}
+      {framework.problem ? (
+        <div className="theme-framework-settings-error">
+          <InlineFeedback variant={framework.stale ? 'warning' : 'danger'} role="status">
+            {framework.stale ? 'Showing the last verified layout while the appearance service is unavailable.' : framework.problem}
+          </InlineFeedback>
+          <Button type="button" variant="outline" onClick={framework.refresh} disabled={framework.refreshing || framework.pending}>
+            Retry appearance
+          </Button>
+        </div>
+      ) : null}
       <output aria-live="polite">
         {mutation.isPending ? (mutation.variables === 'reload' ? 'Loading saved settings…' : 'Saving settings…') : status}
       </output>
@@ -302,7 +310,7 @@ function PreferencesForm({
           <Button
             type="button"
             loading={framework.pending}
-            disabled={isApplied || dirty || mutation.isPending || framework.appearance?.revision == null}
+            disabled={isApplied || dirty || mutation.isPending || Boolean(framework.problem) || framework.appearance?.revision == null}
             onClick={() => {
               const expectedRevision = framework.appearance?.revision;
               if (expectedRevision == null || dirty) return;

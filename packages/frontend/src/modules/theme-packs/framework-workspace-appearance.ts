@@ -9,7 +9,7 @@ import {
   type FrameworkThemePreferences,
 } from '@runtipi/common/schemas/theme-framework-preferences';
 import { validateThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-validation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { frameworkCustomisationRequest } from './framework-customisation-api';
 import { frameworkAppearanceKey } from './framework-packages';
 
@@ -21,20 +21,44 @@ export type WorkspaceTheme = {
 };
 type WorkspaceAppearance = WorkspaceTheme | { revision: number | null; mode: 'inherit' | 'default' };
 type AppearanceChange = { expectedRevision: number; selection: FrameworkThemePreferences['selection'] };
+export type WorkspaceAppearanceState = { appearance: WorkspaceAppearance | null; problem?: string };
+
+class TemporaryAppearanceError extends Error {
+  constructor() {
+    super('Appearance is temporarily unavailable.');
+  }
+}
+
+function appearanceReadFailure(error: unknown, session: AbortSignal, request: AbortSignal): never {
+  session.throwIfAborted();
+  if (request.aborted || error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError')) {
+    throw new TemporaryAppearanceError();
+  }
+  throw error;
+}
 
 export async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
   if (change && !frameworkSelectionUpdateSchema.allows(change)) throw new Error('Choose a supported workspace appearance.');
+  const request = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
   const response = await dashboardFetch('/api/theme-framework/appearance', {
     method: change ? 'PUT' : 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+    signal: request,
     ...(change ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) } : {}),
-  });
+  }).catch((error: unknown) => appearanceReadFailure(error, signal, request));
+  signal.throwIfAborted();
+  if (response.status === 401) throw new Error('Sign in again to load the workspace appearance.');
+  if (response.status === 403) throw new Error('Your account cannot access this workspace appearance.');
   if (response.status === 409) throw new Error('Your appearance changed. Try again with the current settings.');
+  if (response.status >= 500 || response.status === 408 || response.status === 429) throw new TemporaryAppearanceError();
   if (!response.ok) throw new Error('The workspace appearance is unavailable.');
-  const value: unknown = await response.json();
+  const value: unknown = await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) throw new Error('The server returned an unsupported workspace appearance.');
+    return appearanceReadFailure(error, signal, request);
+  });
+  signal.throwIfAborted();
   if (value && typeof value === 'object') {
     const { mode, revision, document, values } = value as Record<string, unknown>;
     const validRevision = typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0;
@@ -48,20 +72,43 @@ export async function requestAppearance(signal: AbortSignal, change?: Appearance
   throw new Error('The server returned an unsupported workspace appearance.');
 }
 
+export function workspaceAppearanceOptions(accountId: number, session: AbortSignal) {
+  return queryOptions({
+    queryKey: frameworkAppearanceKey(accountId, session),
+    queryFn: async ({ signal }): Promise<WorkspaceAppearanceState> => {
+      const request = AbortSignal.any([signal, session]);
+      try {
+        return { appearance: await requestAppearance(request) };
+      } catch (error) {
+        request.throwIfAborted();
+        if (error instanceof TemporaryAppearanceError) throw error;
+        // Replace cached data after a definitive failure so a later outage cannot restore a revoked theme.
+        return { appearance: null, problem: error instanceof Error ? error.message : 'The workspace appearance is unavailable.' };
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useFrameworkAppearance(accountId: number, active: boolean) {
   const { sessionAbortSignal } = useUserContext();
   const client = useQueryClient();
-  const queryKey = frameworkAppearanceKey(accountId);
+  const options = workspaceAppearanceOptions(accountId, sessionAbortSignal);
+  const { queryKey } = options;
+  const current = active && !sessionAbortSignal.aborted;
   const refreshAppearance = () => {
-    if (!sessionAbortSignal.aborted) void client.invalidateQueries({ queryKey, exact: true });
+    if (active && !sessionAbortSignal.aborted) void client.invalidateQueries({ queryKey, exact: true });
+  };
+  const storeAppearance = (appearance: WorkspaceAppearance) => {
+    if (!sessionAbortSignal.aborted) client.setQueryData(queryKey, { appearance });
   };
   const change = useMutation({
     mutationFn: (value: AppearanceChange) => requestAppearance(sessionAbortSignal, value),
     meta: { invalidates: false },
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
-    onSuccess: (value) => {
-      if (!sessionAbortSignal.aborted) client.setQueryData(queryKey, value);
-    },
+    onSuccess: storeAppearance,
     onError: refreshAppearance,
   });
   const edit = useMutation({
@@ -73,22 +120,21 @@ export function useFrameworkAppearance(accountId: number, active: boolean) {
     },
     meta: { invalidates: false },
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
-    onSuccess: (value) => {
-      if (!sessionAbortSignal.aborted) client.setQueryData(queryKey, value);
-    },
+    onSuccess: storeAppearance,
     onError: refreshAppearance,
   });
   const query = useQuery({
-    queryKey,
-    enabled: active && !sessionAbortSignal.aborted && !change.isPending && !edit.isPending,
-    queryFn: ({ signal }) => requestAppearance(AbortSignal.any([signal, sessionAbortSignal])),
-    staleTime: 30_000,
-    retry: false,
-    refetchOnWindowFocus: false,
+    ...options,
+    enabled: current && !change.isPending && !edit.isPending,
   });
+  const appearance = current ? (query.data?.appearance ?? undefined) : undefined;
   return {
-    appearance: active && !sessionAbortSignal.aborted && !query.isError ? query.data : undefined,
-    loading: active && !sessionAbortSignal.aborted && query.isPending,
+    appearance,
+    loading: current && query.isPending,
+    refreshing: current && query.isFetching,
+    stale: appearance?.mode === 'framework' && query.error instanceof TemporaryAppearanceError,
+    problem: current ? (query.error?.message ?? query.data?.problem) : undefined,
+    refresh: refreshAppearance,
     change: change.mutateAsync,
     edit: edit.mutateAsync,
     pending: change.isPending || edit.isPending,
