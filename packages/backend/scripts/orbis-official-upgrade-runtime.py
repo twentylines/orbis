@@ -82,9 +82,13 @@ STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 FRESH_VERIFICATION_CASES = (STABLE_FRESH, NIGHTLY_FRESH_RESTORE)
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
+DOCKER_ADOPTION_SINGLE = 'docker-adoption-single'
+DOCKER_ADOPTION_COMPOSE = 'docker-adoption-compose'
+DOCKER_ADOPTION_CASES = (DOCKER_ADOPTION_SINGLE, DOCKER_ADOPTION_COMPOSE)
 UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES, LOCAL_RECOVERY_FRESH,
+                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -1952,7 +1956,10 @@ def fixture(environment, result, resources):
     legacy_discovery = ota == 'legacy-discovery'
     verify_fresh = draft_case in FRESH_VERIFICATION_CASES
     local_recovery_fresh = draft_case == LOCAL_RECOVERY_FRESH
-    fresh = verify_fresh or local_recovery_fresh
+    docker_adoption = draft_case in DOCKER_ADOPTION_CASES
+    require(not docker_adoption or environment.get('DRAFT_STAGED_TARGET') == 'true',
+            'docker-adoption-rehearsal-scope-refused')
+    fresh = verify_fresh or local_recovery_fresh or docker_adoption
     dashboard_reset = False
     component_order = False
     reload_documents = False
@@ -2065,6 +2072,29 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
+    if docker_adoption:
+        result['phase'] = 'installed-docker-adoption'
+        runtime = sys.modules[__name__]
+        compose = draft_case == DOCKER_ADOPTION_COMPOSE
+        module = 'orbis-official-docker-adoption-compose' if compose else 'orbis-official-docker-adoption'
+        adoption = load(module, Path(__file__).parent)
+        store_cli = load('orbis-official-store-cli', Path(__file__).parent)
+        required = ('passed', 'originalRetained', 'originalReturnVerified', 'catalogueUpdateVerified')
+        if compose:
+            required += ('composePostgresAdoptionVerified', 'originalSqlRetained', 'targetSqlSurvivedUpdateRestart')
+        try:
+            verify_internal_network()
+            evidence = adoption.run(runtime, store_cli, cookie, predecessor, target, environment)
+            require(all(evidence.get(name) is True for name in required), 'docker-adoption-rehearsal-evidence-refused')
+            result['dockerAdoptionReadback'] = {name: True for name in required}
+            verify_internal_network()
+            require(check_host(target).get('job') is None, 'docker-adoption-dispatched-core-operation')
+            build(cookie, target)
+        finally:
+            http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        result.update(phase='complete', passed=True, installedDockerAdoptionVerified=True, target=target[0],
+                      targetCommit=target[1], targetDigest=target[2], runtipi=target[3])
+        return
     if legacy_handoff:
         recovery = load('orbis-official-local-recovery', Path(__file__).parent)
         recovery.require_unprepared_predecessor(sys.modules[__name__])

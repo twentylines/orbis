@@ -11,6 +11,7 @@ import pty
 import re
 import secrets
 import select
+import stat
 import subprocess
 import termios
 import time
@@ -148,7 +149,7 @@ STAGE_READBACK = r"""
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
-const [request, directory, appUrn] = process.argv.slice(1);
+const [request, directory, appUrn, hostSource] = process.argv.slice(1);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const phases = new Set(['staged', 'target-ready', 'switching', 'prepared', 'activation-attempted',
@@ -202,6 +203,31 @@ function publicationReadback(journal, staging) {
   } catch {}
   return result;
 }
+function freshBindReadback(journal, fresh) {
+  const result = {pendingNamedAllocations: Object.values(fresh?.allocations ?? {}).filter(row => row?.phase !== 'created').length};
+  const pull = journal.freshPreparation?.pullPlan;
+  const config = pull?.configuration;
+  const services = config?.services;
+  if (!services || typeof services !== 'object' || hash(JSON.stringify(config)) !== pull.sha256) return result;
+  const mounts = services.web?.volumes;
+  const expected = Array.isArray(mounts) && mounts.find(mount => mount?.target === '/ota-data');
+  const [app, store] = journal.appUrn.split(':');
+  result.frozenBind = {
+    soleBind: Array.isArray(mounts) && mounts.length === 1 && expected?.type === 'bind',
+    hasExpectedHostSource: expected?.source === hostSource,
+    writable: expected?.type === 'bind' && expected?.read_only !== true,
+    createsHostPath: expected?.bind?.create_host_path === true,
+    soleActiveService: JSON.stringify(config['x-orbis-fresh-active-services']) === '["web"]',
+  };
+  try {
+    const child = fs.lstatSync(path.join('/app-data', store, app, 'data'), {bigint: true});
+    result.frozenBind.visibleDirectory = child.isDirectory() && !child.isSymbolicLink();
+    result.frozenBind.visibleMode0777 = (child.mode & 0o7777n) === 0o777n;
+  } catch (error) {
+    result.frozenBind.visibleChildError = ['ENOENT', 'EACCES', 'ENOTDIR', 'ESTALE'].includes(error.code) ? error.code : 'other';
+  }
+  return result;
+}
 try {
   if (!uuid.test(request) || !path.isAbsolute(directory) || path.normalize(directory) !== directory) throw new Error();
   const guardFile = path.join(directory, hash(appUrn) + '.update.json');
@@ -221,8 +247,13 @@ try {
   const binding = /^sha256:[a-f0-9]{64}$/.test(imageId) ? {stageId: guard.id, imageId} : null;
   const freshDetails = fresh ? {freshPhase: fresh.phase, createAttempted: fresh.createAttempted,
     recordedContainers: fresh.containers.length, pinnedImages: Boolean(fresh.imagePinsSha256)} : {};
+  const freshPlan = journal.freshPreparation ? {
+    freshContextRecorded: journal.context?.purpose === 'fresh-install',
+    pulledImagesRecorded: Boolean(binding),
+    ...freshBindReadback(journal, fresh),
+  } : {};
   process.stdout.write(JSON.stringify({readback: 'bound', stage: guard.phase,
-    ...freshDetails, binding, ...publicationReadback(journal, staging)}));
+    ...freshDetails, ...freshPlan, binding, ...publicationReadback(journal, staging)}));
 } catch (error) {
   process.stdout.write(JSON.stringify({readback: error.code === 'ENOENT' ? 'absent' : 'unverified'}));
 }
@@ -256,15 +287,15 @@ def write_package(worktree, app, version, image, token):
         (package / name).write_text(json.dumps(value, sort_keys=True) + '\n', encoding='utf-8')
 
 
-def git_commit(run, worktree, app, version, image, token):
-    write_package(worktree, app, version, image, token)
+def git_commit(run, worktree, app, version, image, token, package_writer):
+    package_writer(worktree, app, version, image, token)
     git = ['/usr/bin/git', '-C', str(worktree), '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false']
     run(git + ['add', '--', f'apps/{app}'])
     run(git + ['-c', 'user.name=Orbis fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', f'App revision {version}'])
     return run(git + ['rev-parse', 'HEAD'])
 
 
-def fixture_catalogue(run, directory, app, source_image, target_image, token):
+def fixture_catalogue(run, directory, app, source_image, target_image, token, package_writer=write_package):
     directory.mkdir(mode=0o700)
     worktree = directory / 'catalogue-work'
     repositories = directory / 'served'
@@ -273,7 +304,7 @@ def fixture_catalogue(run, directory, app, source_image, target_image, token):
     git = ['/usr/bin/git', '-c', 'init.templateDir=']
     run(git + ['init', '--initial-branch=main', str(worktree)])
     run(git + ['init', '--initial-branch=main', '--bare', str(bare)])
-    revisions = [git_commit(run, worktree, app, version, image, token)
+    revisions = [git_commit(run, worktree, app, version, image, token, package_writer)
                  for version, image in ((1, source_image), (2, target_image))]
     return worktree, bare, revisions
 
@@ -291,11 +322,13 @@ def task_evidence(runtime, row, action):
 
 
 def app_stage_readback(runtime, request, urn):
+    app, store = urn.split(':', 1)
+    source = runtime.ROOT / 'app-data' / store / app / 'data'
     try:
         output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'node', '-e', STAGE_READBACK, request,
-            '/data/state/time-machine/image-pins', urn], timeout=10)
+            '/data/state/time-machine/image-pins', urn, str(source)], timeout=10)
         evidence = json.loads(output)
-    except (OSError, ValueError):
+    except (runtime.Refused, OSError, ValueError):
         evidence = {'readback': 'unavailable'}
     binding = evidence.pop('binding', None)
     try:
@@ -327,8 +360,15 @@ def app_stage_readback(runtime, request, urn):
                 observed = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .}}', containers], timeout=10))
                 state, labels = observed['State'], observed['Config']['Labels']
                 mounts = observed['Mounts']
-                app, store = urn.split(':', 1)
-                expected_source = str(runtime.ROOT / 'app-data' / store / app / 'data')
+                project_states = runtime.run(runtime.DOCKER + ['ps', '-a', '--filter',
+                    f'label=com.docker.compose.project={urn.replace(":", "_")}', '--format', '{{.State}}'], timeout=10).splitlines()
+                evidence['projectHasOnlyFixtureContainer'] = project_states == ['created']
+                try:
+                    info = source.lstat()
+                    evidence['hostBindChild'] = {'directory': stat.S_ISDIR(info.st_mode), 'mode0777': stat.S_IMODE(info.st_mode) == 0o777}
+                except OSError as error:
+                    evidence['hostBindChild'] = {'error': errno.errorcode[error.errno]
+                        if error.errno in (errno.ENOENT, errno.EACCES, errno.ENOTDIR, errno.ESTALE) else 'other'}
                 image = json.loads(runtime.run(runtime.DOCKER + ['image', 'inspect', '--format', '{{json .Config.Volumes}}',
                                                   binding['imageId']], timeout=10))
                 evidence['createdContainerChecks'] = {
@@ -340,11 +380,11 @@ def app_stage_readback(runtime, request, urn):
                     'stopped': state['Pid'] == 0 and all(state[key] is False for key in ('Running', 'Paused', 'Restarting', 'Dead')),
                     'neverStarted': bool(re.fullmatch(r'0001-01-01T00:00:00(?:\.0+)?Z', state['StartedAt'])),
                     'dataMount': any(item.get('Type') == 'bind' and item.get('Destination') == '/ota-data'
-                                     and item.get('Source') == expected_source and item.get('RW') is True for item in mounts),
+                                     and item.get('Source') == str(source) and item.get('RW') is True for item in mounts),
                     'mountCount': len(mounts),
                     'imageVolumeCount': len(image or {}),
                 }
-    except (OSError, ValueError, TypeError, KeyError):
+    except (runtime.Refused, OSError, ValueError, TypeError, KeyError):
         pass
     return evidence
 
@@ -521,9 +561,9 @@ def exercise_catalogue_update(runtime, cookie, source, target):
 
 
 @contextmanager
-def catalogue_fixture(runtime, app, source_image, target_image, token):
+def catalogue_fixture(runtime, app, source_image, target_image, token, *, package_writer=write_package):
     worktree, bare, revisions = fixture_catalogue(runtime.run, runtime.WORK / 'app-update-catalogue',
-                                                   app, source_image, target_image, token)
+                                                   app, source_image, target_image, token, package_writer)
     publish_revision(runtime.run, worktree, bare, revisions[0])
     network = 'runtipi_tipi_main_network'
     attached = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .NetworkSettings.Networks}}', 'runtipi']))

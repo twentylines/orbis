@@ -18,10 +18,12 @@ REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
+DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, NIGHTLY_FRESH_RESTORE, *STOCK_ADOPTION_CASES)
+STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, NIGHTLY_FRESH_RESTORE,
+                *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
-                      NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
+                      NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 
 
 def selection(environment):
@@ -39,6 +41,7 @@ def selection(environment):
             and (case != STABLE_FRESH or '-' not in target_tag)
             and (case != NIGHTLY_FRESH_RESTORE or '-' in target_tag)
             and staged in ('false', 'true')
+            and (case not in DOCKER_ADOPTION_CASES or staged == 'true')
             and (staged == 'false' or case in STAGED_CASES and '-beta.' in target_tag)
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):

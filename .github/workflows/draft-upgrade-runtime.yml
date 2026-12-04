@@ -67,6 +67,8 @@ on:
           - stable-fresh-install
           - nightly-fresh-restore
           - local-recovery-install
+          - docker-adoption-single
+          - docker-adoption-compose
           - stock-412-keep
           - stock-412-fresh
           - stock-412-fresh-rollback
@@ -118,7 +120,7 @@ jobs:
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence
-        if: ${{ inputs.rehearsal != 'local-recovery-install' && !startsWith(inputs.rehearsal, 'stock-412-') }}
+        if: ${{ inputs.rehearsal != 'local-recovery-install' && !startsWith(inputs.rehearsal, 'docker-adoption-') && !startsWith(inputs.rehearsal, 'stock-412-') }}
         run: |
           python3 -B .github/scripts/orbis-ota-release-gate.py seal .orbis-upgrade-qualification/result.json .orbis-upgrade-qualification/rehearsal.json
 
@@ -136,6 +138,33 @@ jobs:
                    and .localRecoveryRegistrationVerified == true and .localRecoveryTransportVerified == true
                    and .localRecoveryLayoutVerified == true and .localRecoveryIndependentTransportVerified == true)
             | .schema = "orbis.local-recovery-install.v1"
+          ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
+
+      - name: Retain verified single-container Docker adoption evidence
+        if: ${{ inputs.rehearsal == 'docker-adoption-single' }}
+        run: |
+          jq -e '
+            select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
+                   and .draftRehearsal == "docker-adoption-single" and .draftStagedTarget == true
+                   and .installedDockerAdoptionVerified == true
+                   and .dockerAdoptionReadback.passed == true and .dockerAdoptionReadback.originalRetained == true
+                   and .dockerAdoptionReadback.originalReturnVerified == true and .dockerAdoptionReadback.catalogueUpdateVerified == true)
+            | .schema = "orbis.docker-adoption-single.v1"
+          ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
+
+      - name: Retain verified Compose Docker adoption evidence
+        if: ${{ inputs.rehearsal == 'docker-adoption-compose' }}
+        run: |
+          jq -e '
+            select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
+                   and .draftRehearsal == "docker-adoption-compose" and .draftStagedTarget == true
+                   and .installedDockerAdoptionVerified == true
+                   and .dockerAdoptionReadback.passed == true and .dockerAdoptionReadback.originalRetained == true
+                   and .dockerAdoptionReadback.originalReturnVerified == true and .dockerAdoptionReadback.catalogueUpdateVerified == true
+                   and .dockerAdoptionReadback.composePostgresAdoptionVerified == true
+                   and .dockerAdoptionReadback.originalSqlRetained == true
+                   and .dockerAdoptionReadback.targetSqlSurvivedUpdateRestart == true)
+            | .schema = "orbis.docker-adoption-compose.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 
       - name: Retain installed upgrade evidence
