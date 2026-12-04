@@ -13,6 +13,7 @@ import { SESSION_COOKIE_NAME } from '@/common/constants';
 import psl from 'psl';
 import validator from 'validator';
 import type { LoginBody, RegisterBody } from './dto/auth.dto';
+import { AuthAttemptBudget } from './auth-attempt-budget';
 import { SessionManager } from './session.manager';
 import { TotpAuthenticator } from './utils/totp-authenticator';
 import { normalizeNewUsername } from './username';
@@ -33,6 +34,7 @@ export type OperatorActionRequest = Pick<Request, 'authMethod' | 'cookies' | 'da
 @Injectable()
 export class AuthService {
   private operatorResetInProgress = false;
+  private readonly attempts = new AuthAttemptBudget();
 
   constructor(
     private userRepository: UserRepository,
@@ -78,7 +80,9 @@ export class AuthService {
    * @param password - The password of the user to login.
    * @returns The session ID.
    */
-  public login = credentialWriters.wrap(async (input: LoginBody) => {
+  public login = (input: LoginBody) => this.attempts.verify('password', input.username.trim().toLowerCase(), () => this.verifyPasswordLogin(input));
+
+  private verifyPasswordLogin = credentialWriters.wrap(async (input: LoginBody) => {
     const { username, password } = input;
 
     const user = await this.userRepository.getUserByUsername(username);
@@ -128,6 +132,10 @@ export class AuthService {
       throw new TranslatableError('AUTH_ERROR_TOTP_SESSION_NOT_FOUND', {}, HttpStatus.BAD_REQUEST);
     }
 
+    return this.attempts.verify('totp', Number(userId), () => this.verifyTotpChallenge(totpSessionId, totpCode, userId, attemptKey));
+  });
+
+  private async verifyTotpChallenge(totpSessionId: string, totpCode: string, userId: string, attemptKey: string) {
     const user = await this.userRepository.getUserById(Number(userId));
 
     if (!user) {
@@ -164,7 +172,7 @@ export class AuthService {
     return {
       sessionId,
     };
-  });
+  }
 
   /**
    * Creates a new user with the provided email and password and returns a session token
@@ -240,7 +248,7 @@ export class AuthService {
     return this.credentialChanges().change({
       accountId: userId,
       authorize: async (user) => {
-        if (!(await this.passwordService.verify(password, user.password))) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD');
+        await this.verifyAccountPassword(userId, password, user.password);
         identifier = normalizeNewUsername(newUsername);
         if (!identifier) throw new TranslatableError('AUTH_ERROR_INVALID_USERNAME');
         if (await this.userRepository.getUserByUsername(identifier)) throw new TranslatableError('AUTH_ERROR_USER_ALREADY_EXISTS');
@@ -263,7 +271,7 @@ export class AuthService {
     return this.credentialChanges().change({
       accountId: userId,
       authorize: async (user) => {
-        if (!(await this.passwordService.verify(currentPassword, user.password))) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD');
+        await this.verifyAccountPassword(userId, currentPassword, user.password);
         if (newPassword.length < 8) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD_LENGTH');
       },
       plan: async () => ({ patch: { password: await this.passwordService.hash(newPassword) }, value: true }),
@@ -288,7 +296,7 @@ export class AuthService {
     return this.credentialChanges().change({
       accountId: userId,
       authorize: async (user) => {
-        if (!(await this.passwordService.verify(password, user.password))) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD');
+        await this.verifyAccountPassword(userId, password, user.password);
         if (user.totpEnabled) throw new TranslatableError('AUTH_ERROR_TOTP_ALREADY_ENABLED');
       },
       plan: (user) => {
@@ -308,11 +316,12 @@ export class AuthService {
     await this.requireCredentialAccount(userId);
     return this.credentialChanges().change({
       accountId: userId,
-      authorize: (user) => {
-        if (user.totpEnabled || !user.totpSecret || !user.salt) throw new TranslatableError('AUTH_ERROR_TOTP_ALREADY_ENABLED');
-        if (!TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt)))
-          throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
-      },
+      authorize: (user) =>
+        this.attempts.verify('account-action', userId, () => {
+          if (user.totpEnabled || !user.totpSecret || !user.salt) throw new TranslatableError('AUTH_ERROR_TOTP_ALREADY_ENABLED');
+          if (!TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt)))
+            throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
+        }),
       plan: () => ({ patch: { totpEnabled: true }, value: true }),
     });
   });
@@ -325,7 +334,7 @@ export class AuthService {
       accountId: userId,
       authorize: async (user) => {
         if (!user.totpEnabled) throw new TranslatableError('AUTH_ERROR_TOTP_NOT_ENABLED');
-        if (!(await this.passwordService.verify(password, user.password))) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD');
+        await this.verifyAccountPassword(userId, password, user.password);
       },
       plan: (_user, draft) => {
         const keys = draft.users[String(userId)];
@@ -418,16 +427,24 @@ export class AuthService {
     }
   };
 
+  private verifyAccountPassword(userId: number, password: string, passwordHash: string) {
+    return this.attempts.verify('account-action', userId, async () => {
+      if (!(await this.passwordService.verify(password, passwordHash))) throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD');
+    });
+  }
+
   public verifySensitiveAction = async (userId: number, password: string, totpCode?: string) => {
     this.assertSecurityChangeAllowed();
-    const user = await this.userRepository.getUserById(userId);
-    if (!user || !(await this.passwordService.verify(password, user.password)))
-      throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD', {}, HttpStatus.BAD_REQUEST);
-    if (user.totpEnabled) {
-      if (!totpCode || !user.totpSecret || !user.salt || !TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt)))
-        throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
-    }
-    return user;
+    return this.attempts.verify('account-action', userId, async () => {
+      const user = await this.userRepository.getUserById(userId);
+      if (!user || !(await this.passwordService.verify(password, user.password)))
+        throw new TranslatableError('AUTH_ERROR_INVALID_PASSWORD', {}, HttpStatus.BAD_REQUEST);
+      if (user.totpEnabled) {
+        if (!totpCode || !user.totpSecret || !user.salt || !TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt)))
+          throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
+      }
+      return user;
+    });
   };
 
   public async operatorActionContext(request: OperatorActionRequest) {
@@ -453,17 +470,19 @@ export class AuthService {
   // Called only after an account-bound passkey assertion when that account requires an extra code.
   public async verifyPasskeyActionCode(userId: number, totpCode?: string) {
     this.assertSecurityChangeAllowed();
-    const user = await this.userRepository.getUserById(userId);
-    if (
-      !user?.operator ||
-      !user.totpEnabled ||
-      !totpCode ||
-      !user.totpSecret ||
-      !user.salt ||
-      !TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt))
-    )
-      throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
-    return user;
+    return this.attempts.verify('passkey-code', userId, async () => {
+      const user = await this.userRepository.getUserById(userId);
+      if (
+        !user?.operator ||
+        !user.totpEnabled ||
+        !totpCode ||
+        !user.totpSecret ||
+        !user.salt ||
+        !TotpAuthenticator.check(totpCode, this.encryption.decrypt(user.totpSecret, user.salt))
+      )
+        throw new TranslatableError('AUTH_ERROR_TOTP_INVALID_CODE', {}, HttpStatus.BAD_REQUEST);
+      return user;
+    });
   }
 
   public assertSecurityChangeAllowed() {

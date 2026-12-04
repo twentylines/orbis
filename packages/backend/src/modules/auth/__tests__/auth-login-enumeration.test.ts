@@ -91,6 +91,19 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
     expect(await passwordService.loginFallbackHash()).toBe(fallbackHash);
     expect(sessionManager.createSession).not.toHaveBeenCalled();
     expect(cache.set).not.toHaveBeenCalled();
+
+    for (let index = 0; index < 9; index++) {
+      await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ username: `  ${knownUser.username.toUpperCase()}  `, password: 'wrong-fixture-password' })
+        .expect(400);
+    }
+    await request(app.getHttpServer()).post('/auth/login').send({ username: knownUser.username, password: 'wrong-fixture-password' }).expect(429);
+    expect(verify).toHaveBeenCalledTimes(12);
+    await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ username: 'another@example.invalid', password: 'wrong-fixture-password' })
+      .expect(400);
   } finally {
     await app.close();
   }
