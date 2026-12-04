@@ -1,4 +1,4 @@
-import { getAppComposeDiffOptions, getAppConfigDiffOptions, getAppOptions, updateAppMutation } from '@/api-client/@tanstack/react-query.gen';
+import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { ScrollArea } from '@/components/ui/ScrollArea';
@@ -6,18 +6,17 @@ import { StepContent, Stepper, StepTrigger, StepTriggerList } from '@/components
 import { Switch } from '@/components/ui/Switch';
 import { unifiedMergeView } from '@codemirror/merge';
 import { CodeEditor } from '@/components/code-editor/code-editor';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
 import { IconArrowRight } from '@tabler/icons-react';
-import type { TranslatableError } from '@/types/error.types';
 import { redirect, useLocation, useNavigate, useNavigation, useParams } from 'react-router';
 import type { Route } from './+types/app-update-page';
 import { getApp } from '@/api-client';
 import yaml from 'yaml';
 import { shouldRevalidateToolRoute } from '@/desktop/window-navigation';
+import { useAppUpdateRequest, useAppUpdateReview } from '../components/app-update-review/use-app-update';
 import './app-update-page.css';
 
 export const shouldRevalidate = shouldRevalidateToolRoute;
@@ -65,60 +64,35 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
     initialData: loaderData,
   });
 
-  const { info, metadata } = appData;
+  const { app, info, metadata } = appData;
 
-  const [backupApp, setBackupApp] = useState(true);
+  const [backupApp, setBackupApp] = useState(location.state?.performBackup !== false);
   const [currentStep, setCurrentStep] = useState(0);
 
-  const configDiffQuery = useQuery({
-    ...getAppConfigDiffOptions({ path: { urn: info.urn } }),
-  });
-
-  const composeDiffQuery = useQuery({
-    ...getAppComposeDiffOptions({ path: { urn: info.urn } }),
-  });
-
-  const composeReview = useMemo(() => {
-    if (!composeDiffQuery.data) return null;
-    if (composeDiffQuery.data.new === null) return null;
-    try {
-      return {
-        current: yaml.stringify(JSON.parse(composeDiffQuery.data.current ?? '{}'), { nullStr: '' }),
-        new: yaml.stringify(JSON.parse(composeDiffQuery.data.new), { nullStr: '' }),
-      };
-    } catch {
-      return null;
-    }
-  }, [composeDiffQuery.data]);
+  const review = useAppUpdateReview(info.urn);
+  const { config: configDiffQuery, compose: composeDiffQuery } = review;
+  const composeReview = useMemo(
+    () =>
+      review.composeReview && {
+        current: yaml.stringify(review.composeReview.current, { nullStr: '' }),
+        new: yaml.stringify(review.composeReview.next, { nullStr: '' }),
+      },
+    [review.composeReview],
+  );
   const configOriginal = configDiffQuery.data?.current ?? '';
   const composeOriginal = composeReview?.current ?? '';
   const configReviewExtensions = useMemo(() => [unifiedMergeView({ original: configOriginal, mergeControls: false })], [configOriginal]);
   const composeReviewExtensions = useMemo(() => [unifiedMergeView({ original: composeOriginal, mergeControls: false })], [composeOriginal]);
-  const configReviewReady = configDiffQuery.isSuccess && typeof configDiffQuery.data?.new === 'string';
-  const reviewFailed =
-    configDiffQuery.isError ||
-    composeDiffQuery.isError ||
-    (configDiffQuery.isSuccess && !configReviewReady) ||
-    (composeDiffQuery.isSuccess && !composeReview);
-  const reviewReady =
-    configReviewReady && composeDiffQuery.isSuccess && composeReview !== null && !configDiffQuery.isFetching && !composeDiffQuery.isFetching;
-
-  const update = useMutation({
-    ...updateAppMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
-    onSuccess: (_data, variables) => {
-      const element = wizard.current;
-      if (
-        navigationState.current === 'idle' &&
-        element?.isConnected &&
-        element.dataset.appUrn === variables.path.urn &&
-        !element.closest('[hidden],[inert]')
-      ) {
-        navigate(location.state?.from || '/apps');
-      }
-    },
+  const update = useAppUpdateRequest(info.urn, (acceptedUrn) => {
+    const element = wizard.current;
+    if (
+      navigationState.current === 'idle' &&
+      element?.isConnected &&
+      element.dataset.appUrn === acceptedUrn &&
+      !element.closest('[hidden],[inert]')
+    ) {
+      navigate(location.state?.from || '/apps');
+    }
   });
 
   const newVersionLabel = useMemo(
@@ -176,7 +150,7 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
               <StepContent step={steps.findIndex((s) => s.id === 'config')}>
                 <div className="text-muted">{t('APP_UPDATE_CONFIGURATION_SUBTITLE')}</div>
                 {configDiffQuery.isLoading && <LoadingBlock />}
-                {configReviewReady && (
+                {review.configReady && (
                   <ScrollArea maxheight={500} className="mt-3">
                     <CodeEditor
                       label={t('APP_UPDATE_CONFIGURATION_TITLE')}
@@ -224,16 +198,10 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
             <Button onClick={() => navigate('/tasks')}>{t('APP_UPDATE_VIEW_OPERATIONS', { defaultValue: 'View Operations' })}</Button>
           </div>
         )}
-        {reviewFailed && (
+        {review.failed && (
           <div className="app-update-review-error" role="alert">
             <p>{t('APP_UPDATE_REVIEW_ERROR', { defaultValue: 'The update review could not be loaded. Retry before updating.' })}</p>
-            <Button
-              loading={configDiffQuery.isFetching || composeDiffQuery.isFetching}
-              onClick={() => {
-                void configDiffQuery.refetch();
-                void composeDiffQuery.refetch();
-              }}
-            >
+            <Button loading={review.checking} onClick={review.retry}>
               {t('APP_UPDATE_REVIEW_RETRY', { defaultValue: 'Retry review' })}
             </Button>
           </div>
@@ -263,7 +231,7 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
                 }
                 intent="success"
                 loading={update.isPending}
-                disabled={!reviewReady || update.isSuccess}
+                disabled={!review.ready || update.isSuccess || app?.status === 'updating'}
               >
                 {t('APP_UPDATE_FORM_SUBMIT')}
               </Button>

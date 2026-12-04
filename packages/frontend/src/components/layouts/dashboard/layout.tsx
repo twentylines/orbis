@@ -22,6 +22,7 @@ import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
 import { useEscapeBack } from '@/desktop/use-escape-back';
+import { useTabFocus } from '@/desktop/use-tab-focus';
 import { RouteSurface } from '@/desktop/route-surface';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
@@ -92,6 +93,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const desktop = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
   useEscapeBack(!requiresOnboarding && !loggingOff);
+  useTabFocus();
   const dock = useRef<HTMLElement>(null);
   const dockScroll = useDockScroll(dock, location.pathname + location.search, !requiresOnboarding && !loggingOff);
   useLayoutEffect(() => {

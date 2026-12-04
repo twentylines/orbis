@@ -16,6 +16,7 @@ vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({
     isPending: false,
     mutate: vi.fn(),
@@ -81,7 +82,7 @@ vi.mock('@/components/ui/Switch', () => ({
 }));
 
 vi.mock('@uiw/react-codemirror', async (original) => ({
-  ...await original<typeof import('@uiw/react-codemirror')>(),
+  ...(await original<typeof import('@uiw/react-codemirror')>()),
   default: () => <div />,
 }));
 

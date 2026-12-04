@@ -1,0 +1,19 @@
+.app-update-action-review[data-action-pill] > .orbis-dialog-header {
+  min-height: 0;
+}
+
+.app-update-action-review[data-action-pill] > .app-update-action-body {
+  display: grid;
+  gap: 0.45rem;
+  justify-items: start;
+}
+
+.app-update-action-body > :is(.orbis-dialog-description, .orbis-switch) {
+  margin: 0;
+}
+
+.app-update-action-error {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+}

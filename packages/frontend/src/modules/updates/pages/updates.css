@@ -949,13 +949,17 @@ p.desktop-host-package-versions {
   flex: 1;
 }
 .desktop-update-app strong,
-.desktop-update-app small {
+.desktop-update-app small,
+.desktop-update-app-progress {
   display: block;
 }
 .desktop-update-app strong {
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.desktop-update-app small {
+.desktop-update-app small,
+.desktop-update-app-progress {
   color: var(--desktop-muted);
   font-size: 0.75rem;
   margin-top: 3px;
@@ -1414,19 +1418,26 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
 
 .desktop-update-app > .desktop-update-action {
   flex: none;
+  min-inline-size: 7.5em;
 }
 .desktop .desktop-updates .desktop-update-app > .desktop-update-action {
   border-color: var(--desktop-action);
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
-.desktop .desktop-updates .desktop-update-app > .desktop-update-action:is(:hover, :focus-visible) {
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action:not([aria-disabled="true"]):is(:hover, :focus-visible) {
   background: var(--desktop-action-hover);
   color: var(--desktop-action-ink);
 }
-.desktop .desktop-updates .desktop-update-app > .desktop-update-action:active {
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action:not([aria-disabled="true"]):active {
   background: var(--desktop-action-active);
   color: var(--desktop-action-ink);
+}
+.desktop .desktop-updates .desktop-update-app > .desktop-update-action[aria-disabled="true"] {
+  background: transparent;
+  border-color: var(--desktop-border);
+  color: var(--desktop-muted);
+  cursor: default;
 }
 @container (max-width: 18rem) {
   .desktop-update-app {

@@ -20,15 +20,7 @@ export function useEscapeBack(enabled: boolean) {
     else visits.current = [...visits.current.slice(-31), location.key];
   }, [location.key]);
   useEffect(() => {
-    const root = document.documentElement;
     let forwarding = false;
-    const modality = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') root.dataset.orbisKeyboardDismiss = 'true';
-      else delete root.dataset.orbisKeyboardDismiss;
-    };
-    const pointer = () => {
-      delete root.dataset.orbisKeyboardDismiss;
-    };
     const back = (event: KeyboardEvent) => {
       if (
         !current.current.enabled ||
@@ -87,14 +79,9 @@ export function useEscapeBack(enabled: boolean) {
         else void current.current.navigate(destination);
       }
     };
-    window.addEventListener('keydown', modality, true);
-    window.addEventListener('pointerdown', pointer, true);
     window.addEventListener('keydown', back);
     return () => {
-      window.removeEventListener('keydown', modality, true);
-      window.removeEventListener('pointerdown', pointer, true);
       window.removeEventListener('keydown', back);
-      delete root.dataset.orbisKeyboardDismiss;
     };
   }, []);
 }

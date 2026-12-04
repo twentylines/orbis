@@ -104,6 +104,7 @@ function renderLocalUpdates({
   readyCount = 1,
   deferredCount = 0,
   includeAppUpdate = false,
+  appUpdating = false,
   releaseEligible = true,
 }: {
   operator?: boolean;
@@ -121,13 +122,28 @@ function renderLocalUpdates({
   readyCount?: number;
   deferredCount?: number;
   includeAppUpdate?: boolean;
+  appUpdating?: boolean;
   releaseEligible?: boolean;
 } = {}) {
   const client = queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
   client.setQueryData<unknown>(getInstalledAppsOptions().queryKey, {
-    installed: includeAppUpdate ? [{ app: { version: 2 }, info: { urn: 'notes:community', name: 'Notes' }, metadata: { latestVersion: 3 } }] : [],
+    installed:
+      includeAppUpdate || appUpdating
+        ? [
+            {
+              app: { version: appUpdating ? 3 : 2, status: 'running' },
+              info: { urn: 'notes:community', name: 'Notes' },
+              metadata: { latestVersion: 3 },
+            },
+          ]
+        : [],
   });
+  if (appUpdating) {
+    client.setQueryData(['tasks'], {
+      tasks: [{ appUrn: 'notes:community', action: 'update', status: 'running', phase: 'verifying', updatedAt: '2026-12-04T00:00:00.000Z' }],
+    });
+  }
   client.setQueryData(installedOrbisBuildOptions().queryKey, {
     version: 'v0.1.0',
     commit: '0123456789ab',
@@ -441,10 +457,18 @@ test('an interrupted no-backup update offers a state check without promising aut
   expect(markup).toContain('Preserve its state for local recovery review.');
 });
 
-test('each available app update exposes its existing review action to operators', () => {
+test('each available app update opens an interactive review for operators', () => {
   const operator = renderLocalUpdates({ includeAppUpdate: true });
   expect(operator).toContain('<ul class="desktop-updates-app-list">');
-  expect(operator).toContain('href="/apps/community/notes/update"');
-  expect(operator).toContain('aria-label="Update Notes"');
-  expect(renderLocalUpdates({ includeAppUpdate: true, operator: false })).not.toContain('/apps/community/notes/update');
+  expect(operator).toContain('href="/apps/community/notes"');
+  expect(operator).toContain('aria-label="Update Notes" aria-haspopup="dialog"');
+  expect(renderLocalUpdates({ includeAppUpdate: true, operator: false })).not.toContain('aria-label="Update Notes"');
+});
+
+test('an active task keeps its app visible after the installed version matches the catalogue', () => {
+  const markup = renderLocalUpdates({ appUpdating: true });
+  expect(markup).toContain('Verifying application</output>');
+  expect(markup).toContain('aria-label="Notes: Verifying application" aria-disabled="true"');
+  expect(markup).not.toContain('Version 3 to 3');
+  expect(markup).not.toContain('aria-label="Update Notes"');
 });

@@ -32,6 +32,7 @@ export function AnchoredDialogContent({
     }
 
     let frame: number | undefined;
+    let originMeasured = false;
     function updatePosition() {
       if (!panel || !opener?.isConnected || !opener.getClientRects().length) return;
       const viewport = window.visualViewport;
@@ -77,7 +78,26 @@ export function AnchoredDialogContent({
       panel.style.top = `${position.top}px`;
       panel.style.maxHeight = `${position.maxHeight}px`;
       panel.dataset.placement = position.side;
-      if (origin) panel.style.setProperty('--orbis-confirm-origin', `${Math.min(width, Math.max(0, rect.left + origin.x - position.left))}px`);
+      if (!origin || originMeasured || !rect.width || !rect.height) return;
+      const pivotX = Math.min(width, Math.max(0, rect.left + origin.x - position.left));
+      const pivotY = position.side === 'top' ? panel.offsetHeight : 0;
+      const scaleX = rect.width / width;
+      const scaleY = rect.height / Math.max(1, panel.offsetHeight);
+      const fromButton = !point || (point.x >= 0 && point.x <= rect.width && point.y >= 0 && point.y <= rect.height);
+      const startX = rect.left + (fromButton ? 0 : origin.x - rect.width / 2);
+      const startY = rect.top + (fromButton ? 0 : origin.y - rect.height / 2);
+      const x = startX - position.left - pivotX * (1 - scaleX);
+      const y = startY - position.top - pivotY * (1 - scaleY);
+      const buttonStyle = getComputedStyle(opener);
+      const radius = Math.min(Number.parseFloat(buttonStyle.borderTopLeftRadius) || 0, rect.height / 2, rect.width / 2);
+      panel.style.setProperty('--orbis-confirm-origin', `${pivotX}px`);
+      panel.style.setProperty('--orbis-confirm-start', `translate3d(${x}px, ${y}px, 0) scale(${scaleX}, ${scaleY})`);
+      panel.style.setProperty('--orbis-confirm-start-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
+      if (buttonStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && buttonStyle.backgroundColor !== 'transparent') {
+        panel.style.setProperty('--orbis-confirm-start-fill', buttonStyle.backgroundColor);
+      }
+      if (fromButton) opener.setAttribute('data-orbis-confirm-opener', '');
+      originMeasured = true;
     }
 
     function schedulePosition() {
@@ -98,6 +118,7 @@ export function AnchoredDialogContent({
     window.visualViewport?.addEventListener('resize', schedulePosition);
     window.visualViewport?.addEventListener('scroll', schedulePosition);
     return () => {
+      if (originMeasured) opener?.removeAttribute('data-orbis-confirm-opener');
       observer?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedulePosition);

@@ -27,10 +27,10 @@ export const taskStates: Record<TaskRecord['status'], string> = {
   unconfirmed: 'Awaiting confirmation',
 };
 export const taskIsActive = (task: TaskRecord) => task.status === 'queued' || task.status === 'running' || task.status === 'cancelling';
-export const useTasks = () => {
+export const useTasks = (enabled = true) => {
   const visible = useWindowVisible();
   return useQuery({
-    enabled: visible,
+    enabled: visible && enabled,
     queryKey: ['tasks'],
     queryFn: async ({ signal }) => {
       const response = await dashboardFetch('/api/tasks', { credentials: 'include', cache: 'no-store', signal });

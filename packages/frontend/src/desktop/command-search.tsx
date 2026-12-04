@@ -29,7 +29,7 @@ import {
   type ReactNode,
   type CSSProperties,
 } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { desktopSearchSections } from './navigation';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
@@ -147,6 +147,8 @@ export function CommandSearch() {
     setPanelElement(element);
   }, []);
   const navigate = useNavigate();
+  const { pathname, search: locationSearch, hash } = useLocation();
+  const currentPath = pathname + locationSearch + hash;
   const queryClient = useQueryClient();
   const query = search.trim();
   const matchedSettings = query && (scope === 'all' || scope === 'settings') ? searchSettings(query, settingsAccess) : [];
@@ -260,8 +262,8 @@ export function CommandSearch() {
     setScope('all');
     const path = pendingPath.current;
     pendingPath.current = null;
-    if (path) void navigate(path);
-  }, [navigate]);
+    if (path && path !== currentPath) void navigate(path);
+  }, [currentPath, navigate]);
 
   const close = useCallback(
     (path?: string) => {
@@ -428,6 +430,22 @@ export function CommandSearch() {
   }, [openSearch]);
 
   useEffect(() => {
+    if (!open) return;
+    const stopBackgroundScroll = (event: WheelEvent | TouchEvent) => {
+      if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
+      if (event.target instanceof Element && event.target.closest('.desktop-search-results')) return;
+      event.preventDefault();
+    };
+    const options = { capture: true, passive: false };
+    window.addEventListener('wheel', stopBackgroundScroll, options);
+    window.addEventListener('touchmove', stopBackgroundScroll, options);
+    return () => {
+      window.removeEventListener('wheel', stopBackgroundScroll, true);
+      window.removeEventListener('touchmove', stopBackgroundScroll, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -583,7 +601,7 @@ export function CommandSearch() {
         </Dialog.Trigger>
         {open ? (
           <Dialog.Portal>
-            <Dialog.Overlay ref={backdrop} className="desktop-search-backdrop" style={{ top: bar.top + bar.height }} data-closing={closing} />
+            <div ref={backdrop} className="desktop-search-backdrop" style={{ top: bar.top + bar.height }} data-closing={closing} aria-hidden="true" />
             <Dialog.Content
               ref={bindPanel}
               className="desktop-search-surface"
@@ -605,7 +623,6 @@ export function CommandSearch() {
               }}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
-                document.documentElement.dataset.orbisKeyboardDismiss = 'true';
                 const target = returnFocus.current;
                 (target?.isConnected && target !== document.body && !target.closest('[inert], [hidden]') ? target : trigger.current)?.focus({
                   preventScroll: true,
@@ -836,7 +853,6 @@ export function CommandSearch() {
             request={appAction}
             onClose={() => {
               setAppAction(null);
-              document.documentElement.dataset.orbisKeyboardDismiss = 'true';
               trigger.current?.focus({ preventScroll: true });
             }}
           />

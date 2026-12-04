@@ -210,7 +210,8 @@ html[data-orbis-motion="reduced"] .desktop-task-badge {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.31);
 }
-.desktop-system-actions
+html[data-orbis-tab-focus]
+  .desktop-system-actions
   :is(.desktop-update-notice, .desktop-search-trigger, .desktop-mode-toggle, .desktop-task-trigger, .desktop-icon-button):focus-visible {
   background: color-mix(in srgb, var(--desktop-chrome-ink) 18%, transparent);
   border-color: color-mix(in srgb, var(--desktop-chrome-ink) 31%, transparent);
@@ -1485,7 +1486,46 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
 .desktop-section-unavailable p {
   margin: 0;
 }
-html[data-orbis-keyboard-dismiss] :focus-visible {
+html[data-orbis-tab-focus]
+  :is(.orbis-theme, [role="dialog"], [role="menu"])
+  :is(
+    button,
+    a[href],
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="switch"]
+  ):focus-visible {
+  outline: 3px solid var(--desktop-focus, Highlight);
+  outline-offset: 2px;
+}
+
+html:not([data-orbis-tab-focus])
+  :is(
+    button,
+    a[href],
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="switch"]
+  ):focus-visible,
+[data-orbis-tab-ring]:focus-visible {
   outline: none !important;
   box-shadow: none !important;
+}
+
+.orbis-tab-ring {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2000;
+  box-sizing: border-box;
+  border: 3px solid currentColor;
+  color: #b75c3e;
+  pointer-events: none;
 }

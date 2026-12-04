@@ -13,6 +13,7 @@ const sizes = new Map<string, number>();
 export function RouteSurface({ label, icon, section, children }: PropsWithChildren<{ label: string; icon: ReactNode; section: string }>) {
   const surface = useRef<HTMLElement>(null);
   const heading = useRef<HTMLElement>(null);
+  const contentPane = useRef<HTMLDivElement>(null);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<HTMLDivElement | null>(null);
   const focusFrame = useRef<number | null>(null);
@@ -26,6 +27,34 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   const fixedViewport = desktop && mainSection;
   const sizeKey = `${section}:${window.innerWidth}:${preferences.appearance.textScale}`;
   const reserve = useMemo(() => sizes.get(sizeKey) ?? Math.max(280, window.innerHeight - 210), [sizeKey]);
+  useLayoutEffect(() => {
+    const pane = contentPane.current;
+    if (!desktop || section !== '/apps' || !pane) return;
+    const scrollAppList = (event: KeyboardEvent) => {
+      if (
+        (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        !(event.target instanceof HTMLElement) ||
+        event.target.isContentEditable ||
+        event.target.closest('input, textarea, select, [role=dialog], [role=menu], [role=listbox], [role=tablist], [data-dock-scroll-ignore]')
+      )
+        return;
+      if (pane.querySelector('.store-split-desktop, .desktop-route-placeholder')) return;
+      for (let node: HTMLElement | null = event.target; node && node !== pane && pane.contains(node); node = node.parentElement) {
+        if (node.scrollHeight > node.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)) return;
+      }
+      // Route arrows to the Apps pane even when focus is still on the dock or header.
+      event.preventDefault();
+      pane.scrollBy({ top: event.key === 'ArrowDown' ? 48 : -48, behavior: 'instant' });
+    };
+    window.addEventListener('keydown', scrollAppList);
+    return () => window.removeEventListener('keydown', scrollAppList);
+  }, [desktop, section]);
   useLayoutEffect(() => {
     const view = surface.current;
     const title = heading.current;
@@ -162,6 +191,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
             <div className="desktop-page-toolbar" ref={setToolbar} />
           </header>
           <div
+            ref={contentPane}
             className="desktop-window-content"
             onFocusCapture={(event) => {
               const target = event.target;

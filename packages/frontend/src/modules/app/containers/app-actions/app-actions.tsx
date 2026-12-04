@@ -48,6 +48,7 @@ import { useAppLauncher } from '@/desktop/app-launcher';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
 import { AppSettingsEditor } from '../../components/dialogs/update-settings-dialog/app-settings-editor';
+import { AppUpdateReview } from '../../components/app-update-review/app-update-review';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 
 interface IProps {
@@ -82,6 +83,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const stopDisclosure = useDisclosure();
   const restartDisclosure = useDisclosure();
   const updateSettingsDisclosure = useDisclosure();
+  const updateReview = useDisclosure();
   const uninstallDisclosure = useDisclosure();
   const resetAppDisclosure = useDisclosure();
   const syncTemplateDisclosure = useDisclosure();
@@ -114,6 +116,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const privateAccessUnavailable = access.restricted && app?.status === 'running' && !info.no_gui && !preferredAddress;
   const versionIsIgnored = app?.ignoredVersion === metadata.latestVersion;
   const updateAvailable = Number(app?.version ?? 0) < Number(metadata?.latestVersion || 0);
+  const updatePath = `${location.pathname.startsWith('/app-store/') ? '/app-store' : '/apps'}/${encodeURIComponent(info.urn.split(':')[1] ?? '')}/${encodeURIComponent(info.id)}/update`;
 
   const startMutation = useMutation({
     ...startAppMutation(),
@@ -198,12 +201,10 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   );
   const UpdateListItem = (
     <DropdownMenuItem
-      onClick={() =>
-        navigate(
-          `${location.pathname.startsWith('/app-store/') ? '/app-store' : '/apps'}/${encodeURIComponent(info.urn.split(':')[1] ?? '')}/${encodeURIComponent(info.id)}/update`,
-          { state: { from: location.pathname } },
-        )
-      }
+      onClick={(event) => {
+        setConfirmationPoint(confirmationPointer(event, moreAnchor.current));
+        afterMenuClose.current = updateReview.open;
+      }}
       key="update"
       className="updateAvailable"
     >
@@ -412,6 +413,20 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
       <StopDialog anchor={stopReviewAnchor} point={confirmationPoint} isOpen={stopDisclosure.isOpen} onClose={stopDisclosure.close} info={info} />
       <RestartDialog anchor={moreAnchor} point={confirmationPoint} isOpen={restartDisclosure.isOpen} onClose={restartDisclosure.close} info={info} />
+      <AppUpdateReview
+        key={info.urn}
+        anchor={moreAnchor}
+        point={confirmationPoint}
+        open={updateReview.isOpen}
+        onClose={updateReview.close}
+        urn={info.urn}
+        appName={info.name}
+        currentVersion={info.version}
+        nextVersion={metadata.latestDockerVersion || String(metadata.latestVersion)}
+        reviewPath={updatePath}
+        returnPath={location.pathname + location.search}
+        busy={app?.status !== 'running' && app?.status !== 'stopped'}
+      />
       <UninstallDialog anchor={moreAnchor} isOpen={uninstallDisclosure.isOpen} onClose={uninstallDisclosure.close} info={info} />
       <ResetDialog isOpen={resetAppDisclosure.isOpen} onClose={resetAppDisclosure.close} info={info} />
       <UpdateSettingsDialog

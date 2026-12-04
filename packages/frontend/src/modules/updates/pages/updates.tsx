@@ -5,7 +5,6 @@ import { UpdateDownloadProgress } from '@/components/recovery-progress/update-do
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
-import { AppLogo } from '@/components/app-logo/app-logo';
 import { InstalledVersions } from '@/components/installed-versions/installed-versions';
 import { OrbisReleaseNotes } from './orbis-release-notes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
@@ -51,6 +50,9 @@ import { formatOrbisVersion } from '@/desktop/orbis-version';
 import { SentinelStatus } from './sentinel-status';
 import { useSentinelUpdateProgress } from '../sentinel-update-progress';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { useTasks } from '@/desktop/tasks';
+import { appUpdateMutationKey } from '@/modules/app/components/app-update-review/use-app-update';
+import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus, isAppUpdateAvailable } from './application-update-row';
 import debianLogo from './debian-open-use.svg';
 
 type HostPlan = {
@@ -295,10 +297,19 @@ function LocalUpdates() {
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
-  const available =
-    apps.data?.installed.filter(
-      ({ app, metadata }) => Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion,
-    ) ?? [];
+  const appTasks = useTasks(section === 'apps');
+  const activeUpdates = useMemo(() => applicationUpdateActivity(appTasks.data?.tasks ?? []), [appTasks.data]);
+  const submittedUrns = useMutationState({
+    filters: { mutationKey: appUpdateMutationKey, status: 'pending' },
+    select: (mutation) => mutation.options.mutationKey?.[1],
+  });
+  const submitting = new Set(submittedUrns);
+  const appRows = (apps.data?.installed ?? []).flatMap((item) => {
+    const urn = item.info.urn;
+    const status = applicationUpdateStatus(item, activeUpdates.get(urn), submitting.has(urn));
+    return status || (!apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
+  });
+  const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
   const latest = channels.isError || releases.isError ? undefined : releases.data?.[0];
   const orbisUpdateAvailable = !build.isError && newerOrbisRelease(latest, build.data?.version);
   const host = useQuery({
@@ -600,6 +611,8 @@ function LocalUpdates() {
           role="tabpanel"
           aria-labelledby={`${tabsId}-apps-tab`}
           hidden={section !== 'apps'}
+          tabIndex={-1}
+          data-dialog-focus-fallback
         >
           <div className="desktop-updates-card-head">
             <span className="desktop-updates-card-icon">
@@ -614,36 +627,11 @@ function LocalUpdates() {
           ) : null}
           {apps.isPending ? <p>Checking installed applications…</p> : null}
           {apps.isError ? <p role="alert">Application updates could not be checked. Try again from Applications.</p> : null}
-          {!apps.isError && apps.data && available.length === 0 ? <p>No application updates found.</p> : null}
+          {!apps.isError && apps.data && appRows.length === 0 ? <p>No application updates found.</p> : null}
           <ul className="desktop-updates-app-list">
-            {!apps.isError &&
-              available.map(({ app, info, metadata }) => {
-                const [appId, storeId] = info.urn.split(':');
-                const appPath = `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`;
-                return (
-                  <li className="desktop-update-app" key={info.urn}>
-                    <Link className="desktop-update-app-info" to={appPath}>
-                      <AppLogo urn={info.urn} size={42} alt="" />
-                      <span>
-                        <strong>{info.name}</strong>
-                        <small>
-                          Version {app.version} → {metadata.latestVersion}
-                        </small>
-                      </span>
-                    </Link>
-                    {user.operator ? (
-                      <Link
-                        className="desktop-update-action"
-                        to={`${appPath}/update`}
-                        state={{ from: '/updates?section=apps' }}
-                        aria-label={`Update ${info.name}`}
-                      >
-                        Update
-                      </Link>
-                    ) : null}
-                  </li>
-                );
-              })}
+            {appRows.map(({ item, status }) => (
+              <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />
+            ))}
           </ul>
           <Link className="desktop-update-action secondary" to="/apps">
             Manage applications
