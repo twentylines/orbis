@@ -1,17 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { DATA_DIR } from '@/common/constants';
 import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
+import { appBackupLimits } from '@/core/archive/tar-metadata';
+import { HttpException, HttpStatus, PayloadTooLargeException } from '@nestjs/common';
 import type { Request } from 'express';
+import { requireAppBackupCapacity } from './backup-capacity';
 
 export type BackupUploadFile = { path: string; destination: string; filename: string; originalname: string; mimetype: string; size: number };
 type IncomingFile = { stream: Readable };
+const maximumConcurrentUploads = 4;
+const capacityCheckInterval = 16 * 1024 * 1024;
+const receiveIdleTimeout = 60_000;
 
 export class BackupUploadStorage {
   private readonly active = new Set<string>();
   private readonly preparing = new Map<string, Promise<unknown>>();
+  private reserved = 0;
 
   constructor(private readonly backupsRoot = path.join(DATA_DIR, 'backups')) {}
 
@@ -65,26 +72,59 @@ export class BackupUploadStorage {
     try {
       await fs.promises.rm(directory, { recursive: true, force: true });
     } finally {
-      this.active.delete(directory);
+      if (this.active.delete(directory)) this.reserved--;
     }
   }
 
   _handleFile(request: Request, file: IncomingFile, callback: (error?: unknown, info?: Partial<BackupUploadFile>) => void) {
     const receive = async () => {
-      const directory = await this.prepare(String(request.params.urn));
+      if (this.reserved >= maximumConcurrentUploads)
+        throw new HttpException('Other app backups are being uploaded. Try again shortly.', HttpStatus.TOO_MANY_REQUESTS);
+      this.reserved++;
+      const directory = await this.prepare(String(request.params.urn)).catch((error) => {
+        this.reserved--;
+        throw error;
+      });
       const filename = 'backup.tar.gz';
       const target = path.join(directory, filename);
-      const abort = () => file.stream.destroy(new Error('The backup upload was cancelled'));
+      const controller = new AbortController();
+      const abort = () => controller.abort(new Error('The backup upload was cancelled'));
+      const timer = setTimeout(() => controller.abort(new Error('The app backup upload stopped receiving data.')), receiveIdleTimeout);
+      let received = 0;
+      let pendingCapacity = 0;
+      const budget = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          timer.refresh();
+          received += chunk.length;
+          pendingCapacity += chunk.length;
+          if (received > appBackupLimits.archiveBytes) {
+            done(new PayloadTooLargeException('This app backup exceeds the supported size.'));
+            return;
+          }
+          if (pendingCapacity < capacityCheckInterval) {
+            done(null, chunk);
+            return;
+          }
+          pendingCapacity = 0;
+          requireAppBackupCapacity(directory, BigInt(capacityCheckInterval), 0).then(() => done(null, chunk), done);
+        },
+      });
       request.once('aborted', abort);
       try {
-        if (request.aborted) throw new Error('The backup upload was cancelled');
+        if (request.aborted) abort();
+        controller.signal.throwIfAborted();
+        await requireAppBackupCapacity(directory, BigInt(capacityCheckInterval));
+        controller.signal.throwIfAborted();
         const output = fs.createWriteStream(target, { flags: 'wx', mode: 0o600 });
-        await pipeline(file.stream, output);
+        await pipeline(file.stream, budget, output, { signal: controller.signal });
         return { destination: directory, filename, path: target, size: output.bytesWritten };
       } catch (error) {
+        if (controller.signal.aborted) file.stream.destroy();
         await this.remove({ destination: directory });
+        controller.signal.throwIfAborted();
         throw error;
       } finally {
+        clearTimeout(timer);
         request.removeListener('aborted', abort);
       }
     };

@@ -11,8 +11,9 @@ export type TarReaderOptions = {
   attributes?: boolean;
   maxEntries?: number;
   maxExpandedBytes?: number;
+  maxPathBytes?: number;
   collectEntries?: boolean;
-  onEntry?: (entry: TarEntry) => Promise<void>;
+  onEntry?: (entry: TarEntry) => void | Promise<void>;
   onData?: (data: Buffer) => Promise<void>;
   onEntryEnd?: () => Promise<void>;
 };
@@ -128,6 +129,7 @@ async function readTarInput(
   let currentEntry = false;
   let entryCount = 0;
   let headerCount = 0;
+  let pathBytes = 0;
   try {
     for await (const chunk of stream) {
       signal?.throwIfAborted();
@@ -182,7 +184,10 @@ async function readTarInput(
           continue;
         }
         if (options.strict && zeroBlocks) throw invalid();
-        if (options.strict && ++headerCount > Math.min(Number.MAX_SAFE_INTEGER, (options.maxEntries ?? Number.MAX_SAFE_INTEGER) * 3 + 16))
+        if (
+          (options.strict || options.maxEntries !== undefined) &&
+          ++headerCount > Math.min(Number.MAX_SAFE_INTEGER, (options.maxEntries ?? Number.MAX_SAFE_INTEGER) * 3 + 16)
+        )
           throw invalid();
         const checksum = sizeOf(header.subarray(148, 156));
         const actual = header.reduce((sum, byte, index) => sum + (index >= 148 && index < 156 ? 32 : byte), 0);
@@ -206,6 +211,10 @@ async function readTarInput(
           if (options.strict && type === 'd' && size !== 0) throw invalid();
           if (entryCount++ >= (options.maxEntries ?? Number.MAX_SAFE_INTEGER) || size > (options.maxExpandedBytes ?? Number.MAX_SAFE_INTEGER))
             throw invalid();
+          if (options.maxPathBytes !== undefined) {
+            pathBytes += Buffer.byteLength(path) + Buffer.byteLength(linkTarget);
+            if (pathBytes > options.maxPathBytes) throw invalid();
+          }
           let attributes: TarAttributes | undefined;
           if (options.attributes) {
             const mode = attributeNumber(header.subarray(100, 108), 0o7777);
@@ -253,4 +262,15 @@ async function readTarInput(
   }
 }
 
-export const readTarMetadata = (file: string, gzip: boolean, signal?: AbortSignal) => readTarArchive(file, gzip, signal);
+// These ceilings match supported app backup copy sizes while also bounding
+// the metadata that old TAR and gzip formats can request in a single pass.
+export const appBackupLimits = { archiveBytes: 1024 ** 4, entries: 1_000_000, pathBytes: 128 * 1024 * 1024 } as const;
+export const readTarMetadata = (file: string, gzip: boolean, signal?: AbortSignal, onEntry?: TarReaderOptions['onEntry']) => {
+  const deadline = AbortSignal.timeout(6 * 60 * 60_000);
+  return readTarArchive(file, gzip, signal ? AbortSignal.any([signal, deadline]) : deadline, {
+    maxEntries: appBackupLimits.entries,
+    maxPathBytes: appBackupLimits.pathBytes,
+    maxExpandedBytes: appBackupLimits.archiveBytes + 2 * 1024 ** 3,
+    onEntry,
+  });
+};

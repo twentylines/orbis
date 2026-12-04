@@ -38,6 +38,18 @@ describe('bounded structured tar metadata', () => {
     await fs.writeFile(file, compressed ? gzipSync(body) : body);
     return file;
   };
+
+  it('checks path, entry and decompressed byte budgets on an ordinary app archive', async () => {
+    const paths = ['a-long-existing-filename', 'another-existing-filename'];
+    const archive = await save(
+      paths.map((name) => header(name, '0', Buffer.alloc(4096))),
+      true,
+    );
+    expect((await readTarMetadata(archive, true)).map((entry) => entry.path)).toEqual(paths);
+    await expect(readTarArchive(archive, true, undefined, { maxEntries: 1 })).rejects.toThrow('Invalid backup archive');
+    await expect(readTarArchive(archive, true, undefined, { maxPathBytes: 40 })).rejects.toThrow('Invalid backup archive');
+    await expect(readTarArchive(archive, true, undefined, { maxExpandedBytes: 4096 })).rejects.toThrow('Invalid backup archive');
+  });
   it.each([false, true])('reads exact link targets and skips file payload across stream chunks (gzip=%s)', async (compressed) => {
     const file = await save(
       [header('app-data/payload', '0', Buffer.alloc(70_000, 97)), header('app-data/link -> display', '2', undefined, 'payload')],

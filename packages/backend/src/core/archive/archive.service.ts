@@ -5,7 +5,7 @@ import { availableParallelism } from 'node:os';
 import { readTarMetadata } from './tar-metadata';
 
 export type { ArchiveEntry } from './tar-metadata';
-import type { ArchiveEntry } from './tar-metadata';
+import type { ArchiveEntry, TarReaderOptions } from './tar-metadata';
 
 @Injectable()
 export class ArchiveService {
@@ -40,7 +40,7 @@ export class ArchiveService {
     return await spawnAsync('tar', args);
   };
 
-  listTarGz = async (sourceFile: string, signal?: AbortSignal): Promise<ArchiveEntry[]> => {
+  listTarGz = async (sourceFile: string, signal?: AbortSignal, onEntry?: TarReaderOptions['onEntry']): Promise<ArchiveEntry[]> => {
     signal?.throwIfAborted();
     const options = signal ? { signal } : undefined;
     const fileType = options
@@ -50,7 +50,7 @@ export class ArchiveService {
     if (fileType.stderr.trim()) throw new Error('Invalid backup archive');
 
     if (!['application/x-tar', 'application/gzip', 'application/x-gzip'].includes(mimeType)) throw new Error('Invalid backup archive');
-    return readTarMetadata(sourceFile, mimeType !== 'application/x-tar', signal);
+    return readTarMetadata(sourceFile, mimeType !== 'application/x-tar', signal, onEntry);
   };
 
   readTarConfig = async (sourceFile: string, entry: string, signal?: AbortSignal): Promise<string> => {

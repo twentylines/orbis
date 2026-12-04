@@ -15,6 +15,7 @@ import { type } from 'arktype';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { type AppMigrationLedger, appMigrationLedgerSchema } from '../apps/app-migration-ledger';
 import { AppsRepository } from '../apps/apps.repository';
+import { requireAppBackupCapacity } from './backup-capacity';
 import { RestoreTransaction } from './restore-transaction';
 import { validateArchiveLinks, validateBackupTree } from './backup-links';
 import { copyStableBackupFile, copyStableBackupTree } from './stable-backup-copy';
@@ -213,8 +214,13 @@ export class BackupManager implements OnModuleInit {
     try {
       await fs.promises.chmod(archiveDirectory, 0o700);
       const stableArchive = path.join(archiveDirectory, 'backup.tar.gz');
+      const { size } = await fs.promises.lstat(archive, { bigint: true });
+      await requireAppBackupCapacity(archiveDirectory, size);
       await copyStableBackupFile(archive, stableArchive);
-      const entries = await this.archiveManager.listTarGz(stableArchive);
+      let expandedBytes = 0n;
+      const entries = await this.archiveManager.listTarGz(stableArchive, undefined, (entry) => {
+        expandedBytes += BigInt(entry.size);
+      });
       this.validateRestoreArchiveEntries(entries);
       const runtipiEntry = entries.find((entry) => this.normalizeArchiveEntryPath(entry.path) === runtipiLedgerFile);
       let runtipiLedger: AppMigrationLedger | undefined;
@@ -226,6 +232,7 @@ export class BackupManager implements OnModuleInit {
       await this.restoreTransaction.replace(
         appUrn,
         async (restoreDir) => {
+          await requireAppBackupCapacity(restoreDir, expandedBytes, entries.length);
           this.logger.info('Extracting archive...');
           const { stderr, stdout } = await this.archiveManager.extractTarGz(stableArchive, restoreDir);
           this.logger.debug('--- archiveManager.extractTarGz ---');

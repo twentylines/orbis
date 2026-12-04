@@ -34,7 +34,7 @@ describe('ArchiveService', () => {
     metadataMock.mockResolvedValueOnce(entries);
     await expect(new ArchiveService(createLogger()).listTarGz(archive)).resolves.toEqual(entries);
     expect(spawnAsyncMock).toHaveBeenCalledExactlyOnceWith('file', ['--brief', '--mime-type', archive]);
-    expect(metadataMock).toHaveBeenCalledExactlyOnceWith(archive, true, undefined);
+    expect(metadataMock).toHaveBeenCalledExactlyOnceWith(archive, true, undefined, undefined);
   });
 
   it.each(['available', 'missing', 'rejected', 'unknown'] as const)('uses bounded parallel compression only when pigz is %s', async (state) => {

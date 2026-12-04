@@ -8,7 +8,12 @@ import { BackupsService } from './backups.service';
 import { BackupUploadStorage, backupUploadStorage } from './backup-upload.storage';
 
 @Module({
-  imports: [AppLifecycleModule, AppsModule, BackupManagerModule, MulterModule.register({ storage: backupUploadStorage })],
+  imports: [
+    AppLifecycleModule,
+    AppsModule,
+    BackupManagerModule,
+    MulterModule.register({ storage: backupUploadStorage, limits: { files: 1, parts: 5, fields: 4, fieldNameSize: 128, fieldSize: 64 * 1024 } }),
+  ],
   controllers: [BackupsController],
   providers: [BackupsService, { provide: BackupUploadStorage, useValue: backupUploadStorage }],
   exports: [BackupsService],

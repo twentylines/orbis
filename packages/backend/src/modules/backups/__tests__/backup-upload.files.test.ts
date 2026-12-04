@@ -596,6 +596,29 @@ describe('Streamed backup uploads with real files and archives', () => {
     expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
   });
 
+  it('holds a receive slot through validation and returns it after cleanup', async () => {
+    const first = await uploaded();
+    const files = await Promise.all(Array.from({ length: 3 }, uploaded));
+    await expect(uploaded()).rejects.toMatchObject({ status: 429 });
+    await storage.remove(first);
+    files.push(await uploaded());
+    await Promise.all(files.map((file) => storage.remove(file)));
+    expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
+  });
+
+  it('preserves a retained backup and running app data when staging capacity is unavailable', async () => {
+    await publish(await uploaded());
+    const stats = await fs.promises.statfs(root, { bigint: true });
+    const statfs = vi.spyOn(fs.promises, 'statfs').mockResolvedValue({ ...stats, bavail: 0n });
+    await expect(uploaded()).rejects.toMatchObject({ status: 507 });
+    expect(await fs.promises.readdir(path.join(backups, '.uploads'))).toEqual([]);
+    await expect(manager.restoreApp(appUrn, 'legacy.tar.gz')).rejects.toMatchObject({ status: 507 });
+    expect(await fs.promises.readFile(path.join(root, 'app-data/store/demo/newer-data'), 'utf8')).toBe('newer');
+    expect(await fs.promises.readFile(path.join(backups, 'legacy.tar.gz'))).toEqual(await fs.promises.readFile(incoming));
+    statfs.mockRestore();
+    await manager.restoreApp(appUrn, 'legacy.tar.gz');
+  });
+
   it('does not remove another concurrent receive while cleaning an abandoned upload', async () => {
     const stale = await uploaded();
     const stream = new PassThrough();
