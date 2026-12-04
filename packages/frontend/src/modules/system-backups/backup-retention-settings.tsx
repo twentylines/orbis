@@ -34,6 +34,7 @@ export function BackupRetentionSettings({ disabled = false }: { disabled?: boole
   const activeDraft = draft?.signal === sessionAbortSignal ? draft : null;
   const hours = activeDraft?.hours ?? status.data?.retentionHours ?? 24;
   const save = useMutation({
+    meta: { invalidates: false },
     scope: { id: 'backup-retention' },
     networkMode: 'always',
     retry: false,
