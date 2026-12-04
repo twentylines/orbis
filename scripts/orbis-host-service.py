@@ -810,6 +810,24 @@ class HostService:
         except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
             return {"state": "checking"}
 
+    def supervise_completed_recovery(self, stop):
+        settled = None
+        while not stop.is_set():
+            try:
+                job = self.read_core_operation_record(self.job_file, optional=True)
+                if (job and job.get('schema') == 'orbis.host-service-job.v1' and job.get('state') == 'complete'
+                        and job.get('maintenanceSettled') is True and not job.get('overlayCleanupRequired')
+                        and isinstance(job.get('worker'), dict)
+                        and re.fullmatch(r'[a-f0-9]{64}', str(job.get('componentReceiptSha256', '')))
+                        and job['componentReceiptSha256'] != settled):
+                    upgrade = load_script('orbis-host-service-upgrade.py', 'orbis_completed_recovery')
+                    if upgrade.prepare_completed_local_recovery(self, job):
+                        settled = job['componentReceiptSha256']
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+                # The independent recovery preparation can retry without changing OTA progress or its receipt.
+                pass
+            stop.wait(20)
+
     def review_retained_restore(self, request):
         manager = self.retained_restores()
         with self.lock:
@@ -4440,6 +4458,7 @@ def serve(socket_path: Path, service: HostService) -> None:
     recovery_thread = None
     tailscale_thread = None
     enrollment_thread = None
+    local_recovery_thread = None
     try:
         os.chmod(socket_path, 0o600)
         if not service.credentials_only:
@@ -4458,6 +4477,10 @@ def serve(socket_path: Path, service: HostService) -> None:
             enrollment_thread = threading.Thread(target=service.tailscale_enrollment.supervise,
                                                   name="orbis-tailscale-enrollment", args=(recovery_stop,), daemon=True)
             enrollment_thread.start()
+            local_recovery_thread = threading.Thread(target=service.supervise_completed_recovery,
+                                                      name="orbis-local-recovery-setup",
+                                                      args=(recovery_stop,), daemon=True)
+            local_recovery_thread.start()
         try:
             server.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:
@@ -4470,6 +4493,8 @@ def serve(socket_path: Path, service: HostService) -> None:
             tailscale_thread.join(timeout=3)
         if enrollment_thread is not None and enrollment_thread.ident is not None:
             enrollment_thread.join(timeout=2)
+        if local_recovery_thread is not None and local_recovery_thread.ident is not None:
+            local_recovery_thread.join(timeout=2)
         if not service.credentials_only:
             service.discovery.disable()
             service.tailscale_probes.close()

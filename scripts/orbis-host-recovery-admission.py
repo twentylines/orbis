@@ -2588,11 +2588,12 @@ def _origin_read_file(path, maximum, *, private=True):
 
 
 @contextmanager
-def _origin_retained_source(service, selection_sha, copy_sha):
+def _origin_retained_source(service, selection_sha, copy_sha, *, source=None):
     """Enter through the actual retained official selection and installed Host copy."""
     if not valid_hash(selection_sha) or not valid_hash(copy_sha):
         raise _origin_fail()
-    source = Path(__file__).absolute().parent
+    if source is None:
+        source = Path(__file__).absolute().parent
     setup = load('orbis-host-service-setup.py', 'orbis_origin_setup')
     files, unit = setup.source_files(source)
     helpers = [source / name for name in ('install-orbis.py', 'orbis-host-service-setup.py')]

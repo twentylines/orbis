@@ -588,6 +588,81 @@ def attest_recovery_host_copy(root, context, source, source_custody, expected_di
             return receipt
 
 
+def completed_recovery_source(service, job):
+    """Read the exact installer selection bound to a published component completion."""
+    launcher = SERVICE.component_launcher()
+    supervision = SETUP.load_script('orbis-host-upgrade-supervision.py', 'orbis_post_upgrade_supervision')
+    directory = supervision.operation_directory(service.state_dir, job['id'])
+    target = SERVICE.PLAN.update_identity(job['target'])
+    body = launcher.read_file(directory / 'target-set.json')
+    selection = launcher.decoded(body)
+    with launcher.directory(directory / 'component-journal') as journal:
+        names = sorted(os.listdir(journal))
+        if not 1 <= len(names) <= 64 or names[-1] != f'{len(names) - 1:02d}-complete.json':
+            raise ValueError('Recovery requires a completed component journal')
+        with launcher.protected_file(journal, names[-1]) as terminal_body:
+            terminal = launcher.decoded(terminal_body)
+    if (job.get('state') != 'complete' or launcher.sha(terminal_body) != job['componentReceiptSha256']
+            or terminal.get('schema') != 'orbis.component-upgrade-step.v1'
+            or terminal.get('operationId') != job['id']
+            or terminal.get('requestSha256') != job['worker']['requestSha256']
+            or terminal.get('phase') != 'complete' or terminal.get('targetSetSha256') != launcher.sha(body)
+            or selection.get('schema') != 'orbis.component-upgrade-target.v1'
+            or selection.get('selectionDirectory') != str(directory / 'selection')
+            or SERVICE.PLAN.update_identity(selection['core']) != target):
+        raise ValueError('Recovery installer source differs from the verified update')
+    return directory / 'selection' / 'scripts', selection['sourceSelectionSha256'], target
+
+
+def prepare_completed_local_recovery(service, job):
+    """Prepare the default private listener after OTA completion, outside its worker."""
+    if service.state_dir != STATE_DIR or service.credentials_only:
+        return True
+
+    def verify_job():
+        service.require_idle_core()
+        if service.read_core_operation_record(service.job_file) != job:
+            raise ValueError('The completed update changed before recovery setup')
+
+    verify_job()
+    access = SERVICE.sentinel_recovery_access()['state']
+    if access not in ('missing', 'configured'):
+        return False
+    source, selection_sha, target = completed_recovery_source(service, job)
+    copy_sha = attest_recovery_host_copy(service.root, service.context, source, selection_sha, target['digest'])
+    if copy_sha is None:
+        return True
+
+    sentinel = SETUP.load_script('orbis-sentinel-install.py', 'orbis_post_upgrade_sentinel')
+    admission = SETUP.load_script('orbis-host-recovery-admission.py', 'orbis_post_upgrade_recovery_admission')
+    with admission._origin_retained_source(service, selection_sha, copy_sha, source=source) as (custody, source_check):
+        verify_job()
+        source_check()
+        if SERVICE.sentinel_recovery_access()['state'] != access:
+            return False
+        if access == 'configured':
+            maintenance = sentinel.enable_recovery_certificate_maintenance()
+            return maintenance is None or maintenance['phase'] == 'maintenance-scheduled'
+        if not sentinel.supports_local_recovery_preparation():
+            return True
+        prepare = (sentinel.resume_local_recovery_https if os.path.lexists(sentinel.TAILSCALE_RECOVERY_HTTPS_INPUT)
+                   else sentinel.activate_local_recovery_https)
+        transport = prepare(source.parent, copy_sha)
+        if transport is None or transport['phase'] == 'https-existing-configuration':
+            return True
+        if transport['phase'] != 'https-transport-configured':
+            return False
+
+        def verify_source():
+            verify_job()
+            source_check()
+
+        transition = admission.OriginTransition(admission.Admission(service), admission.OriginObservations(service))
+        review = transition.register_local(transport['operationId'], transport['receiptSha256'],
+                                           custody=custody, source_check=verify_source)
+        return review['phase'] in ('ingress-registered', 'awaits-origin-approval')
+
+
 def prepare_legacy_update_page(root, context, operation, responder_sha):
     job = SERVICE.read_private(STATE_DIR / 'job.json')
     if (not isinstance(job, dict) or (job.get('id'), job.get('state')) != (operation, 'running')

@@ -12,6 +12,7 @@ import unittest
 import uuid
 from contextlib import ExitStack, nullcontext, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -366,6 +367,22 @@ class HostServiceTests(unittest.TestCase):
         overlay.legacy_responder_pending.reset_mock()
         self.service.require_core_overlay_clear({**previous, 'current': {'tag': 'v0.9.14'}})
         overlay.legacy_responder_pending.assert_not_called()
+
+    def test_completed_recovery_retries_without_changing_update_progress(self):
+        job = {'schema': 'orbis.host-service-job.v1', 'state': 'complete', 'worker': {},
+               'componentReceiptSha256': '1' * 64, 'maintenanceSettled': True}
+        records = ({**job, 'state': 'running'}, {**job, 'state': 'rolled-back'},
+                   {**job, 'maintenanceSettled': False}, {**job, 'overlayCleanupRequired': True},
+                   job, job, job)
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False] * len(records) + [True]
+        prepare = mock.Mock(side_effect=[ValueError('independent listener still starting'), True])
+        with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(SERVICE, 'load_script', return_value=SimpleNamespace(
+                  prepare_completed_local_recovery=prepare))):
+            self.service.supervise_completed_recovery(stop)
+        self.assertEqual(prepare.call_args_list, [mock.call(self.service, job)] * 2)
+        self.assertFalse(self.service.job_file.exists())
 
     def test_daemon_restart_still_records_an_interrupted_job_by_default(self):
         SERVICE.write_private(self.service.job_file, {"state": "running", "message": "original operation"})

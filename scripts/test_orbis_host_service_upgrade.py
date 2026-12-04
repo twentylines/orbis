@@ -92,6 +92,79 @@ class OrbisHostServiceUpgradeTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in installed.iterdir()), [module.name])
         self.assertEqual((workspace / '__pycache__' / cached.name).read_bytes(), body)
 
+    def test_completed_recovery_uses_the_update_bound_selection(self):
+        launcher = UPGRADE.SERVICE.component_launcher()
+        operation = str(uuid.uuid4())
+        state = self.base.resolve()
+        service = SimpleNamespace(state_dir=state)
+        directory = state / 'component-upgrades' / operation
+        journal = directory / 'component-journal'
+        journal.mkdir(mode=0o700, parents=True)
+        directory.parent.chmod(0o700)
+        directory.chmod(0o700)
+        core = {'schema': 'orbis.release.v1', 'image': UPGRADE.SERVICE.PLAN.IMAGE, 'tag': 'v0.9.15',
+                'commit': 'a' * 40, 'digest': 'sha256:' + 'b' * 64, 'runtipiCompatibility': '4.12.0',
+                'installationProtocol': UPGRADE.SERVICE.PLAN.INSTALLATION_PROTOCOL}
+        request_sha, selection_sha = 'c' * 64, 'd' * 64
+        selected = {'schema': 'orbis.component-upgrade-target.v1', 'selectionDirectory': str(directory / 'selection'),
+                    'sourceSelectionSha256': selection_sha, 'core': core}
+        record = {'schema': 'orbis.component-upgrade-step.v1', 'operationId': operation,
+                  'requestSha256': request_sha, 'phase': 'complete', 'targetSetSha256': launcher.sha(launcher.canonical(selected))}
+        job = {'id': operation, 'state': 'complete', 'target': core, 'worker': {'requestSha256': request_sha},
+               'componentReceiptSha256': launcher.sha(launcher.canonical(record))}
+        target = directory / 'target-set.json'
+        terminal = journal / '00-complete.json'
+        with mock.patch.object(launcher, 'OWNER', os.geteuid()):
+            for path, value in ((target, selected), (terminal, record)):
+                path.write_bytes(launcher.canonical(value))
+                path.chmod(0o600)
+            self.assertEqual(UPGRADE.completed_recovery_source(service, job),
+                             (directory / 'selection' / 'scripts', selection_sha, core))
+            for changed in ({**job, 'componentReceiptSha256': '0' * 64}, {**job, 'state': 'rolled-back'},
+                            {**job, 'worker': {'requestSha256': '0' * 64}}):
+                with self.subTest(changed=changed.keys()), self.assertRaises(ValueError):
+                    UPGRADE.completed_recovery_source(service, changed)
+            target.write_bytes(launcher.canonical({**selected, 'selectionDirectory': str(state / 'another-selection')}))
+            with self.assertRaises(ValueError):
+                UPGRADE.completed_recovery_source(service, job)
+
+    def test_completed_recovery_prepares_local_ingress_and_preserves_existing_remote_configuration(self):
+        base = self.base.resolve()
+        source = base / 'selection' / 'scripts'
+        job = {'state': 'complete'}
+        service = SimpleNamespace(state_dir=UPGRADE.STATE_DIR, root=base, context='default', credentials_only=False,
+                                  job_file=base / 'job.json', require_idle_core=mock.Mock(),
+                                  read_core_operation_record=mock.Mock(return_value=job))
+        source_check = mock.Mock()
+        custody = {'selectionSha256': 'a' * 64, 'hostCopySha256': 'b' * 64}
+        transition = mock.Mock()
+        transition.register_local.return_value = {'phase': 'ingress-registered'}
+        sentinel = mock.Mock()
+        sentinel.TAILSCALE_RECOVERY_HTTPS_INPUT = base / 'remote-input'
+        transport = {'phase': 'https-transport-configured', 'operationId': 'c' * 64, 'receiptSha256': 'd' * 64}
+        sentinel.activate_local_recovery_https.return_value = transport
+        sentinel.enable_recovery_certificate_maintenance.return_value = {'phase': 'maintenance-scheduled'}
+        origin = SimpleNamespace(
+            _origin_retained_source=mock.Mock(side_effect=lambda *_, **__: nullcontext((custody, source_check))),
+            Admission=mock.Mock(), OriginObservations=mock.Mock(), OriginTransition=mock.Mock(return_value=transition))
+        with (mock.patch.object(UPGRADE, 'completed_recovery_source', return_value=(source, 'a' * 64, {'digest': 'target'})),
+              mock.patch.object(UPGRADE, 'attest_recovery_host_copy', return_value='b' * 64),
+              mock.patch.object(UPGRADE.SETUP, 'load_script', side_effect=[sentinel, origin, sentinel, origin]),
+              mock.patch.object(UPGRADE.SERVICE, 'sentinel_recovery_access', side_effect=[
+                  {'state': 'missing'}, {'state': 'missing'}, {'state': 'configured'}, {'state': 'configured'}])):
+            self.assertTrue(UPGRADE.prepare_completed_local_recovery(service, job))
+            self.assertTrue(UPGRADE.prepare_completed_local_recovery(service, job))
+        sentinel.activate_local_recovery_https.assert_called_once_with(source.parent, 'b' * 64)
+        sentinel.resume_local_recovery_https.assert_not_called()
+        sentinel.enable_recovery_certificate_maintenance.assert_called_once_with()
+        transition.register_local.assert_called_once()
+        self.assertEqual(transition.register_local.call_args.args, ('c' * 64, 'd' * 64))
+        self.assertEqual(transition.register_local.call_args.kwargs['custody'], custody)
+        transition.register_local.call_args.kwargs['source_check']()
+        service.read_core_operation_record.return_value = {'state': 'running'}
+        with self.assertRaisesRegex(ValueError, 'completed update changed'):
+            transition.register_local.call_args.kwargs['source_check']()
+
     def test_unknown_or_linked_bytecode_entries_are_left_in_place(self):
         installed, workspace = self.base.resolve() / 'installed', self.base.resolve() / 'workspace'
         installed.mkdir(mode=0o700)
