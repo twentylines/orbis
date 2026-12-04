@@ -192,7 +192,7 @@ async function grant(index) {
 (async () => {
   try {
     assert.equal(process.env.ORBIS_ALLOW_COPIED_PROXY_AUDIT, '1');
-    assert.match(expected.tag || '', /^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/);
+    assert.match(expected.tag || '', /^v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/);
     assert.match(expected.commit || '', /^[a-f0-9]{40}$/);
     assert.match(expected.digest || '', /^sha256:[a-f0-9]{64}$/);
     assert.ok(

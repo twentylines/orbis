@@ -112,6 +112,8 @@ gh() {
         approval = {'schema': 'orbis.installer-qualified-approval.v1', 'tag': 'v0.9.2-beta.17', 'commit': head, 'digest': 'sha256:' + 'b' * 64}
         cases = [
             ('exact', run, [artifact], approval, 'workflow_dispatch', {}, True),
+            ('golden-candidate', run, [artifact], {**approval, 'tag': 'v0.9.14-rc.1'}, 'workflow_dispatch', {}, True),
+            ('invalid-candidate', run, [artifact], {**approval, 'tag': 'v0.9.14-GC'}, 'workflow_dispatch', {}, None),
             ('descendant', {**run, 'head_sha': previous_head}, [artifact], approval, 'workflow_dispatch', ahead, True),
             ('diverged', {**run, 'head_sha': previous_head}, [artifact], approval, 'workflow_dispatch',
              {**ahead, 'status': 'diverged', 'behind_by': 1}, None),
@@ -138,7 +140,7 @@ gh() {
                 self.assertEqual(result.returncode == 0, publish is not None, result.stderr)
                 if publish:
                     identity, status = output.read_text().splitlines()
-                    self.assertEqual(json.loads(identity.removeprefix('approval=')), approval)
+                    self.assertEqual(json.loads(identity.removeprefix('approval=')), receipt)
                     self.assertEqual(status, 'publish=true')
                 elif publish is False:
                     self.assertEqual(output.read_text(), 'publish=false\n')

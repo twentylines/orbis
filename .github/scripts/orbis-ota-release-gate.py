@@ -16,7 +16,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 REPO = "twentylines/orbis"
 REHEARSAL_WORKFLOW = ".github/workflows/draft-upgrade-runtime.yml"
 PUBLISH_WORKFLOW = ".github/workflows/release.yml"
-TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?")
+TAG = re.compile(r"v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?")
 RUN = re.compile(r"[1-9][0-9]{0,19}")
 SHA = re.compile(r"[a-f0-9]{40}")
 SHA256 = re.compile(r"[a-f0-9]{64}")

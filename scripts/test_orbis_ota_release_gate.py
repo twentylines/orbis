@@ -252,6 +252,16 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 self.assertEqual(approval["case"], case)
                 self.assertEqual(set(approval["target"]["assets"]), set(gate.release_assets("target")))
 
+    def test_golden_candidate_seals_nightly_upgrade_receipts(self):
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.14-rc.1"}
+        for case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME + "-arm64", gate.SAME_RUNTIME_PUBLIC):
+            with self.subTest(case=case):
+                receipt = seal(case, env=environment)
+                self.assertEqual(receipt["target"]["tag"], "v0.9.14-rc.1")
+                self.assertNotIn("stableChannelVerified", receipt)
+        with self.assertRaises(gate.Refused):
+            seal(gate.STABLE_FRESH, env=environment)
+
     def test_arm64_is_required_and_cannot_be_claimed_by_an_amd64_rehearsal(self):
         case = "adopted-layout-updates"
         self.assertIn(case + "-arm64", CASES)
@@ -973,6 +983,17 @@ class DraftSentinelReplayTest(unittest.TestCase):
             self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.STABLE_FRESH})
         self.assertNotIn(case, gate.CASES)
         self.assertNotIn(case, gate.STABLE_STOCK_REQUIRED)
+
+    def test_rehearsal_acquisition_and_transport_accept_the_golden_candidate(self):
+        tag = "v0.9.14-rc.1"
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": tag,
+                       "DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME}
+        self.assertEqual(self.pair.selection(environment)[1][1], (tag, "4.12.0", 21))
+        self.assertIsNotNone(self.transport.TAG.fullmatch(tag))
+        for invalid in ("v0.9.14-GC", "v0.9.14-rc", tag + "/install-orbis.py"):
+            with self.subTest(tag=invalid), self.assertRaisesRegex(ValueError, "draft-selection-refused"):
+                self.pair.selection({**environment, "DRAFT_TARGET_TAG": invalid})
+            self.assertIsNone(self.transport.TAG.fullmatch(invalid))
 
     def test_only_the_two_exact_sentinel_assets_are_replayed_read_only(self):
         self.root.mkdir(mode=0o700)

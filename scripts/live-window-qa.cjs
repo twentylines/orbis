@@ -64,7 +64,7 @@ const identity = (url) => {
 
 (async () => {
   assert.equal(process.env.ORBIS_ALLOW_PREFERENCE_AUDIT, '1', 'Explicit preference audit opt-in is required');
-  assert.match(expectedTag || '', /^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/, 'An explicit release tag is required');
+  assert.match(expectedTag || '', /^v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/, 'An explicit release tag is required');
   assert.match(expectedCommit || '', /^[a-f0-9]{40}$/);
   assert.ok(
     ['127.0.0.1', 'localhost'].includes(baseUrl.hostname) &&

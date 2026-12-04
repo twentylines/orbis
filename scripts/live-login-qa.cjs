@@ -28,7 +28,7 @@ const privateRead = (file, fixture = false) => {
 (async () => {
   process.umask(0o077);
   assert.equal(process.env.ORBIS_ALLOW_LOGIN_AUDIT, '1');
-  assert.match(tag || '', /^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/);
+  assert.match(tag || '', /^v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/);
   assert.match(commit || '', /^[a-f0-9]{40}$/);
   assert.match(digest || '', /^sha256:[a-f0-9]{64}$/);
   const release = JSON.parse(privateRead(releaseFile));

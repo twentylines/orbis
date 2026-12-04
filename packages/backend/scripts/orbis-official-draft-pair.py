@@ -28,7 +28,7 @@ def selection(environment):
     bridge_run, target_run = (environment.get(f'DRAFT_{role}_RUN', '') for role in ('BRIDGE', 'TARGET'))
     case = environment.get('DRAFT_UPGRADE_CASE')
     same_runtime = case in SAME_RUNTIME_CASES
-    tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?'
+    tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?'
     if not (re.fullmatch(r'[a-f0-9]{40}', harness) and re.fullmatch(r'[a-f0-9]{40}', commit)
             and bridge_tag != target_tag and bridge_run != target_run
             and (same_runtime or all('-' in tag for tag in (bridge_tag, target_tag)))

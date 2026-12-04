@@ -690,7 +690,7 @@ def sealed_report(result, environment):
             or (result.get('target'), result.get('targetCommit'), result.get('draftTargetDigest'), result.get('runtipi'))
             != (target, commit, digest, '4.12.0')
             or re.fullmatch(r'[a-f0-9]{40}', commit) is None
-            or re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?', target) is None
+            or re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?', target) is None
             or result.get('draftPublisherRuns', [None, None])[-1] != publisher
             or assets.keys() != names
             or any(re.fullmatch(r'sha256:[a-f0-9]{64}', value) is None for value in [digest, *assets.values()])):

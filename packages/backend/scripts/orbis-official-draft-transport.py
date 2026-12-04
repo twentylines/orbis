@@ -21,7 +21,7 @@ SENTINEL_REPO = 'twentylines/orbis-sentinel'
 SENTINEL_ARCHIVE_LIMIT = 72 * 1024 * 1024
 SENTINEL_BUNDLE_LIMIT = 4 * 1024 * 1024
 MODULE = 'orbis_official_draft_fixture_transport'
-TAG = re.compile(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-beta\.[0-9]{1,8})?')
+TAG = re.compile(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?')
 ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 65536,
           'orbis-installer.tar.gz': 64 * 1024 * 1024, 'release-manifest.json': 16384}
 CORE_MANIFEST = 'release-manifest.json'
