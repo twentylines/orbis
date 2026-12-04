@@ -19,7 +19,10 @@ class DependencyPolicyTests(unittest.TestCase):
         version = match.group(1)
         self.assertGreaterEqual(tuple(map(int, version.split('.'))), (1, 4, 4))
         setup = ROOT / '.github/actions/install-dependencies/action.yml'
-        self.assertRegex(setup.read_text(), rf'(?m)^\s+bun-version: "{re.escape(version)}"$')
+        action = setup.read_text()
+        self.assertRegex(action, r'(?m)^\s+bun-version-file: package\.json$')
+        self.assertNotRegex(action, r'(?m)^\s+bun-version:')
+        self.assertIn('bun install --frozen-lockfile', action)
         self.assertRegex((ROOT / 'bunfig.toml').read_text(), r'(?m)^linker = "isolated"$')
         images = []
         for path in DOCKERFILES:
