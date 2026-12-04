@@ -88,6 +88,14 @@ it('requires an authenticated request before returning any platform access infor
   expect(Reflect.getMetadata(GUARDS_METADATA, PlatformAccessController)).toEqual([AuthGuard]);
 });
 
+it('reports an off-origin app redirect without giving either protected or direct apps a launch URL', async () => {
+  const redirect = unavailable('redirect-outside-private-origin');
+  const apps = { 'direct:test': redirect, 'protected:test': redirect };
+  await startHost(status, { version: 1, apps });
+  const access = service([installed('direct'), installed('protected', 'running', true)]);
+  await expect(access.launches(new URL(dashboardUrl).origin)).resolves.toEqual({ version: 1, apps });
+});
+
 it('reports a detected native installation during a daemon outage without offering its old Dashboard address', async () => {
   await startHost({ ...status, state: 'unavailable', nativeInstalled: true }, null);
   const access = service();

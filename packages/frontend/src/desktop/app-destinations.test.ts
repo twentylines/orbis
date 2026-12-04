@@ -155,16 +155,19 @@ test('app endpoints must match the currently verified Dashboard tailnet', () => 
   expect(appsOnDashboardTailnet(apps, 'https://public.example.org/').size).toBe(0);
 });
 
-test('provides recovery guidance for pending verification and protected apps', () => {
+test('provides recovery guidance for pending verification, protected apps and redirects', () => {
   const apps = parsePrivateAppAccess({
     version: 1,
     apps: {
       'checking:store': { state: 'unavailable', url: null, reason: 'checking' },
       'protected:store': { state: 'unavailable', url: null, reason: 'auth-required' },
+      'redirect:store': { state: 'unavailable', url: null, reason: 'redirect-outside-private-origin' },
     },
   });
   expect(privateAppAccessMessage(apps.get('checking:store'))).toContain('Checking this app’s private Tailscale address');
   expect(privateAppAccessMessage(apps.get('protected:store'))).toContain('preserves this app’s Orbis sign-in');
+  expect(privateAppAccessMessage(apps.get('redirect:store'))).toContain('check this app’s base URL');
+  expect(allowsAppAddress({ restricted: true, apps }, 'redirect:store', 'https://photos.home.test/')).toBe(false);
 });
 
 test('shows the authenticated Dashboard URL only while its private route is ready', () => {

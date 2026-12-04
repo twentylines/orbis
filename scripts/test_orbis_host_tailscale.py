@@ -10,7 +10,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 SPEC = importlib.util.spec_from_file_location("orbis_host_tailscale", Path(__file__).with_name("orbis-host-discovery.py"))
@@ -831,6 +831,11 @@ class AppRouteTests(unittest.TestCase):
         self.probe.return_value = False
         self.assertEqual(self.observed()["apps"][self.app], {"state": "unavailable", "url": None, "reason": "offline"})
 
+    def test_off_origin_redirect_is_reported_without_a_launch_url(self):
+        self.probe.return_value = "redirect-outside-private-origin"
+        self.assertEqual(self.observed()["apps"][self.app], {
+            "state": "unavailable", "url": None, "reason": "redirect-outside-private-origin"})
+
     def test_service_must_be_hosted_by_tagged_device(self):
         self.fixture.data["Self"]["Tags"] = []
         self.assertEqual(self.observed()["apps"], {})
@@ -1054,9 +1059,10 @@ class ProtectedAppRouteTests(unittest.TestCase):
         connection.getresponse.return_value = TailscaleDashboardOriginTests.response(response)
         with patch.object(TAILSCALE, "TailnetHTTPSConnection", return_value=connection):
             self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, login), "orbis")
-            self.assertFalse(TAILSCALE.app_https(self.alias, self.vip, "https://another.fixture.ts.net"))
+            self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, "https://another.fixture.ts.net"),
+                             "redirect-outside-private-origin")
             location = location.replace("photos.fixture", "another-app.fixture")
-            self.assertFalse(TAILSCALE.app_https(self.alias, self.vip, login))
+            self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, login), "redirect-outside-private-origin")
             response.status = 200
             self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, login, "/ui?theme=auto"), "application")
             self.assertEqual(connection.request.call_args.args, ("HEAD", "/ui?theme=auto"))
@@ -1080,6 +1086,26 @@ class ProtectedAppRouteTests(unittest.TestCase):
                 get.request.assert_called_once_with("GET", path, headers={"Connection": "close"})
                 head.close.assert_called_once_with()
                 get.close.assert_called_once_with()
+
+    def test_private_web_probe_checks_local_redirects_without_contacting_other_origins(self):
+        login = "https://" + HOST + ":8443"
+        for location, status, expected in (
+                (None, 200, "application"),
+                ("http://192.168.0.10:8080/login", 302, "redirect-outside-private-origin"),
+                ("//app.example.com/auth", 307, "redirect-outside-private-origin"),
+                (f"http://{self.alias}/auth", 308, "redirect-outside-private-origin"),
+                ("/ui/", 302, False)):
+            with self.subTest(location=location, status=status):
+                first, second = Mock(), Mock()
+                first.getresponse.return_value = TailscaleDashboardOriginTests.response(Mock(
+                    status=302, getheader=lambda field: "login?theme=auto" if field == "Location" else None))
+                second.getresponse.return_value = TailscaleDashboardOriginTests.response(Mock(
+                    status=status, getheader=lambda field: location if field == "Location" else None))
+                with patch.object(TAILSCALE, "TailnetHTTPSConnection", side_effect=[first, second]) as connect:
+                    self.assertEqual(TAILSCALE.app_https(self.alias, self.vip, login, "/ui/"), expected)
+                    self.assertEqual(connect.call_args_list, [call(self.alias, 443, self.vip)] * 2)
+                first.request.assert_called_once_with("HEAD", "/ui/", headers={"Connection": "close"})
+                second.request.assert_called_once_with("HEAD", "/ui/login?theme=auto", headers={"Connection": "close"})
 
     def test_proxy_listener_and_default_routes_cannot_be_public(self):
         for change in ({"asDefault": True}, {"reusePort": True}, {"forwardedHeaders": {"insecure": True}},

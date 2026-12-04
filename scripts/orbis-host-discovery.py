@@ -27,7 +27,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import NamedTuple
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
 GROUP, PORT = "224.0.0.251", 5353
 SERVICE = "_orbis._tcp.local"
@@ -1109,35 +1109,47 @@ def app_ports(root, context):
 
 
 def app_https(name, address, login_origin=None, path="/"):
+    visited = set()
     try:
-        for method in ("HEAD", "GET"):
-            connection = TailnetHTTPSConnection(name, 443, address)
-            try:
-                connection.request(method, path, headers={"Connection": "close"})
-                with connection.getresponse() as response:
-                    if method == "HEAD" and response.status in (405, 501):
-                        continue
-                    return app_https_result(response, name, path, login_origin)
-            finally:
-                connection.close()
+        # A launch can pass through several application login paths. Every
+        # outgoing request stays on the originally verified hostname and IP.
+        for _ in range(5):
+            if path in visited:
+                return False
+            visited.add(path)
+            for method in ("HEAD", "GET"):
+                connection = TailnetHTTPSConnection(name, 443, address)
+                try:
+                    connection.request(method, path, headers={"Connection": "close"})
+                    with connection.getresponse() as response:
+                        if method == "HEAD" and response.status in (405, 501):
+                            continue
+                        readiness, redirect = app_https_result(response, name, path, login_origin)
+                        break
+                finally:
+                    connection.close()
+            if redirect is None:
+                return readiness
+            path = redirect
     except (OSError, ValueError, http.client.HTTPException):
-        return False
+        pass
+    return False
 
 
 def app_https_result(response, name, path, login_origin):
     status = response.status
     success = "application" if login_origin is not None else True
     if 200 <= status < 300 or (login_origin is None and status in (401, 403)):
-        return success
+        return success, None
     # Core denies unknown and unapproved app routes with a bare 401.
     if status == 401 and response.getheader("WWW-Authenticate"):
-        return success
+        return success, None
     if status not in (301, 302, 303, 307, 308):
-        return False
+        return False, None
     location = response.getheader("Location")
-    if not location or len(location) > 4096 or "\\" in location or location.startswith("//"):
-        return False
-    target = urlsplit(location)
+    if not location or len(location) > 4096 or re.search(r"[^!-~]|\\", location):
+        return False, None
+    target = urlsplit(urljoin("https://" + name + path, location))
     if login_origin is not None and status == 302:
         expected = urlsplit(login_origin)
         if ((target.scheme, target.netloc, target.path, target.fragment) == ("https", expected.netloc, "/login", "")
@@ -1145,11 +1157,10 @@ def app_https_result(response, name, path, login_origin):
                 and response.getheader("Referrer-Policy") == "no-referrer"
                 and parse_qs(target.query, strict_parsing=True, max_num_fields=2) == {
                     "redirect_url": ["https://" + name + path], "app": [name.partition(".")[0]]}):
-            return "orbis"
-    if (target.path.startswith("/") and target.path != path.partition("?")[0] and
-            (not target.scheme and not target.netloc or target.scheme == "https" and target.netloc in (name, name + ":443"))):
-        return success
-    return False
+            return "orbis", None
+    if target.scheme != "https" or target.netloc.lower() not in (name, name + ":443") or target.path.startswith("//"):
+        return "redirect-outside-private-origin", None
+    return False, urlunsplit(("", "", target.path or "/", target.query, ""))
 
 
 def service_website(details, service, *, only_https=False):
@@ -1211,7 +1222,8 @@ class TailscaleAppProbes:
                 if login_origin is not None:
                     results[urn]["authentication"] = proof
             else:
-                results[urn] = {"state": "unavailable", "url": None, "reason": "offline"}
+                reason = proof if proof == "redirect-outside-private-origin" else "offline"
+                results[urn] = {"state": "unavailable", "url": None, "reason": reason}
         return results
 
     def _settled(self, keys, cache, submit):

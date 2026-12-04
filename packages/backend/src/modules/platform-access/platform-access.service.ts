@@ -19,7 +19,7 @@ const nodeStates = [
   'connected',
 ] as const;
 const dashboardStates = ['not-configured', 'unavailable', 'conflict', 'ready'] as const;
-const appReasons = ['not-configured', 'offline', 'route-conflict', 'no-web-interface', 'checking'] as const;
+const appReasons = ['not-configured', 'offline', 'route-conflict', 'redirect-outside-private-origin', 'no-web-interface', 'checking'] as const;
 type Mode = 'lan' | 'custom-domain' | 'tailscale';
 type AppReason = (typeof appReasons)[number] | 'app-stopped' | 'auth-required';
 type NativeNode = { hostname: string | null; version: string | null; addresses: string[] };
@@ -354,6 +354,7 @@ export class PlatformAccessService {
         if (transportInfo && udpEndpoints) udp.set(urn, udpEndpoints);
         if (transportInfo?.no_gui === true) return [urn, unavailableApp('no-web-interface')];
         const route = routes?.get(urn);
+        if (route?.state === 'unavailable' && route.reason === 'redirect-outside-private-origin') return [urn, route];
         const binding = protectedRoutes?.get(urn);
         const gatewayBound = binding?.state === 'ready' && route?.state === 'ready' && new URL(binding.url).origin === new URL(route.url).origin;
         if (app.enableAuth !== false && (route?.state !== 'ready' || route.authentication !== 'orbis' || !gatewayBound))

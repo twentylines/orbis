@@ -12,7 +12,16 @@ const connectionStates = [
 ] as const;
 const dashboardStates = ['not-configured', 'unavailable', 'conflict', 'ready'] as const;
 const modes = ['lan', 'custom-domain', 'tailscale'] as const;
-const appReasons = ['not-configured', 'offline', 'route-conflict', 'no-web-interface', 'app-stopped', 'checking', 'auth-required'] as const;
+const appReasons = [
+  'not-configured',
+  'offline',
+  'route-conflict',
+  'redirect-outside-private-origin',
+  'no-web-interface',
+  'app-stopped',
+  'checking',
+  'auth-required',
+] as const;
 
 export type PlatformAccessStatus = {
   version: 1;
@@ -366,6 +375,8 @@ export function privateAppAccessMessage(access: PrivateAppAccess | undefined, lo
       return 'Reconnect the server to Tailscale, then refresh its status in Settings.';
     case 'route-conflict':
       return 'Ask an operator to review this app’s private Tailscale Serve route. Its configured address could not be verified.';
+    case 'redirect-outside-private-origin':
+      return 'Ask an operator to check this app’s base URL so it keeps users on the private HTTPS address';
     case 'no-web-interface':
       return 'This app does not have a web interface.';
     case 'app-stopped':
