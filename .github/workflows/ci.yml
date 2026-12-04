@@ -37,7 +37,8 @@ jobs:
             packages/backend/src/common/helpers/__tests__/permissions-linux.test.mjs
 
   tests:
-    runs-on: ubuntu-latest
+    # Keep the test packages aligned with the installed OTA rehearsals.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -65,9 +66,20 @@ jobs:
         run: bun audit --production --audit-level high
 
       - name: Install theme media decoders
+        timeout-minutes: 4
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ffmpeg woff2
+          apt_options=(
+            -o Acquire::Retries=2
+            -o Acquire::http::Timeout=25
+            -o Acquire::https::Timeout=25
+            -o Acquire::Languages=none
+          )
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ -s "$ubuntu_sources" ]]; then
+            apt_options+=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          fi
+          sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_options[@]}" install --no-install-recommends -y ffmpeg woff2
 
       - name: Run tests
         run: |
