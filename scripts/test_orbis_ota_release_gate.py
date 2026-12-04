@@ -125,6 +125,55 @@ class ExecutedLauncherCustodyTests(unittest.TestCase):
 
 
 class LocalRecoveryReadbackTests(unittest.TestCase):
+    def test_restored_controller_waits_only_while_health_is_starting(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        for initial, final, elapsed, waits, passed in (
+                ('healthy', None, 0, 0, True),
+                ('starting', 'healthy', 1, 1, True),
+                ('starting', 'unhealthy', 1, 1, False),
+                ('starting', None, 60, 0, False),
+                ('', None, 0, 0, False)):
+            with self.subTest(initial=initial, final=final, elapsed=elapsed):
+                fixture = Mock(DOCKER=['docker'], require=runtime.require)
+                fixture.run.side_effect = [initial, final]
+                result = {}
+                with (patch.object(recovery.time, 'monotonic', side_effect=[100, 100 + elapsed]),
+                      patch.object(recovery.time, 'sleep') as sleep):
+                    if passed:
+                        recovery.wait_for_restored_controller(fixture, result)
+                    else:
+                        with self.assertRaisesRegex(runtime.Refused, 'local-recovery-restored-controller-unhealthy'):
+                            recovery.wait_for_restored_controller(fixture, result)
+                self.assertEqual(sleep.call_count, waits)
+                self.assertEqual(fixture.run.call_count, waits + 1)
+                self.assertEqual(result, {'localRecoveryReadback': 'restored-controller',
+                                          **({'localRecoveryControllerWasStarting': True} if waits else {})})
+
+    def test_host_return_facts_preserve_strict_recovery_checks(self):
+        pin = ('v0.9.14-beta.1', SOURCE, 'sha256:' + 'a' * 64, '4.12.0')
+        expected = {'tagMatches', 'digestMatches', 'imageMatches', 'enrolled', 'coreHealthy',
+                    'supportsUpdate', 'administration'}
+        for field, value, fact in (
+                ('currentTag', 'other', 'tagMatches'),
+                ('coreHealth', 'starting', 'coreHealthy'),
+                ('serviceRole', 'observer', 'administration')):
+            with self.subTest(field=field):
+                setup = Mock()
+                setup.read_socket_status.return_value = {
+                    'currentTag': pin[0], 'currentDigest': pin[2], 'imageMatches': True,
+                    'enrolled': True, 'coreHealth': 'healthy',
+                    'capabilities': ['runtipi-412-update.v1'], 'serviceRole': 'administration',
+                    field: value,
+                }
+                facts = {}
+                with (patch.object(runtime, 'run', return_value='321'),
+                      patch.object(runtime, 'load', return_value=setup),
+                      patch.object(runtime, 'sentinel_pin', return_value={})):
+                    with self.assertRaisesRegex(runtime.Refused, 'installed-host-refused'):
+                        runtime.check_host(pin, facts=facts)
+                setup.read_socket_status.assert_called_once_with(expected_pid=321)
+                self.assertEqual(facts, {name: name != fact for name in expected})
+
     def test_independent_recovery_outage_restores_the_exact_disposable_workloads(self):
         recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
         generation = 'f' * 64

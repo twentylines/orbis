@@ -208,6 +208,20 @@ def verify_independent_transport(runtime, generation, result):
     result['localRecoveryIndependentTransportVerified'] = True
 
 
+def wait_for_restored_controller(runtime, result):
+    # Docker restarts preserve the container identity, but they reset its health
+    # check to starting. The systemd service may answer before that check passes.
+    result['localRecoveryReadback'] = 'restored-controller'
+    until = time.monotonic() + 60
+    while True:
+        health = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.State.Health.Status}}', 'runtipi'])
+        if health == 'healthy':
+            return
+        runtime.require(health == 'starting' and time.monotonic() < until, 'local-recovery-restored-controller-unhealthy')
+        result['localRecoveryControllerWasStarting'] = True
+        time.sleep(0.5)
+
+
 def verify(runtime, release, target, baseline, result):
     result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
     result['localRecoveryReadback'] = 'installer-selection'
@@ -275,7 +289,11 @@ def verify(runtime, release, target, baseline, result):
                     operation / 'complete.json', namespace / product.HISTORY)),
                     'local-recovery-registration-started-worker')
     verify_independent_transport(runtime, request['edge']['generation'], result)
-    after = runtime.check_host(target)
+    wait_for_restored_controller(runtime, result)
+    result['localRecoveryReadback'] = 'restored-host-identity'
+    facts = {}
+    result['localRecoveryHostReturnFacts'] = facts
+    after = runtime.check_host(target, facts=facts)
     runtime.require(after.get('job') is None and baseline.get('job') is None, 'local-recovery-dispatched-update')
     result.update(localRecoveryReadback='complete', localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,
                   localRecoveryLayoutVerified=True,

@@ -1180,7 +1180,7 @@ def verify_frozen_compose_ownership(identity, pin):
     require(any(app['id'] == after[2] for app in update_plan['apps']), 'frozen-compose-host-plan-refused')
 
 
-def check_host(pin):
+def check_host(pin, *, facts=None):
     # Older installed helpers omit the setup module from their runtime closure.
     # The release-neutral socket reader verifies the actual systemd listener.
     pid = run(['/usr/bin/systemctl', 'show', '--property=MainPID', '--value', 'orbis-host.service'])
@@ -1188,10 +1188,20 @@ def check_host(pin):
     status = load('orbis-host-service-setup').read_socket_status(expected_pid=int(pid))
     stable = pin == STABLE
     expected_sentinel = sentinel_pin(pin)
+    capability = 'release-channels.v1' if stable else 'runtipi-412-update.v1'
+    if facts is not None:
+        facts.update(
+            tagMatches=status.get('currentTag') == pin[0],
+            digestMatches=status.get('currentDigest') == pin[2],
+            imageMatches=status.get('imageMatches') is True,
+            enrolled=status.get('enrolled') is True,
+            coreHealthy=status.get('coreHealth') == 'healthy',
+            supportsUpdate=capability in (status.get('capabilities') or ()),
+            administration=status.get('serviceRole') == 'administration',
+        )
     require(status['currentTag'] == pin[0] and status['currentDigest'] == pin[2] and status['imageMatches'] is True
             and status['enrolled'] is True and status['coreHealth'] == 'healthy'
-            and ('release-channels.v1' in status['capabilities'] if stable else
-                 status['serviceRole'] == 'administration' and 'runtipi-412-update.v1' in status['capabilities'])
+            and capability in status['capabilities'] and (stable or status['serviceRole'] == 'administration')
             and run(['/usr/bin/systemctl', 'is-active', 'orbis-host.service']) == 'active',
             'installed-host-refused')
     if not stable:
