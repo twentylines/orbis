@@ -1,12 +1,16 @@
 """Verify first localhost recovery registration on an exact signed fresh install."""
 
 import errno
+import http.client
 import json
 import os
 import re
 import resource
+import socket
+import ssl
 import stat
 import subprocess
+import time
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,6 +126,88 @@ def read_registration(runtime, product, selection, selection_sha, root, namespac
     return operation, records
 
 
+def local_https_leaf(runtime, ca):
+    context = ssl.create_default_context(cadata=ca)
+    with socket.create_connection(('127.0.0.1', 9443), timeout=6) as raw:
+        with context.wrap_socket(raw, server_hostname='localhost') as wire:
+            certificate = wire.getpeercert(binary_form=True)
+            wire.sendall(b'GET /sentinel/recovery/ HTTP/1.1\r\nHost: localhost:9443\r\nConnection: close\r\n\r\n')
+            response = http.client.HTTPResponse(wire)
+            try:
+                response.begin()
+                runtime.require(response.status == 503 and not response.getheader('Set-Cookie')
+                                and not response.getheader('Location'), 'unpaired-local-recovery-http-refused')
+                runtime.require(json.loads(response.read(4097)) ==
+                                {'error': 'Recovery is temporarily unavailable. Try again shortly.'},
+                                'unpaired-local-recovery-response-refused')
+            finally:
+                response.close()
+    return runtime.sha(certificate)
+
+
+def verify_independent_transport(runtime, generation, result):
+    """Check the first approved local TLS edge without exposing a recovery login."""
+    runtime.require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+                    and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
+                    and os.environ.get('DRAFT_UPGRADE_CASE') == runtime.LOCAL_RECOVERY_FRESH
+                    and runtime.ROOT.is_relative_to(runtime.WORK), 'local-recovery-outage-scope-refused')
+    control = ['/usr/bin/systemctl']
+    edge = 'orbis-sentinel-recovery-https.socket'
+    core = ('docker.socket', 'docker.service', 'orbis-host.service')
+    tailscale = 'tailscaled.service'
+
+    def online(unit):
+        return runtime.run(control + ['is-active', unit], allowed=(0, 1, 3, 4)) == 'active'
+
+    def workload_ids():
+        return set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
+
+    sentinel = ['/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel']
+
+    def trust():
+        facts = json.loads(runtime.run(sentinel + ['--export-recovery-https-ca', generation], timeout=30))
+        return facts['caCertificatePem']
+
+    runtime.require(all(online(unit) for unit in (*core, edge))
+                    and runtime.run(runtime.DOCKER + ['info', '--format', '{{.LiveRestoreEnabled}}']) == 'false',
+                    'local-recovery-outage-prerequisites-refused')
+    initial = workload_ids()
+    runtime.require(len(initial) == 4 and all(re.fullmatch(r'[a-f0-9]{64}', value) for value in initial),
+                    'local-recovery-outage-workloads-refused')
+    pids = {}
+    for identifier in sorted(initial):
+        name, pid = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Name}} {{.State.Pid}}', identifier]).split()
+        pids[name] = int(pid)
+    runtime.require(set(pids) == {'/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy'}
+                    and all(pid > 1 for pid in pids.values()), 'local-recovery-outage-custody-refused')
+    before = trust()
+    leaf = local_https_leaf(runtime, before)
+    held = ('orbis-host.service', 'docker.socket', 'docker.service') + ((tailscale,) if online(tailscale) else ())
+    result['localRecoveryReadback'] = 'independent-transport'
+    try:
+        runtime.run(control + ['stop', *held], timeout=90)
+        runtime.require(all(not online(unit) for unit in (*core, tailscale)) and online(edge)
+                        and all(not Path(f'/proc/{pid}').exists() for pid in pids.values()),
+                        'local-recovery-outage-stopped-service-refused')
+        runtime.require(trust() == before and local_https_leaf(runtime, before) == leaf,
+                        'local-recovery-outage-trust-changed')
+    finally:
+        runtime.run(control + ['start', 'docker.socket', 'docker.service'], timeout=90)
+        missing = initial - workload_ids()
+        if missing:
+            runtime.run(runtime.DOCKER + ['start', *sorted(missing)], timeout=90)
+        if tailscale in held:
+            runtime.run(control + ['start', tailscale], timeout=60)
+        runtime.run(control + ['start', 'orbis-host.service'], timeout=90)
+    until = time.monotonic() + 35
+    while workload_ids() != initial and time.monotonic() < until:
+        time.sleep(0.5)
+    runtime.require(workload_ids() == initial and all(online(unit) for unit in (*held, edge))
+                    and trust() == before and local_https_leaf(runtime, before) == leaf,
+                    'local-recovery-outage-restoration-refused')
+    result['localRecoveryIndependentTransportVerified'] = True
+
+
 def verify(runtime, release, target, baseline, result):
     result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
     result['localRecoveryReadback'] = 'installer-selection'
@@ -188,6 +274,7 @@ def verify(runtime, release, target, baseline, result):
     runtime.require(not any(os.path.lexists(path) for path in (product.RECOVERY_CONFIG, operation / 'intent.json',
                     operation / 'complete.json', namespace / product.HISTORY)),
                     'local-recovery-registration-started-worker')
+    verify_independent_transport(runtime, request['edge']['generation'], result)
     after = runtime.check_host(target)
     runtime.require(after.get('job') is None and baseline.get('job') is None, 'local-recovery-dispatched-update')
     result.update(localRecoveryReadback='complete', localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,

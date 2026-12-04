@@ -125,6 +125,55 @@ class ExecutedLauncherCustodyTests(unittest.TestCase):
 
 
 class LocalRecoveryReadbackTests(unittest.TestCase):
+    def test_independent_recovery_outage_restores_the_exact_disposable_workloads(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        generation = 'f' * 64
+        members = {'a' * 64: '/runtipi', 'b' * 64: '/runtipi-db', 'c' * 64: '/runtipi-queue',
+                   'd' * 64: '/runtipi-reverse-proxy'}
+        work = Path('/opt/orbis-official-upgrade-fixture')
+        for goal in ('success', 'changed-tls', 'outside-lab'):
+            with self.subTest(goal=goal):
+                active = {'docker.socket', 'docker.service', 'orbis-host.service', 'orbis-sentinel-recovery-https.socket'}
+                effects = []
+                fixture = Mock(WORK=work, ROOT=work/'fixture', REPO=runtime.REPO, DOCKER=['docker'],
+                               LOCAL_RECOVERY_FRESH=runtime.LOCAL_RECOVERY_FRESH, Refused=runtime.Refused)
+                fixture.require.side_effect = runtime.require
+
+                def native(arguments, **_):
+                    if arguments[:2] == ['/usr/bin/systemctl', 'is-active']:
+                        return 'active' if arguments[2] in active else 'inactive'
+                    if arguments[0] == '/usr/bin/systemctl':
+                        verb, *units = arguments[1:]
+                        effects.append((verb, *units))
+                        (active.update if verb == 'start' else active.difference_update)(units)
+                        return ''
+                    if arguments[:2] == ['docker', 'info']:
+                        return 'false'
+                    if arguments[:2] == ['docker', 'ps']:
+                        return '\n'.join(members) if 'docker.service' in active else ''
+                    if arguments[:2] == ['docker', 'inspect']:
+                        return members[arguments[-1]] + ' 99999999'
+                    self.assertEqual(arguments[-2:], ['--export-recovery-https-ca', generation])
+                    return json.dumps({'caCertificatePem': 'owned lab trust'})
+
+                fixture.run.side_effect = native
+                environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+                               'GITHUB_REPOSITORY': runtime.REPO, 'DRAFT_UPGRADE_CASE': runtime.LOCAL_RECOVERY_FRESH}
+                if goal == 'outside-lab':
+                    environment['GITHUB_REPOSITORY'] = 'other/project'
+                result = {}
+                with (patch.dict(os.environ, environment, clear=True),
+                      patch.object(recovery, 'local_https_leaf', side_effect=['cert', 'other' if goal == 'changed-tls' else 'cert', 'cert'])):
+                    if goal == 'success':
+                        recovery.verify_independent_transport(fixture, generation, result)
+                        self.assertTrue(result['localRecoveryIndependentTransportVerified'])
+                    else:
+                        with self.assertRaises(runtime.Refused):
+                            recovery.verify_independent_transport(fixture, generation, result)
+                        self.assertNotIn('localRecoveryIndependentTransportVerified', result)
+                self.assertEqual([entry[0] for entry in effects], [] if goal == 'outside-lab' else ['stop', 'start', 'start'])
+                self.assertIn('docker.service', active)
+
     def test_report_copies_only_known_phases_from_the_installation_result(self):
         recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
         with tempfile.TemporaryDirectory() as directory:
