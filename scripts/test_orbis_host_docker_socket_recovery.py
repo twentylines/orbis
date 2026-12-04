@@ -193,8 +193,8 @@ class ServiceLifecycleTests(unittest.TestCase):
                 socket_file = root / 'host.sock'
                 service = SimpleNamespace(HOST=Mock(), root=root, context='fixture', state_dir=root,
                     discovery=Mock(), tailscale_probes=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
-                    tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False)
-                server, worker, relay, enrollment = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3)
+                    tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False, supervise_completed_recovery=Mock())
+                server, worker, relay, enrollment, local_recovery = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3), Mock(ident=4)
                 observed = {}
                 def create_server(*args):
                     socket_file.touch(mode=0o600)
@@ -211,6 +211,11 @@ class ServiceLifecycleTests(unittest.TestCase):
                         self.assertEqual(args, (observed['stop'],))
                         self.assertFalse(args[0].is_set())
                         return enrollment
+                    if name == 'orbis-local-recovery-setup':
+                        self.assertIs(target, service.supervise_completed_recovery)
+                        self.assertEqual(args, (observed['stop'],))
+                        self.assertFalse(args[0].is_set())
+                        return local_recovery
                     self.assertEqual(name, 'orbis-docker-socket-recovery')
                     self.assertIs(target, R.supervise)
                     observed['stop'] = args[1]
@@ -220,6 +225,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                     worker.start.assert_called_once()
                     relay.start.assert_called_once()
                     enrollment.start.assert_called_once()
+                    local_recovery.start.assert_called_once()
                     if interrupted:
                         raise KeyboardInterrupt()
                 def joined(**kwargs):
@@ -235,6 +241,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                 worker.join.assert_called_once_with(timeout=2)
                 relay.join.assert_called_once_with(timeout=3)
                 enrollment.join.assert_called_once_with(timeout=2)
+                local_recovery.join.assert_called_once_with(timeout=2)
                 service.resume_pending_retained_restore.assert_called_once()
                 service.discovery.disable.assert_called_once()
                 service.tailscale_probes.close.assert_called_once()
