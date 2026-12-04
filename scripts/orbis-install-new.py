@@ -32,7 +32,7 @@ OWNERSHIP = REPLACE.load("orbis-host-ownership-bootstrap.py", "orbis_new_ownersh
 INSTALLER_STORAGE_PROTOCOL = 'orbis.installer.storage.v1'
 SCHEMA = "orbis.new-installation.v2"
 IMAGES = {
-    "postgres": "postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",  # renovate: tag=17.11
+    "postgres": "postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",  # renovate: tag=17.11-alpine3.24
     "rabbitmq": "rabbitmq@sha256:8668a6ed4a878a6619213d9d5721dd4983ecb662312fe233816e1d1ff8a96753",  # renovate: tag=4.4.0
     "traefik": "traefik@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28",  # renovate: tag=v3.7.20
 }

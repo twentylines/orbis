@@ -836,6 +836,31 @@ class GuidedTests(GuidedFixture):
 
 
 class NewInstallationTests(unittest.TestCase):
+    def test_fresh_postgres_pin_has_a_bounded_arm64_containerd_recovery_profile(self):
+        config = NEW.compose(Path("/opt/orbis/server"), HEALTHY["image"], "/run/docker.sock", 18170, 18171)
+        reference = config["services"]["runtipi-db"]["image"]
+        repository, _, digest = reference.partition("@")
+        self.assertEqual(repository, "postgres")
+        self.assertRegex(digest, r"^sha256:[a-f0-9]{64}$")
+
+        target = load("orbis-host-core-clean-target-profile")
+        # This is the admitted ARM64 containerd identity shape. Registry
+        # configuration digests and AMD64 need independently admitted recipes.
+        image = {
+            "Id": digest, "Os": "linux", "Architecture": "arm64",
+            "Config": {"Volumes": {"/var/lib/postgresql/data": {}}},
+        }
+        try:
+            source_profile = target.SOURCE.role_bound_execution_profile(image, "tipi", "a" * 64)
+            target_profile = target.bounded_clean_target_profile(
+                image, "tipi", "tipi", {"encoding": "UTF8", "collate": "C", "ctype": "C", "provider": "c"},
+            )
+        except ValueError as error:
+            self.fail(f"Fresh PostgreSQL pin has no matching Time Machine source and target recipe: {error}")
+        self.assertEqual(source_profile["profileId"], target_profile["profileId"])
+        self.assertEqual(source_profile["imageId"], target_profile["imageId"])
+        self.assertEqual(source_profile["major"], 17)
+
     @unittest.skipUnless(shutil.which("docker"), "Docker Compose is unavailable")
     def test_generated_stack_passes_the_real_release_planner(self):
         with tempfile.TemporaryDirectory() as folder:
