@@ -36,7 +36,7 @@ on:
         type: boolean
         default: false
       verify_catalogue_update:
-        description: Verify a normal catalogue app update on the signed staged OTA installation
+        description: Verify a catalogue app update after staged OTA or stock Runtipi Keep/Fresh migration
         type: boolean
         default: false
       architecture:

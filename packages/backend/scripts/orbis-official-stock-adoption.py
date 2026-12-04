@@ -125,7 +125,7 @@ def query(runtime, sql):
                        timeout=30, code='stock-fixture-database-query-refused')
 
 
-def seed(runtime, target, cookie, marker):
+def seed(runtime, target, cookie, marker, *, store_cli=None):
     base = runtime.ROOT
     installed = base / 'apps' / STORE / APP
     installed.mkdir(parents=True)
@@ -140,14 +140,21 @@ def seed(runtime, target, cookie, marker):
         'network_mode': 'none', 'restart': 'unless-stopped', 'healthcheck': {'disable': True},
         'volumes': [f'{data}:/fixture'], 'labels': {'runtipi.managed': 'true', 'runtipi.appurn': URN},
     }}}
-    write_file(installed / 'config.json', json.dumps({'id': APP, 'name': 'Retained app', 'version': '1.0.0'}).encode())
+    store_url = 'https://example.invalid'
+    config = {'id': APP, 'name': 'Retained app', 'version': '1.0.0'}
+    if store_cli is not None:
+        store_url = store_cli.STORE_URL
+        config = store_cli.package_info(APP, 1)
+        compose['services']['web']['volumes'] = [f'{data}:/ota-data']
+        compose['services']['web']['labels']['io.orbis.cli-update-revision'] = '1'
+    write_file(installed / 'config.json', json.dumps(config).encode())
     config_file = installed / 'docker-compose.generated.yml'
     write_file(config_file, json.dumps(compose).encode())
     query(runtime, f"""
       BEGIN;
-      INSERT INTO public.app_store (slug, name, url, hash) VALUES ('{STORE}', 'Retained Store', 'https://example.invalid', 'fixture');
-      INSERT INTO public.app(app_store_slug,app_name,status,migrations_baselined,config)
-        VALUES ('{STORE}','{APP}','running',true,'{{}}');
+      INSERT INTO public.app_store (slug, name, url, hash) VALUES ('{STORE}', 'Retained Store', '{store_url}', 'fixture');
+      INSERT INTO public.app(app_store_slug,app_name,status,migrations_baselined,config,open_port)
+        VALUES ('{STORE}','{APP}','running',true,'{{}}',{'true' if store_cli is None else 'false'});
       INSERT INTO public.app_migration(app_id,migration_id)
         SELECT id,'2026-baseline' FROM public.app WHERE app_store_slug='{STORE}' AND app_name='{APP}';
       COMMIT;
@@ -533,6 +540,20 @@ def guided_adoption(runtime, target, release, mode):
         raise runtime.Refused('stock-fresh-tracing-completed-without-failure')
 
 
+def verify_catalogue_update(runtime, store_cli, cookie, original, marker, source, target):
+    source_image, target_image = (f'{runtime.IMAGE}@{pin[2]}' for pin in (source, target))
+    runtime.require(source_image != target_image, 'stock-catalogue-images-must-differ')
+    with store_cli.catalogue_fixture(runtime, APP, source_image, target_image, marker) as (worktree, bare, revisions):
+        store_cli.refresh_catalogue(runtime, cookie)
+        runtime.require(store_cli.deployment(runtime, cookie, URN, 1, 1, source_image, marker) == original[0],
+                        'stock-catalogue-original-app-refused')
+        store_cli.update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image,
+                                    marker, original[0])
+        updated = app_data(runtime, marker)
+        runtime.require(updated[0] != original[0] and updated[2] == original[2],
+                        'stock-catalogue-app-identity-or-ledger-changed')
+
+
 def run(runtime, environment, result, target, release):
     case = environment['DRAFT_UPGRADE_CASE']
     mode = MODES[case]
@@ -547,7 +568,12 @@ def run(runtime, environment, result, target, release):
     old_cookie = runtime.session('register', old)
     marker = secrets.token_hex(16)
     result['phase'] = 'stock-source-seed'
-    seed(runtime, target, old_cookie, marker)
+    store_cli = None
+    fixture_pin = target
+    if environment.get('DRAFT_VERIFY_CATALOGUE_UPDATE') == 'true':
+        store_cli = runtime.load('orbis-official-store-cli', Path(__file__).parent)
+        fixture_pin = runtime.source_pin(target)
+    seed(runtime, fixture_pin, old_cookie, marker, store_cli=store_cli)
     result['phase'] = 'stock-source-app-readback'
     original_app = app_data(runtime, marker)
     result['phase'] = 'stock-source-cli-readback'
@@ -656,6 +682,10 @@ def run(runtime, environment, result, target, release):
                         and query(runtime, 'SELECT count(*) FROM public.link;') == '0', 'stock-fresh-account-state-refused')
     runtime.build(target_cookie, target)
     runtime.require(link_access(runtime, token=cli_token(cli_after[2]))[0] == 200, 'stock-target-cli-access-refused')
+    if store_cli is not None:
+        result['phase'] = 'stock-retained-app-catalogue-update'
+        verify_catalogue_update(runtime, store_cli, target_cookie, original_app, marker, fixture_pin, target)
+        result['stockCatalogueUpdateVerified'] = True
     result.update(phase='complete', passed=True, stockAdoptionMode=mode, stockTargetVerified=True,
                   stockAppPreserved=True, stockCliContinuityVerified=True, stockOutcome='orbis-installed', target=target[0],
                   targetCommit=target[1], targetDigest=target[2], runtipi=target[3])
@@ -678,6 +708,10 @@ def sealed_report(result, environment):
         required += ('stockTargetVerified',)
     if MODES.get(case) == 'fresh':
         required += ('stockSharedLayoutVerified',)
+    if environment.get('DRAFT_VERIFY_CATALOGUE_UPDATE') == 'true':
+        if case == ROLLBACK or result.get('draftStagedTarget') is not True:
+            raise ValueError('installed-stock-catalogue-proof-scope-refused')
+        required += ('stockCatalogueUpdateVerified',)
     names = {'install-orbis.py', 'orbis-installer.tar.gz', 'orbis-installer-manifest.json', 'qualified-release-manifest.json'}
     if (case not in MODES or arch not in SOURCES or type(publisher) is not int or publisher < 1
             or result.get('schema') != 'orbis.official-upgrade-runtime.v1'

@@ -1,6 +1,7 @@
 """Exercise the installed CLI through a disposable, two-revision app store."""
 
 from base64 import b64encode
+from contextlib import contextmanager
 import errno
 import json
 import os
@@ -21,8 +22,6 @@ STORE = 'orbis-qa'
 URN = f'{APP}:{STORE}'
 GIT_SERVER = 'orbis-qa-git'
 STORE_URL = f'http://{GIT_SERVER}:9418/{STORE}.git'
-APP_ROUTE = '/api/apps/' + quote(URN, safe='')
-BACKUPS_ROUTE = '/api/backups/' + quote(URN, safe='')
 TASK_PHASES = {'preparing', 'pulling_images', 'stopping', 'backing_up', 'copying', 'archiving', 'saving',
                'migrating', 'publishing', 'starting', 'verifying', 'committing', 'recovering'}
 TASK_STATUSES = {'queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed', 'interrupted', 'unconfirmed'}
@@ -229,12 +228,16 @@ try {
 """
 
 
-def write_package(worktree, version, image, token):
-    package = worktree / 'apps' / APP
-    package.mkdir(parents=True, exist_ok=True)
-    info = {'id': APP, 'name': 'CLI update probe', 'version': f'{version}.0.0', 'tipi_version': version,
+def package_info(app, version):
+    return {'id': app, 'name': 'CLI update probe', 'version': f'{version}.0.0', 'tipi_version': version,
             'available': True, 'port': 3000, 'author': 'Orbis', 'source': 'https://app-fixture.invalid',
             'short_desc': 'Disposable app update fixture', 'categories': ['utilities'], 'form_fields': []}
+
+
+def write_package(worktree, app, version, image, token):
+    package = worktree / 'apps' / app
+    package.mkdir(parents=True, exist_ok=True)
+    info = package_info(app, version)
     # Only revision one can create the marker. Revision two must read the
     # original bytes and fail if the update discarded their data directory.
     marker = '/ota-data/marker'
@@ -252,15 +255,15 @@ def write_package(worktree, version, image, token):
         (package / name).write_text(json.dumps(value, sort_keys=True) + '\n', encoding='utf-8')
 
 
-def git_commit(run, worktree, version, image, token):
-    write_package(worktree, version, image, token)
+def git_commit(run, worktree, app, version, image, token):
+    write_package(worktree, app, version, image, token)
     git = ['/usr/bin/git', '-C', str(worktree), '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false']
-    run(git + ['add', '--', f'apps/{APP}'])
+    run(git + ['add', '--', f'apps/{app}'])
     run(git + ['-c', 'user.name=Orbis fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', f'App revision {version}'])
     return run(git + ['rev-parse', 'HEAD'])
 
 
-def fixture_catalogue(run, directory, source_image, target_image, token):
+def fixture_catalogue(run, directory, app, source_image, target_image, token):
     directory.mkdir(mode=0o700)
     worktree = directory / 'catalogue-work'
     repositories = directory / 'served'
@@ -269,7 +272,7 @@ def fixture_catalogue(run, directory, source_image, target_image, token):
     git = ['/usr/bin/git', '-c', 'init.templateDir=']
     run(git + ['init', '--initial-branch=main', str(worktree)])
     run(git + ['init', '--initial-branch=main', '--bare', str(bare)])
-    revisions = [git_commit(run, worktree, version, image, token)
+    revisions = [git_commit(run, worktree, app, version, image, token)
                  for version, image in ((1, source_image), (2, target_image))]
     return worktree, bare, revisions
 
@@ -286,22 +289,22 @@ def task_evidence(runtime, row, action):
             'cliAppTaskPhase': phase if isinstance(phase, str) and phase in TASK_PHASES else None, **details}
 
 
-def app_stage_readback(runtime, request):
+def app_stage_readback(runtime, request, urn):
     try:
         output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'node', '-e', STAGE_READBACK, request,
-            '/data/state/time-machine/image-pins', URN], timeout=10)
+            '/data/state/time-machine/image-pins', urn], timeout=10)
         evidence = json.loads(output)
     except (OSError, ValueError):
         evidence = {'readback': 'unavailable'}
     binding = evidence.pop('binding', None)
     try:
-        states = runtime.run(runtime.DOCKER + ['ps', '-a', '--filter', f'label=runtipi.appurn={URN}',
+        states = runtime.run(runtime.DOCKER + ['ps', '-a', '--filter', f'label=runtipi.appurn={urn}',
                              '--format', '{{.State}}'], timeout=10).splitlines()
         if len(states) <= 256 and all(row in ('created', 'running', 'exited', 'dead', 'paused', 'restarting', 'removing') for row in states):
             evidence['observedContainerStates'] = {state: states.count(state) for state in sorted(set(states))}
         if binding is not None and 0 < len(states) <= 8 and 'freshPhase' not in evidence:
             ids = runtime.run(runtime.DOCKER + ['ps', '-aq', '--no-trunc',
-                '--filter', f'label=runtipi.appurn={URN}'], timeout=10).splitlines()
+                '--filter', f'label=runtipi.appurn={urn}'], timeout=10).splitlines()
             if len(ids) == len(states) and all(re.fullmatch(r'[a-f0-9]{64}', item) for item in ids):
                 fields = ('{"image":{{json .Image}},"state":{{json .State.Status}},'
                           '"exit":{{json .State.ExitCode}},'
@@ -318,16 +321,17 @@ def app_stage_readback(runtime, request):
                 } for item in containers]
         if binding is not None and 'freshPhase' in evidence and states == ['created']:
             containers = runtime.run(runtime.DOCKER + ['ps', '-aq', '--no-trunc',
-                '--filter', f'label=runtipi.appurn={URN}'], timeout=10)
+                '--filter', f'label=runtipi.appurn={urn}'], timeout=10)
             if re.fullmatch(r'[a-f0-9]{64}', containers):
                 observed = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .}}', containers], timeout=10))
                 state, labels = observed['State'], observed['Config']['Labels']
                 mounts = observed['Mounts']
-                expected_source = str(runtime.ROOT / 'app-data' / STORE / APP / 'data')
+                app, store = urn.split(':', 1)
+                expected_source = str(runtime.ROOT / 'app-data' / store / app / 'data')
                 image = json.loads(runtime.run(runtime.DOCKER + ['image', 'inspect', '--format', '{{json .Config.Volumes}}',
                                                   binding['imageId']], timeout=10))
                 evidence['createdContainerChecks'] = {
-                    'ownedProject': labels.get('com.docker.compose.project') == URN.replace(':', '_'),
+                    'ownedProject': labels.get('com.docker.compose.project') == urn.replace(':', '_'),
                     'service': labels.get('com.docker.compose.service') == 'web',
                     'managed': labels.get('runtipi.managed') == 'true',
                     'stage': labels.get('io.orbis.app-update.stage') == binding['stageId'],
@@ -344,7 +348,7 @@ def app_stage_readback(runtime, request):
     return evidence
 
 
-def one_task(runtime, cookie, request, action):
+def one_task(runtime, cookie, request, action, urn):
     runtime.require(type(request) is str and re.fullmatch(r'[0-9a-f-]{36}', request)
                     and str(uuid.UUID(request, version=4)) == request, 'cli-update-task-identity-refused')
     deadline = time.monotonic() + 120
@@ -352,7 +356,7 @@ def one_task(runtime, cookie, request, action):
         tasks, _ = runtime.http('GET', '/api/tasks', cookie=cookie)
         rows = [task for task in tasks['tasks'] if task['id'] == request]
         if rows:
-            runtime.require(len(rows) == 1 and rows[0]['appUrn'] == URN and rows[0]['action'] == action,
+            runtime.require(len(rows) == 1 and rows[0]['appUrn'] == urn and rows[0]['action'] == action,
                             'cli-update-task-binding-refused')
             if rows[0]['status'] == 'succeeded':
                 return
@@ -362,12 +366,12 @@ def one_task(runtime, cookie, request, action):
     raise runtime.Refused('cli-update-task-not-observed', cliAppAction=action)
 
 
-def deployment(runtime, cookie, version, latest, image, token):
-    selected, _ = runtime.http('GET', APP_ROUTE, cookie=cookie)
+def deployment(runtime, cookie, urn, version, latest, image, token):
+    selected, _ = runtime.http('GET', '/api/apps/' + quote(urn, safe=''), cookie=cookie)
     runtime.require(selected['app']['version'] == version and selected['app']['status'] == 'running'
                     and selected['info']['version'] == f'{version}.0.0'
                     and selected['metadata']['latestVersion'] == latest, 'cli-update-version-or-state-refused')
-    containers = runtime.run(runtime.DOCKER + ['ps', '-q', '--no-trunc', '--filter', f'label=runtipi.appurn={URN}'])
+    containers = runtime.run(runtime.DOCKER + ['ps', '-q', '--no-trunc', '--filter', f'label=runtipi.appurn={urn}'])
     runtime.require(re.fullmatch(r'[a-f0-9]{64}', containers), 'cli-update-active-container-refused')
     # Orbis resolves the registry reference before starting the frozen Compose plan.
     image_fields = '{"id":{{json .Id}},"digests":{{json .RepoDigests}}}'
@@ -384,30 +388,30 @@ def deployment(runtime, cookie, version, latest, image, token):
     return containers
 
 
-def cli_update_job(runtime, cookie):
+def cli_update_job(runtime, cookie, urn):
     before, _ = runtime.http('GET', '/api/tasks', cookie=cookie)
     old_ids = {item['id'] for item in before['tasks']}
     try:
-        output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'orbis-cli', 'app', 'update', URN],
+        output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'orbis-cli', 'app', 'update', urn],
                              timeout=240, code='installed-cli-app-update-refused')
     except runtime.Refused as error:
         details = {'cliAppAction': 'update'}
         try:
             tasks, _ = runtime.http('GET', '/api/tasks', cookie=cookie)
             rows = [item for item in tasks['tasks'] if item['id'] not in old_ids
-                    and item['appUrn'] == URN and item['action'] == 'update']
+                    and item['appUrn'] == urn and item['action'] == 'update']
             if len(rows) == 1:
                 details = task_evidence(runtime, rows[0], 'update')
                 request = rows[0].get('id')
                 if isinstance(request, str) and re.fullmatch(r'[a-f0-9-]{36}', request):
-                    details['cliUpdateStage'] = app_stage_readback(runtime, request)
+                    details['cliUpdateStage'] = app_stage_readback(runtime, request, urn)
         except (runtime.Refused, KeyError, TypeError):
             pass
         raise runtime.Refused(str(error), **details) from None
-    jobs = re.findall(r'^App update accepted for ' + re.escape(URN) + r' \(([a-f0-9-]{36})\)\.$', output, re.M)
+    jobs = re.findall(r'^App update accepted for ' + re.escape(urn) + r' \(([a-f0-9-]{36})\)\.$', output, re.M)
     runtime.require(len(jobs) == 1 and jobs[0] not in old_ids
-                    and output.splitlines()[-1] == f'App update completed for {URN}.', 'cli-update-terminal-output-refused')
-    one_task(runtime, cookie, jobs[0], 'update')
+                    and output.splitlines()[-1] == f'App update completed for {urn}.', 'cli-update-terminal-output-refused')
+    one_task(runtime, cookie, jobs[0], 'update', urn)
 
 
 def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token):
@@ -419,20 +423,30 @@ def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, ta
                                 body={'skipPull': True, 'openPort': False, 'exposed': False, 'exposedLocal': False, 'maxBackups': 2},
                                 cookie=cookie, expect=(200, 201, 202))
     try:
-        one_task(runtime, cookie, installed['requestId'], 'install')
+        one_task(runtime, cookie, installed['requestId'], 'install', URN)
     except runtime.Refused as error:
         if error.evidence.get('cliAppAction') == 'install':
-            error.evidence['cliInstallStage'] = app_stage_readback(runtime, installed['requestId'])
+            error.evidence['cliInstallStage'] = app_stage_readback(runtime, installed['requestId'], URN)
         raise
-    original = deployment(runtime, cookie, 1, 1, source_image, token)
-    publish_revision(runtime.run, worktree, bare, revisions[1])
+    original = deployment(runtime, cookie, URN, 1, 1, source_image, token)
+    update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
+
+
+def refresh_catalogue(runtime, cookie):
     updated, _ = runtime.http('POST', '/api/marketplace/pull', cookie=cookie, expect=(200, 201), timeout=90)
-    runtime.require(updated.get('success') is True and deployment(runtime, cookie, 1, 2, source_image, token) == original,
-                    'cli-update-catalogue-refresh-refused')
-    before, _ = runtime.http('GET', BACKUPS_ROUTE, cookie=cookie)
-    cli_update_job(runtime, cookie)
-    runtime.require(deployment(runtime, cookie, 2, 2, target_image, token) != original, 'cli-update-did-not-replace-container')
-    after, _ = runtime.http('GET', BACKUPS_ROUTE, cookie=cookie)
+    runtime.require(updated.get('success') is True, 'cli-update-catalogue-refresh-refused')
+
+
+def update_deployment(runtime, cookie, urn, worktree, bare, revision, source_image, target_image, token, original):
+    publish_revision(runtime.run, worktree, bare, revision)
+    refresh_catalogue(runtime, cookie)
+    runtime.require(deployment(runtime, cookie, urn, 1, 2, source_image, token) == original,
+                    'cli-update-catalogue-refresh-changed-deployment')
+    backups_route = '/api/backups/' + quote(urn, safe='')
+    before, _ = runtime.http('GET', backups_route, cookie=cookie)
+    cli_update_job(runtime, cookie, urn)
+    runtime.require(deployment(runtime, cookie, urn, 2, 2, target_image, token) != original, 'cli-update-did-not-replace-container')
+    after, _ = runtime.http('GET', backups_route, cookie=cookie)
     old_ids = {item['id'] for item in before['data']}
     added = [item for item in after['data'] if item['id'] not in old_ids]
     runtime.require(after['total'] == before['total'] + 1 and len(added) == 1 and added[0]['size'] > 0,
@@ -462,7 +476,14 @@ def exercise_catalogue_update(runtime, cookie, source, target):
     runtime.require(source[2] != target[2], 'cli-update-images-must-differ')
     token = secrets.token_hex(12)
     source_image, target_image = (f'{runtime.IMAGE}@{pin[2]}' for pin in (source, target))
-    worktree, bare, revisions = fixture_catalogue(runtime.run, runtime.WORK / 'app-update-catalogue', source_image, target_image, token)
+    with catalogue_fixture(runtime, APP, source_image, target_image, token) as (worktree, bare, revisions):
+        seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token)
+
+
+@contextmanager
+def catalogue_fixture(runtime, app, source_image, target_image, token):
+    worktree, bare, revisions = fixture_catalogue(runtime.run, runtime.WORK / 'app-update-catalogue',
+                                                   app, source_image, target_image, token)
     publish_revision(runtime.run, worktree, bare, revisions[0])
     network = 'runtipi_tipi_main_network'
     attached = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .NetworkSettings.Networks}}', 'runtipi']))
@@ -480,7 +501,7 @@ def exercise_catalogue_update(runtime, cookie, source, target):
             runtime.run(runtime.DOCKER + ['exec', identifier, 'test', '-x', '/usr/libexec/git-core/git-http-backend'],
                         code='cli-update-catalogue-backend-missing')
             wait_for_catalogue(runtime)
-            seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token)
+            yield worktree, bare, revisions
         finally:
             runtime.run(runtime.DOCKER + ['rm', '-f', identifier], timeout=20, code='cli-update-catalogue-cleanup-refused')
     finally:

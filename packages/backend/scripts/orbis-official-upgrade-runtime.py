@@ -1886,7 +1886,8 @@ def fixture(environment, result, resources):
     catalogue_option = environment.get('DRAFT_VERIFY_CATALOGUE_UPDATE', 'false')
     require(catalogue_option in ('true', 'false')
             and (catalogue_option == 'false'
-                 or draft_case == SAME_RUNTIME and environment.get('DRAFT_STAGED_TARGET') == 'true'),
+                 or draft_case in (SAME_RUNTIME, 'stock-412-keep', 'stock-412-fresh')
+                 and environment.get('DRAFT_STAGED_TARGET') == 'true'),
             'installed-catalogue-update-rehearsal-scope-refused')
     app_catalogue = catalogue_option == 'true'
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
