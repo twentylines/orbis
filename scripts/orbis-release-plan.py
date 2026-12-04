@@ -122,7 +122,7 @@ def override_yaml(manifest: dict[str, str]) -> str:
 
 
 def compose_config(root: Path, files: list[Path], stdin: str | None = None, *, runtipi_base=None,
-                   resolve_env_files=True, all_profiles=False, from_install_env=False) -> dict:
+                   resolve_env_files=True, all_profiles=False, from_install_env=False, interpolate=True) -> dict:
     command = ["docker", "compose", "--project-name", "runtipi"]
     if all_profiles:
         command.extend(("--profile", "*"))
@@ -135,6 +135,8 @@ def compose_config(root: Path, files: list[Path], stdin: str | None = None, *, r
     command.extend(("config", "--format", "json"))
     if not resolve_env_files:
         command.append("--no-env-resolution")
+    if not interpolate:
+        command.append("--no-interpolate")
     overrides = {}
     if from_install_env or runtipi_base is not None:
         environment = dict(os.environ)
@@ -275,6 +277,24 @@ def override_412(target: dict) -> str:
     return override_yaml(target) + f"      TIPI_VERSION: {RUNTIPI_412_BASE}\n"
 
 
+def review_service_env_files(root: Path, files: list[Path], definitions: dict):
+    services = definitions["services"]
+    if not any(service.get("env_file") for service in services.values()):
+        # Older Compose drops env_file from interpolated JSON even when env
+        # resolution is disabled. Its non-interpolated model retains the declarations.
+        services = compose_config(root, files, resolve_env_files=False, all_profiles=True,
+                                  interpolate=False)["services"]
+    for name, service in services.items():
+        if name == "runtipi":
+            continue
+        for entry in service.get("env_file", []):
+            path = entry if isinstance(entry, str) else entry.get("path")
+            if not isinstance(path, str) or not path or "$" in path:
+                raise ValueError("Another service uses an unresolved environment file and requires separate review")
+            if (root / path).resolve() == root / ".env":
+                raise ValueError("Another service uses the root environment file and requires separate review")
+
+
 def review_412(root: Path, current: dict, target: dict) -> dict:
     """Review a forward version change on a retained installation copy without staging it."""
     root = root.resolve(strict=True)
@@ -293,12 +313,8 @@ def review_412(root: Path, current: dict, target: dict) -> dict:
     if inventory["layout"] != "orbis-v1" or inventory["result"] != "inventory-only":
         raise ValueError("This review requires a retained Orbis installation and its local database")
     definitions = compose_config(root, files, resolve_env_files=False, all_profiles=True)
+    review_service_env_files(root, files, definitions)
     for service, configuration in definitions["services"].items():
-        if service != "runtipi" and any(
-            (entry if isinstance(entry, str) else entry.get("path")) == str(root / ".env")
-            for entry in configuration.get("env_file", [])
-        ):
-            raise ValueError("Another service uses the root environment file and requires separate review")
         if service != "runtipi" and any(
             isinstance(mount, dict) and mount.get("type") == "bind" and isinstance(mount.get("source"), str)
             and any((root / name).is_relative_to(Path(mount["source"]).resolve()) for name in (*prospective_files, "orbis-compose.yml"))

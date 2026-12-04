@@ -146,6 +146,30 @@ class OrbisReleasePlanTests(unittest.TestCase):
             compose.write_text(json.dumps(config))
             with self.assertRaisesRegex(ValueError, "Another service uses the root environment file"):
                 PLAN.review_412(root, current, target)
+            (root / "app-settings").write_text("APP_MODE=fixture\n")
+            config["services"]["profiled"]["env_file"] = ["./app-settings"]
+            compose.write_text(json.dumps(config))
+            self.assertEqual(PLAN.review_412(root, current, target)["result"], "runtipi-compatibility-reviewed")
+
+    def test_legacy_compose_review_uses_unresolved_definitions_when_fields_are_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            files = [root / "compose.yaml"]
+            normalized = {"services": {"runtipi": {}, "app": {}}}
+            for entry, expected in (
+                ({"path": "./.env"}, "uses the root environment file"),
+                (str(root / ".env"), "uses the root environment file"),
+                ({"path": "${APP_SETTINGS}"}, "uses an unresolved environment file"),
+                ({"path": "./app-settings"}, None),
+            ):
+                source = {"services": {"runtipi": {"env_file": ["./.env"]}, "app": {"env_file": [entry]}}}
+                with self.subTest(entry=entry), patch.object(PLAN, "compose_config", return_value=source) as render:
+                    if expected:
+                        with self.assertRaisesRegex(ValueError, expected):
+                            PLAN.review_service_env_files(root, files, normalized)
+                    else:
+                        PLAN.review_service_env_files(root, files, normalized)
+                    render.assert_called_once_with(root, files, resolve_env_files=False, all_profiles=True, interpolate=False)
 
     def test_manifest_validates_optional_channel_and_update_priority(self):
         self.assertEqual(PLAN.validate_manifest({**MANIFEST, "releaseChannel": "stable", "updatePriority": "critical"})["releaseChannel"], "stable")
