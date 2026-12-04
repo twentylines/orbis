@@ -473,6 +473,38 @@ raise SystemExit(_origin_main(sys.argv[2:]))
             self.assertNotIn('private runtime path', str(facts))
             self.assertEqual(script.read_bytes(), product)
 
+    def test_origin_stage_witness_reaches_the_failure_inside_snapshot(self):
+        product = b"""def _main():
+    raise ValueError('private local recovery configuration')
+def _snapshot():
+    return _main()
+def snapshot():
+    return _snapshot()
+def _stage():
+    return snapshot()
+def _origin_main():
+    try:
+        _stage()
+    except ValueError:
+        return 1
+raise SystemExit(_origin_main())
+"""
+        with TemporaryDirectory() as directory:
+            script = Path(directory) / 'installed-host.py'
+            script.write_bytes(product)
+            script.chmod(0o600)
+            launcher = (sys.executable, '-I', '-B', str(script))
+            self.runtime.WORK = Path(directory)
+            self.runtime.ENV = {}
+            facts = {}
+            with patch.object(root, 'HOST', launcher), self.assertRaisesRegex(Refused, '^paired-root-origin-stage-refused$'):
+                root._stage_origin(self.runtime, (*launcher, 'origin', 'stage', 'fixture-operation'), digest(product), facts)
+            self.assertEqual(facts, {'localRecoveryOriginStageWitness': {
+                'outcome': 'unclassified-exit', 'kind': 'value',
+                'sites': ['snapshot:6', '_snapshot:4', '_main:2'],
+            }})
+            self.assertNotIn('private local recovery configuration', str(facts))
+
     def test_origin_stage_witness_refuses_substituted_product_before_running_it(self):
         product = b"print('unexpected would-be result')"
         with TemporaryDirectory() as directory:

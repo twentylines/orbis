@@ -45,7 +45,8 @@ _ORIGIN_SITE_FUNCTIONS = {
     '_predecessor', '_origin_stopped', '_origin_never_started', '_origin_same_definition',
     '_origin_creation', '_origin_candidate', '_origin_networks', '_origin_environment',
     '_held_edge', 'registered_edge', '_held_runtime', '_journal', '_approval', '_origin_request',
-    'snapshot', 'review_unlocked', 'local_daemon', 'has_responder', 'create', 'rename',
+    'snapshot', '_snapshot', '_main', '_runtime', '_private_identity',
+    'review_unlocked', 'local_daemon', 'has_responder', 'create', 'rename',
     '_read', '_required', '_save',
 }
 # Run the already signed stage once with its original argv, source path, and exit
