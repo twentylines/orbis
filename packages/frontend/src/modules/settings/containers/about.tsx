@@ -16,6 +16,7 @@ import { SystemResetPanel } from '@/modules/system-reset/system-reset';
 import { SentinelControllerHandoff } from '@/modules/updates/pages/sentinel-controller-handoff';
 import { SentinelKeyHandoff } from '@/modules/updates/pages/sentinel-key-handoff';
 import {
+  localRecoveryPortal,
   recoveryAccessNeedsSignIn,
   type SentinelEnrollmentStage,
   sentinelRecoveryAccessOptions,
@@ -35,8 +36,6 @@ const enrollmentGuidance: Record<Exclude<SentinelEnrollmentStage, 'activated'>, 
   'key-acknowledged': ['Host recorded a key acknowledgment.', 'Complete the reviewed activation on the Orbis host.'],
   'activation-pending': ['Activation is in progress.', 'Follow the host setup result before testing recovery sign-in.'],
 };
-
-const localRecoveryPortal = 'https://localhost:9443/sentinel/recovery/';
 
 function RecoveryFallback({ portalUrl }: { portalUrl: string }) {
   const { hostname, origin, pathname, port } = new URL(portalUrl);
@@ -98,6 +97,7 @@ function RecoveryAccess({
   const recovery = useQuery(sentinelRecoveryAccessOptions(active));
   const access = recovery.isError ? undefined : recovery.data;
   const configured = access?.state === 'configured' ? access : undefined;
+  const prepared = access?.state === 'prepared';
   const stage = operator ? configured?.enrollment : undefined;
   const enrollment = stage && stage !== 'activated' ? enrollmentGuidance[stage] : undefined;
   const localPortal = configured?.portalUrl === localRecoveryPortal;
@@ -113,9 +113,11 @@ function RecoveryAccess({
             inactive: 'Portal configured. Recovery service inactive.',
             unknown: 'Portal configured. Recovery service status unknown.',
           }[configured.unitState]
-        : access?.state === 'missing'
-          ? 'Recovery setup is pending.'
-          : 'Recovery access could not be verified.';
+        : prepared
+          ? 'Local recovery HTTPS is ready.'
+          : access?.state === 'missing'
+            ? 'Recovery setup is pending.'
+            : 'Recovery access could not be verified.';
 
   return (
     <section className="settings-group settings-recovery-access" aria-labelledby={heading}>
@@ -148,7 +150,10 @@ function RecoveryAccess({
           Open the portal to check sign-in availability.
         </p>
       ) : null}
-      {configured ? <RecoveryFallback portalUrl={configured.portalUrl} /> : null}
+      {access?.portalUrl ? <RecoveryFallback portalUrl={access.portalUrl} /> : null}
+      {prepared && operator ? (
+        <p className="settings-recovery-guidance">Complete worker enrollment and save your emergency key on the Orbis host to enable sign-in.</p>
+      ) : null}
       {access?.state === 'missing' && operator ? (
         <p className="settings-recovery-guidance">Check the local recovery review in the installer output on the Orbis host.</p>
       ) : null}

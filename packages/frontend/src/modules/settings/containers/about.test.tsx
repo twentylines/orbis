@@ -95,6 +95,14 @@ test('About reports installed Sentinel, OS and Docker alongside the Orbis versio
 
 const portalUrl = 'https://independent.example:8443/sentinel/recovery/';
 
+test('distinguishes the prepared local HTTPS route from recovery sign-in', () => {
+  const markup = render({ operator: true, access: { state: 'prepared', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: null } });
+  expect(markup).toContain('Local recovery HTTPS is ready.');
+  expect(markup).toContain('Complete worker enrollment and save your emergency key');
+  expect(markup).toContain('Recover from the console or over SSH');
+  expect(markup).not.toContain('Pause Orbis');
+});
+
 test('shows safe localhost recovery guidance on LAN and the link in a local session', () => {
   const url = 'https://localhost:9443/sentinel/recovery/';
   const access = { state: 'configured', portalUrl: url, unitState: 'active', enrollment: 'activated' } as const;

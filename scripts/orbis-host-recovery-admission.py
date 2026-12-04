@@ -2508,6 +2508,24 @@ class OriginObservations:
             yield {'certificateSha256': verified['certificateSha256']}
 
 
+def prepared_local_transport(service):
+    """Read the independent TLS endpoint while worker enrollment is pending."""
+    observed = OriginObservations(service)
+    daemon = observed.local_daemon()
+    root, context = service.root, service.context
+    if service.HOST.AUTHORITY.LAYOUT.read(root, daemon, context) is None:
+        raise _origin_fail()
+    installation = digest({'root': str(root), 'context': context, 'daemon': daemon, 'rootIdentity': _origin_identity(root)})
+    origin = _origin(LOCAL_RECOVERY_ORIGIN)
+    with observed.local_tls(installation, daemon) as held:
+        trust = ssl.create_default_context(cadata=held['ca'])
+        readback = _origin_probe(LOCAL_RECOVERY_BIND, origin.port, host=origin.netloc, name=origin.hostname,
+                                 context=trust, path='/sentinel/recovery/', leaf_sha=held['certificateSha256'])
+        if readback['status'] != 503 or readback['cookies'] or readback['location'] is not None:
+            raise _origin_fail()
+    return LOCAL_RECOVERY_ORIGIN + '/sentinel/recovery/'
+
+
 def _origin_request(value, operation, root, context, daemon):
     fields = {'schema', 'operationId', 'root', 'context', 'daemon', 'installationId', 'origin',
               'address', 'edge'}

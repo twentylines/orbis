@@ -175,6 +175,10 @@ describe('SentinelService local status', () => {
     let body: unknown = { version: 1, ...configured };
     await start((req, res) => {
       expect(req.method).toBe('GET');
+      if (req.url === '/v1/sentinel/recovery-transport') {
+        res.writeHead(404).end();
+        return;
+      }
       expect(req.url).toBe('/v1/sentinel/recovery-access');
       expect(req.headers['content-length']).toBeUndefined();
       res.end(JSON.stringify(body));
@@ -184,7 +188,24 @@ describe('SentinelService local status', () => {
     expect(calls).toBe(1);
     body = { version: 1, state: 'missing', portalUrl: null, unitState: null };
     expect(await service.readRecoveryAccess()).toEqual({ state: 'missing', portalUrl: null, unitState: null });
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
+  });
+
+  it('reports verified localhost TLS separately from configured worker access', async () => {
+    process.env.ORBIS_HOST_SOCKET = socketPath;
+    const portal = 'https://localhost:9443/sentinel/recovery/' as const;
+    let portalUrl: string | null = portal;
+    await start((req, res) => {
+      const value =
+        req.url === '/v1/sentinel/recovery-transport'
+          ? { version: 1, portalUrl }
+          : { version: 1, state: 'missing', portalUrl: null, unitState: null };
+      res.end(JSON.stringify(value));
+    });
+    const service = new TestService();
+    expect(await service.readRecoveryAccess()).toEqual({ state: 'prepared', portalUrl: portal, unitState: null });
+    portalUrl = 'https://unreviewed.example/sentinel/recovery/';
+    expect(await service.readRecoveryAccess()).toEqual({ state: 'missing', portalUrl: null, unitState: null });
   });
 
   it('suppresses URLs on old helpers, oversized replies, unsafe URLs and changed socket identity', async () => {

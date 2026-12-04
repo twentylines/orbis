@@ -789,6 +789,23 @@ class InitialOriginTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp(with_predecessor=False)
 
+    def test_reports_local_transport_only_after_verifying_the_held_certificate_and_live_endpoint(self):
+        fixture = self.fixture
+        observed = mock.Mock()
+        observed.local_daemon.return_value = 'fixture-daemon'
+        observed.local_tls.return_value.__enter__ = mock.Mock(return_value={'ca': 'fixture-ca', 'certificateSha256': 'a' * 64})
+        observed.local_tls.return_value.__exit__ = mock.Mock(return_value=False)
+        with (mock.patch.object(P, 'OriginObservations', return_value=observed),
+              mock.patch.object(P.ssl, 'create_default_context') as trust,
+              mock.patch.object(P, '_origin_probe', return_value={'status': 503, 'cookies': [], 'location': None}) as tls):
+            self.assertEqual(P.prepared_local_transport(fixture.service), 'https://localhost:9443/sentinel/recovery/')
+            observed.local_tls.assert_called_once_with(fixture.installation, 'fixture-daemon')
+            trust.assert_called_once_with(cadata='fixture-ca')
+            self.assertEqual(tls.call_args.kwargs['leaf_sha'], 'a' * 64)
+            tls.return_value = {'status': 503, 'cookies': ['unexpected'], 'location': None}
+            with self.assertRaises(ValueError):
+                P.prepared_local_transport(fixture.service)
+
     def test_guided_prepare_derives_a_read_only_review_for_a_first_local_admission(self):
         f = self.fixture
         result = f.actor.prepare_local(f.edge['generation'], f.edge['receiptSha256'], custody=CUSTODY, source_check=lambda: None)

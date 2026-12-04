@@ -3362,7 +3362,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self.send_json(200, sentinel_component_status())
             return
-        if self.path == '/v1/sentinel/recovery-access':
+        if self.path in ('/v1/sentinel/recovery-access', '/v1/sentinel/recovery-transport'):
             self.close_connection = True
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {'error': 'Sentinel recovery access is unavailable.'})
@@ -3371,7 +3371,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     or any(header in self.headers for header in ('Transfer-Encoding', 'Content-Encoding', 'Content-Type'))):
                 self.send_json(400, {'error': 'Sentinel recovery access does not accept a request body.'})
                 return
-            self.send_json(200, sentinel_recovery_access())
+            if self.path.endswith('/recovery-access'):
+                self.send_json(200, sentinel_recovery_access())
+                return
+            try:
+                recovery = load_script('orbis-host-recovery-admission.py', 'orbis_recovery_transport_readback')
+                portal = recovery.prepared_local_transport(self.server.service)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, AttributeError, TypeError, KeyError):
+                portal = None
+            self.send_json(200, {'version': 1, 'portalUrl': portal})
             return
         if self.path == '/v1/sentinel/system-readings':
             if not trusted_capture_peer(self.connection):

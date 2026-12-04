@@ -12,8 +12,15 @@ import {
 const ENDPOINT = '/sentinel/api/v1/status';
 const HOST_ENDPOINT = '/v1/sentinel/status';
 const RECOVERY_ACCESS_ENDPOINT = '/v1/sentinel/recovery-access';
+const RECOVERY_TRANSPORT_ENDPOINT = '/v1/sentinel/recovery-transport';
+const LOCAL_RECOVERY_PORTAL = 'https://localhost:9443/sentinel/recovery/';
 const UPDATE_PROGRESS_ENDPOINT = '/v1/sentinel/update-progress';
-type ReadEndpoint = typeof ENDPOINT | typeof HOST_ENDPOINT | typeof RECOVERY_ACCESS_ENDPOINT | typeof UPDATE_PROGRESS_ENDPOINT;
+type ReadEndpoint =
+  | typeof ENDPOINT
+  | typeof HOST_ENDPOINT
+  | typeof RECOVERY_ACCESS_ENDPOINT
+  | typeof RECOVERY_TRANSPORT_ENDPOINT
+  | typeof UPDATE_PROGRESS_ENDPOINT;
 const CONTROLLER_HANDOFF = '/v1/sentinel/controller-handoff';
 const HANDOFF_PLAN_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?![\s\S])/;
 const HANDOFF_PHASES = ['planned', 'accepted', 'stopping', 'held', 'return-accepted', 'returning', 'complete', 'cancelled'] as const;
@@ -51,6 +58,7 @@ const ENROLLMENT_STAGES = [
 ] as const;
 export type SentinelRecoveryAccess =
   | { state: 'missing' | 'unavailable'; portalUrl: null; unitState: null }
+  | { state: 'prepared'; portalUrl: typeof LOCAL_RECOVERY_PORTAL; unitState: null }
   | { state: 'configured'; portalUrl: string; unitState: 'active' | 'inactive' | 'unknown'; enrollment?: (typeof ENROLLMENT_STAGES)[number] };
 type Component = Omit<SentinelStatus, 'available'>;
 
@@ -190,6 +198,14 @@ export class SentinelService {
     if (this.recoveryPending && this.recoveryPending.socketPath === socketPath) return this.recoveryPending.promise;
     const promise = this.readProtected(socketPath, RECOVERY_ACCESS_ENDPOINT, 1024)
       .then(parseRecoveryAccess)
+      .then(async (access): Promise<SentinelRecoveryAccess> => {
+        if (access.state !== 'missing') return access;
+        const transport = await this.readProtected(socketPath, RECOVERY_TRANSPORT_ENDPOINT, 256);
+        if (exactObject(transport, ['version', 'portalUrl']) && transport.version === 1 && transport.portalUrl === LOCAL_RECOVERY_PORTAL) {
+          return { state: 'prepared', portalUrl: LOCAL_RECOVERY_PORTAL, unitState: null };
+        }
+        return access;
+      })
       .finally(() => {
         if (this.recoveryPending?.promise === promise) this.recoveryPending = undefined;
       });

@@ -90,9 +90,11 @@ const enrollmentStages = [
   'activated',
 ] as const;
 export type SentinelEnrollmentStage = (typeof enrollmentStages)[number];
+export const localRecoveryPortal = 'https://localhost:9443/sentinel/recovery/';
 
 export type SentinelRecoveryAccess =
   | { state: 'missing' | 'unavailable'; portalUrl: null; unitState: null }
+  | { state: 'prepared'; portalUrl: typeof localRecoveryPortal; unitState: null }
   | { state: 'configured'; portalUrl: string; unitState: 'active' | 'inactive' | 'unknown'; enrollment?: SentinelEnrollmentStage };
 
 export async function readSentinelRecoveryAccess(signal: AbortSignal): Promise<SentinelRecoveryAccess> {
@@ -102,6 +104,9 @@ export async function readSentinelRecoveryAccess(signal: AbortSignal): Promise<S
   const keys = Object.keys(value);
   if (keys.some((key) => !['state', 'portalUrl', 'unitState', 'enrollment'].includes(key))) throw new SentinelStatusError();
   if ((state === 'missing' || state === 'unavailable') && portalUrl === null && unitState === null && !keys.includes('enrollment')) {
+    return { state, portalUrl, unitState };
+  }
+  if (state === 'prepared' && portalUrl === localRecoveryPortal && unitState === null && !keys.includes('enrollment')) {
     return { state, portalUrl, unitState };
   }
   if (
