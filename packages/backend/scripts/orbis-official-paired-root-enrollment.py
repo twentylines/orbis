@@ -39,6 +39,94 @@ _REVIEW_ERRORS = {
     b'error: Invalid staged Host source review arguments.': 'arguments-refused',
     b'Host source review plan did not complete; retain its private operation.': 'installed-review-refused',
 }
+_ORIGIN_SITE_PREFIX = b'paired-origin-stage-site '
+_ORIGIN_SITE_KINDS = {
+    'pin-refused', 'missing', 'permission', 'os', 'timeout', 'subprocess',
+    'value', 'type', 'key', 'runtime', 'other',
+}
+_ORIGIN_SITE_FUNCTIONS = {
+    '_origin_main', '_origin_retained_source', 'run', 'verify', '_stage', '_stopped', '_host_stopped',
+    '_predecessor', '_origin_stopped', '_origin_never_started', '_origin_same_definition',
+    '_origin_creation', '_origin_candidate', '_origin_networks', '_origin_environment',
+    '_held_edge', 'registered_edge', '_held_runtime', '_journal', '_approval', '_origin_request',
+    'snapshot', 'review_unlocked', 'local_daemon', 'has_responder', 'create', 'rename',
+    '_read', '_required', '_save',
+}
+# Run the already signed stage once with its original argv, source path, and exit
+# status. Trace only the product boundary that converts refusals into one message.
+_ORIGIN_STAGE_TRACE = """
+import hashlib
+import os
+import stat
+import sys
+import types
+
+path, expected, functions, *arguments = sys.argv[1:]
+functions = set(functions.split(','))
+prefix = 'paired-origin-stage-site '
+limit = 2 * 1024 * 1024
+try:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    with os.fdopen(os.open(path, flags), 'rb') as source:
+        before = os.fstat(source.fileno())
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
+                or before.st_nlink != 1 or stat.S_IMODE(before.st_mode) != 0o600
+                or not 0 < before.st_size <= limit):
+            raise ValueError()
+
+        def seal(info):
+            return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+                    info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+        body = source.read(limit + 1)
+        if (len(body) != before.st_size or hashlib.sha256(body).hexdigest() != expected
+                or seal(before) != seal(os.fstat(source.fileno()))
+                or seal(before) != seal(os.stat(path, follow_symlinks=False))):
+            raise ValueError()
+except (OSError, ValueError):
+    sys.stderr.write(prefix + 'pin-refused\\n')
+    raise SystemExit(1) from None
+
+failure = None
+kinds = {'FileNotFoundError': 'missing', 'PermissionError': 'permission', 'OSError': 'os',
+         'TimeoutExpired': 'timeout', 'TimeoutError': 'timeout', 'CalledProcessError': 'subprocess',
+         'ValueError': 'value', 'TypeError': 'type', 'KeyError': 'key', 'RuntimeError': 'runtime'}
+
+
+def origin_trace(frame, event, payload):
+    global failure
+    if event == 'exception':
+        kind, _, traceback = payload
+        sites = []
+        while traceback:
+            code = traceback.tb_frame.f_code
+            if code.co_filename == path and code.co_name in functions:
+                sites.append(f'{code.co_name}:{traceback.tb_lineno}')
+            traceback = traceback.tb_next
+        failure = (kinds.get(kind.__name__, 'other'), sites[-3:])
+    return origin_trace
+
+
+def trace(frame, event, payload):
+    if event == 'call' and frame.f_code.co_filename == path and frame.f_code.co_name == '_origin_main':
+        frame.f_trace_lines = False
+        return origin_trace
+    return None
+
+
+code = compile(body, path, 'exec', dont_inherit=True)
+module = types.ModuleType('__main__')
+module.__file__ = path
+sys.modules['__main__'] = module
+sys.argv[:] = [path, *arguments]
+sys.settrace(trace)
+try:
+    exec(code, vars(module))
+finally:
+    sys.settrace(None)
+    if failure and failure[1]:
+        sys.stderr.write(prefix + ' '.join((failure[0], *failure[1])) + '\\n')
+"""
 _CACHE_READER_MODULES = {
     '__init__.py': '5d2c1a022e37ddc6a9746da787211388a668e03683d08c1c1a6c4ad2d8417aa4',
     'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
@@ -261,10 +349,11 @@ def _prepare_verifier_cache(runtime, source):
 class _ReviewOutput:
     # Stderr is only matched against fixed product messages. Do not retain
     # actual lines, and skip the rest of any line over the small matching limit.
-    def __init__(self):
+    def __init__(self, observe_stderr=None):
         self.stdout = bytearray()
         self.reason = None
         self.prefix = b''
+        self.observe_stderr = observe_stderr
 
     def stderr(self, chunk):
         for part in chunk.splitlines(keepends=True):
@@ -278,11 +367,13 @@ class _ReviewOutput:
                     if line.startswith(b'orbis-sentinel: '):
                         line = line.removeprefix(b'orbis-sentinel: ')
                     self.reason = _REVIEW_ERRORS.get(line, self.reason)
+                    if self.observe_stderr is not None:
+                        self.observe_stderr(line)
                 self.prefix = b''
 
 
-def _review_process(runtime, command, *, timeout=180):
-    output = _ReviewOutput()
+def _review_process(runtime, command, *, timeout=180, observe_stderr=None):
+    output = _ReviewOutput(observe_stderr)
     deadline = time.monotonic() + timeout
     with subprocess.Popen(command, env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
@@ -569,12 +660,54 @@ def _quiesce(runtime, origin_review):
                     == set(ids[1:3]), 'paired-root-workloads-refused')
 
 
-def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha):
+def _origin_stage_site(line):
+    if not line.startswith(_ORIGIN_SITE_PREFIX):
+        return None
+    try:
+        kind, *sites = line[len(_ORIGIN_SITE_PREFIX):].decode('ascii').split(' ')
+    except UnicodeDecodeError:
+        return None
+    if kind not in _ORIGIN_SITE_KINDS or (kind == 'pin-refused' and sites) or (
+            kind != 'pin-refused' and not 1 <= len(sites) <= 3):
+        return None
+    for site in sites:
+        function, _, number = site.partition(':')
+        if function not in _ORIGIN_SITE_FUNCTIONS or not re.fullmatch(r'[1-9][0-9]{0,3}', number):
+            return None
+    return {'kind': kind, 'sites': sites}
+
+
+def _stage_origin(runtime, command, source_sha, result):
+    code = 'paired-root-origin-stage-refused'
+    runtime.require(command[:6] == (*HOST, 'origin', 'stage') and _hex(source_sha), code)
+    path = command[3]
+    functions = ','.join(sorted(_ORIGIN_SITE_FUNCTIONS))
+    diagnostic = (*command[:3], '-c', _ORIGIN_STAGE_TRACE, path, source_sha, functions, *command[4:])
+    observed = []
+
+    def observe(line):
+        if len(observed) < 2 and (site := _origin_stage_site(line)) is not None:
+            observed.append(site)
+
+    try:
+        response, outcome = _review_process(runtime, diagnostic, timeout=60, observe_stderr=observe)
+    except OSError:
+        response, outcome = None, 'process-unavailable'
+    if response is None:
+        result['localRecoveryOriginStageWitness'] = {'outcome': outcome}
+        if len(observed) == 1:
+            result['localRecoveryOriginStageWitness'].update(observed[0])
+        raise runtime.Refused(code)
+    return response
+
+
+def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
+            *, source_sha, result):
     options = ('--root', str(runtime.ROOT), '--confirm-root', str(runtime.ROOT), '--docker-context', 'default',
                '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', selection_sha,
                '--host-copy-sha256', copy_sha, '--review-sha256', review_sha, '--approval-sha256', approval_sha)
-    staged = _phase(runtime, _call(runtime, (*HOST, 'origin', 'stage', operation, *options),
-                                 'paired-root-origin-stage-refused'), 'awaits-v1-approval', {'planSha256'})
+    staged = _phase(runtime, _stage_origin(runtime, (*HOST, 'origin', 'stage', operation, *options), source_sha, result),
+                    'awaits-v1-approval', {'planSha256'})
     draft = namespace / product.ORIGIN_LOCAL_REVIEWS / operation
     plan = _review(runtime, draft / 'v1-plan.json', staged['planSha256'])
     request, dependencies = plan['request'], plan['dependencies']
@@ -728,7 +861,8 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         result['localRecoveryRootReadback'] = 'publisher-verified'
         _quiesce(runtime, review)
         result['localRecoveryRootReadback'] = 'workloads-quiesced'
-        origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha)
+        origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
+                         source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1], result=result)
         result['localRecoveryRootReadback'] = 'origin-committed'
         listener = _worker_listener(runtime, namespace, review['installationId'], publisher,
                                     {key: origin[key] for key in ('operationId', 'receiptSha256')})

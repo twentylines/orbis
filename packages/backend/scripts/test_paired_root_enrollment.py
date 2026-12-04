@@ -402,16 +402,117 @@ class PairedRootTests(unittest.TestCase):
             'request': {'mode': 'unmanaged', 'origin': root.ORIGIN}}
         terminal = {'schema': product.ORIGIN_COMPLETE, 'origin': root.ORIGIN, 'operationId': operation,
                     'installationId': installation, 'planSha256': plan_sha, 'v1AuthorizationSha256': approval, 'main': {'id': 'a' * 64}}
-        with (patch.object(root, '_call', side_effect=[{'phase': 'awaits-v1-approval', 'planSha256': plan_sha},
-                                                     {'phase': 'complete', 'receiptSha256': receipt}]) as commands,
+        with (patch.object(root, '_stage_origin', return_value={'phase': 'awaits-v1-approval', 'planSha256': plan_sha}) as stage,
+              patch.object(root, '_call', return_value={'phase': 'complete', 'receiptSha256': receipt}) as commit,
               patch.object(root, '_review', side_effect=[plan, terminal]), patch.object(root, '_approve', return_value=approval) as approve):
             self.assertEqual(root._origin(self.runtime, product, namespace, operation, '6' * 64, '7' * 64,
-                                          reviewed, '8' * 64, '9' * 64),
+                                          reviewed, '8' * 64, '9' * 64, source_sha='a' * 64, result={}),
                              {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64})
-        self.assertEqual(commands.call_args_list[0].args[1][:7], (*root.HOST, 'origin', 'stage', operation))
-        self.assertEqual(commands.call_args_list[1].args[1][-2:], ('--phase-sha256', approval))
+        self.assertEqual(stage.call_args.args[1][:7], (*root.HOST, 'origin', 'stage', operation))
+        self.assertEqual(stage.call_args.args[2], 'a' * 64)
+        self.assertEqual(commit.call_args.args[1][-2:], ('--phase-sha256', approval))
         self.assertEqual(approve.call_args.args[2]['schema'], 'orbis.recovery-admission-authorization.v1')
         self.assertEqual(approve.call_args.args[2]['planSha256'], plan_sha)
+
+    def test_origin_stage_witness_reports_only_outer_kind_and_exact_signed_frame_sites(self):
+        product = b"""import sys
+def _host_stopped():
+    raise PermissionError('private runtime path')
+def _stage():
+    _host_stopped()
+def _origin_main(arguments):
+    assert arguments == ['stage', 'fixture-operation']
+    assert __file__ == sys.argv[0]
+    try:
+        _stage()
+    except PermissionError as refused:
+        print(refused, file=sys.stderr)
+        return 1
+raise SystemExit(_origin_main(sys.argv[2:]))
+"""
+        with TemporaryDirectory() as directory:
+            script = Path(directory) / 'installed-host.py'
+            script.write_bytes(product)
+            script.chmod(0o600)
+            launcher = (sys.executable, '-I', '-B', str(script))
+            self.runtime.WORK = Path(directory)
+            self.runtime.ENV = {}
+            facts = {}
+            with patch.object(root, 'HOST', launcher), self.assertRaisesRegex(Refused, '^paired-root-origin-stage-refused$'):
+                root._stage_origin(self.runtime, (*launcher, 'origin', 'stage', 'fixture-operation'), digest(product), facts)
+            self.assertEqual(facts, {'localRecoveryOriginStageWitness': {
+                'outcome': 'unclassified-exit', 'kind': 'permission',
+                'sites': ['_origin_main:10', '_stage:5', '_host_stopped:3'],
+            }})
+            self.assertNotIn('private runtime path', str(facts))
+            self.assertEqual(script.read_bytes(), product)
+
+    def test_origin_stage_witness_refuses_substituted_product_before_running_it(self):
+        product = b"print('unexpected would-be result')"
+        with TemporaryDirectory() as directory:
+            script = Path(directory) / 'installed-host.py'
+            script.write_bytes(product)
+            script.chmod(0o600)
+            launcher = (sys.executable, '-I', '-B', str(script))
+            self.runtime.WORK = Path(directory)
+            self.runtime.ENV = {}
+            facts = {}
+            with patch.object(root, 'HOST', launcher), self.assertRaisesRegex(Refused, '^paired-root-origin-stage-refused$'):
+                root._stage_origin(self.runtime, (*launcher, 'origin', 'stage', 'fixture-operation'), 'f' * 64, facts)
+            self.assertEqual(facts, {'localRecoveryOriginStageWitness': {
+                'outcome': 'unclassified-exit', 'kind': 'pin-refused', 'sites': [],
+            }})
+
+    def test_origin_stage_preserves_success_without_publishing_unneeded_diagnostic(self):
+        product = b"""from pathlib import Path
+import sys
+assert sys.argv[1:] == ['origin', 'stage', 'fixture-operation']
+assert Path(sys.argv[0]).read_bytes().startswith(b'from pathlib')
+print('paired-origin-stage-site runtime _stage:123', file=sys.stderr)
+print('{"phase":"awaits-v1-approval","planSha256":"fixture"}')
+"""
+        with TemporaryDirectory() as directory:
+            script = Path(directory) / 'installed-host.py'
+            script.write_bytes(product)
+            script.chmod(0o600)
+            launcher = (sys.executable, '-I', '-B', str(script))
+            self.runtime.WORK = Path(directory)
+            self.runtime.ENV = {}
+            facts = {}
+            with patch.object(root, 'HOST', launcher):
+                self.assertEqual(
+                    root._stage_origin(self.runtime, (*launcher, 'origin', 'stage', 'fixture-operation'), digest(product), facts),
+                    {'phase': 'awaits-v1-approval', 'planSha256': 'fixture'})
+            self.assertEqual(facts, {})
+
+    def test_origin_stage_witness_refuses_unbounded_or_non_allowlisted_diagnostics(self):
+        for line in (
+            b'paired-origin-stage-site value _stage:123 path:/private',
+            b'paired-origin-stage-site value _stage:123 _origin_main:50 _stopped:70 run:80',
+            b'paired-origin-stage-site arbitrary _stage:123',
+            b'paired-origin-stage-site value _stage:10000',
+            b'paired-origin-stage-site pin-refused _stage:1',
+            b'paired-origin-stage-site value _stage:100 \xff',
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(root._origin_stage_site(line))
+        self.assertEqual(root._origin_stage_site(b'paired-origin-stage-site value _stage:123'),
+                         {'kind': 'value', 'sites': ['_stage:123']})
+
+    def test_ambiguous_stage_witness_retains_the_refusal_without_untrusted_sites(self):
+        result = {}
+
+        def ambiguous(runtime, command, *, timeout, observe_stderr):
+            self.assertEqual(timeout, 60)
+            observe_stderr(b'paired-origin-stage-site value _stage:123')
+            observe_stderr(b'paired-origin-stage-site type _stopped:456')
+            return None, 'unclassified-exit'
+
+        with (patch.object(root, '_review_process', side_effect=ambiguous) as process,
+              self.assertRaisesRegex(Refused, '^paired-root-origin-stage-refused$')):
+            root._stage_origin(self.runtime, (*root.HOST, 'origin', 'stage', 'fixture-operation'), 'a' * 64, result)
+        process.assert_called_once()
+        self.assertEqual(result, {'localRecoveryOriginStageWitness': {'outcome': 'unclassified-exit'}})
 
 
     def test_worker_then_builtin_listener_bind_real_product_review_contracts(self):
