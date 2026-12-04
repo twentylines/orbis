@@ -3,6 +3,7 @@ import importlib.util
 import os
 from os import close as os_close
 import stat
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -101,8 +102,10 @@ class PairedRootTests(unittest.TestCase):
         copy_sha, plan_sha, receipt_sha = 'f' * 64, '1' * 64, '2' * 64
         operation = digest(root._encode([root.CASE, *self.target[1:3], self.target[4], '1', copy_sha, digest(raw)]))
         core = dict(zip(('tag', 'commit', 'digest'), self.target[:3]))
+        inputs = {filename: key.encode() for key, (filename, _) in root.SELECTION.items()}
+        assets = {name: 'sha256:' + digest(inputs[root.SELECTION[key][0]]) for key, name in root.ASSETS.items()}
         stage = {'run': '42', 'attempt': '1', 'attestations': {'sha256': digest(raw)}, 'trustGeneration': '5' * 64,
-                 'assets': {key: {'sha256': self.assets[value][7:]} for key, value in root.ASSETS.items()}}
+                 'assets': {key: {'sha256': assets[value][7:]} for key, value in root.ASSETS.items()}}
         plan = {'schema': 'orbis.host-source-staged-plan.v1', 'operationId': operation, 'mode': 'release',
                 'root': str(self.runtime.ROOT), 'context': 'default', 'copyCustodySha256': copy_sha,
                 'staged': stage, 'core': core}
@@ -113,18 +116,31 @@ class PairedRootTests(unittest.TestCase):
             {'phase': 'publisher-evidence-complete', 'schema': receipt['schema'],
              'operationId': operation, 'receiptSha256': receipt_sha},
         ]
+        facts = {}
+        def read(runtime, path, limit):
+            return raw if path == self.bundle else inputs[path.name]
         with (patch.object(root, '_directory'), patch.object(root.os, 'close'),
-              patch.object(root, '_read', return_value=raw), patch.object(root, '_review', side_effect=[plan, receipt]),
-              patch.object(root, '_call', side_effect=canned) as commands, patch.object(root, '_approve') as approve):
-            result = root._source(self.runtime, self.target, '1', self.bundle, self.selection, copy_sha, self.assets)
+              patch.object(root, '_read', side_effect=read), patch.object(root, '_review', side_effect=[plan, receipt]),
+              patch.object(root, '_review_process', return_value=(canned[0], 'accepted')) as review_command,
+              patch.object(root, '_call', return_value=canned[1]) as verify_command, patch.object(root, '_approve') as approve):
+            result = root._source(self.runtime, self.target, '1', self.bundle, self.selection, copy_sha, assets, facts)
         self.assertEqual(result, {'operationId': operation, 'receiptSha256': receipt_sha})
-        self.assertEqual(commands.call_args_list[0].args[1], (
+        self.assertEqual(facts, {'localRecoveryPublisherInputCheck': 'verified',
+                                 'localRecoveryPublisherReviewCommand': 'accepted'})
+        self.assertEqual(review_command.call_args.args[1], (
             *root.SENTINEL, '--review-staged-host-source', operation, '--installer-selection', str(self.selection),
             '--host-copy-sha256', copy_sha, '--staged-publisher-bundle', str(self.bundle),
             '--staged-publisher-run', '42', '--staged-publisher-attempt', '1'))
-        self.assertEqual(commands.call_args_list[1].args[1], (*root.SENTINEL, '--verify-host-source', operation))
+        self.assertEqual(verify_command.call_args.args[1], (*root.SENTINEL, '--verify-host-source', operation))
         self.assertEqual(approve.call_args.args[2], {'schema': 'orbis.host-source-staged-approval.v1',
                                                      'operationId': operation, 'planSha256': plan_sha})
+
+    def test_modified_selected_asset_never_enters_installed_review_command(self):
+        with (patch.object(root, '_directory'), patch.object(root.os, 'close'),
+              patch.object(root, '_read', return_value=b'changed source'), patch.object(root, '_review_process') as process,
+              self.assertRaisesRegex(Refused, '^paired-root-publisher-selected-input-refused$')):
+            root._source(self.runtime, self.target, '1', self.bundle, self.selection, 'a' * 64, self.assets, {})
+        process.assert_not_called()
 
     def test_cannot_stop_when_any_unexpected_docker_workload_is_active(self):
         ids = [str(value) * 64 for value in range(1, 6)]
@@ -215,6 +231,32 @@ class PairedRootTests(unittest.TestCase):
             root._worker_listener(self.runtime, namespace, installation, publisher, origin)
         self.assertEqual(commands.call_count, 3)
         self.assertEqual(approvals.call_count, 1)
+
+
+class ReviewDiagnosticTests(unittest.TestCase):
+    def test_allowlisted_diagnostics_recognize_fixed_messages_only(self):
+        output = root._ReviewOutput()
+        output.stderr(b'orbis-sentinel: error: Invalid staged Host source')
+        output.stderr(b' review arguments.\n')
+        self.assertEqual(output.reason, 'arguments-refused')
+        output.stderr(b'out-of-scope \x7f fake ' + b'x' * 1024 + b'Host source review plan did not complete; retain its private operation.\n')
+        self.assertEqual(output.reason, 'arguments-refused')
+        output.stderr(b'Host source review plan did not complete; retain its private operation.\n')
+        self.assertEqual(output.reason, 'installed-review-refused')
+        self.assertEqual(output.prefix, b'')
+
+    def test_process_keeps_unknown_output_private_and_preserves_fixed_result(self):
+        runtime = SimpleNamespace(ENV={'PATH': os.defpath}, WORK=Path(__file__).resolve().parent)
+        output = "import sys;print('fake opaque output');print('fake private diagnostics',file=sys.stderr);sys.exit(1)"
+        self.assertEqual(root._review_process(runtime, (sys.executable, '-I', '-B', '-c', output)),
+                         (None, 'unclassified-exit'))
+        fixed = ("import sys;print('Host source review plan did not complete; retain its private operation.',"
+                 "file=sys.stderr);sys.exit(1)")
+        self.assertEqual(root._review_process(runtime, (sys.executable, '-I', '-B', '-c', fixed)),
+                         (None, 'installed-review-refused'))
+        oversized = "import sys;sys.stdout.write('x'*10000)"
+        self.assertEqual(root._review_process(runtime, (sys.executable, '-I', '-B', '-c', oversized)),
+                         (None, 'output-bounds-refused'))
 
 
 class BootstrapSequenceTests(unittest.TestCase):

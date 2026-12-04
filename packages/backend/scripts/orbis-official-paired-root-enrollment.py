@@ -7,6 +7,7 @@ import pty
 from pathlib import Path
 import re
 import select
+import selectors
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
@@ -27,6 +28,14 @@ VERIFIER_CACHE = Path('/var/lib/orbis/installer/sentinel-verifiers')
 ORIGIN = 'https://localhost:9443'
 ASSETS = {'core': 'qualified-release-manifest.json', 'launcher': 'install-orbis.py',
           'manifest': 'orbis-installer-manifest.json', 'archive': 'orbis-installer.tar.gz'}
+# Paths and size bounds are those of the exact installed Sentinel's source reader.
+SELECTION = {'core': ('release-manifest.json', 16384), 'launcher': ('installer-source-launcher.py', 1024 * 1024),
+             'manifest': ('orbis-installer-manifest.json', 65536), 'archive': ('orbis-installer.tar.gz', 8 * 1024 * 1024)}
+_REVIEW_ERRORS = {
+    b'error: Invalid staged Host source review arguments.': 'arguments-refused',
+    b'Host source review plan did not complete; retain its private operation.': 'installed-review-refused',
+}
+
 ID = re.compile(r'[1-9][0-9]{0,17}')
 HASH = re.compile(r'[a-f0-9]{64}')
 
@@ -176,15 +185,126 @@ def _prepare_verifier_cache(runtime, source):
         raise runtime.Refused('paired-root-verifier-cache-provision-refused') from None
 
 
-def _source(runtime, target, attempt, bundle, selection, copy_sha, assets):
+class _ReviewOutput:
+    # Stderr is only matched against fixed product messages. Do not retain
+    # actual lines, and skip the rest of any line over the small matching limit.
+    def __init__(self):
+        self.stdout = bytearray()
+        self.reason = None
+        self.prefix = b''
+
+    def stderr(self, chunk):
+        for part in chunk.splitlines(keepends=True):
+            if self.prefix is not None:
+                self.prefix += part[:160]
+                if len(self.prefix) > 158:
+                    self.prefix = None
+            if part.endswith(b'\n'):
+                if self.prefix is not None:
+                    line = self.prefix.removesuffix(b'\n').removesuffix(b'\r')
+                    if line.startswith(b'orbis-sentinel: '):
+                        line = line.removeprefix(b'orbis-sentinel: ')
+                    self.reason = _REVIEW_ERRORS.get(line, self.reason)
+                self.prefix = b''
+
+
+def _review_process(runtime, command, *, timeout=180):
+    output = _ReviewOutput()
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(command, env=runtime.ENV, cwd=runtime.WORK, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ, 'stdout')
+                selector.register(child.stderr, selectors.EVENT_READ, 'stderr')
+                streamed = 0
+                while selector.get_map():
+                    wait = deadline - time.monotonic()
+                    events = selector.select(wait) if wait > 0 else ()
+                    if not events:
+                        return None, 'timed-out'
+                    for key, _ in events:
+                        chunk = os.read(key.fd, 4096)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            continue
+                        streamed += len(chunk)
+                        if streamed > 65536:
+                            return None, 'output-bounds-refused'
+                        if key.data == 'stderr':
+                            output.stderr(chunk)
+                        else:
+                            output.stdout.extend(chunk)
+                            if len(output.stdout) > 4096:
+                                return None, 'output-bounds-refused'
+            if child.wait(timeout=max(0.01, deadline - time.monotonic())):
+                return None, output.reason or 'unclassified-exit'
+            try:
+                value = json.loads(output.stdout)
+            except (ValueError, RecursionError):
+                return None, 'invalid-response'
+            return (value, 'accepted') if type(value) is dict else (None, 'invalid-response')
+        except subprocess.TimeoutExpired:
+            return None, 'timed-out'
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+def _review_footprint(runtime, directory):
+    # Read only fixed protected names. Never report filenames or digests.
+    try:
+        trust_fd = _directory(runtime, TRUST)
+        try:
+            with os.scandir(trust_fd) as entries:
+                roots = any(re.fullmatch(r'[a-f0-9]{64}\.json', entry.name)
+                            and entry.is_file(follow_symlinks=False) for entry in entries)
+        finally:
+            os.close(trust_fd)
+        if not os.path.lexists(directory):
+            return 'before-operation'
+        operation_fd = _directory(runtime, directory)
+        try:
+            def exists(name):
+                try:
+                    return stat.S_ISREG(os.stat(name, dir_fd=operation_fd, follow_symlinks=False).st_mode)
+                except FileNotFoundError:
+                    return False
+            if exists('plan.json'):
+                return 'plan-written'
+            if any(exists(name) for name in ('copy-custody.json', 'staged-attestations.jsonl', 'proof-core.bin')):
+                return 'protected-inputs-being-written'
+            return 'trust-retained' if roots else 'operation-created-without-trust'
+        finally:
+            os.close(operation_fd)
+    except (OSError, ValueError):
+        return 'state-unreadable'
+
+
+def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, result):
     os.close(_directory(runtime, TRUST, create=True))
     bundle_sha = runtime.sha(_read(runtime, bundle, 4 * 1024 * 1024))
     operation = runtime.sha(_encode([CASE, target[1], target[2], target[4], attempt, copy_sha, bundle_sha]))
-    response = _phase(runtime, _call(runtime, (*SENTINEL, '--review-staged-host-source', operation,
-        '--installer-selection', str(selection), '--host-copy-sha256', copy_sha, '--staged-publisher-bundle',
-        str(bundle), '--staged-publisher-run', str(target[4]), '--staged-publisher-attempt', attempt),
-        'paired-root-publisher-review-command-refused', timeout=180), 'review-required', {'schema', 'operationId', 'planSha256'})
     directory = STATE / 'source-publication' / operation
+    result['localRecoveryPublisherInputCheck'] = 'checking'
+    for key, (filename, maximum) in SELECTION.items():
+        body = _read(runtime, selection / filename, maximum)
+        runtime.require('sha256:' + runtime.sha(body) == assets[ASSETS[key]],
+                        'paired-root-publisher-selected-input-refused')
+    result['localRecoveryPublisherInputCheck'] = 'verified'
+    command = (*SENTINEL, '--review-staged-host-source', operation, '--installer-selection', str(selection),
+               '--host-copy-sha256', copy_sha, '--staged-publisher-bundle', str(bundle),
+               '--staged-publisher-run', str(target[4]), '--staged-publisher-attempt', attempt)
+    try:
+        response, reason = _review_process(runtime, command)
+    except OSError:
+        response, reason = None, 'process-unavailable'
+    result['localRecoveryPublisherReviewCommand'] = reason
+    if response is None:
+        result['localRecoveryPublisherReviewFootprint'] = _review_footprint(runtime, directory)
+        raise runtime.Refused('paired-root-publisher-review-command-refused')
+    response = _phase(runtime, response, 'review-required', {'schema', 'operationId', 'planSha256'})
     plan = _review(runtime, directory / 'plan.json', response['planSha256'])
     schema = 'orbis.host-source-staged-plan.v1'
     staged, core = plan['staged'], plan['core']
@@ -389,7 +509,7 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
 
         _prepare_verifier_cache(runtime, source)
         result['localRecoveryRootReadback'] = 'verifier-cache-ready'
-        publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets)
+        publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets, result)
         result['localRecoveryRootReadback'] = 'publisher-verified'
         _quiesce(runtime, review)
         origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha)
