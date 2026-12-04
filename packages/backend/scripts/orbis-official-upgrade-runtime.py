@@ -1255,12 +1255,14 @@ def verify_frozen_compose_ownership(identity, pin):
     require(any(app['id'] == after[2] for app in update_plan['apps']), 'frozen-compose-host-plan-refused')
 
 
-def check_host(pin, *, facts=None):
+def check_host(pin, *, facts=None, status_reader=None):
     # Older installed helpers omit the setup module from their runtime closure.
     # The release-neutral socket reader verifies the actual systemd listener.
     pid = run(['/usr/bin/systemctl', 'show', '--property=MainPID', '--value', 'orbis-host.service'])
     require(re.fullmatch(r'[1-9][0-9]{0,9}', pid), 'installed-host-listener-refused')
-    status = load('orbis-host-service-setup').read_socket_status(expected_pid=int(pid))
+    if status_reader is None:
+        status_reader = load('orbis-host-service-setup').read_socket_status
+    status = status_reader(expected_pid=int(pid))
     stable = pin == STABLE
     expected_sentinel = sentinel_pin(pin)
     capability = 'release-channels.v1' if stable else 'runtipi-412-update.v1'
@@ -2320,9 +2322,14 @@ def fixture(environment, result, resources):
         try:
             helper.select_nightly(runtime, cookie)
             with observe_progress(target[0], result):
-                with rehearsal.interrupt(runtime, predecessor, target, pre_effect, result, backup_policy='none',
-                                         acknowledged_start=True):
-                    operation = helper.accept(runtime, cookie, predecessor, target, reviewed_downgrade=True)
+                with ExitStack() as source_hold, rehearsal.interrupt(
+                        runtime, predecessor, target, pre_effect, result, backup_policy='none', acknowledged_start=True):
+                    arm_source = None
+                    if pre_effect == 'source-selection':
+                        arm_source = lambda plan: source_hold.enter_context(
+                            transport.hold_source_selection(plan, predecessor, target))
+                    operation = helper.accept(runtime, cookie, predecessor, target, reviewed_downgrade=True,
+                                              before_apply=arm_source)
                     deadline = time.monotonic() + 60
                     while not result.get('preEffectInterruption', {}).get('sent'):
                         require(not result.get('preEffectObserverRefused') and time.monotonic() < deadline,
@@ -2336,6 +2343,7 @@ def fixture(environment, result, resources):
                                                   original, proxy, generation, source[2], operation=operation)
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        require(result['installedStatusWithinApiBudget'] is True, 'installed-status-api-budget-exceeded')
         progress = result['targetProgress']
         require(progress['boundSamples'] > 0 and progress['operations'] == [operation],
                 'installed-status-progress-operation-refused')
@@ -2903,7 +2911,7 @@ def failure_readback(environment, result):
     phase = result.get('phase')
     if phase not in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
                      'in-app-update-apply', 'checkpoint-recovery', 'committed-recovery', 'installed-private-network',
-                     'installed-app-cli', 'installed-store-cli-update'):
+                     'installed-app-cli', 'installed-store-cli-update', 'installed-pre-effect-status'):
         return
     try:
         upgrade = target_pin(environment)
@@ -2934,7 +2942,7 @@ def failure_readback(environment, result):
         operation = job['id']
         if str(uuid.UUID(operation)) != operation:
             return
-        inspect_worker = phase in ('in-app-update-apply', 'legacy-in-app-bridge') or (
+        inspect_worker = phase in ('in-app-update-apply', 'legacy-in-app-bridge', 'installed-pre-effect-status') or (
             phase == 'guided-target' and result.get('error') == 'commit-interruption-not-observed'
         )
         if inspect_worker and job.get('worker'):

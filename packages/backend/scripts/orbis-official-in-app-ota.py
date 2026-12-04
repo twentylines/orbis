@@ -62,7 +62,7 @@ def review(runtime, cookie, source, target, *, supported=True, manifest_asset='r
     runtime.require(response.get('hostUpdateSupported') is supported, 'ota-displayed-release-support-mismatch')
 
 
-def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_downgrade=False):
+def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_downgrade=False, before_apply=None):
     runtime.require(not (return_to_stable and reviewed_downgrade), 'ota-review-mode-invalid')
     endpoint = HOST
     if return_to_stable:
@@ -87,6 +87,8 @@ def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_
                         'ota-nightly-downgrade-review-invalid')
     if source[3] != target[3]:
         runtime.require(plan.get('backupPolicy') == 'automatic', 'ota-cross-base-checkpoint-missing')
+    if before_apply is not None:
+        before_apply(plan['planId'])
     # A lost reply is never retried. The protected job must settle under this exact ID.
     started = time.monotonic()
     try:

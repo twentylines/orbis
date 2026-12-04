@@ -1,10 +1,13 @@
 """Observe two pre-effect boundaries of the official disposable upgrade."""
 
 from contextlib import contextmanager
-from json import JSONDecodeError
+from functools import partial
+from json import JSONDecodeError, loads
 import os
 from pathlib import Path
 import signal
+import socket
+import struct
 import subprocess
 from threading import Event, Thread
 import time
@@ -179,6 +182,54 @@ def installed_generation(runtime, source, *, signed_files=None):
     return copy, generations
 
 
+def read_settling_status(runtime, result, *, expected_pid, timeout=75):
+    """One authenticated request may include synchronous recovery and overlay drain."""
+    path = runtime.load('orbis-host-service-setup').SOCKET_FILE
+    started = time.monotonic()
+    deadline = started + timeout
+    maximum = 64 * 1024
+    stage = 'connect'
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        def set_remaining():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            connection.settimeout(remaining)
+
+        try:
+            set_remaining()
+            connection.connect(str(path))
+            stage = 'peer'
+            pid, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+            runtime.require(pid == expected_pid and uid == 0, 'installed-status-host-peer-refused')
+            stage = 'request'
+            set_remaining()
+            connection.sendall(b'GET /v1/status HTTP/1.0\r\nHost: localhost\r\n\r\n')
+            stage = 'response'
+            received = bytearray()
+            while len(received) <= maximum:
+                set_remaining()
+                part = connection.recv(min(8192, maximum + 1 - len(received)))
+                if not part:
+                    break
+                received.extend(part)
+        except OSError as error:
+            result['installedStatusTransport'] = {
+                'stage': stage, 'outcome': 'timeout' if isinstance(error, TimeoutError) else 'unavailable',
+            }
+            raise runtime.Refused('installed-status-transport-refused') from None
+        finally:
+            elapsed = time.monotonic() - started
+            result['installedStatusElapsedMs'] = round(elapsed * 1000)
+    header, separator, body = received.partition(b'\r\n\r\n')
+    runtime.require(len(received) <= maximum and separator and header.startswith(b'HTTP/1.0 200 '),
+                    'installed-status-response-refused')
+    status = loads(body)
+    runtime.require(type(status) is dict, 'installed-status-response-invalid')
+    result['installedStatusWithinApiBudget'] = elapsed <= 10
+    return status
+
+
 def verify_installed_status(runtime, source, target, result, credential, identity, original, proxy,
                             generation, signed_files, *, operation):
     """Only an installed Host Status read may settle the still-running accepted job."""
@@ -222,7 +273,7 @@ def verify_installed_status(runtime, source, target, result, credential, identit
     runtime.require(witness == (operation, original_worker.original_frame, fault['records'])
                     and service.read_private(job_path) == job, 'pre-effect-status-running-witness-refused')
     unchanged_boundary()
-    status = runtime.check_host(source)
+    status = runtime.check_host(source, status_reader=partial(read_settling_status, runtime, result))
     terminal = service.read_private(job_path)
     observed = status.get('job') or {}
     runtime.require(observed.get('id') == operation and observed.get('state') == 'failed'

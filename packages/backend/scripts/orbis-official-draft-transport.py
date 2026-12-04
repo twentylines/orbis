@@ -11,12 +11,16 @@ import re
 import site
 import stat
 import sys
+import time
 import urllib.request
 from urllib.error import HTTPError
 from urllib.response import addinfourl
 
 
 WORK = Path('/opt/orbis-official-upgrade-fixture')
+STATE = Path('/var/lib/orbis/state')
+SOURCE_HOLD = 'installed-status-source-check.json'
+OPERATION = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}')
 REPO = 'twentylines/orbis'
 SENTINEL_REPO = 'twentylines/orbis-sentinel'
 SENTINEL_ARCHIVE_LIMIT = 72 * 1024 * 1024
@@ -161,6 +165,52 @@ def replay(original, values):
     return open_url
 
 
+@contextmanager
+def hold_source_selection(operation, source, target):
+    """Arm only the disposable source-selection fault for this reviewed plan."""
+    require(os.environ.get('DRAFT_UPGRADE_CASE') == 'installed-source-selection-status'
+            and OPERATION.fullmatch(operation))
+    marker = private_directory(WORK) / SOURCE_HOLD
+    with os.fdopen(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as output:
+        json.dump({'operation': operation, 'current': source[:3], 'target': target[:3]}, output)
+    try:
+        yield
+    finally:
+        marker.unlink()
+
+
+def hold_exact_source_child(argv):
+    """Keep the real parent waiting before its verified source-only child runs."""
+    if len(argv) != 5 or argv[1] != 'source-check' or not OPERATION.fullmatch(argv[2]):
+        return
+    operation = argv[2]
+    directory = STATE / 'component-upgrades' / operation
+    entry = directory / 'bootstrap/scripts/orbis-host-upgrade-launcher.py'
+    if argv != [str(entry), 'source-check', operation, '--state-dir', str(STATE)]:
+        return
+    marker = WORK / SOURCE_HOLD
+    if not os.path.lexists(marker):
+        return
+    selected = json.loads(read(marker, 4096))
+    if selected.get('operation') != operation:
+        return
+    job = json.loads(read(STATE / 'job.json', 1024 * 1024))
+    claim = json.loads(read(directory / 'claim.json', 16384))
+    worker = job['worker']
+    current, target = ([job[role][key] for key in ('tag', 'commit', 'digest')] for role in ('current', 'target'))
+    require(job['id'] == operation and job['state'] == 'running'
+            and current == selected['current'] and target == selected['target']
+            and claim['schema'] == 'orbis.host-upgrade-claim.v1'
+            and claim['pid'] == os.getppid()
+            and re.fullmatch(r'[a-f0-9]{32}', claim['invocationId'])
+            and claim['invocationId'] == os.environ.get('INVOCATION_ID')
+            and claim['unit'] == worker['unit'] == f'orbis-upgrade-{operation}.service'
+            and claim['requestSha256'] == worker['requestSha256'])
+    deadline = time.monotonic() + 25
+    while os.path.lexists(marker) and time.monotonic() < deadline:
+        time.sleep(0.025)
+
+
 def install():
     # The runner startup file loads this in isolated Python processes too.
     # Non-root services and machines without the private fixture are unaffected.
@@ -169,6 +219,7 @@ def install():
     directory = private_directory(WORK) / 'draft-release-responses'
     tags = json.loads(read(directory / 'tags.json', 4096))
     urllib.request.urlopen = replay(urllib.request.urlopen, routes(directory, tags))
+    hold_exact_source_child(sys.argv)
 
 
 @contextmanager

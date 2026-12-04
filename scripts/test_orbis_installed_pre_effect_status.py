@@ -2,12 +2,13 @@ import ast
 import importlib.util
 import json
 import os
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 import uuid
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ def load(path):
 
 
 DRAFT = load(OFFICIAL / 'orbis-official-draft-pair.py')
+TRANSPORT = load(OFFICIAL / 'orbis-official-draft-transport.py')
 PRE_EFFECT = load(OFFICIAL / 'orbis-official-pre-effect.py')
 IN_APP = load(OFFICIAL / 'orbis-official-in-app-ota.py')
 POLICY = load(ROOT / 'scripts/orbis-release-policy.py')
@@ -108,7 +110,12 @@ class InstalledStatusDowngradeRouteTests(unittest.TestCase):
                   'operation': 'downgrade', 'returnToStable': False, 'forced': False, 'backupPolicy': 'none'}
         calls = Mock(side_effect=[(review, {}), ({'jobId': plan_id, 'state': 'running'}, {})])
         runtime = SimpleNamespace(require=require, http=calls, Refused=RuntimeError)
-        self.assertEqual(IN_APP.accept(runtime, 'operator', source, target, reviewed_downgrade=True), plan_id)
+        def before_apply(reviewed):
+            self.assertEqual(reviewed, plan_id)
+            self.assertEqual(calls.call_count, 1)
+
+        self.assertEqual(IN_APP.accept(runtime, 'operator', source, target, reviewed_downgrade=True,
+                                      before_apply=before_apply), plan_id)
         planned, applied = calls.call_args_list
         self.assertEqual(planned.args, ('POST', IN_APP.HOST + '/downgrade/plan'))
         self.assertEqual(planned.kwargs['body'], {'tag': TARGET_TAG})
@@ -118,6 +125,93 @@ class InstalledStatusDowngradeRouteTests(unittest.TestCase):
             with self.subTest(alternate=alternate), self.assertRaisesRegex(ValueError, 'ota-nightly-downgrade-review-invalid'):
                 calls.side_effect = [({**review, **alternate}, {})]
                 IN_APP.accept(runtime, 'operator', source, target, reviewed_downgrade=True)
+
+
+class InstalledStatusTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.socket = MagicMock()
+        self.connection = self.socket.return_value.__enter__.return_value
+        self.connection.getsockopt.return_value = struct.pack('3i', 4321, 0, 0)
+        self.runtime = SimpleNamespace(load=Mock(return_value=SimpleNamespace(SOCKET_FILE=Path('/test/host.sock'))),
+                                       require=require, Refused=ValueError)
+        self.result = {}
+        self.now = 10.0
+        self.enterContext(patch.object(PRE_EFFECT.socket, 'socket', self.socket))
+        self.enterContext(patch.object(PRE_EFFECT.socket, 'SO_PEERCRED', 17, create=True))
+        self.enterContext(patch.object(PRE_EFFECT.time, 'monotonic', lambda: self.now))
+
+    def read(self):
+        return PRE_EFFECT.read_settling_status(self.runtime, self.result, expected_pid=4321)
+
+    def test_authenticates_one_get_and_records_api_budget_without_a_three_second_limit(self):
+        for elapsed, within_api in ((4.0, True), (10.001, False)):
+            with self.subTest(elapsed=elapsed):
+                self.connection.reset_mock()
+
+                def response():
+                    self.now += elapsed
+                    yield b'HTTP/1.0 200 OK\r\n\r\n{"job":{"state":"failed"}}'
+                    yield b''
+                self.connection.recv.side_effect = response()
+                self.assertEqual(self.read(), {'job': {'state': 'failed'}})
+                self.connection.sendall.assert_called_once_with(b'GET /v1/status HTTP/1.0\r\nHost: localhost\r\n\r\n')
+                self.assertEqual(self.result['installedStatusElapsedMs'], round(elapsed * 1000))
+                self.assertIs(self.result['installedStatusWithinApiBudget'], within_api)
+
+    def test_invalid_peer_is_refused_before_get(self):
+        self.connection.getsockopt.return_value = struct.pack('3i', 4321, 1000, 0)
+        with self.assertRaisesRegex(ValueError, 'installed-status-host-peer-refused'):
+            self.read()
+        self.connection.sendall.assert_not_called()
+
+    def test_timeout_does_not_retry_or_claim_a_status_response(self):
+        self.connection.recv.side_effect = TimeoutError('private detail')
+        with self.assertRaisesRegex(ValueError, 'installed-status-transport-refused'):
+            self.read()
+        self.connection.sendall.assert_called_once()
+        self.assertEqual(self.result['installedStatusTransport'], {'stage': 'response', 'outcome': 'timeout'})
+        self.assertNotIn('installedStatusWithinApiBudget', self.result)
+
+
+class InstalledSourceSelectionHoldTests(unittest.TestCase):
+    def test_waits_only_for_the_marked_source_child_of_the_claimed_parent(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        state = root / 'state'
+        operation = str(uuid.uuid4())
+        invocation = 'a' * 32
+        unit = f'orbis-upgrade-{operation}.service'
+        source = (SOURCE_TAG, SOURCE_COMMIT, 'sha256:' + 'b' * 64)
+        target = (TARGET_TAG, TARGET_COMMIT, 'sha256:' + 'c' * 64)
+        scope = state / 'component-upgrades' / operation
+        scope.mkdir(parents=True)
+        request = 'd' * 64
+        job = {'id': operation, 'state': 'running', 'worker': {'unit': unit, 'requestSha256': request}}
+        for name, pin in (('current', source), ('target', target)):
+            job[name] = dict(zip(('tag', 'commit', 'digest'), pin))
+        claim = {'schema': 'orbis.host-upgrade-claim.v1', 'pid': os.getppid(),
+                 'invocationId': invocation, 'unit': unit, 'requestSha256': request}
+        for location, value in ((state / 'job.json', job), (scope / 'claim.json', claim)):
+            location.write_text(json.dumps(value))
+            location.chmod(0o600)
+        argv = [str(scope / 'bootstrap/scripts/orbis-host-upgrade-launcher.py'),
+                'source-check', operation, '--state-dir', str(state)]
+        with (patch.multiple(TRANSPORT, WORK=root, STATE=state),
+              patch.dict(os.environ, {'DRAFT_UPGRADE_CASE': 'installed-source-selection-status', 'INVOCATION_ID': invocation}),
+              patch.object(TRANSPORT.time, 'sleep') as sleep,
+              patch.object(TRANSPORT.time, 'monotonic', side_effect=(0, 1, 26))):
+            TRANSPORT.hold_exact_source_child(argv)
+            sleep.assert_not_called()
+            with TRANSPORT.hold_source_selection(operation, source, target):
+                TRANSPORT.hold_exact_source_child([argv[0], 'run', *argv[2:]])
+                sleep.assert_not_called()
+                with patch.object(TRANSPORT.os, 'getppid', return_value=claim['pid'] + 1):
+                    with self.assertRaises(ValueError):
+                        TRANSPORT.hold_exact_source_child(argv)
+                sleep.assert_not_called()
+                TRANSPORT.hold_exact_source_child(argv)
+                sleep.assert_called_once_with(0.025)
+            self.assertFalse((root / TRANSPORT.SOURCE_HOLD).exists())
+
 
 
 class InstalledStatusReadbackTests(unittest.TestCase):
@@ -148,7 +242,7 @@ class InstalledStatusReadbackTests(unittest.TestCase):
         self.service = SimpleNamespace(read_private=lambda _: dict(self.job),
                                        UPDATE=SimpleNamespace(journal_path=lambda _: self.folder / 'journal'))
 
-        def status(_source):
+        def status(_source, *, status_reader):
             self.assertEqual(self.job['state'], 'running')
             self.job.update(state='failed', finishedAt=1, maintenanceSettled=True, message=
                             'The update stopped before component installation. The original release is intact.')
@@ -172,7 +266,7 @@ class InstalledStatusReadbackTests(unittest.TestCase):
 
     def test_status_settles_the_existing_job_without_dispatching_reconciliation(self):
         self.verify()
-        self.runtime.check_host.assert_called_once_with(self.source)
+        self.runtime.check_host.assert_called_once_with(self.source, status_reader=ANY)
         self.runtime.reconcile_interruption.assert_not_called()
         self.bootstrap.supervision.observe_quiescence.assert_called_once()
         self.witness.assert_called_once()
@@ -215,8 +309,8 @@ class InstalledStatusReadbackTests(unittest.TestCase):
     def test_unsettled_maintenance_is_insufficient(self):
         status = self.runtime.check_host.side_effect
 
-        def incomplete(source):
-            observed = status(source)
+        def incomplete(source, *, status_reader):
+            observed = status(source, status_reader=status_reader)
             self.job['overlayCleanupRequired'] = True
             return observed
 
