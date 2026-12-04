@@ -45,7 +45,8 @@ async function execute(container: Dockerode.Container, command: string[]): Promi
   });
   await finished(stream, { readable: true, writable: false });
   const result = await process.inspect();
-  if (result.Running || result.ExitCode !== 0) throw new Error('The isolated database fixture command failed');
+  if (result.Running) throw new Error('The isolated database fixture command still reports running after output closed');
+  if (result.ExitCode !== 0) throw new Error(`The isolated database fixture command exited with code ${result.ExitCode}`);
   const multiplexed = Buffer.concat(chunks);
   const stdout: Buffer[] = [];
   for (let offset = 0; offset < multiplexed.length; ) {
@@ -69,6 +70,8 @@ async function startOriginal() {
   const deadline = Date.now() + 30_000;
   while (true) {
     try {
+      // The temporary initialization server accepts Unix sockets before the real server starts.
+      await execute(original, ['pg_isready', '-h', '127.0.0.1', '-p', '5432', '-d', 'fixture', '-U', 'tipi', '-q']);
       await sql('SELECT 1');
       return;
     } catch {

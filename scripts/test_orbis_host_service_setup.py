@@ -92,20 +92,25 @@ class OrbisHostServiceSetupTests(unittest.TestCase):
                 BOOT._continue_verified_installer([str(extraction), digest, "stable"])
 
             stat_method = Path.stat
+            setup_directories = {install.parent, environment.parent, unit.parent}
 
             def root_owned(path, *args, **kwargs):
-                values = list(stat_method(path, *args, **kwargs))
+                details = stat_method(path, *args, **kwargs)
+                if path not in setup_directories or kwargs.get("follow_symlinks") is False:
+                    return details
+                values = list(details)
                 values[4] = 0
                 return os.stat_result(values)
 
             with (mock.patch.multiple(SETUP, INSTALL_DIR=install, UNIT_FILE=unit, ENV_FILE=environment,
                                       SCRIPTS=names),
                   mock.patch.object(SETUP.HOST.AUTHORITY, "OWNER", os.geteuid()),
-                  mock.patch.object(SETUP.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as systemd,
-                  mock.patch.object(Path, "stat", autospec=True, side_effect=root_owned)):
+                  mock.patch.object(SETUP.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as systemd):
                 source = extraction / "scripts"
                 expected = ENABLE.source_hashes(source) if full else None
-                receipt = SETUP._stage_service_files(root, "test", source, source_custody=digest, expected_sources=expected)
+                # Only setup's directory ownership checks use simulated Root metadata.
+                with mock.patch.object(Path, "stat", autospec=True, side_effect=root_owned):
+                    receipt = SETUP._stage_service_files(root, "test", source, source_custody=digest, expected_sources=expected)
                 systemd.assert_called_once_with(["/usr/bin/systemd-analyze", "verify", str(unit)],
                                                capture_output=True, check=False)
                 copy = extraction / BOOT.SOURCE_COPIES / f"host-copy-{receipt}.json"
