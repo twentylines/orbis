@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from email.message import Message
+from hashlib import sha256
 from io import BytesIO
 import json
 import os
@@ -26,6 +27,8 @@ ASSETS = {'install-orbis.py': 1024 * 1024, 'orbis-installer-manifest.json': 6553
           'orbis-installer.tar.gz': 64 * 1024 * 1024, 'release-manifest.json': 16384}
 CORE_MANIFEST = 'release-manifest.json'
 QUALIFIED_CORE_MANIFEST = 'qualified-release-manifest.json'
+CORE_PUBLISHER_RESPONSE = 'core-publisher-attestation.json'
+CORE_PUBLISHER_LIMIT = 4 * 1024 * 1024
 
 
 def require(condition):
@@ -123,6 +126,13 @@ def routes(directory, tags):
         api = f'https://api.github.com/repos/{REPO}'
         values[f'{api}/releases/tags/{tag}'] = (release / 'metadata.json', 65536)
         values.update(tag_readback_routes(release, api, tag))
+        proof = release / CORE_PUBLISHER_RESPONSE
+        if os.path.lexists(proof):
+            manifest, = (file for file in (CORE_MANIFEST, QUALIFIED_CORE_MANIFEST) if file in limits)
+            digest = sha256(read(release / manifest, limits[manifest])).hexdigest()
+            route = f'{api}/attestations/sha256:{digest}?per_page=10'
+            require(route not in values)
+            values[route] = (proof, CORE_PUBLISHER_LIMIT)
     stable = directory / 'stable-readback'
     if os.path.lexists(stable):
         values.update(stable_readback_routes(stable))

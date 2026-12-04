@@ -33,6 +33,8 @@ ASSETS = {'core': 'qualified-release-manifest.json', 'launcher': 'install-orbis.
 # Paths and size bounds are those of the exact installed Sentinel's source reader.
 SELECTION = {'core': ('release-manifest.json', 16384), 'launcher': ('installer-source-launcher.py', 1024 * 1024),
              'manifest': ('orbis-installer-manifest.json', 65536), 'archive': ('orbis-installer.tar.gz', 8 * 1024 * 1024)}
+# Sentinel's completed publisher receipt retains the installer manifest and both installed inventories.
+PUBLISHER_RECEIPT_MAX = 1024 * 1024
 _REVIEW_ERRORS = {
     b'error: Invalid staged Host source review arguments.': 'arguments-refused',
     b'Host source review plan did not complete; retain its private operation.': 'installed-review-refused',
@@ -182,9 +184,9 @@ def _read(runtime, path, maximum):
         os.close(parent)
 
 
-def _review(runtime, path, expected):
+def _review(runtime, path, expected, *, maximum=65536):
     runtime.require(_hex(expected), 'paired-root-review-refused')
-    body = _read(runtime, path, 65536)
+    body = _read(runtime, path, maximum)
     runtime.require(runtime.sha(body) == expected, 'paired-root-review-refused')
     return json.loads(body)
 
@@ -512,7 +514,7 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, resul
     verified = _phase(runtime, _call(runtime, (*SENTINEL, '--verify-host-source', operation),
                       'paired-root-publisher-verify-refused', timeout=180),
                       'publisher-evidence-complete', {'schema', 'operationId', 'receiptSha256'})
-    receipt = _review(runtime, directory / 'receipt.json', verified['receiptSha256'])
+    receipt = _review(runtime, directory / 'receipt.json', verified['receiptSha256'], maximum=PUBLISHER_RECEIPT_MAX)
     runtime.require(verified['schema'] == receipt['schema'] == 'orbis.host-source-staged-receipt.v1'
                     and verified['operationId'] == receipt['operationId'] == operation
                     and receipt['policy'] == 'orbis.attested-staged-installer.v1'

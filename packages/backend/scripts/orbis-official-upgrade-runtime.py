@@ -2678,6 +2678,15 @@ def worker_failure_sites(supervision, operation):
     return sites[-20:]
 
 
+def readback_update_worker(operation, result):
+    result['otaWorkerState'] = ota_worker_state(operation)
+    try:
+        supervision = load('orbis-host-upgrade-supervision')
+        result['otaWorkerFailureSites'] = worker_failure_sites(supervision, operation)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        result['otaWorkerFailureSites'] = 'unavailable'
+
+
 def legacy_overlay_preflight(service, saved):
     """Read the exact installed preflight after a refusal, without reapplying."""
     stage = 'installation'
@@ -2752,6 +2761,11 @@ def failure_readback(environment, result):
         operation = job['id']
         if str(uuid.UUID(operation)) != operation:
             return
+        inspect_worker = phase in ('in-app-update-apply', 'legacy-in-app-bridge') or (
+            phase == 'guided-target' and result.get('error') == 'commit-interruption-not-observed'
+        )
+        if inspect_worker and job.get('worker'):
+            readback_update_worker(operation, result)
         update = service.UPDATE
         snapshot = Path('/var/lib/orbis/snapshots') / f'orbis-{target[0]}-{operation}'
         journal = service.read_private(update.journal_path(snapshot))
@@ -2799,13 +2813,6 @@ def failure_readback(environment, result):
                     'diagnostic-target-mismatch')
             phases, _ = component_journal(directory, operation, target_body)
             result['componentJournalPhases'] = list(phases)
-        inspect_worker = phase in ('in-app-update-apply', 'legacy-in-app-bridge') or (
-            phase == 'guided-target' and result.get('error') == 'commit-interruption-not-observed'
-        )
-        if inspect_worker and job.get('worker'):
-            result['otaWorkerState'] = ota_worker_state(operation)
-            supervision = load('orbis-host-upgrade-supervision')
-            result['otaWorkerFailureSites'] = worker_failure_sites(supervision, operation)
         if phase == 'checkpoint-recovery':
             result['reconciliationClaims'] = sum(bool(re.fullmatch(r'reconciliation-[a-f0-9]{32}\.json', name)) for name in names)
             supervision = load('orbis-host-upgrade-supervision')

@@ -12,6 +12,7 @@ PREDICATE = 'https://slsa.dev/provenance/v1'
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_BUNDLES = 10
 MANIFEST = 'qualified-release-manifest.json'
+MANIFESTS = {MANIFEST, 'release-manifest.json'}
 
 
 def select_bundle(response, expected, invocation):
@@ -40,25 +41,31 @@ def select_bundle(response, expected, invocation):
     return (json.dumps(selected[0], separators=(',', ':')) + '\n').encode()
 
 
-def acquire(runtime, root, gh, assets, pin, attempt):
+def fetch_bundle(runtime, gh, assets, pin, attempt):
     expected = [{'name': item['name'], 'digest': {'sha256': item['digest'].removeprefix('sha256:')}}
                 for item in assets]
-    manifest, = (item['digest']['sha256'] for item in expected if item['name'] == MANIFEST)
+    manifest, = (item['digest']['sha256'] for item in expected if item['name'] in MANIFESTS)
     run = pin[-1]
     runtime.require(type(attempt) is int and 0 < attempt < 10**9 and type(run) is int and run > 0
                     and len(expected) == 4 and re.fullmatch(r'[a-f0-9]{64}', manifest),
                     'paired-publisher-acquisition-refused')
     invocation = f'https://github.com/{runtime.REPO}/actions/runs/{run}/attempts/{attempt}'
     route = f'repos/{runtime.REPO}/attestations/sha256:{manifest}?per_page={MAX_BUNDLES}'
-    bundle = select_bundle(gh('api', route, limit=MAX_RESPONSE), expected, invocation)
+    return select_bundle(gh('api', route, limit=MAX_RESPONSE), expected, invocation)
+
+
+def acquire(runtime, root, gh, assets, pin, attempt):
+    runtime.require(sum(item['name'] == MANIFEST for item in assets) == 1, 'paired-publisher-manifest-refused')
+    bundle = fetch_bundle(runtime, gh, assets, pin, attempt)
     root.mkdir(mode=0o700)
     with (root / 'attestations.jsonl').open('xb') as output:
         os.fchmod(output.fileno(), 0o600)
         output.write(bundle)
-    scope = {'run': run, 'attempt': attempt, 'commit': pin[1], 'bundleSha256': runtime.sha(bundle)}
+    scope = {'run': pin[-1], 'attempt': attempt, 'commit': pin[1], 'bundleSha256': runtime.sha(bundle)}
     with (root / 'selection.json').open('x', encoding='ascii') as output:
         os.fchmod(output.fileno(), 0o600)
         json.dump(scope, output)
+    return bundle
 
 
 def copy_to_fixture(runtime, transport, root, destination, target):

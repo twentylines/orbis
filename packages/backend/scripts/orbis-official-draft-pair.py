@@ -212,10 +212,10 @@ def acquire(runtime, environment):
     sentinel_run = environment.get('DRAFT_SENTINEL_PACKAGE_RUN', '')
     require(not sentinel_run or (not public_target and re.fullmatch(r'[1-9][0-9]{0,19}', sentinel_run)),
             'sentinel-preview-draft-scope-refused')
-    paired_publisher = None
+    publisher_proof = runtime.load('orbis-official-paired-publisher', Path(__file__).parent)
+    transport = runtime.load('orbis-official-draft-transport', Path(__file__).parent)
     if case == LOCAL_RECOVERY_PAIRED:
-        paired_publisher = runtime.load('orbis-official-paired-publisher', Path(__file__).parent)
-        require(staged_target and sentinel_run == paired_publisher.SENTINEL_PACKAGE_RUN,
+        require(staged_target and sentinel_run == publisher_proof.SENTINEL_PACKAGE_RUN,
                 'paired-publisher-sentinel-preview-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     reader = runtime.load('orbis-release-check')
@@ -290,7 +290,6 @@ def acquire(runtime, environment):
                 and boot._render_installer('release', identity, closure['scripts/install-orbis.py']) == files['install-orbis.py'],
                 'draft-source-custody-refused')
         if index == 1 and sentinel_run:
-            transport = runtime.load('orbis-official-draft-transport', Path(__file__).parent)
             component = runtime.load('orbis-host-upgrade-target')
             pin = component.sentinel_identity(closure['scripts/orbis-sentinel-install.py'])['release']
             acquire_sentinel(runtime, transport, INPUT / 'sentinel', pin, sentinel_run, api_token=environment['GH_TOKEN'])
@@ -308,9 +307,19 @@ def acquire(runtime, environment):
                 'browser_download_url': f'https://github.com/{REPO}/releases/download/{tag}/{item["name"]}'}
                 for item in assets]}))
         pins.append((tag, selected_commit, digest, base, run))
-        if index == 1 and paired_publisher:
-            paired_publisher.acquire(runtime, INPUT / 'paired-publisher', gh, assets, pins[-1],
-                                     run_info['run_attempt'])
+        paired_bundle = None
+        if index == 1 and case == LOCAL_RECOVERY_PAIRED:
+            paired_bundle = publisher_proof.acquire(runtime, INPUT / 'paired-publisher', gh, assets, pins[-1],
+                                                    run_info['run_attempt'])
+        if boot.requires_release_publisher(tag) and not (public_target and index == 1):
+            # The isolated installer still verifies this detached signature and
+            # gets its trust roots independently. Do not give it acquisition credentials.
+            bundle = paired_bundle if paired_bundle is not None else publisher_proof.fetch_bundle(
+                runtime, gh, assets, pins[-1], run_info['run_attempt'])
+            body = json.dumps({'attestations': [{'bundle': json.loads(bundle)}]}, separators=(',', ':')).encode()
+            require(0 < len(body) <= transport.CORE_PUBLISHER_LIMIT, 'draft-core-publisher-response-refused')
+            with (directory / transport.CORE_PUBLISHER_RESPONSE).open('xb') as output:
+                output.write(body)
     # Keep the target off the replay map so the installed Core and Host must
     # resolve the real public release during the post-publication proof.
     (INPUT / 'tags.json').write_text(json.dumps([item[0] for item in (pins[:1] if public_target else pins)]))

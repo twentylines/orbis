@@ -255,7 +255,7 @@ class PairedRootTests(unittest.TestCase):
 
     def test_staged_source_carries_exact_detached_publisher_and_distinct_approval(self):
         raw = b'synthetic staged bundle'
-        copy_sha, plan_sha, receipt_sha = 'f' * 64, '1' * 64, '2' * 64
+        copy_sha = 'f' * 64
         operation = digest(root._encode([root.CASE, *self.target[1:3], self.target[4], '1', copy_sha, digest(raw)]))
         core = dict(zip(('tag', 'commit', 'digest'), self.target[:3]))
         inputs = {filename: key.encode() for key, (filename, _) in root.SELECTION.items()}
@@ -265,30 +265,52 @@ class PairedRootTests(unittest.TestCase):
         plan = {'schema': 'orbis.host-source-staged-plan.v1', 'operationId': operation, 'mode': 'release',
                 'root': str(self.runtime.ROOT), 'context': 'default', 'copyCustodySha256': copy_sha,
                 'staged': stage, 'core': core}
+        plan_body = root._encode(plan)
+        plan_sha = digest(plan_body)
         receipt = {'schema': 'orbis.host-source-staged-receipt.v1', 'policy': 'orbis.attested-staged-installer.v1',
-                   'operationId': operation, 'planSha256': plan_sha, 'staged': stage, 'associatedCore': core}
+                   'operationId': operation, 'planSha256': plan_sha, 'staged': stage, 'associatedCore': core,
+                   'manifest': {'gitSourceProof': 'A' * 44000}, 'copy': {
+                       'inventory': {f'orbis-host-fixture-{index}.py': 'a' * 64 for index in range(128)}},
+                   'producer': {'installation': {'files': {
+                       f'src/orbis_sentinel/fixture_{index}.py': {'bytes': 100, 'sha256': 'b' * 64}
+                       for index in range(88)}}}}
+        receipt_body = root._encode(receipt)
+        receipt_sha = digest(receipt_body)
+        self.assertGreater(len(receipt_body), 65536)
         canned = [
             {'phase': 'review-required', 'schema': plan['schema'], 'operationId': operation, 'planSha256': plan_sha},
             {'phase': 'publisher-evidence-complete', 'schema': receipt['schema'],
              'operationId': operation, 'receiptSha256': receipt_sha},
         ]
         facts = {}
+        records = {**inputs, 'plan.json': plan_body, 'receipt.json': receipt_body}
+
         def read(runtime, path, limit):
-            return raw if path == self.bundle else inputs[path.name]
+            body = raw if path == self.bundle else records[path.name]
+            runtime.require(len(body) <= limit, 'paired-root-record-refused')
+            return body
+
         with (patch.object(root, '_directory'), patch.object(root.os, 'close'),
-              patch.object(root, '_read', side_effect=read), patch.object(root, '_review', side_effect=[plan, receipt]),
+              patch.object(root, '_read', side_effect=read) as records_read,
               patch.object(root, '_review_process', return_value=(canned[0], 'accepted')) as review_command,
               patch.object(root, '_call', return_value=canned[1]) as verify_command, patch.object(root, '_approve') as approve):
             result = root._source(self.runtime, self.target, '1', self.bundle, self.selection, copy_sha, assets, facts)
+            self.assertEqual([(call.args[1].name, call.args[2]) for call in records_read.call_args_list[-2:]],
+                             [('plan.json', 65536), ('receipt.json', 1024 * 1024)])
+            for changed_body, expected in ((receipt_body + b' ', 'paired-root-review-refused'),
+                                           (receipt_body + b' ' * (1024 * 1024), 'paired-root-record-refused')):
+                records['receipt.json'] = changed_body
+                with self.subTest(expected=expected), self.assertRaisesRegex(Refused, expected):
+                    root._source(self.runtime, self.target, '1', self.bundle, self.selection, copy_sha, assets, {})
         self.assertEqual(result, {'operationId': operation, 'receiptSha256': receipt_sha})
         self.assertEqual(facts, {'localRecoveryPublisherInputCheck': 'verified',
                                  'localRecoveryPublisherReviewCommand': 'accepted'})
-        self.assertEqual(review_command.call_args.args[1], (
+        self.assertEqual(review_command.call_args_list[0].args[1], (
             *root.SENTINEL, '--review-staged-host-source', operation, '--installer-selection', str(self.selection),
             '--host-copy-sha256', copy_sha, '--staged-publisher-bundle', str(self.bundle),
             '--staged-publisher-run', '42', '--staged-publisher-attempt', '1'))
-        self.assertEqual(verify_command.call_args.args[1], (*root.SENTINEL, '--verify-host-source', operation))
-        self.assertEqual(approve.call_args.args[2], {'schema': 'orbis.host-source-staged-approval.v1',
+        self.assertEqual(verify_command.call_args_list[0].args[1], (*root.SENTINEL, '--verify-host-source', operation))
+        self.assertEqual(approve.call_args_list[0].args[2], {'schema': 'orbis.host-source-staged-approval.v1',
                                                      'operationId': operation, 'planSha256': plan_sha})
 
     def test_modified_selected_asset_never_enters_installed_review_command(self):
