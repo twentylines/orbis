@@ -21,11 +21,15 @@ LOCAL_RECOVERY_FRESH = 'local-recovery-install'
 LOCAL_RECOVERY_PAIRED = 'local-recovery-paired-install'
 DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
+INSTALLED_STATUS_CASES = ('installed-source-selection-status', 'installed-target-custody-status')
+STATUS_SOURCE = ('v0.9.14-beta.1', '47410408022', '94e5a91ef0cad7f5f3a9d461fe992b39ac9ea95c')
+STATUS_TARGET = ('v0.9.13', '46532154243', 'ef584121caf955d8efc83e6053bf9579c2bcb269')
+STATUS_SENTINEL_RUN = '47400776479'
 STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED, NIGHTLY_FRESH_RESTORE,
                 *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
                       NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED,
-                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
+                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES, *INSTALLED_STATUS_CASES)
 
 
 def selection(environment):
@@ -35,6 +39,10 @@ def selection(environment):
     bridge_run, target_run = (environment.get(f'DRAFT_{role}_RUN', '') for role in ('BRIDGE', 'TARGET'))
     case = environment.get('DRAFT_UPGRADE_CASE')
     staged = environment.get('DRAFT_STAGED_TARGET', 'false')
+    if case in INSTALLED_STATUS_CASES and (
+            (bridge_tag, bridge_run, commit) != STATUS_SOURCE or (target_tag, target_run) != STATUS_TARGET[:2]
+            or staged != 'false' or environment.get('DRAFT_SENTINEL_PACKAGE_RUN') != STATUS_SENTINEL_RUN):
+        raise ValueError('installed-status-publisher-scope-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?'
     if not (re.fullmatch(r'[a-f0-9]{40}', harness) and re.fullmatch(r'[a-f0-9]{40}', commit)
@@ -209,6 +217,7 @@ def acquire(runtime, environment):
     case = environment.get('DRAFT_UPGRADE_CASE')
     public_target = case in (runtime.PUBLIC_DISCOVERY_CASE, runtime.SAME_RUNTIME_PUBLIC)
     staged_target = environment.get('DRAFT_STAGED_TARGET') == 'true'
+    staged_source = case in INSTALLED_STATUS_CASES
     sentinel_run = environment.get('DRAFT_SENTINEL_PACKAGE_RUN', '')
     require(not sentinel_run or (not public_target and re.fullmatch(r'[1-9][0-9]{0,19}', sentinel_run)),
             'sentinel-preview-draft-scope-refused')
@@ -234,12 +243,15 @@ def acquire(runtime, environment):
         acquire_stable_readback(runtime, reader, gh)
     pins = []
     for index, (tag, base, run) in enumerate(drafts):
-        is_draft = not (public_target and index == 1 or same_runtime and index == 0)
+        published_same_runtime = same_runtime and index == (1 if staged_source else 0)
+        is_draft = not (public_target and index == 1 or published_same_runtime)
+        staged_asset = (staged_target and index == 1) or (staged_source and index == 0)
         run_info = json.loads(gh('api', f'repos/{REPO}/actions/runs/{run}'))
-        selected_commit = run_info.get('head_sha') if same_runtime and index == 0 else commit
+        selected_commit = run_info.get('head_sha') if published_same_runtime else commit
         require(type(selected_commit) is str and re.fullmatch(r'[a-f0-9]{40}', selected_commit),
                 'draft-publisher-commit-refused')
-        if same_runtime and index == 0:
+        if published_same_runtime:
+            require(not staged_source or selected_commit == STATUS_TARGET[2], 'installed-status-target-commit-refused')
             require(run_info.get('head_branch') == 'main' and run_info.get('head_repository', {}).get('full_name') == REPO,
                     'released-source-publisher-refused')
             history = subprocess.run(['/usr/bin/git', '-c', f'safe.directory={checkout}', 'merge-base',
@@ -251,7 +263,7 @@ def acquire(runtime, environment):
                 == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
         directory = INPUT / tag
         directory.mkdir()
-        if staged_target and index == 1:
+        if staged_asset:
             assets = acquire_staged_target(runtime, reader, gh, directory, tag, run_info, selected_commit, run)
         else:
             require(reader.git_tag_commit(tag) == selected_commit, 'draft-tag-commit-refused')
@@ -265,7 +277,7 @@ def acquire(runtime, environment):
             name = item['name']
             require(type(item['size']) is int and 0 < item['size'] <= limits[name]
                     and runtime.DIGEST.fullmatch(item['digest']), 'draft-asset-size-refused')
-        if not staged_target or index == 0:
+        if not staged_asset:
             acquire_tag_readback(runtime, reader, gh, directory, tag, selected_commit)
             gh('release', 'download', tag, '--repo', REPO, '--dir', str(directory),
                *(argument for name in sorted(limits) for argument in ('--pattern', name)))
@@ -290,7 +302,7 @@ def acquire(runtime, environment):
         require(custody['releaseManifestSha256'] == runtime.sha(files['release-manifest.json'])
                 and boot._render_installer('release', identity, closure['scripts/install-orbis.py']) == files['install-orbis.py'],
                 'draft-source-custody-refused')
-        if index == 1 and sentinel_run:
+        if index == (0 if staged_source else 1) and sentinel_run:
             component = runtime.load('orbis-host-upgrade-target')
             pin = component.sentinel_identity(closure['scripts/orbis-sentinel-install.py'])['release']
             if case == LOCAL_RECOVERY_PAIRED:
@@ -334,13 +346,16 @@ def pins(transport):
     directory = transport.private_directory(INPUT)
     pins = json.loads(transport.read(directory / 'pins.json', 4096))
     transport.require(type(pins) is list and len(pins) == len(drafts))
-    same_runtime = os.environ.get('DRAFT_UPGRADE_CASE') in SAME_RUNTIME_CASES
+    case = os.environ.get('DRAFT_UPGRADE_CASE')
+    same_runtime = case in SAME_RUNTIME_CASES
     for index, (item, (tag, base, run)) in enumerate(zip(pins, drafts, strict=True)):
         transport.require(type(item) is list and len(item) == 5 and item[0] == tag
                           and item[3:] == [base, run] and type(item[2]) is str
                           and re.fullmatch(r'sha256:[a-f0-9]{64}', item[2]))
         source = item[1]
-        if same_runtime and index == 0:
+        if case in INSTALLED_STATUS_CASES and index == 1:
+            transport.require(source == STATUS_TARGET[2])
+        elif same_runtime and case not in INSTALLED_STATUS_CASES and index == 0:
             transport.require(type(source) is str and re.fullmatch(r'[a-f0-9]{40}', source) and source != commit)
         else:
             transport.require(source == commit)

@@ -75,6 +75,8 @@ DOCKER = ['/usr/bin/docker', '--context', 'default']
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8', 'TMPDIR': str(WORK / 'tmp')}
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 DRAFT_PRE_EFFECT = {'source-selection-recovery': 'source-selection', 'target-custody-recovery': 'target-custody'}
+INSTALLED_STATUS_PRE_EFFECT = {'installed-source-selection-status': 'source-selection',
+                               'installed-target-custody-status': 'target-custody'}
 PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
@@ -90,7 +92,7 @@ UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES,
                       LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED,
-                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
+                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES, *INSTALLED_STATUS_PRE_EFFECT)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -1988,11 +1990,14 @@ def fixture(environment, result, resources):
             'installed-cli-test-mode-refused')
     require(not committed_fault or predecessor[1] == target[1] and predecessor[2] != target[2],
             'commit-interruption-release-pair-refused')
-    pre_effect = DRAFT_PRE_EFFECT.get(draft_case, environment.get('PRE_EFFECT_RECOVERY', 'none'))
+    status_pre_effect = draft_case in INSTALLED_STATUS_PRE_EFFECT
+    pre_effect = (INSTALLED_STATUS_PRE_EFFECT[draft_case] if status_pre_effect else
+                  DRAFT_PRE_EFFECT.get(draft_case, environment.get('PRE_EFFECT_RECOVERY', 'none')))
     require(pre_effect in ('none', 'source-selection', 'target-custody')
             and (pre_effect == 'none' or (
                 not bridge and fault == 'false' and not committed_fault and installed_cli == 'false'
-                and (draft_case in DRAFT_PRE_EFFECT or (predecessor[0], target[0]) == ('v0.9.2-beta.10', 'v0.9.2-beta.11'))
+                and (status_pre_effect or draft_case in DRAFT_PRE_EFFECT
+                     or (predecessor[0], target[0]) == ('v0.9.2-beta.10', 'v0.9.2-beta.11'))
             )), 'pre-effect-test-mode-refused')
     ota = environment.get('OTA_DELIVERY', 'installer')
     require(ota in ('installer', 'in-app', 'legacy-discovery') and (ota == 'installer' or (
@@ -2074,6 +2079,8 @@ def fixture(environment, result, resources):
     modules = [load(name) for name in ('orbis-release-check', 'install-orbis', 'orbis-host-upgrade-launcher')]
     source, candidate = [publisher(pin, *modules, environment.get('GITHUB_TOKEN'), staged_draft=bool(draft_case))
                          for pin in (predecessor, target)]
+    if status_pre_effect:
+        result['draftStagedSource'] = True
     if initial == STABLE:
         bootstrap = publisher(STABLE, *modules, environment.get('GITHUB_TOKEN'))
     else:
@@ -2298,6 +2305,43 @@ def fixture(environment, result, resources):
         result['snapshotEstimateBytes'] = checkpoint_limit()
     result['phase'] = 'guided-target'
     fence('apply-intent', target)
+    if status_pre_effect:
+        rehearsal = load('orbis-official-pre-effect', Path(__file__).parent)
+        helper = load('orbis-official-in-app-ota', Path(__file__).parent)
+        policy = load('orbis-release-policy', HOST)
+        require(predecessor[3] == target[3] == '4.12.0'
+                and policy.is_stable_release_tag(target[0])
+                and policy.downgrade_allowed_on_channel(target[0], predecessor[0], 'nightly'),
+                'installed-status-release-policy-refused')
+        runtime = sys.modules[__name__]
+        result['phase'] = 'installed-pre-effect-status'
+        generation = rehearsal.installed_generation(runtime, predecessor, signed_files=source[2])
+        cookie = session('login', credential)
+        try:
+            helper.select_nightly(runtime, cookie)
+            with observe_progress(target[0], result):
+                with rehearsal.interrupt(runtime, predecessor, target, pre_effect, result, backup_policy='none',
+                                         acknowledged_start=True):
+                    operation = helper.accept(runtime, cookie, predecessor, target, reviewed_downgrade=True)
+                    deadline = time.monotonic() + 60
+                    while not result.get('preEffectInterruption', {}).get('sent'):
+                        require(not result.get('preEffectObserverRefused') and time.monotonic() < deadline,
+                                'installed-status-interruption-not-observed')
+                        # Stay on the protected job file until the first explicit Status trigger.
+                        accepted = load('orbis-host-service').read_private(STATE / 'job.json')
+                        require(accepted is not None and accepted.get('id') == operation and accepted.get('state') == 'running',
+                                'installed-status-accepted-job-changed')
+                        time.sleep(0.1)
+                rehearsal.verify_installed_status(runtime, predecessor, target, result, credential, identity,
+                                                  original, proxy, generation, source[2], operation=operation)
+        finally:
+            http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        progress = result['targetProgress']
+        require(progress['boundSamples'] > 0 and progress['operations'] == [operation],
+                'installed-status-progress-operation-refused')
+        progress['boundToTerminalOperation'] = True
+        result.update(source=predecessor[0], target=target[0], targetCommit=target[1], targetDigest=target[2], passed=True)
+        return
     if pre_effect != 'none':
         rehearsal = load('orbis-official-pre-effect', Path(__file__).parent)
         runtime = sys.modules[__name__]

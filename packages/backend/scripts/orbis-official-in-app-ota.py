@@ -62,8 +62,13 @@ def review(runtime, cookie, source, target, *, supported=True, manifest_asset='r
     runtime.require(response.get('hostUpdateSupported') is supported, 'ota-displayed-release-support-mismatch')
 
 
-def accept(runtime, cookie, source, target, *, return_to_stable=False):
-    endpoint = HOST + ('/channel/stable' if return_to_stable else '')
+def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_downgrade=False):
+    runtime.require(not (return_to_stable and reviewed_downgrade), 'ota-review-mode-invalid')
+    endpoint = HOST
+    if return_to_stable:
+        endpoint += '/channel/stable'
+    elif reviewed_downgrade:
+        endpoint += '/downgrade'
     review_body = {} if return_to_stable else {'tag': target[0]}
     plan, _ = runtime.http('POST', endpoint + '/plan', body=review_body, cookie=cookie, timeout=60)
     valid_id = isinstance(plan, dict) and isinstance(plan.get('planId'), str)
@@ -76,6 +81,10 @@ def accept(runtime, cookie, source, target, *, return_to_stable=False):
     if return_to_stable:
         runtime.require(plan.get('returnToStable') is True and plan.get('operation') == 'update',
                         'ota-stable-transition-invalid')
+    if reviewed_downgrade:
+        runtime.require(plan.get('returnToStable') is False and plan.get('operation') == 'downgrade'
+                        and plan.get('forced') is False and plan.get('backupPolicy') == 'none',
+                        'ota-nightly-downgrade-review-invalid')
     if source[3] != target[3]:
         runtime.require(plan.get('backupPolicy') == 'automatic', 'ota-cross-base-checkpoint-missing')
     # A lost reply is never retried. The protected job must settle under this exact ID.
