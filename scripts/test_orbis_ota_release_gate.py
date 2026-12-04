@@ -1545,6 +1545,36 @@ class DraftSentinelReplayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.transport.sentinel_asset_name({**self.pin, "version": "../package"})
 
+    def test_rate_limited_public_sentinel_metadata_retries_without_forwarding_credential(self):
+        url = "https://api.github.com/repos/twentylines/orbis-sentinel/actions/runs/20"
+        rejected = HTTPError(url, 403, "fixture rate limit", {}, BytesIO())
+        publisher = self.publisher(path=".github/workflows/unrelated.yml")
+
+        def open_request(request, timeout):
+            self.assertEqual((request.full_url, timeout), (url, 25))
+            if request.get_header("Authorization") is None:
+                raise rejected
+            self.assertEqual(request.unredirected_hdrs["Authorization"], "Bearer fixture")
+            self.assertNotIn("Authorization", request.headers)
+            return self.response(publisher)
+
+        with patch.object(self.pair, "urlopen", side_effect=open_request) as provider, \
+                patch.object(self.pair.subprocess, "run") as command, \
+                self.assertRaisesRegex(runtime.Refused, "sentinel-preview-publisher-refused"):
+            self.pair.acquire_sentinel(runtime, self.transport, self.root, self.pin, "20", api_token="fixture")
+        self.assertEqual(provider.call_count, 2)
+        command.assert_not_called()
+        self.assertFalse(self.root.exists())
+
+    def test_sentinel_metadata_keeps_other_provider_failures_terminal(self):
+        url = "https://api.github.com/repos/twentylines/orbis-sentinel/actions/runs/20"
+        rejected = HTTPError(url, 404, "fixture missing", {}, BytesIO())
+        with patch.object(self.pair, "urlopen", side_effect=rejected) as provider, self.assertRaises(HTTPError):
+            self.pair.acquire_sentinel(runtime, self.transport, self.root, self.pin, "20", api_token="fixture")
+        rejected.close()
+        provider.assert_called_once()
+        self.assertFalse(self.root.exists())
+
     def test_wrong_package_workflow_cannot_provide_draft_bytes(self):
         publisher = self.publisher(path=".github/workflows/unrelated.yml")
         with patch.object(self.pair, "urlopen", return_value=self.response(publisher)), \

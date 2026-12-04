@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -102,7 +103,7 @@ def acquire_stable_readback(runtime, reader, gh):
     runtime.require(tree.get('sha') == tree_sha and tree.get('truncated') is False, 'stable-tree-readback-refused')
 
 
-def acquire_sentinel(runtime, transport, root, pin, run):
+def acquire_sentinel(runtime, transport, root, pin, run, *, api_token=None):
     """Rebuild the pinned bytes and retain the public attestation for draft-only replay."""
     require = runtime.require
     asset = transport.sentinel_asset_name(pin)
@@ -110,7 +111,17 @@ def acquire_sentinel(runtime, transport, root, pin, run):
     api = f'https://api.github.com/repos/{repo}'
 
     def read_json(url, limit):
-        with urlopen(Request(url, headers={'Accept': 'application/vnd.github+json'}), timeout=25) as response:
+        request = Request(url, headers={'Accept': 'application/vnd.github+json'})
+        try:
+            response = urlopen(request, timeout=25)
+        except HTTPError as error:
+            if not api_token or error.code not in (403, 429):
+                raise
+            error.close()
+            # Limit the repository credential to this original GitHub API request.
+            request.add_unredirected_header('Authorization', 'Bearer ' + api_token)
+            response = urlopen(request, timeout=25)
+        with response:
             data = response.read(limit + 1)
             require(len(data) <= limit, 'sentinel-preview-response-too-large')
             return json.loads(data)
@@ -272,7 +283,7 @@ def acquire(runtime, environment):
             transport = runtime.load('orbis-official-draft-transport', Path(__file__).parent)
             component = runtime.load('orbis-host-upgrade-target')
             pin = component.sentinel_identity(closure['scripts/orbis-sentinel-install.py'])['release']
-            acquire_sentinel(runtime, transport, INPUT / 'sentinel', pin, sentinel_run)
+            acquire_sentinel(runtime, transport, INPUT / 'sentinel', pin, sentinel_run, api_token=environment['GH_TOKEN'])
         digest = manifest['digest']
         token = reader.read_json(f'{reader.GHCR}/token?scope=repository:{REPO}:pull&service=ghcr.io', 16384)['token']
         body, headers = reader.read_url(f'{reader.GHCR}/v2/{REPO}/manifests/{digest}', 1024 * 1024,
