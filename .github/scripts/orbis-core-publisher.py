@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -10,12 +11,16 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from importlib.util import module_from_spec, spec_from_file_location
 
 SPEC = spec_from_file_location('orbis_core_attestation', Path(__file__).resolve().parents[2] / 'scripts' / 'orbis-release-policy.py')
 POLICY = module_from_spec(SPEC)
 SPEC.loader.exec_module(POLICY)
+STAGED_MANIFEST = 'qualified-release-manifest.json'
+STAGED_LIMITS = {STAGED_MANIFEST: 16384, 'install-orbis.py': 1024 * 1024,
+                 'orbis-installer-manifest.json': 65536, 'orbis-installer.tar.gz': 64 * 1024 * 1024}
 
 
 def identity(details):
@@ -74,6 +79,53 @@ def verify_published(manifest, expected, commit, run, publication):
             continue
         return
     raise ValueError('No valid attestation covers the qualified Core publisher and assets.')
+
+
+def rehearsal_assets(fetch, directory, commit, run, publication):
+    """Acquire the four attested installer files from one rehearsal publisher."""
+    repository = POLICY.REPOSITORY
+    attempt = publication.get('run_attempt')
+    if (type(attempt) is not int or not 0 < attempt < 10**9 or publication.get('id') != run
+            or publication.get('head_branch') != 'main' or publication.get('head_sha') != commit
+            or publication.get('head_repository', {}).get('full_name') != repository):
+        raise ValueError('staged-publisher-scope-refused')
+    name = f'orbis-signed-rehearsal-{run}-{attempt}'
+    listing = json.loads(fetch(f'repos/{repository}/actions/runs/{run}/artifacts?name={name}', 65536))
+    artifacts = listing['artifacts']
+    if listing.get('total_count') != 1 or len(artifacts) != 1:
+        raise ValueError('staged-artifact-count-refused')
+    artifact, = artifacts
+    identifier, length = artifact.get('id'), artifact.get('size_in_bytes')
+    owner = artifact.get('workflow_run', {})
+    maximum = sum(STAGED_LIMITS.values()) + 65536
+    if (artifact.get('name') != name or artifact.get('expired') is not False
+            or type(identifier) is not int or identifier <= 0 or type(length) is not int or not 0 < length <= maximum
+            or owner.get('id') != run or owner.get('head_sha') != commit or owner.get('head_branch') != 'main'
+            or not owner.get('head_repository_id') == owner.get('repository_id') == publication['head_repository']['id']):
+        raise ValueError('staged-artifact-identity-refused')
+    archive = fetch(f'repos/{repository}/actions/artifacts/{identifier}/zip', length)
+    if len(archive) != length or artifact.get('digest') != 'sha256:' + hashlib.sha256(archive).hexdigest():
+        raise ValueError('staged-artifact-digest-refused')
+    assets = []
+    with ZipFile(BytesIO(archive)) as package:
+        entries = package.infolist()
+        if len(entries) != len(STAGED_LIMITS) or {entry.filename for entry in entries} != STAGED_LIMITS.keys():
+            raise ValueError('staged-artifact-members-refused')
+        for entry in entries:
+            filename = entry.filename
+            if stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG) or not 0 < entry.file_size <= STAGED_LIMITS[filename]:
+                raise ValueError('staged-artifact-file-refused')
+            body = package.read(entry)
+            if len(body) != entry.file_size:
+                raise ValueError('staged-artifact-size-refused')
+            with (directory / filename).open('xb') as output:
+                output.write(body)
+            assets.append({'name': filename, 'size': len(body), 'digest': 'sha256:' + hashlib.sha256(body).hexdigest()})
+    expected = subjects(directory)
+    verify_published(directory / STAGED_MANIFEST, expected, commit, str(run), publication)
+    if subjects(directory) != expected:
+        raise ValueError('staged-verified-assets-changed')
+    return assets
 
 
 def main():

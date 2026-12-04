@@ -723,6 +723,62 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             gate.chosen_pair({gate.SAME_RUNTIME: 700}, None, Path("."))
         download.assert_not_called()
 
+    def test_staged_receipts_cannot_substitute_for_the_public_discovery_receipt(self):
+        receipt = seal(gate.SAME_RUNTIME)
+        state = {"run_attempt": 1}
+        with (patch.object(gate, "workflow", return_value=state),
+              patch.object(gate, "receipt_artifact", return_value=receipt) as read):
+            gate.download_receipt(700, gate.SAME_RUNTIME, Path("."))
+            read.assert_called_once_with(700, state, Path("."), allow_staged=True)
+            with self.assertRaises(gate.Refused):
+                gate.download_receipt(700, gate.SAME_RUNTIME_PUBLIC, Path("."))
+            read.assert_called_with(700, state, Path("."), allow_staged=False)
+
+    def test_staged_draft_preparation_only_outputs_the_exact_rehearsed_image(self):
+        tag = "v0.9.14-beta.1"
+        environment = {"GITHUB_REPOSITORY": gate.REPO, "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SOURCE}
+        env = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": tag}
+        pair = seal(gate.SAME_RUNTIME, env=env)
+        selected = pair["target"]
+        runs = {case: run for run, case in enumerate(sorted(gate.SAME_RUNTIME_REQUIRED), 700)}
+        manifest = "qualified-release-manifest.json"
+        identity = {"tag": tag, "commit": SOURCE, "digest": selected["digest"],
+                    "image": f"ghcr.io/{gate.REPO}", "runtipiCompatibility": "4.12.0"}
+        for changed in (None, "files", "manifest"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as folder:
+                work = Path(folder)
+                assets, output = work / "assets", work / "output"
+
+                def fetch_assets(_fetch, selected_path, commit, run, _publication):
+                    self.assertEqual((selected_path, commit, run), (assets, SOURCE, selected["publisher"]))
+                    data = {**identity, "digest": "sha256:" + "6" * 64} if changed == "manifest" else identity
+                    (assets / manifest).write_text(json.dumps(data))
+                    return [{"name": name, "digest": ("sha256:" + "c" * 64
+                                                      if changed == "files" and name == "install-orbis.py" else digest)}
+                            for name, digest in selected["assets"].items()]
+
+                publisher = Mock(STAGED_MANIFEST=manifest)
+                publisher.rehearsal_assets.side_effect = fetch_assets
+                reader = Mock()
+                reader.PLAN.validate_manifest.side_effect = lambda data: data
+                reader.PLAN.POLICY.version_order.return_value = -1
+                with (patch.dict(os.environ, environment),
+                      patch.object(gate, "download_receipt", side_effect=lambda _run, case, _work: seal(case, env=env)),
+                      patch.object(gate, "load_script", return_value=reader),
+                      patch.object(gate, "load_publisher", return_value=publisher),
+                      patch.object(gate, "run", return_value=(SOURCE + "\n").encode()), patch.object(gate, "release") as stable,
+                      patch.object(gate, "workflow", return_value={"head_sha": SOURCE}),
+                      patch.object(gate, "gh") as gh):
+                    if changed:
+                        with self.assertRaisesRegex(gate.Refused, "differ"):
+                            gate.prepare_staged_draft(runs, tag, SOURCE, assets, output, work)
+                        self.assertFalse(output.exists())
+                    else:
+                        gate.prepare_staged_draft(runs, tag, SOURCE, assets, output, work)
+                        self.assertEqual(output.read_text(), f"digest={selected['digest']}\n")
+                        stable.assert_called_once_with(pair["bridge"], pair["sourceCommit"], "4.12.0", False, work / "bridge", reader)
+                    gh.assert_not_called()
+
     def test_stable_qualification_requires_fresh_installs_and_public_channel_readback(self):
         env = dict(ENV, DRAFT_TARGET_TAG="v0.9.3")
         runs = {case: run for run, case in enumerate(sorted(gate.STABLE_REQUIRED), 700)}
@@ -1351,7 +1407,7 @@ class DraftSentinelReplayTest(unittest.TestCase):
         run, attempt, artifact_id = 21, 2, 39
         tag = "v0.9.14-beta.1"
         names = set(runtime.ASSETS) - {runtime.CORE_MANIFEST} | {runtime.QUALIFIED_CORE_MANIFEST}
-        publication = {"id": run, "run_attempt": attempt, "head_branch": "main",
+        publication = {"id": run, "run_attempt": attempt, "head_branch": "main", "head_sha": SOURCE,
                        "head_repository": {"id": 11, "full_name": runtime.REPO}}
         reader = runtime.load("orbis-release-check")
         publisher = runtime.load("orbis-core-publisher", runtime.SCRIPTS.parent / ".github" / "scripts")

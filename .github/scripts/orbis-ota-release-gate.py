@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from zipfile import BadZipFile
 
 from importlib.util import module_from_spec, spec_from_file_location
 
@@ -330,25 +331,34 @@ def workflow(run_id, path):
     return state
 
 
-def receipt_artifact(run_id, state, work):
-    artifact_name = f"orbis-ota-rehearsal-{run_id}-{state['run_attempt']}"
+def receipt_artifact(run_id, state, work, *, allow_staged=False):
+    suffix = f"rehearsal-{run_id}-{state['run_attempt']}"
+    published_name = "orbis-ota-" + suffix
+    staged_name = "orbis-ota-staged-" + suffix
+    names = {published_name, staged_name} if allow_staged else {published_name}
     assets = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"))["artifacts"]
-    found = [item for item in assets if item["name"] == artifact_name]
+    found = [item for item in assets if item["name"] in names]
     need(
         len(found) == 1 and found[0]["expired"] is False and 0 < found[0]["size_in_bytes"] <= 4096,
         "The exact successful rehearsal has no valid receipt.",
     )
+    artifact_name = found[0]["name"]
     directory = work / str(run_id)
     directory.mkdir()
     gh("run", "download", str(run_id), "--repo", REPO, "--name", artifact_name, "--dir", str(directory))
     body = directory / "rehearsal.json"
     need(list(directory.iterdir()) == [body] and 0 < body.stat().st_size <= 4096, "Unexpected rehearsal artifact.")
-    return json.loads(body.read_bytes())
+    receipt = json.loads(body.read_bytes())
+    if artifact_name == staged_name:
+        tag = receipt["target"]["tag"]
+        need(TAG.fullmatch(tag) and "-beta." in tag, "Staged receipts require a beta target.")
+    return receipt
 
 
 def download_receipt(run_id, case, work):
     state = workflow(run_id, REHEARSAL_WORKFLOW)
-    return validate_receipt(receipt_artifact(run_id, state, work), case)
+    # Promotion still verifies the Git tag, hosted release assets and their attestation.
+    return validate_receipt(receipt_artifact(run_id, state, work, allow_staged=case in SAME_RUNTIME_REQUIRED), case)
 
 
 def download_stock_receipt(run_id, case, work, pair):
@@ -435,6 +445,13 @@ def load_script(name):
     return module
 
 
+def load_publisher():
+    spec = spec_from_file_location("orbis_core_publisher", Path(__file__).with_name("orbis-core-publisher.py"))
+    verifier = module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    return verifier
+
+
 def verify_next_beta_publication(tag):
     metadata = load_script("orbis-release-metadata")
     pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
@@ -479,10 +496,7 @@ def release(identity, commit, base, expected_draft, directory, reader, *, requir
         "The release manifest does not match the installed rehearsals.",
     )
     if require_attestation:
-        publisher = Path(__file__).with_name("orbis-core-publisher.py")
-        spec = spec_from_file_location("orbis_core_publisher", publisher)
-        verifier = module_from_spec(spec)
-        spec.loader.exec_module(verifier)
+        verifier = load_publisher()
         expected = {name: {"sha256": digest.removeprefix("sha256:")} for name, digest in identity["assets"].items()}
         try:
             verifier.verify_published(path, expected, commit, str(identity["publisher"]), publication)
@@ -494,6 +508,45 @@ def release(identity, commit, base, expected_draft, directory, reader, *, requir
              == (commit, f"ghcr.io/{REPO}@{identity['digest']}", base, value.get("installationProtocol")),
              "Public release readback does not match qualification.")
     return draft
+
+
+def prepare_staged_draft(case_runs, tag, commit, assets, output, work):
+    need(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main"
+         and os.environ.get("GITHUB_SHA") == commit and SHA.fullmatch(commit)
+         and TAG.fullmatch(tag) and "-beta." in tag,
+         "Staged beta attachment requires the exact release source on main.")
+    need(isinstance(case_runs, dict) and case_runs.keys() == SAME_RUNTIME_REQUIRED,
+         "Use one passing staged upgrade rehearsal for each supported architecture.")
+    need(run("git", "rev-parse", "HEAD").decode().strip() == commit, "The release checkout changed.")
+    pair = chosen_pair(case_runs, None, work)
+    target = pair["target"]
+    need(pair["commit"] == commit and target["tag"] == tag,
+         "The upgrade rehearsals selected another source or version.")
+    reader = load_script("orbis-release-check")
+    run("git", "merge-base", "--is-ancestor", pair["sourceCommit"], commit)
+    release(pair["bridge"], pair["sourceCommit"], "4.12.0", False, work / "bridge", reader)
+    need(reader.PLAN.POLICY.version_order(pair["bridge"]["tag"], tag) == -1,
+         "The staged beta must follow its verified predecessor.")
+
+    publication = workflow(target["publisher"], PUBLISH_WORKFLOW)
+    need(publication["head_sha"] == commit, "The signed staging publisher used another source.")
+    publisher = load_publisher()
+    assets.mkdir(mode=0o700)
+
+    def fetch(route, limit):
+        body = gh("api", route)
+        need(len(body) <= limit, "The signed artifact exceeded its allowed size.")
+        return body
+
+    received = publisher.rehearsal_assets(fetch, assets, commit, target["publisher"], publication)
+    need({item["name"]: item["digest"] for item in received} == target["assets"],
+         "The signed staging files differ from the installed rehearsal receipts.")
+    manifest = reader.PLAN.validate_manifest(json.loads((assets / publisher.STAGED_MANIFEST).read_bytes()))
+    need((manifest["tag"], manifest["commit"], manifest["digest"], manifest["image"], manifest["runtipiCompatibility"])
+         == (tag, commit, target["digest"], f"ghcr.io/{REPO}", "4.12.0"),
+         "The signed Core manifest differs from the installed rehearsal receipts.")
+    with output.open("a") as stream:
+        stream.write(f"digest={target['digest']}\n")
 
 
 def promote(case_runs, public_run, output, directory, installer_approval=None):
@@ -561,6 +614,12 @@ def main():
     dispatch.add_argument("--public-run", type=int)
     dispatch.add_argument("--output", type=Path, required=True)
     dispatch.add_argument("--installer-approval", type=Path)
+    staged = modes.add_parser("prepare-staged-draft")
+    staged.add_argument("--case-runs", required=True)
+    staged.add_argument("--tag", required=True)
+    staged.add_argument("--commit", required=True)
+    staged.add_argument("--assets", type=Path, required=True)
+    staged.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.mode == "seal":
         approval = rehearsal_receipt(json.loads(args.result.read_bytes()), os.environ)
@@ -568,7 +627,10 @@ def main():
             json.dump(approval, output, sort_keys=True)
     else:
         with tempfile.TemporaryDirectory(prefix=".orbis-ota-rollout-", dir=Path.cwd()) as work:
-            promote(json.loads(args.case_runs), args.public_run, args.output, Path(work), args.installer_approval)
+            if args.mode == "prepare-staged-draft":
+                prepare_staged_draft(json.loads(args.case_runs), args.tag, args.commit, args.assets, args.output, Path(work))
+            else:
+                promote(json.loads(args.case_runs), args.public_run, args.output, Path(work), args.installer_approval)
 
 
 if __name__ == "__main__":
@@ -576,5 +638,5 @@ if __name__ == "__main__":
         main()
     except Refused as exc:
         raise SystemExit(str(exc)) from None
-    except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+    except (KeyError, OSError, ValueError, TypeError, BadZipFile, subprocess.SubprocessError) as exc:
         raise SystemExit(f"OTA release verification refused ({type(exc).__name__}).") from None

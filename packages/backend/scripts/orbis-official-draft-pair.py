@@ -1,18 +1,15 @@
 """Acquire and authenticate the two draft candidates for a disposable rehearsal."""
 
 from base64 import b64decode
-from io import BytesIO
 import json
 import os
 from pathlib import Path
 import pwd
 import re
-import stat
 import subprocess
 import sys
 import tempfile
 from urllib.request import Request, urlopen
-from zipfile import ZipFile
 
 
 INPUT = Path('/run/orbis-official-draft-input')
@@ -51,45 +48,12 @@ def selection(environment):
 
 def acquire_staged_target(runtime, reader, gh, directory, tag, publication, commit, run):
     require = runtime.require
-    attempt = publication.get('run_attempt')
-    require(type(attempt) is int and 0 < attempt < 10**9
-            and publication.get('id') == run and publication.get('head_branch') == 'main'
-            and publication.get('head_repository', {}).get('full_name') == REPO, 'staged-publisher-scope-refused')
-    name = f'orbis-signed-rehearsal-{run}-{attempt}'
-    reply = json.loads(gh('api', f'repos/{REPO}/actions/runs/{run}/artifacts?name={name}', limit=65536))
-    artifacts = reply['artifacts']
-    require(reply.get('total_count') == len(artifacts) == 1, 'staged-artifact-count-refused')
-    artifact, = artifacts
-    identifier, length = artifact.get('id'), artifact.get('size_in_bytes')
-    owner = artifact.get('workflow_run', {})
-    limits = dict(runtime.ASSETS)
-    limits[runtime.QUALIFIED_CORE_MANIFEST] = limits.pop(runtime.CORE_MANIFEST)
-    maximum = sum(limits.values()) + 65536
-    require(artifact.get('name') == name and artifact.get('expired') is False
-            and type(identifier) is int and identifier > 0 and type(length) is int and 0 < length <= maximum
-            and owner.get('id') == run and owner.get('head_sha') == commit and owner.get('head_branch') == 'main'
-            and owner.get('head_repository_id') == owner.get('repository_id') == publication['head_repository']['id'],
-            'staged-artifact-identity-refused')
-    archive = gh('api', f'repos/{REPO}/actions/artifacts/{identifier}/zip', limit=length)
-    require(len(archive) == length and artifact.get('digest') == 'sha256:' + runtime.sha(archive),
-            'staged-artifact-digest-refused')
-    assets = []
-    with ZipFile(BytesIO(archive)) as package:
-        entries = package.infolist()
-        require(len(entries) == len(limits) and {entry.filename for entry in entries} == limits.keys(),
-                'staged-artifact-members-refused')
-        for entry in entries:
-            filename = entry.filename
-            require(stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
-                    and 0 < entry.file_size <= limits[filename], 'staged-artifact-file-refused')
-            body = package.read(entry)
-            require(len(body) == entry.file_size, 'staged-artifact-size-refused')
-            (directory / filename).write_bytes(body)
-            assets.append({'name': filename, 'size': len(body), 'digest': 'sha256:' + runtime.sha(body)})
     publisher = runtime.load('orbis-core-publisher', runtime.SCRIPTS.parent / '.github' / 'scripts')
-    expected = publisher.subjects(directory)
-    publisher.verify_published(directory / runtime.QUALIFIED_CORE_MANIFEST, expected, commit, str(run), publication)
-    require(publisher.subjects(directory) == expected, 'staged-verified-assets-changed')
+
+    def fetch(route, limit):
+        return gh('api', route, limit=limit)
+
+    assets = publisher.rehearsal_assets(fetch, directory, commit, run, publication)
     # The test-only API replay presents the attested installation source as a
     # release. Its fixture ref never goes to GitHub or the installed product.
     ref = {'ref': 'refs/tags/' + tag, 'object': {'type': 'commit', 'sha': commit}}

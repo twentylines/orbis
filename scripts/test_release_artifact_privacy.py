@@ -970,6 +970,37 @@ class ArtifactTests(unittest.TestCase):
                      'Create an unpublished update candidate', 'Verify the GitHub candidate is a draft'):
             self.assertIn(f'- name: {step}\n        if: ${{{{ !inputs.rehearsal_only }}}}', workflow)
 
+    def test_rehearsed_manifest_preserves_signed_bytes_and_checks_the_current_watermark(self):
+        repository = Path(__file__).resolve().parent.parent
+        workflow = (repository / '.github/workflows/release.yml').read_text()
+        step = workflow.index('      - name: Record immutable image and release notes')
+        start = workflow.index('          reviewed=', step)
+        end = workflow.index('\n\n      - name: Package the source-bound installer', start)
+        script = 'python3() { printf "%s\\n" "fixture fingerprint"; }\n' + workflow[start:end]
+        tools = self.root / 'scripts'
+        tools.mkdir()
+        (tools / 'release-manifest.jq').write_bytes((repository / 'scripts/release-manifest.jq').read_bytes())
+        work = self.root / 'release'
+        work.mkdir()
+        digest = 'sha256:' + '1' * 64
+        environment = {**os.environ, 'RELEASE_DIR': str(work), 'IMAGE': 'ghcr.io/twentylines/orbis',
+                       'RELEASE_TAG': TAG, 'RELEASE_SHA': COMMIT, 'IMAGE_DIGEST': digest,
+                       'RUNTIPI_COMPATIBILITY': '4.12.0', 'UPDATE_PRIORITY': 'normal',
+                       'CRITICAL_THROUGH': '', 'CRITICAL_FIXES': '[]'}
+
+        def run(staged, **values):
+            return subprocess.run(['/bin/bash', '--noprofile', '--norc', '-eu', '-c', script], cwd=self.root,
+                                  env={**environment, 'STAGED_DIGEST': staged, **values}, capture_output=True)
+
+        self.assertEqual(run('').returncode, 0)
+        manifest = self.root / 'release-manifest.json'
+        original = manifest.read_bytes() + b'\n'
+        manifest.write_bytes(original)
+        self.assertEqual(run(digest).returncode, 0)
+        self.assertEqual(manifest.read_bytes(), original)
+        self.assertNotEqual(run(digest, UPDATE_PRIORITY='critical').returncode, 0)
+        self.assertEqual(manifest.read_bytes(), original)
+
 
 if __name__ == '__main__':
     unittest.main()
