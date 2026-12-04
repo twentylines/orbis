@@ -55,7 +55,8 @@ class ArtifactTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.oci = self.root / 'image.tar'
 
-    def image(self, layers=None, platforms=('amd64', 'arm64'), env=None, attestation=True, extra=None, changed_label=False, bases=None):
+    def image(self, layers=None, platforms=('amd64', 'arm64'), env=None, attestation=True, extra=None, changed_label=False,
+              bases=None, recovery_protocols=None):
         blobs = {}
 
         def blob(data, media):
@@ -71,6 +72,9 @@ class ArtifactTests(unittest.TestCase):
             }}}
             if bases and arch in bases:
                 config['config']['Labels']['io.orbis.runtipi-compatibility'] = bases[arch]
+            protocol = 'orbis.credentials.v1' if recovery_protocols is None else recovery_protocols.get(arch)
+            if protocol is not None:
+                config['config']['Labels']['io.orbis.credential-writer-protocol'] = protocol
             manifest = {'schemaVersion': 2, 'mediaType': SCAN.MANIFEST, 'config': blob(encoded(config), SCAN.CONFIG),
                         'layers': [blob(gzip.compress(value, mtime=0), next(key for key, gz in SCAN.LAYERS.items() if gz))
                                    for value in (layers or [layer([('app/main.mjs', b'public runtime')])])]}
@@ -111,6 +115,16 @@ class ArtifactTests(unittest.TestCase):
                 self.image(**kwargs)
                 with self.assertRaises(SCAN.Rejected):
                     self.scan_image()
+
+    def test_each_platform_must_advertise_the_credential_writer_protocol(self):
+        for architecture in ('amd64', 'arm64'):
+            for invalid_protocol in (None, 'orbis.credentials.v2'):
+                with self.subTest(architecture=architecture, protocol=invalid_protocol):
+                    protocols = dict.fromkeys(('amd64', 'arm64'), 'orbis.credentials.v1')
+                    protocols[architecture] = invalid_protocol
+                    self.image(recovery_protocols=protocols)
+                    with self.assertRaisesRegex(SCAN.Rejected, 'image-recovery-writer-protocol-mismatch'):
+                        self.scan_image()
 
     def test_private_history_is_rejected_even_if_later_deleted(self):
         for name in ['app/.env', 'app/.env.example', 'app/' + 'HANDOFF.md', 'app/.ssh/id_ed25519', 'app/cache/session.private.json']:

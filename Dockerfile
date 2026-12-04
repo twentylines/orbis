@@ -86,6 +86,7 @@ LABEL io.orbis.runtipi-compatibility=${TIPI_VERSION}
 LABEL io.orbis.installation-protocol="orbis.installation-state.v1"
 LABEL io.orbis.network-prune-scope="orbis.managed"
 LABEL io.orbis.core-restore-runtime="orbis.core-restore-release.v1"
+LABEL io.orbis.credential-writer-protocol="orbis.credentials.v1"
 
 WORKDIR /app
 

@@ -554,6 +554,8 @@ class Image:
                 labels = configuration.get('config', {}).get('Labels', {})
                 if labels.get('org.opencontainers.image.revision') != commit or labels.get('org.opencontainers.image.version') != tag:
                     reject('image-source-identity-mismatch')
+                if labels.get('io.orbis.credential-writer-protocol') != 'orbis.credentials.v1':
+                    reject('image-recovery-writer-protocol-mismatch')
                 self.runtipi_bases.add(labels.get('io.orbis.runtipi-compatibility', '4.10.1'))
                 self.platforms.add(label)
             layers = document.get('layers')
