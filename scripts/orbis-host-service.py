@@ -523,6 +523,7 @@ class HostService:
         self.core_live_import_service = None
         self.core_live_import_module = None
         self.busy = False
+        self.status_observation = None
         self.job_file = self.state_dir / "job.json"
         self.package_job_file = self.state_dir / "package-job.json"
         self.restart_job_file = self.state_dir / "restart-job.json"
@@ -750,7 +751,7 @@ class HostService:
                     self.busy = False
         threading.Thread(target=run, daemon=True).start()
 
-    def core_operation_maintenance(self):
+    def core_operation_maintenance(self, *, status_read=False):
         try:
             job = read_private(self.job_file)
             if job is None:
@@ -768,6 +769,9 @@ class HostService:
                 return {"state": "recovery"}
             if state not in {"complete", "rolled-back", "failed"}:
                 return {"state": "checking"}
+            if status_read and self.pending_pre_effect_maintenance(job):
+                self.start_status_observation(job)
+                return {"state": "recovery"}
             if job.get("maintenanceSettled") is True:
                 if not job.get("overlayId") or job.get("overlayCleanupRequired") is True:
                     return {"state": "idle"}
@@ -776,6 +780,9 @@ class HostService:
                         return {"state": "idle"}
                 except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
                     pass
+            if status_read and job.get("preEffectAborted") is True:
+                # Previously settled routing now needs a fresh guarded check.
+                return {"state": "checking"}
             expected = target if state == "complete" else current
             # Persisted terminal jobs are only unlocked when the exact enrolled
             # publication is healthy. Reviews and app/package jobs never enter here.
@@ -2231,6 +2238,48 @@ class HostService:
                 'imageMatches': bool(enrolled and saved and core.get('image') == reference),
                 'job': {key: job.get(key) for key in ('id', 'state')} if job else None}
 
+    @staticmethod
+    def pending_pre_effect_maintenance(job):
+        return (job.get('schema') == 'orbis.host-service-job.v1' and job.get('state') == 'failed'
+                and job.get('preEffectAborted') is True
+                and job.get('overlayId') == job.get('id') and job.get('maintenanceSettled') is not True)
+
+    def start_status_observation(self, job):
+        """Keep custody verification and maintenance drain off the Status request."""
+        observe_exit = job.get('state') == 'running' and job.get('worker') is not None
+        if not observe_exit and not self.pending_pre_effect_maintenance(job):
+            return False
+        if not self.lock.acquire(blocking=False):
+            return False
+        try:
+            if self.busy or self.status_observation is not None or read_private(self.job_file) != job:
+                return False
+            self.status_observation = job['id']
+        finally:
+            self.lock.release()
+
+        def observe():
+            try:
+                if observe_exit:
+                    worker = load_script('orbis-host-upgrade-launcher.py', 'orbis_status_worker_observer')
+                    worker.observe_worker_exit(self, job)
+                else:
+                    self.core_operation_maintenance()
+            except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
+                # An unavailable observation supplies no finalization authority.
+                pass
+            finally:
+                with self.lock:
+                    self.status_observation = None
+
+        try:
+            threading.Thread(target=observe, name='orbis-status-observation', daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                self.status_observation = None
+            return False
+        return observe_exit
+
     def status(self) -> dict:
         if getattr(self, 'credentials_only', False):
             return self.credential_status()
@@ -2250,15 +2299,16 @@ class HostService:
         publication = retained.publication() if retained else (saved or {})
         expected_reference = retained.controller()["creationReference"] if retained else f"{PLAN.IMAGE}@{(saved or {}).get('digest')}"
         job = read_private(self.job_file)
-        if job and job.get('state') == 'running' and job.get('worker') is not None:
-            try:
-                worker = load_script('orbis-host-upgrade-launcher.py', 'orbis_status_worker_observer')
-                worker.observe_worker_exit(self, job)
-            except (OSError, ValueError, RuntimeError):
-                # An unavailable observation cannot finalize or replay an
-                # accepted operation. Its existing maintenance fences remain.
-                pass
+        observation_accepted = None
+        if job and self.start_status_observation(job):
+            observation_accepted = job['id']
             job = read_private(self.job_file)
+        if job and (self.pending_pre_effect_maintenance(job)
+                    or (job.get('state') == 'interrupted' and self.status_observation == job['id'])):
+            # A proved abort may be durable while the maintenance route is
+            # still draining. Keep the public operation in recovery meanwhile.
+            job = {**job, 'state': 'recovering', 'finishedAt': None,
+                   'message': 'Orbis is finishing update recovery.'}
         phase = None
         journal = read_private(UPDATE.journal_path(Path(job["snapshot"]))) if job and isinstance(job.get("snapshot"), str) else None
         download = UPDATE.safe_download(journal)
@@ -2332,6 +2382,7 @@ class HostService:
             "coreState": core.get("state"),
             "coreHealth": core.get("health"),
             "imageMatches": bool(enrolled and saved and core.get("image") == expected_reference),
+            **({"workerExitObservationAccepted": True} if job and job['id'] == observation_accepted else {}),
             "job": {key: job.get(key) for key in ("id", "state", "targetTag", "startedAt", "finishedAt", "message")}
             | ({"backupPolicy": job["backupPolicy"]} if job.get("backupPolicy") in ("none", "automatic") else {})
             | {"phase": phase} | download | UPDATE.safe_failure(job)
@@ -2612,7 +2663,11 @@ class HostService:
         DISCOVERY.refresh_existing_tailnet(self.root, self.context)
 
     def recover(self, job_id: str) -> tuple[dict, Callable[[], None]]:
+        if self.status_observation == job_id:
+            raise ValueError("the host is already observing this operation")
         with self.lock:
+            if self.status_observation == job_id:
+                raise ValueError("the host is already observing this operation")
             self.require_restart_clear()
             self.require_package_clear()
             if self.busy:
@@ -3507,7 +3562,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {"error": "core operation peer is unavailable"})
                 return
-            self.send_json(200, self.server.service.core_operation_maintenance())
+            self.send_json(200, self.server.service.core_operation_maintenance(status_read=True))
             return
         if self.path == "/v1/retained-restore/maintenance":
             if not trusted_capture_peer(self.connection):

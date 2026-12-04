@@ -1176,7 +1176,7 @@ def abort_before_execution(service, job, bootstrap):
         require(record['current'] == job['current'] and record['target'] == job['target'] and overlay.accepted_job(record))
         overlay.verify_pre_effect_source(record, current_boot)
         require(verify() == current_boot)
-        service_module.write_private(service.job_file, {**job, 'state': 'failed',
+        service_module.write_private(service.job_file, {**job, 'state': 'failed', 'preEffectAborted': True,
             'message': 'The update stopped before component installation. The original release is intact.',
             'finishedAt': time.time()})
     service.core_operation_maintenance()

@@ -135,8 +135,8 @@ jobs:
                    and .phase == "installed-pre-effect-status-complete"
                    and (.draftRehearsal == "installed-source-selection-status" or .draftRehearsal == "installed-target-custody-status")
                    and .draftStagedSource == true and .installedHostSourceVerified == true
-                   and .firstStatusSettledAcceptedJob == true and .reconciliationDispatchAbsent == true
-                   and .installedStatusWithinApiBudget == true
+                   and .firstStatusTriggeredAcceptedJob == true and .preEffectTerminalVerified == true
+                   and .reconciliationDispatchAbsent == true and .installedStatusWithinUiBudget == true
                    and .componentEffectsAbsent == true and .originalReleaseVerified == true
                    and .originalHostAndSentinelInvocationVerified == true and .appAndProxyUninterrupted == true
                    and .targetProgress.boundToTerminalOperation == true)

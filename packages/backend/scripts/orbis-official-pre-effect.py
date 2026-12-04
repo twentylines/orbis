@@ -182,8 +182,8 @@ def installed_generation(runtime, source, *, signed_files=None):
     return copy, generations
 
 
-def read_settling_status(runtime, result, *, expected_pid, timeout=75):
-    """One authenticated request may include synchronous recovery and overlay drain."""
+def read_settling_status(runtime, result, *, expected_pid, timeout=10):
+    """Measure the single authenticated Status response against the UI budget."""
     path = runtime.load('orbis-host-service-setup').SOCKET_FILE
     started = time.monotonic()
     deadline = started + timeout
@@ -226,13 +226,13 @@ def read_settling_status(runtime, result, *, expected_pid, timeout=75):
                     'installed-status-response-refused')
     status = loads(body)
     runtime.require(type(status) is dict, 'installed-status-response-invalid')
-    result['installedStatusWithinApiBudget'] = elapsed <= 10
+    result['installedStatusWithinUiBudget'] = elapsed < 3.5
     return status
 
 
 def verify_installed_status(runtime, source, target, result, credential, identity, original, proxy,
                             generation, signed_files, *, operation):
-    """Only an installed Host Status read may settle the still-running accepted job."""
+    """One installed Status read must start recovery of the still-running accepted job."""
     fault = result['preEffectInterruption']
     runtime.require(fault['sent'] is True and fault['operation'] == operation, 'pre-effect-status-operation-refused')
     launcher = runtime.load('orbis-host-upgrade-launcher', runtime.HOST)
@@ -274,15 +274,30 @@ def verify_installed_status(runtime, source, target, result, credential, identit
                     and service.read_private(job_path) == job, 'pre-effect-status-running-witness-refused')
     unchanged_boundary()
     status = runtime.check_host(source, status_reader=partial(read_settling_status, runtime, result))
-    terminal = service.read_private(job_path)
     observed = status.get('job') or {}
-    runtime.require(observed.get('id') == operation and observed.get('state') == 'failed'
-                    and terminal is not None and terminal['id'] == operation and terminal['state'] == 'failed'
-                    and all(terminal[key] == job[key] for key in ('current', 'target', 'worker', 'snapshot', 'channelState'))
-                    and terminal['message'] ==
+    runtime.require(observed.get('id') == operation and status.get('workerExitObservationAccepted') is True
+                    and observed.get('state') in ('running', 'interrupted', 'recovering', 'failed'),
+                    'pre-effect-installed-status-observation-refused')
+    result['firstStatusTriggeredAcceptedJob'] = True
+    runtime.require(result['installedStatusWithinUiBudget'] is True, 'installed-status-ui-budget-exceeded')
+    started = time.monotonic()
+    while True:
+        terminal = service.read_private(job_path)
+        runtime.require(terminal is not None and terminal['id'] == operation
+                        and terminal.get('state') in ('running', 'interrupted', 'failed')
+                        and all(terminal[key] == job[key] for key in ('current', 'target', 'worker', 'snapshot', 'channelState')),
+                        'pre-effect-installed-status-job-changed')
+        ready = terminal.get('state') == 'failed' and terminal.get('maintenanceSettled') is True
+        runtime.require(observed['state'] != 'failed' or ready, 'pre-effect-installed-status-premature-terminal')
+        if ready:
+            break
+        runtime.require(time.monotonic() - started < 75, 'pre-effect-installed-status-settlement-timeout')
+        time.sleep(0.1)
+    result['installedStatusSettlementWaitMs'] = round((time.monotonic() - started) * 1000)
+    runtime.require(terminal.get('preEffectAborted') is True and terminal['message'] ==
                         'The update stopped before component installation. The original release is intact.'
                     and terminal.get('componentReceiptSha256') is None and terminal.get('finishedAt') is not None
-                    and terminal.get('maintenanceSettled') is True and terminal.get('overlayCleanupRequired') is not True,
+                    and terminal.get('overlayCleanupRequired') is not True,
                     'pre-effect-installed-status-terminal-refused')
     unchanged_boundary()
     runtime.require(installed_generation(runtime, source, signed_files=signed_files) == generation,
@@ -299,7 +314,7 @@ def verify_installed_status(runtime, source, target, result, credential, identit
     result.update(phase='installed-pre-effect-status-complete', markerChecks=2, appAndProxyUninterrupted=True,
                   originalReleaseVerified=True, originalHostAndSentinelInvocationVerified=True,
                   componentEffectsAbsent=True, preEffectTerminalVerified=True, installedHostSourceVerified=True,
-                  firstStatusSettledAcceptedJob=True, reconciliationDispatchAbsent=True)
+                  reconciliationDispatchAbsent=True)
 
 
 def verify(runtime, source, target, result, credential, identity, original, proxy, generation):

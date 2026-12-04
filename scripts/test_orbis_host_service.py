@@ -490,6 +490,107 @@ class HostServiceTests(unittest.TestCase):
                 finalize.assert_not_called()
                 self.assertEqual(self.service.job_file.read_bytes(), original)
 
+    def test_status_admits_only_one_exit_observer_and_hides_abort_until_drain_finishes(self):
+        identifier = str(uuid.uuid4())
+        job = {'schema': 'orbis.host-service-job.v1', 'id': identifier, 'state': 'running',
+               'targetTag': TARGET['tag'], 'current': CURRENT, 'target': TARGET, 'overlayId': identifier,
+               'worker': {'schema': 'fixture'}}
+        SERVICE.write_private(self.service.job_file, job)
+        draining, released, observed = threading.Event(), threading.Event(), threading.Event()
+        overlay = self.service.core_overlay_manager
+        overlay.settled.return_value = True
+
+        def drain(_):
+            draining.set()
+            if not released.wait(3):
+                raise ValueError('test did not release the overlay drain')
+
+        def observe(service, accepted_job):
+            try:
+                SERVICE.write_private(service.job_file, {**accepted_job, 'state': 'failed', 'preEffectAborted': True,
+                                                         'finishedAt': 1, 'message': 'Original intact'})
+                service.core_operation_maintenance()
+            finally:
+                observed.set()
+
+        overlay.finish.side_effect = drain
+        worker = mock.Mock()
+        worker.observe_worker_exit.side_effect = observe
+        socket_path = Path(self.temp.name) / "maintenance.sock"
+        server = SERVICE.UnixHTTPServer(str(socket_path), SERVICE.Handler)
+        server.service = self.service
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def maintenance_status():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(1)
+                client.connect(str(socket_path))
+                client.sendall(b"GET /v1/core-operation/maintenance HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                with client.makefile("rb") as response:
+                    header, body = response.read().split(b"\r\n\r\n", 1)
+            return int(header.split(b" ")[1]), json.loads(body)
+
+        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True), \
+                mock.patch.object(SERVICE, 'load_script', return_value=worker), \
+                mock.patch.object(SERVICE, 'component_runner', return_value=mock.Mock(read_progress=mock.Mock(return_value=None))), \
+                mock.patch.object(SERVICE.HOST, 'saved_state', return_value=None), \
+                mock.patch.object(SERVICE.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy'}):
+            try:
+                first = self.service.status()
+                self.assertTrue(first['workerExitObservationAccepted'])
+                self.assertIn(first['job']['state'], ('running', 'recovering'))
+                self.assertTrue(draining.wait(1))
+                self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'failed')
+                self.assertFalse(SERVICE.read_private(self.service.job_file)['maintenanceSettled'])
+                public = self.service.status()
+                self.assertEqual(public['job']['state'], 'recovering')
+                self.assertIsNone(public['job']['finishedAt'])
+                self.assertNotIn('workerExitObservationAccepted', public)
+                self.assertEqual(maintenance_status(), (200, {'state': 'recovery'}))
+                self.assertFalse(released.is_set())
+                with self.assertRaisesRegex(ValueError, 'already observing'):
+                    self.service.recover(identifier)
+            finally:
+                released.set()
+                self.assertTrue(observed.wait(1))
+            public = self.service.status()
+            self.assertEqual(public['job']['state'], 'failed')
+            self.assertEqual(public['job']['finishedAt'], 1)
+            self.assertTrue(SERVICE.read_private(self.service.job_file)['maintenanceSettled'])
+            self.assertEqual(maintenance_status(), (200, {'state': 'idle'}))
+            worker.observe_worker_exit.assert_called_once_with(self.service, job)
+            overlay.finish.assert_called_once()
+
+    def test_pending_proved_abort_can_resume_maintenance_without_reobserving_original_worker(self):
+        identifier = str(uuid.uuid4())
+        job = {'schema': 'orbis.host-service-job.v1', 'id': identifier, 'state': 'failed', 'preEffectAborted': True,
+               'targetTag': TARGET['tag'], 'current': CURRENT, 'target': TARGET, 'overlayId': identifier,
+               'worker': {'schema': 'fixture'}, 'maintenanceSettled': False}
+        SERVICE.write_private(self.service.job_file, job)
+        settled = threading.Event()
+        overlay = self.service.core_overlay_manager
+        overlay.settled.return_value = True
+        settle = self.service.core_operation_maintenance
+
+        def maintenance(*, status_read=False):
+            outcome = settle(status_read=status_read)
+            if not status_read:
+                settled.set()
+            return outcome
+
+        with mock.patch.object(self.service, 'core_operation_maintenance', side_effect=maintenance), \
+                mock.patch.object(SERVICE, 'load_script') as load, \
+                mock.patch.object(SERVICE.HOST, 'saved_state', return_value=None), \
+                mock.patch.object(SERVICE.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy'}):
+            self.assertEqual(self.service.core_operation_maintenance(status_read=True), {'state': 'recovery'})
+            self.assertTrue(settled.wait(1))
+            self.assertEqual(self.service.status()['job']['state'], 'failed')
+            self.assertTrue(SERVICE.read_private(self.service.job_file)['maintenanceSettled'])
+            load.assert_not_called()
+            overlay.finish.assert_called_once()
+
     def test_cold_restore_status_initializes_while_update_admission_holds_its_lock(self):
         manager = mock.Mock()
         manager.maintenance.return_value = {"state": "idle"}

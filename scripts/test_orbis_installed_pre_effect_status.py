@@ -143,10 +143,11 @@ class InstalledStatusTransportTests(unittest.TestCase):
     def read(self):
         return PRE_EFFECT.read_settling_status(self.runtime, self.result, expected_pid=4321)
 
-    def test_authenticates_one_get_and_records_api_budget_without_a_three_second_limit(self):
-        for elapsed, within_api in ((4.0, True), (10.001, False)):
+    def test_authenticates_one_get_and_records_strict_frontend_budget(self):
+        for elapsed, within_ui in ((3.4, True), (3.5, False), (4.0, False)):
             with self.subTest(elapsed=elapsed):
                 self.connection.reset_mock()
+                self.now = 10.0
 
                 def response():
                     self.now += elapsed
@@ -156,7 +157,7 @@ class InstalledStatusTransportTests(unittest.TestCase):
                 self.assertEqual(self.read(), {'job': {'state': 'failed'}})
                 self.connection.sendall.assert_called_once_with(b'GET /v1/status HTTP/1.0\r\nHost: localhost\r\n\r\n')
                 self.assertEqual(self.result['installedStatusElapsedMs'], round(elapsed * 1000))
-                self.assertIs(self.result['installedStatusWithinApiBudget'], within_api)
+                self.assertIs(self.result['installedStatusWithinUiBudget'], within_ui)
 
     def test_invalid_peer_is_refused_before_get(self):
         self.connection.getsockopt.return_value = struct.pack('3i', 4321, 1000, 0)
@@ -170,7 +171,7 @@ class InstalledStatusTransportTests(unittest.TestCase):
             self.read()
         self.connection.sendall.assert_called_once()
         self.assertEqual(self.result['installedStatusTransport'], {'stage': 'response', 'outcome': 'timeout'})
-        self.assertNotIn('installedStatusWithinApiBudget', self.result)
+        self.assertNotIn('installedStatusWithinUiBudget', self.result)
 
 
 class InstalledSourceSelectionHoldTests(unittest.TestCase):
@@ -244,9 +245,10 @@ class InstalledStatusReadbackTests(unittest.TestCase):
 
         def status(_source, *, status_reader):
             self.assertEqual(self.job['state'], 'running')
-            self.job.update(state='failed', finishedAt=1, maintenanceSettled=True, message=
+            self.result['installedStatusWithinUiBudget'] = True
+            self.job.update(state='failed', finishedAt=1, preEffectAborted=True, maintenanceSettled=False, message=
                             'The update stopped before component installation. The original release is intact.')
-            return {'job': {'id': self.operation, 'state': 'failed'}}
+            return {'workerExitObservationAccepted': True, 'job': {'id': self.operation, 'state': 'recovering'}}
 
         self.runtime = SimpleNamespace(STATE=self.folder, HOST=self.folder, require=require, sha=lambda _: 'record-sha',
                                        session=Mock(return_value='operator'), build=Mock(), app_data=Mock(return_value='marker'),
@@ -258,20 +260,26 @@ class InstalledStatusReadbackTests(unittest.TestCase):
             self.operation, self.frame, self.records)))
         self.generation = self.enterContext(patch.object(PRE_EFFECT, 'installed_generation', return_value='original-generation'))
         self.enterContext(patch.object(PRE_EFFECT, 'boundary_paths', return_value=(PRE_EFFECT.PREPARATION,)))
+        self.sleep = self.enterContext(patch.object(PRE_EFFECT.time, 'sleep', side_effect=self.settle_maintenance))
+
+    def settle_maintenance(self, _):
+        self.job['maintenanceSettled'] = True
 
     def verify(self):
         PRE_EFFECT.verify_installed_status(self.runtime, self.source, self.target, self.result, {},
                                            'app', 'marker', 'proxy original', 'original-generation', {},
                                            operation=self.operation)
 
-    def test_status_settles_the_existing_job_without_dispatching_reconciliation(self):
+    def test_status_triggers_the_existing_job_with_read_only_durable_polling(self):
         self.verify()
         self.runtime.check_host.assert_called_once_with(self.source, status_reader=ANY)
         self.runtime.reconcile_interruption.assert_not_called()
         self.bootstrap.supervision.observe_quiescence.assert_called_once()
         self.witness.assert_called_once()
         self.assertEqual(self.witness.call_args.kwargs, {'stopped': True, 'backup_policy': 'none', 'acknowledged_start': True})
-        self.assertTrue(self.result['firstStatusSettledAcceptedJob'])
+        self.sleep.assert_called_once_with(0.1)
+        self.assertTrue(self.result['firstStatusTriggeredAcceptedJob'])
+        self.assertTrue(self.result['preEffectTerminalVerified'])
         self.assertTrue(self.result['reconciliationDispatchAbsent'])
 
     def test_already_settled_or_interrupted_jobs_cannot_prove_first_status_effect(self):
@@ -292,13 +300,41 @@ class InstalledStatusReadbackTests(unittest.TestCase):
             self.verify()
         self.runtime.check_host.assert_not_called()
 
-    def test_status_response_without_matching_persisted_terminal_is_insufficient(self):
+    def test_status_response_without_its_own_observation_admission_is_insufficient(self):
         self.runtime.check_host.side_effect = None
         self.runtime.check_host.return_value = {'job': {'id': self.operation, 'state': 'failed'}}
-        with self.assertRaisesRegex(ValueError, 'pre-effect-installed-status-terminal-refused'):
+        with self.assertRaisesRegex(ValueError, 'pre-effect-installed-status-observation-refused'):
             self.verify()
-        self.assertNotIn('firstStatusSettledAcceptedJob', self.result)
+        self.assertNotIn('firstStatusTriggeredAcceptedJob', self.result)
         self.runtime.reconcile_interruption.assert_not_called()
+
+    def test_fast_acknowledgement_is_insufficient_if_publicly_terminal_before_cleanup(self):
+        status = self.runtime.check_host.side_effect
+
+        def premature(source, *, status_reader):
+            observed = status(source, status_reader=status_reader)
+            observed['job']['state'] = 'failed'
+            return observed
+
+        self.runtime.check_host.side_effect = premature
+        with self.assertRaisesRegex(ValueError, 'pre-effect-installed-status-premature-terminal'):
+            self.verify()
+        self.sleep.assert_not_called()
+        self.assertNotIn('preEffectTerminalVerified', self.result)
+
+    def test_late_acknowledgement_is_refused_before_polling(self):
+        status = self.runtime.check_host.side_effect
+
+        def slow(source, *, status_reader):
+            observed = status(source, status_reader=status_reader)
+            self.result['installedStatusWithinUiBudget'] = False
+            return observed
+
+        self.runtime.check_host.side_effect = slow
+        with self.assertRaisesRegex(ValueError, 'installed-status-ui-budget-exceeded'):
+            self.verify()
+        self.sleep.assert_not_called()
+        self.assertNotIn('preEffectTerminalVerified', self.result)
 
     def test_return_to_stable_transition_cannot_substitute_for_a_nightly_review(self):
         self.job['returnToStable'] = True
@@ -317,4 +353,4 @@ class InstalledStatusReadbackTests(unittest.TestCase):
         self.runtime.check_host.side_effect = incomplete
         with self.assertRaisesRegex(ValueError, 'pre-effect-installed-status-terminal-refused'):
             self.verify()
-        self.assertNotIn('firstStatusSettledAcceptedJob', self.result)
+        self.assertNotIn('preEffectTerminalVerified', self.result)

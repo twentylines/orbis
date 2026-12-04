@@ -2343,7 +2343,6 @@ def fixture(environment, result, resources):
                                                   original, proxy, generation, source[2], operation=operation)
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
-        require(result['installedStatusWithinApiBudget'] is True, 'installed-status-api-budget-exceeded')
         progress = result['targetProgress']
         require(progress['boundSamples'] > 0 and progress['operations'] == [operation],
                 'installed-status-progress-operation-refused')
