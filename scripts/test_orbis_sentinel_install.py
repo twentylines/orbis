@@ -38,9 +38,10 @@ class PreparationTests(unittest.TestCase):
         self.downloads = []
         self.binary = b'verifier fixture; never executed'
         self.archive = b'archive fixture; never executed'
-        self.spec = {'version': '2.103.3', 'architecture': 'amd64', 'archiveBytes': len(self.archive),
+        version = INSTALL.GH_VERIFIER_VERSION
+        self.spec = {'version': version, 'architecture': 'amd64', 'archiveBytes': len(self.archive),
                      'archiveSha256': digest(self.archive), 'binaryBytes': len(self.binary), 'binarySha256': digest(self.binary),
-                     'url': 'https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_linux_amd64.tar.gz'}
+                     'url': f'https://github.com/cli/cli/releases/download/v{version}/gh_{version}_linux_amd64.tar.gz'}
         self.release = {**INSTALL.RELEASE, 'sha256': digest(b'package fixture')}
 
     def download(self, work, path, url, maximum, *, size=0, digest=''):
@@ -341,7 +342,7 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(len(list((work / 'toolkit').iterdir())), len(self.toolkit))
             return json.dumps(self.spec).encode()
         if name == 'bootstrap-verifier':
-            generation = Path(arguments[2]) / ('gh-2.103.3-linux-amd64-' + self.spec['archiveSha256'][:12])
+            generation = Path(arguments[2]) / ('gh-' + self.spec['version'] + '-linux-amd64-' + self.spec['archiveSha256'][:12])
             generation.mkdir(mode=0o700, exist_ok=True)
             verifier = generation / 'gh'
             if not verifier.exists():

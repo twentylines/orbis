@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shared release channel, downgrade and publisher verification policy."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -141,8 +142,10 @@ def verify_claims(records, expected, commit, run, attempt, *, now, maximum_age):
 
 def verifier_environment(work):
     return {
-        'PATH': os.defpath, 'TMPDIR': str(work), 'XDG_CACHE_HOME': str(work),
-        'GH_CONFIG_DIR': str(work), 'XDG_CONFIG_HOME': str(work), 'GH_HOST': 'github.com',
+        'PATH': os.defpath, 'HOME': str(work), 'TMPDIR': str(work), 'GH_HOST': 'github.com',
+        'XDG_CACHE_HOME': str(work / 'cache'), 'XDG_STATE_HOME': str(work / 'state'),
+        'XDG_DATA_HOME': str(work / 'data'), 'XDG_CONFIG_HOME': str(work / 'config'),
+        'GH_CONFIG_DIR': str(work / 'config'),
         'GH_PROMPT_DISABLED': '1', 'GH_NO_UPDATE_NOTIFIER': '1', 'GH_NO_EXTENSION_UPDATE_NOTIFIER': '1',
     }
 
@@ -169,6 +172,18 @@ def run_verifier(command, work, *, maximum=2 * 1024 * 1024, environment=None):
 FIRST_SIGNED_RELEASE = 'v0.9.14-beta.1'
 BUNDLE_LIMIT = 4 * 1024 * 1024
 ROOT_LIMIT = 1024 * 1024
+
+
+class PublisherVerificationError(ValueError):
+    """A bounded error safe to show without copying verifier output."""
+
+
+@contextmanager
+def _publisher_step(message):
+    try:
+        yield
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+        raise PublisherVerificationError(message) from None
 
 
 def require_signature(tag, version_order):
@@ -237,19 +252,25 @@ def prepare_proof(work, verifier, fetch, assets, commit):
     manifest = assets['release-manifest.json']
     digest = hashlib.sha256(manifest).hexdigest()
     url = f'https://api.github.com/repos/{REPOSITORY}/attestations/sha256:{digest}?per_page=10'
-    bundle = _json_line_bundles(fetch(url, BUNDLE_LIMIT))
-    roots = _trusted_roots(verifier, work)
-    for name, body in {'attestations.jsonl': bundle, 'trust-root.jsonl': roots, 'release-manifest.json': manifest}.items():
-        _write_proof(work / name, body)
-    verify_retained(work, verifier, assets, commit)
+    with _publisher_step('The signed release proof could not be downloaded or read.'):
+        bundle = _json_line_bundles(fetch(url, BUNDLE_LIMIT))
+    with _publisher_step('The public signing trust could not be verified.'):
+        roots = _trusted_roots(verifier, work)
+    with _publisher_step('The signed release proof could not be retained.'):
+        for name, body in {'attestations.jsonl': bundle, 'trust-root.jsonl': roots, 'release-manifest.json': manifest}.items():
+            _write_proof(work / name, body)
+    with _publisher_step('The release assets did not pass signature verification.'):
+        verify_retained(work, verifier, assets, commit)
 
 
 def prepare_component_proof(work, cache, bootstrap, fetch, assets, commit):
     with bootstrap.Directory(work, private=True) as directory:
         for name in ('toolkit', 'inputs', 'tmp', 'cache', 'config', 'state', 'data'):
             directory.mkdir(name)
-        verifier, files = bootstrap._prepare_verifier(work, cache)
-        bootstrap._check_files(files)
+        with _publisher_step('The pinned release verifier could not be prepared.'):
+            verifier, files = bootstrap._prepare_verifier(work, cache)
+            bootstrap._check_files(files)
         prepare_proof(work, verifier, fetch, assets, commit)
-        bootstrap._check_files(files)
-        directory.check()
+        with _publisher_step('The release verifier files changed during verification.'):
+            bootstrap._check_files(files)
+            directory.check()

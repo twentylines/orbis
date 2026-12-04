@@ -642,6 +642,8 @@ def _verify_installer_publisher(parent, identity, release, manifest, archive, fi
         cache.mkdir(mode=0o700)
         try:
             policy.prepare_component_proof(work, cache, bootstrap, fetch, assets, identity["commit"])
+        except policy.PublisherVerificationError as error:
+            raise ValueError(f"{error} Try again before installing.") from None
         except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
             raise ValueError("Orbis could not verify the publisher of this release. Try again before installing.") from None
 

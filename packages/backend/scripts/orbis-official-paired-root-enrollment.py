@@ -16,10 +16,10 @@ import time
 from types import SimpleNamespace
 
 CASE = 'local-recovery-paired-install'
-SENTINEL_COMMIT = 'a4b6022ddda6d4052ec3d5ddfd6ceb184b36d2c6'
-SENTINEL_PACKAGE_RUN = '47350574927'
-SENTINEL_PACKAGE_SHA = '257b38e8c3d87e2d77b4b3f9d5b2fc552181ed6c17eafe2cce3293a8a815f779'
-SENTINEL_VERSION = '0.1.0-dev.33'
+SENTINEL_COMMIT = 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'
+SENTINEL_PACKAGE_RUN = '47369105432'
+SENTINEL_PACKAGE_SHA = 'ca7dd0e6181f18612254f51928a7abdbf317987d3bcfc0cadd5ac4960f3e18e3'
+SENTINEL_VERSION = '0.1.0-dev.34'
 SENTINEL_ROOT = Path('/opt/orbis-sentinel')
 SENTINEL = ('/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel')
 HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-recovery-admission.py')
@@ -38,9 +38,9 @@ _REVIEW_ERRORS = {
     b'Host source review plan did not complete; retain its private operation.': 'installed-review-refused',
 }
 _CACHE_READER_MODULES = {
-    '__init__.py': 'cca9589f8eea7954dafe489eec28d4d607bb734b810b9e7893221299228eacab',
+    '__init__.py': '5d2c1a022e37ddc6a9746da787211388a668e03683d08c1c1a6c4ad2d8417aa4',
     'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
-    'core_trust_bootstrap.py': '14a45663be0d22aa614ed11236ada9001771c45d9ec4bb22631c63784e915b63',
+    'core_trust_bootstrap.py': 'a3758b8f9337db8bda04cf59a1098500c9ed36addfc16877acd98383641ed08b',
 }
 _CACHE_READER = """
 import sys
@@ -233,7 +233,7 @@ def _scope(runtime, target, attempt, bundle, result):
                     and bundle.is_relative_to(WORK) and not bundle.is_relative_to(runtime.ROOT)
                     and bundle.name == 'attestations.jsonl', 'paired-root-disposable-scope-refused')
     identity = runtime.sentinel_pin(target)
-    runtime.require(identity == {'sourceCommit': SENTINEL_COMMIT, 'sha256': SENTINEL_PACKAGE_SHA, 'version': '0.1.0-dev.33'},
+    runtime.require(identity == {'sourceCommit': SENTINEL_COMMIT, 'sha256': SENTINEL_PACKAGE_SHA, 'version': SENTINEL_VERSION},
                     'paired-root-core-sentinel-pin-refused')
     return assets
 

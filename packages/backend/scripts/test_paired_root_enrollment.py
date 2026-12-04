@@ -35,7 +35,8 @@ class PairedRootTests(unittest.TestCase):
         self.runtime = SimpleNamespace(
             require=require, sha=digest, Refused=Refused, WORK=root.WORK, ROOT=root.WORK / 'server',
             REPO='twentylines/orbis', DOCKER=['docker', '--context', 'default'], run=Mock(),
-            sentinel_pin=Mock(return_value={'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA, 'version': '0.1.0-dev.33'}),
+            sentinel_pin=Mock(return_value={'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA,
+                                            'version': root.SENTINEL_VERSION}),
         )
         self.target = ('v0.9.14-beta.1', 'b' * 40, 'sha256:' + 'c' * 64, '4.12.0', 42)
         self.bundle = root.WORK / 'rehearsal-proofs' / 'attestations.jsonl'

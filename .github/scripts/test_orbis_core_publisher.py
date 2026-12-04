@@ -115,9 +115,26 @@ class PublisherPolicyTests(unittest.TestCase):
                         {**assets, 'install-orbis.py': b'changed launcher'}, COMMIT, now=NOW)
             empty = lambda *_: b'{"attestations":[]}'
             with patch.object(publisher.POLICY, 'run_verifier') as run:
-                with self.assertRaisesRegex(ValueError, 'proof is unavailable'):
+                with self.assertRaisesRegex(publisher.POLICY.PublisherVerificationError, 'proof could not be downloaded'):
                     publisher.POLICY.prepare_proof(work, Path('/pinned/gh'), empty, assets, COMMIT)
                 run.assert_not_called()
+
+    def test_trust_failure_reports_the_stage_without_vendor_details(self):
+        assets = {'release-manifest.json': b'published manifest'}
+        bundle = b'{"attestations":[{"bundle":{"fixture":true}}]}'
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            env = publisher.POLICY.verifier_environment(work)
+            self.assertEqual(env['HOME'], scratch)
+            self.assertEqual(env['XDG_CACHE_HOME'], str(work / 'cache'))
+            self.assertEqual(env['XDG_STATE_HOME'], str(work / 'state'))
+            self.assertNotIn('GH_TOKEN', env)
+            self.assertNotIn('GITHUB_TOKEN', env)
+            with patch.object(publisher.POLICY, 'run_verifier', side_effect=OSError('vendor fixture detail')):
+                with self.assertRaises(publisher.POLICY.PublisherVerificationError) as refusal:
+                    publisher.POLICY.prepare_proof(work, Path('/pinned/gh'), lambda *_: bundle, assets, COMMIT)
+            self.assertEqual(str(refusal.exception), 'The public signing trust could not be verified.')
+            self.assertEqual(list(work.iterdir()), [])
 
     def test_exact_files_are_hashed_and_symbolic_or_hard_links_refuse(self):
         with tempfile.TemporaryDirectory() as temp:

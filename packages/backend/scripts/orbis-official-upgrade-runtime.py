@@ -415,6 +415,12 @@ def installer_failure(path, signals=()):
         b'Installer working directory ': 'guided-installer-storage-refused',
         b'The installation parent must be root-owned ': 'guided-installation-parent-refused',
         b'HTTP Error ': 'guided-publisher-request-refused',
+        b'The pinned release verifier could not be prepared.': 'guided-publisher-verifier-refused',
+        b'The signed release proof could not be downloaded or read.': 'guided-publisher-proof-unavailable',
+        b'The public signing trust could not be verified.': 'guided-publisher-trust-unavailable',
+        b'The signed release proof could not be retained.': 'guided-publisher-retention-refused',
+        b'The release assets did not pass signature verification.': 'guided-publisher-signature-refused',
+        b'The release verifier files changed during verification.': 'guided-publisher-custody-refused',
         b'Host administration requires ': 'guided-systemd-prerequisite-refused',
     }
     steps = {

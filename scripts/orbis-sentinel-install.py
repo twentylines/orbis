@@ -44,17 +44,17 @@ RECOVERY_TAILSCALE_RESULT = 'orbis.sentinel-recovery-tailscale-relay-result.v1'
 RECOVERY_TAILSCALE_BOOT_COMMAND = '--enable-recovery-tailscale-boot'
 RECOVERY_TAILSCALE_BOOT_RESULT = 'orbis.sentinel-recovery-tailscale-boot-result.v1'
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
-TOOLKIT_COMMIT = '51ee508aa913c48adeb7c8959e789fa8a3022726'
+TOOLKIT_COMMIT = 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'
 TOOLKIT = {
     'activate_release.py': (74801, 'd14e979d3fa7ead73ca836472e72d58c1cda573b38a1e371ff69fb5b781d4772'),
     'verify_release.py': (14462, '9461fb041d055bbae13cc3ce48f3daf09ff8835ceedb8a77c4bf15c237137629'),
     'stage_release.py': (25866, '4955cf2efd71f36667e8f861565441574b31af8acbf953dfdfecae3f8c7c9c8a'),
-    'bootstrap_verifier.py': (13977, '965002f855e940446951d27a2bd44a37043efa692d3e4ba56473bd5525de6e6c'),
+    'bootstrap_verifier.py': (13977, '43fe3fc72ca0807dc9ac48d20d2169379894598bb65a26f6f5c2cd2b0af3a758'),
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
 # The coordinated updater reads this identity without importing the target script.
-RELEASE = {'version': '0.1.0-dev.33', 'sha256': '257b38e8c3d87e2d77b4b3f9d5b2fc552181ed6c17eafe2cce3293a8a815f779', 'sourceCommit': 'a4b6022ddda6d4052ec3d5ddfd6ceb184b36d2c6'}
-GH_VERIFIER_VERSION = '2.103.3'
+RELEASE = {'version': '0.1.0-dev.34', 'sha256': 'ca7dd0e6181f18612254f51928a7abdbf317987d3bcfc0cadd5ac4960f3e18e3', 'sourceCommit': 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'}
+GH_VERIFIER_VERSION = '2.106.1'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
 _RETENTIONS = weakref.WeakKeyDictionary()
