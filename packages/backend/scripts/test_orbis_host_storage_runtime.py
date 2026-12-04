@@ -570,6 +570,26 @@ class HostEngineBoundaries(unittest.TestCase):
         self.assertEqual(runtime.results, [{'case': 'host-engine-upgrade', 'passed': False, 'cleanup': True,
             'failurePhase': 'actual-isolated-migration', 'modeledHost': False, 'mainWorkerTested': False}])
 
+    def test_engine_failure_only_reports_known_runner_phases_and_terminal_exit_codes(self):
+        state = {'Image': 'same', 'State': {'StartedAt': 'same', 'Status': 'running', 'Health': {'Status': 'healthy'}}}
+        for runner, code, expected in (
+            ('terminal', 7, {'runnerPhase': 'terminal', 'migrationExitCode': 7}),
+            ('start-intent', 7, {'runnerPhase': 'start-intent'}),
+            ('removed', True, {'runnerPhase': 'removed'}),
+            ('private-detail', 7, {}),
+        ):
+            runtime = self.runtime()
+            report = {'case': 'host-engine-upgrade', 'passed': False, 'cleanup': True, 'modeledHost': False,
+                      'mainWorkerTested': False, 'productionTouched': False, 'failurePhase': 'migrated-database-start',
+                      'runnerPhase': runner, 'migrationExitCode': code}
+            output = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b'')
+            with self.subTest(runner=runner), patch.dict(R.os.environ, {'ORBIS_HOST_ENGINE_TEST': '1'}), \
+                    patch.object(runtime, 'inspect', return_value=state), patch.object(runtime, 'docker', return_value=output):
+                with self.assertRaisesRegex(R.Refused, 'host-engine-probe-failed'):
+                    runtime.probe_host_engine('upgrade')
+            self.assertEqual(runtime.results, [{'case': 'host-engine-upgrade', 'passed': False, 'cleanup': True,
+                'failurePhase': 'migrated-database-start', 'modeledHost': False, 'mainWorkerTested': False, **expected}])
+
     def test_cleanup_model_and_worker_claims_cannot_be_used_as_real_engine_acceptance(self):
         state = {'Image': 'same', 'State': {'StartedAt': 'same', 'Status': 'running', 'Health': {'Status': 'healthy'}}}
         for change in ({'cleanup': False}, {'modeledHost': True}, {'mainWorkerTested': True}, {'failurePhase': 'actual-isolated-migration'}):

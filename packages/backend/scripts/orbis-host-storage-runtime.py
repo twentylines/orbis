@@ -812,13 +812,22 @@ class Runtime:
                   and record.get('modeledHost') is False and record.get('mainWorkerTested') is False
                   and record.get('productionTouched') is False and record.get('failurePhase') is None)
         phases = ('fixture-preconditions', 'fixture-environment', 'fixture-marker', 'fixture-directory', 'actual-host-witness', 'actual-postgres-fixture',
-                  'actual-host-backed-checkpoint', 'actual-isolated-migration', 'actual-checkpoint-rollback', 'owned-actor-cleanup')
+                  'actual-host-backed-checkpoint', 'actual-isolated-migration', 'migration-journal-readback',
+                  'migrated-database-start', 'migrated-database-value', 'actual-checkpoint-rollback', 'rollback-journal-readback',
+                  'restored-database-start', 'restored-database-value', 'final-storage-readback', 'owned-actor-cleanup')
         if passed:
             after = self.inspect(self.core_id())
             require(after['State']['StartedAt'] == before['State']['StartedAt'] and after['Image'] == before['Image'], 'host-engine-controller-changed')
-        self.results.append({'case': 'host-engine-' + mode, 'passed': passed, 'cleanup': record.get('cleanup') is True,
-                             'failurePhase': record.get('failurePhase') if record.get('failurePhase') in phases else None,
-                             'modeledHost': False, 'mainWorkerTested': False})
+        receipt = {'case': 'host-engine-' + mode, 'passed': passed, 'cleanup': record.get('cleanup') is True,
+                   'failurePhase': record.get('failurePhase') if record.get('failurePhase') in phases else None,
+                   'modeledHost': False, 'mainWorkerTested': False}
+        runner = record.get('runnerPhase')
+        exit_code = record.get('migrationExitCode')
+        if not passed and runner in ('create-intent', 'created', 'start-intent', 'terminal', 'removed'):
+            receipt['runnerPhase'] = runner
+            if runner in ('terminal', 'removed') and type(exit_code) is int and 0 <= exit_code <= 255:
+                receipt['migrationExitCode'] = exit_code
+        self.results.append(receipt)
         require(passed, 'host-engine-probe-failed')
 
     def start_host(self):

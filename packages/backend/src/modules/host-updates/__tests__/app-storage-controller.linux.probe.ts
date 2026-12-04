@@ -164,6 +164,8 @@ async function qualifyHostEngine() {
   let phase = 'fixture-preconditions';
   const mode = process.argv[2] === 'host-engine-upgrade' ? 'upgrade' : process.argv[2] === 'host-engine-rollback' ? 'rollback' : undefined;
   let failurePhase: string | undefined;
+  let runnerPhase: string | undefined;
+  let migrationExitCode: number | null | undefined;
   let cleanupPassed = false;
 
   async function execute(container: Dockerode.Container, command: string[]): Promise<string> {
@@ -202,12 +204,14 @@ async function qualifyHostEngine() {
     const deadline = Date.now() + 30_000;
     while (true) {
       try {
-        await sql('SELECT 1');
-        return;
+        // The image's temporary initialization server also answers SQL over its
+        // socket. Wait until the entrypoint has handed PID 1 to PostgreSQL.
+        if ((await execute(original, ['cat', '/proc/1/comm'])) === 'postgres' && (await sql('SELECT 1')) === '1') return;
       } catch {
-        if (Date.now() >= deadline) throw new Error('The isolated database fixture did not become ready');
-        await pause();
+        // Docker exec and SQL can fail while the owned container starts.
       }
+      if (Date.now() >= deadline) throw new Error('The isolated database fixture did not become ready');
+      await pause();
     }
   }
 
@@ -409,18 +413,25 @@ async function qualifyHostEngine() {
     phase = 'actual-isolated-migration';
     if (mode === 'upgrade') {
       await runner.run(plans);
+      phase = 'migration-journal-readback';
       assert.equal((await journal?.read())?.phase, 'migrations-complete');
+      phase = 'migrated-database-start';
       await startOriginal();
+      phase = 'migrated-database-value';
       assert.equal(await sql('SELECT value FROM upgrade_fixture'), 'after');
     } else {
       await assert.rejects(runner.run(plans), /requires verified recovery/);
       assert.equal((await journal?.read())?.runners[0]?.exitCode, 7);
       phase = 'actual-checkpoint-rollback';
       await runner.restoreCheckpoint(plans, data, archive);
+      phase = 'rollback-journal-readback';
       assert.equal((await journal?.read())?.phase, 'restored');
+      phase = 'restored-database-start';
       await startOriginal();
+      phase = 'restored-database-value';
       assert.equal(await sql('SELECT value FROM upgrade_fixture'), 'before');
     }
+    phase = 'final-storage-readback';
     await stopOriginal();
     await storage.use(async () => assert.equal(await fs.readFile(path.join(data, 'marker'), 'utf8'), 'scoped fixture\n'));
   }
@@ -429,6 +440,10 @@ async function qualifyHostEngine() {
     await qualify();
   } catch {
     failurePhase = phase;
+    const state = await journal?.read().catch(() => undefined);
+    const last = state?.runners.at(-1);
+    runnerPhase = last?.phase;
+    migrationExitCode = last?.exitCode;
   } finally {
     try {
       cleanupPassed = await cleanup();
@@ -441,6 +456,8 @@ async function qualifyHostEngine() {
       case: `host-engine-${mode ?? 'invalid'}`,
       passed: !failurePhase && cleanupPassed,
       failurePhase,
+      runnerPhase,
+      migrationExitCode,
       cleanup: cleanupPassed,
       modeledHost: false,
       mainWorkerTested: false,
