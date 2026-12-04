@@ -214,9 +214,7 @@ export class BackupManager implements OnModuleInit {
     try {
       await fs.promises.chmod(archiveDirectory, 0o700);
       const stableArchive = path.join(archiveDirectory, 'backup.tar.gz');
-      const { size } = await fs.promises.lstat(archive, { bigint: true });
-      await requireAppBackupCapacity(archiveDirectory, size);
-      await copyStableBackupFile(archive, stableArchive);
+      await copyStableBackupFile(archive, stableArchive, { beforeWrite: (size) => requireAppBackupCapacity(archiveDirectory, size) });
       let expandedBytes = 0n;
       const entries = await this.archiveManager.listTarGz(stableArchive, undefined, (entry) => {
         expandedBytes += BigInt(entry.size);

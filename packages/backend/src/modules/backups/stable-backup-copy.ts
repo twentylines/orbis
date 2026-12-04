@@ -5,6 +5,7 @@ import { type BackupLinkPolicy, validateBackupTree } from './backup-links';
 import { preserveTreeMetadata } from './restore-transaction';
 
 type CopyOptions = { signal?: AbortSignal; check?: () => void; allowLinks?: BackupLinkPolicy };
+type FileCopyOptions = CopyOptions & { beforeWrite?: (size: bigint) => Promise<void> };
 const maxNodes = 1_000_000;
 const maxBytes = 1024n ** 4n;
 const maxDepth = 128;
@@ -30,7 +31,7 @@ const requireSame = (before: BigIntStats, after: BigIntStats) => {
 const descriptorPath = (handle: FileHandle, fallback: string) => (process.platform === 'linux' ? `/proc/${process.pid}/fd/${handle.fd}/.` : fallback);
 
 /** Copies bytes only from the checked descriptor; never reopens the input by name. */
-export async function copyStableBackupFile(source: string, destination: string, options: CopyOptions = {}, remainingBytes = maxBytes) {
+export async function copyStableBackupFile(source: string, destination: string, options: FileCopyOptions = {}, remainingBytes = maxBytes) {
   check(options);
   const before = await fs.promises.lstat(source, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n) throw new Error('Backup input is not a single-link regular file');
@@ -39,6 +40,10 @@ export async function copyStableBackupFile(source: string, destination: string, 
   let output: FileHandle | undefined;
   try {
     requireSame(before, await input.stat({ bigint: true }));
+    if (options.beforeWrite) {
+      await options.beforeWrite(before.size);
+      check(options);
+    }
     output = await fs.promises.open(destination, 'wx', 0o600);
     const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, Number(before.size) + 1));
     let position = 0;

@@ -68,6 +68,18 @@ it('enforces the remaining byte budget before creating a destination', async () 
   expect(fs.existsSync(destination)).toBe(false);
 });
 
+it('checks destination capacity with the validated file size before opening the output', async () => {
+  await fs.promises.writeFile(source, 'valid archive');
+  const beforeWrite = vi.fn(async (size: bigint) => {
+    expect(size).toBe(13n);
+    expect(fs.existsSync(destination)).toBe(false);
+    throw new Error('Staging storage is full');
+  });
+  await expect(copyStableBackupFile(source, destination, { beforeWrite })).rejects.toThrow('Staging storage is full');
+  expect(beforeWrite).toHaveBeenCalledOnce();
+  expect(fs.existsSync(destination)).toBe(false);
+});
+
 it('rejects a FIFO without blocking on an open', async () => {
   expect((await commands.spawnAsync('mkfifo', [source])).stderr).toBe('');
   await expect(copyStableBackupFile(source, destination)).rejects.toThrow('regular file');
