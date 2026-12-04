@@ -101,10 +101,33 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
   it('renews an expiring leaf without rotating its root', async () => {
     await service.ensure('tipi.lan');
     const root = await read('ca.pem');
+    const request = path.join(folder, 'expiring.csr');
+    const expiringLeaf = path.join(folder, 'expiring.pem');
+    await openssl('openssl', [
+      'req',
+      '-new',
+      '-key',
+      path.join(folder, 'key.pem'),
+      '-subj',
+      '/CN=tipi.lan',
+      '-addext',
+      'basicConstraints=critical,CA:FALSE',
+      '-addext',
+      'keyUsage=critical,digitalSignature,keyEncipherment',
+      '-addext',
+      'extendedKeyUsage=serverAuth',
+      '-addext',
+      'subjectAltName=DNS:tipi.lan,DNS:*.tipi.lan',
+      '-out',
+      request,
+    ]);
     await openssl('openssl', [
       'x509',
+      '-req',
       '-in',
-      path.join(folder, 'cert.pem'),
+      request,
+      '-copy_extensions',
+      'copy',
       '-CA',
       path.join(folder, 'ca.pem'),
       '-CAkey',
@@ -114,9 +137,21 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
       '-days',
       '1',
       '-out',
-      path.join(folder, 'expiring.pem'),
+      expiringLeaf,
     ]);
-    await fs.rename(path.join(folder, 'expiring.pem'), path.join(folder, 'cert.pem'));
+    await openssl('openssl', [
+      'verify',
+      '-purpose',
+      'sslserver',
+      '-verify_hostname',
+      'tipi.lan',
+      '-CAfile',
+      path.join(folder, 'ca.pem'),
+      expiringLeaf,
+    ]);
+    const expiring = await cert('expiring.pem');
+    expect(Date.parse(expiring.validTo) - Date.parse(expiring.validFrom)).toBe(DAY);
+    await fs.rename(expiringLeaf, path.join(folder, 'cert.pem'));
     const leaf = await read('cert.pem');
     await service.ensure('tipi.lan');
     expect(await read('ca.pem')).toBe(root);
