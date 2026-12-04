@@ -346,22 +346,16 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
       <Dialog modal={false} open={confirmApps} onOpenChange={setConfirmApps}>
         <AnchoredDialogContent action anchor={appUpdateAnchor} point={confirmAppsPoint} size="sm">
           <DialogHeader>
-            <DialogTitle>Update all apps?</DialogTitle>
+            <DialogTitle>Update apps?</DialogTitle>
           </DialogHeader>
-          <div className="modal-body">
-            {appCount ? (
-              <DialogDescription>
-                Queue available app updates on{' '}
-                {appSections
+          <DialogDescription>
+            {appCount
+              ? `Apps on ${appSections
                   .filter((entry) => entry.available)
                   .map((entry) => entry.server.name)
-                  .join(', ')}
-                . Running apps may restart. Unreachable servers will be skipped.
-              </DialogDescription>
-            ) : (
-              <DialogDescription>No app updates are available now.</DialogDescription>
-            )}
-          </div>
+                  .join(', ')} may restart`
+              : 'No updates available'}
+          </DialogDescription>
           <ActionConfirmationChoices
             cancelLabel="Cancel"
             confirmLabel="Update all apps"

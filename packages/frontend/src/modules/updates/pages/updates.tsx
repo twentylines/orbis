@@ -1061,9 +1061,7 @@ function LocalUpdates() {
                 <DialogHeader>
                   <DialogTitle>Restart this server?</DialogTitle>
                 </DialogHeader>
-                <DialogDescription>
-                  Applications will stop while the server restarts. This page reloads automatically when the server is ready.
-                </DialogDescription>
+                <DialogDescription>Apps go offline until the server is ready</DialogDescription>
                 {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
                   <div className="modal-body">
                     {restartReviewExpired ? <output>Restart details expired. Check again before continuing.</output> : null}

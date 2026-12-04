@@ -53,12 +53,15 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
           <DialogDescription>
             {currentVersion} to {nextVersion}
           </DialogDescription>
-          <Switch checked={performBackup} onCheckedChange={setPerformBackup} disabled={update.isPending} label={t('APP_UPDATE_FORM_BACKUP')} />
+          <Switch
+            checked={performBackup}
+            onCheckedChange={setPerformBackup}
+            disabled={update.isPending}
+            label={t('APP_UPDATE_POPUP_BACKUP', { defaultValue: 'Back up first' })}
+          />
           {review.failed ? (
             <div className="app-update-action-error">
-              <span role="alert">
-                {t('APP_UPDATE_REVIEW_ERROR', { defaultValue: 'The update review could not be loaded. Retry before updating.' })}
-              </span>
+              <span role="alert">{t('APP_UPDATE_POPUP_REVIEW_ERROR', { defaultValue: "Couldn't load changes" })}</span>
               <Button type="button" variant="outline" loading={review.checking} onClick={review.retry}>
                 {t('APP_UPDATE_REVIEW_RETRY', { defaultValue: 'Retry review' })}
               </Button>

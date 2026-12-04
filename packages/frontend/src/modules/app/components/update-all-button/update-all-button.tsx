@@ -43,9 +43,7 @@ export const UpdateAllButton = () => {
           <DialogHeader>
             <DialogTitle>{t('MY_APPS_UPDATE_ALL_FORM_TITLE')}</DialogTitle>
           </DialogHeader>
-          <DialogDescription>
-            {t('MY_APPS_UPDATE_ALL_FORM_SUBTITLE_1')} {t('MY_APPS_UPDATE_ALL_FORM_SUBTITLE_2')}
-          </DialogDescription>
+          <DialogDescription>{t('MY_APPS_UPDATE_ALL_POPUP_EFFECTS', { defaultValue: 'Apps may restart after backup' })}</DialogDescription>
           <ActionConfirmationChoices
             cancelLabel={t('CANCEL')}
             confirmLabel={t('MY_APPS_UPDATE_ALL_FORM_SUBMIT')}

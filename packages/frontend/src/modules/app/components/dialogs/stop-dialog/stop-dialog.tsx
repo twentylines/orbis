@@ -1,5 +1,5 @@
 import { stopAppMutation } from '@/api-client/@tanstack/react-query.gen';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
@@ -36,13 +36,10 @@ export const StopDialog: React.FC<IProps> = ({ anchor, point, info, isOpen, onCl
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent action anchor={anchor} point={point} size="sm" data-action-tint="warning">
+      <AnchoredDialogContent action anchor={anchor} point={point} size="sm" data-action-tint="warning" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('APP_STOP_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
-        <DialogDescription>
-          <span className="text-muted">{t('APP_STOP_FORM_SUBTITLE')}</span>
-        </DialogDescription>
         <ActionConfirmationChoices
           cancelLabel={t('CANCEL')}
           confirmLabel={t('APP_STOP_FORM_SUBMIT')}

@@ -1,5 +1,5 @@
 import { restartAppMutation } from '@/api-client/@tanstack/react-query.gen';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
@@ -35,11 +35,10 @@ export const RestartDialog: React.FC<IProps> = ({ anchor, point, info, isOpen, o
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent action anchor={anchor} point={point} data-action-tint="warning" size="sm">
+      <AnchoredDialogContent action anchor={anchor} point={point} data-action-tint="warning" size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('APP_RESTART_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
-        <DialogDescription>{t('APP_RESTART_FORM_SUBTITLE')}.</DialogDescription>
         <ActionConfirmationChoices
           cancelLabel={t('CANCEL')}
           confirmLabel={t('APP_RESTART_FORM_SUBMIT')}
