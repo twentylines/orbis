@@ -1,8 +1,8 @@
 from base64 import b64encode
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 import hashlib
 import importlib.util
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -1406,6 +1406,19 @@ class DraftSentinelReplayTest(unittest.TestCase):
                         {"DRAFT_TARGET_TAG": "v0.9.14"}, {"DRAFT_STAGED_TARGET": "yes"}):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "draft-selection-refused"):
                 self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME, **changes})
+
+    def test_draft_acquisition_keeps_provider_status_and_redacts_exception_details(self):
+        error = HTTPError('https://fixture.invalid/private-url', 503, 'private message', {}, None)
+        output = StringIO()
+        with (patch.object(runtime.sys, 'argv', ['fixture', '--acquire-drafts']),
+              patch.object(runtime, 'load', side_effect=error), redirect_stdout(output)):
+            self.assertEqual(runtime.main(), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['error'], 'draft-acquisition-refused')
+        self.assertEqual(result['failureKind'], 'HTTPError')
+        self.assertEqual(result['httpStatus'], 503)
+        self.assertRegex(result['failureSite'], r'^orbis-official-upgrade-runtime\.py:[0-9]+$')
+        self.assertNotIn('private', output.getvalue())
 
     def test_staged_assets_require_exact_run_archive_and_publisher_before_replay(self):
         run, attempt, artifact_id = 21, 2, 39

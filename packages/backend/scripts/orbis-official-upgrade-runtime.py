@@ -2698,8 +2698,22 @@ def main():
         except Refused as error:
             print(json.dumps({'phase': 'draft-acquisition', 'passed': False, 'error': str(error)}))
             return 1
-        except (OSError, ValueError, TypeError, KeyError, BadZipFile, subprocess.SubprocessError):
-            print(json.dumps({'phase': 'draft-acquisition', 'passed': False, 'error': 'draft-acquisition-refused'}))
+        except (OSError, ValueError, TypeError, KeyError, BadZipFile, subprocess.SubprocessError) as error:
+            # Provider exceptions can include authenticated URLs or response bodies.
+            classes = (HTTPError, BadZipFile, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
+            details = {'phase': 'draft-acquisition', 'passed': False, 'error': 'draft-acquisition-refused',
+                       'failureKind': next(kind.__name__ for kind in classes if isinstance(error, kind))}
+            sources = {Path(__file__), Path(__file__).with_name('orbis-official-draft-pair.py'),
+                       Path(__file__).with_name('orbis-official-draft-transport.py'),
+                       SCRIPTS.parent / '.github/scripts/orbis-core-publisher.py',
+                       *(SCRIPTS / name for name in ('orbis-release-check.py', 'orbis-release-policy.py', 'install-orbis.py'))}
+            frames = traceback.extract_tb(error.__traceback__)
+            site = next((frame for frame in reversed(frames) if Path(frame.filename) in sources), None)
+            if site is not None:
+                details['failureSite'] = f'{Path(site.filename).name}:{site.lineno}'
+            if isinstance(error, HTTPError) and type(error.code) is int and 400 <= error.code <= 599:
+                details['httpStatus'] = error.code
+            print(json.dumps(details))
             return 1
         print(json.dumps({'phase': 'draft-acquisition', 'passed': True}))
         return 0
