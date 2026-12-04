@@ -158,6 +158,59 @@ class ExecutedLauncherCustodyTests(unittest.TestCase):
 
 
 class LocalRecoveryReadbackTests(unittest.TestCase):
+    def test_ota_requires_an_unprepared_predecessor(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            product = Mock(ORIGIN_EDGE_ROOT=directory, RECOVERY_CONFIG=directory / 'config.json')
+            fixture = Mock(require=runtime.require)
+            fixture.load.return_value = product
+            recovery.require_unprepared_predecessor(fixture)
+            for marker in (directory / 'active', product.RECOVERY_CONFIG):
+                with self.subTest(marker=marker.name):
+                    marker.symlink_to(directory / 'missing')
+                    with self.assertRaisesRegex(runtime.Refused, 'predecessor-already-configured'):
+                        recovery.require_unprepared_predecessor(fixture)
+                    marker.unlink()
+
+    def test_ota_local_recovery_waits_for_the_exact_route_and_verifies_live_tls_and_core(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        origin = 'https://localhost:9443'
+        pending = {'state': 'missing', 'portalUrl': None, 'unitState': None}
+        prepared = recovery.PREPARED_ACCESS
+        for access, elapsed, ca_origin, job_id, failure in (
+                (prepared, 1, origin, 'target', None),
+                (pending, 90, origin, 'target', 'dashboard-transport'),
+                ({**prepared, 'portalUrl': 'https://fixture.invalid/'}, 1, origin, 'target', 'dashboard-transport'),
+                (prepared, 1, 'https://fixture.invalid', 'target', 'ca-origin'),
+                (prepared, 1, origin, 'prior', 'operation-changed')):
+            with self.subTest(failure=failure, access=access):
+                fixture = Mock(require=runtime.require, HOST=Path('/fixture'))
+                fixture.http.side_effect = [({}, []), (pending, []), (access, [])]
+                product = fixture.load.return_value
+                product.LOCAL_RECOVERY_ORIGIN = origin
+                product._active_edge_generation.return_value = 'a' * 64
+                fixture.run.return_value = json.dumps({'origin': ca_origin, 'caCertificatePem': 'fixture CA'})
+                fixture.check_host.return_value = {'job': {'id': job_id, 'state': 'complete'}}
+                with (patch.object(recovery.time, 'monotonic', side_effect=[100, 100, 100 + elapsed]),
+                      patch.object(recovery.time, 'sleep') as sleep,
+                      patch.object(recovery, 'local_https_leaf') as leaf):
+                    if failure is None:
+                        recovery.verify_post_ota(fixture, 'fixture session', 'signed-target', 'target')
+                    else:
+                        with self.assertRaisesRegex(runtime.Refused, failure):
+                            recovery.verify_post_ota(fixture, 'fixture session', 'signed-target', 'target')
+                    sleep.assert_called_once_with(1)
+                    if failure in (None, 'operation-changed'):
+                        leaf.assert_called_once_with(fixture, 'fixture CA')
+                        fixture.check_host.assert_called_once_with('signed-target')
+                    else:
+                        leaf.assert_not_called()
+                    fixture.http.assert_has_calls([
+                        call('GET', recovery.RECOVERY_ENDPOINT, expect=(401,)),
+                        call('GET', recovery.RECOVERY_ENDPOINT, cookie='fixture session'),
+                    ])
+
     def test_dashboard_recovery_reports_verified_transport_without_premature_enrollment(self):
         recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
         access = {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/', 'unitState': None}
@@ -389,6 +442,7 @@ def terminal(case, arch="amd64", env=ENV):
     if gate.requires_legacy_responder(case, env["DRAFT_BRIDGE_TAG"], env["DRAFT_TARGET_TAG"]):
         result["targetProgress"]["legacyResponderObserved"] = True
         result["legacyResponderRemoved"] = True
+        result["postOtaLocalRecoveryVerified"] = True
     return result
 
 
@@ -746,7 +800,8 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         self.assertNotIn("reloadDocumentVerified", seal(gate.SAME_RUNTIME, env=prior))
 
     def test_nightly_updates_require_the_same_installed_proof_from_0914(self):
-        fields = ("dashboardResetVerified", "componentOrderVerified", "reloadDocumentVerified", "legacyResponderCleanupVerified")
+        fields = ("dashboardResetVerified", "componentOrderVerified", "reloadDocumentVerified", "legacyResponderCleanupVerified",
+                  "postOtaLocalRecoveryVerified")
         for tag in ("v0.9.14-beta.1", "v0.9.14-rc.1"):
             env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG=tag)
             for arch in ("amd64", "arm64"):
@@ -761,6 +816,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             public = seal(gate.SAME_RUNTIME_PUBLIC, env=env)
             self.assertIs(public["reloadDocumentVerified"], True)
             self.assertIs(public["legacyResponderCleanupVerified"], True)
+            self.assertIs(public["postOtaLocalRecoveryVerified"], True)
             self.assertNotIn("stableChannelVerified", public)
         prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13-beta.1")
         self.assertTrue(set(fields).isdisjoint(seal(gate.SAME_RUNTIME, env=prior)))
@@ -779,6 +835,8 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             incomplete = {**result["targetProgress"], "legacyResponderObserved": False}
             with self.assertRaisesRegex(gate.Refused, "temporary update responder cleanup"):
                 seal(case, {**result, "targetProgress": incomplete}, env)
+            with self.assertRaisesRegex(gate.Refused, "local recovery after the update"):
+                seal(case, {**result, "postOtaLocalRecoveryVerified": False}, env)
         newer = dict(env, DRAFT_BRIDGE_TAG="v0.9.14", DRAFT_TARGET_TAG="v0.9.15")
         self.assertNotIn("legacyResponderCleanupVerified", seal(gate.SAME_RUNTIME, env=newer))
 

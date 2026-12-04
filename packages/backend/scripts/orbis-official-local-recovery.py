@@ -26,6 +26,8 @@ EDGE_RECORDS = ('request.json', 'review.json', 'approval.json', 'intent.json', '
 REGISTRATION_RECORDS = ('request.json', 'review.json', 'approval.json', 'ingress-receipt.json')
 RECOVERY_ERRNOS = {errno.EACCES, errno.EINVAL, errno.EIO, errno.ELOOP, errno.EMFILE, errno.ENFILE, errno.ENOENT,
                    errno.ENOTDIR, errno.EPERM, errno.ESTALE}
+RECOVERY_ENDPOINT = '/api/system/sentinel/recovery-access'
+PREPARED_ACCESS = {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/', 'unitState': None}
 
 
 def record_kinds(directory, names):
@@ -225,18 +227,47 @@ def wait_for_restored_controller(runtime, result):
 
 def verify_dashboard_recovery_access(runtime, target, result):
     result['localRecoveryReadback'] = 'dashboard-recovery-access'
-    endpoint = '/api/system/sentinel/recovery-access'
-    runtime.http('GET', endpoint, expect=(401,))
+    runtime.http('GET', RECOVERY_ENDPOINT, expect=(401,))
     credential = {'username': 'recovery-fixture-' + secrets.token_hex(5), 'password': secrets.token_urlsafe(32)}
     session = runtime.session('register', credential)
     try:
         runtime.build(session, target)
-        access, _ = runtime.http('GET', endpoint, cookie=session)
-        runtime.require(access == {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/',
-                                   'unitState': None}, 'local-recovery-dashboard-transport-state-refused')
+        access, _ = runtime.http('GET', RECOVERY_ENDPOINT, cookie=session)
+        runtime.require(access == PREPARED_ACCESS, 'local-recovery-dashboard-transport-state-refused')
     finally:
         runtime.http('POST', '/api/auth/logout', cookie=session, expect=(204,))
     result['localRecoveryDashboardAccessVerified'] = True
+
+
+def require_unprepared_predecessor(runtime):
+    product = runtime.load('orbis-host-recovery-admission')
+    runtime.require(not os.path.lexists(product.ORIGIN_EDGE_ROOT / 'active')
+                    and not os.path.lexists(product.RECOVERY_CONFIG),
+                    'ota-local-recovery-predecessor-already-configured')
+
+
+def verify_post_ota(runtime, cookie, target, operation):
+    """Observe the verified target preparing its default route without installer commands."""
+    runtime.http('GET', RECOVERY_ENDPOINT, expect=(401,))
+    until = time.monotonic() + 90
+    while True:
+        access, _ = runtime.http('GET', RECOVERY_ENDPOINT, cookie=cookie)
+        if access == PREPARED_ACCESS:
+            break
+        runtime.require(isinstance(access, dict) and access.get('state') in ('missing', 'unavailable')
+                        and access.get('portalUrl') is None and access.get('unitState') is None and time.monotonic() < until,
+                        'ota-local-recovery-dashboard-transport-refused')
+        time.sleep(1)
+
+    product = runtime.load('orbis-host-recovery-admission', runtime.HOST)
+    generation = product._active_edge_generation()
+    sentinel = ['/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel']
+    facts = json.loads(runtime.run(sentinel + ['--export-recovery-https-ca', generation], timeout=30))
+    runtime.require(facts.get('origin') == product.LOCAL_RECOVERY_ORIGIN, 'ota-local-recovery-ca-origin-refused')
+    local_https_leaf(runtime, facts['caCertificatePem'])
+    terminal = runtime.check_host(target)['job']
+    runtime.require(terminal['id'] == operation and terminal['state'] == 'complete',
+                    'ota-local-recovery-operation-changed')
 
 
 def verify(runtime, release, target, baseline, result):

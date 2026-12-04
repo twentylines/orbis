@@ -2040,6 +2040,9 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
+    if legacy_handoff:
+        recovery = load('orbis-official-local-recovery', Path(__file__).parent)
+        recovery.require_unprepared_predecessor(sys.modules[__name__])
     if verify_fresh:
         fresh_channel = 'nightly' if draft_case == NIGHTLY_FRESH_RESTORE else 'stable'
         if app_restore:
@@ -2289,6 +2292,9 @@ def fixture(environment, result, resources):
             require(result['targetProgress'].get('legacyResponderObserved') is True, 'temporary-update-responder-not-observed')
             verify_update_handoff_removed(ota_operation)
             result['legacyResponderRemoved'] = True
+            result['phase'] = 'post-ota-local-recovery'
+            recovery.verify_post_ota(sys.modules[__name__], cookie, target, ota_operation)
+            result['postOtaLocalRecoveryVerified'] = True
         if stable_public:
             channel = helper.get(runtime, helper.CHANNEL, cookie)
             require(channel.get('current') == 'stable'

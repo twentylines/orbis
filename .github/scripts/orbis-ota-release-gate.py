@@ -233,6 +233,9 @@ def rehearsal_receipt(result, environment):
         need(progress.get("legacyResponderObserved") is True and result.get("legacyResponderRemoved") is True,
              "The installed rehearsal did not verify temporary update responder cleanup.")
         approval["legacyResponderCleanupVerified"] = True
+        need(result.get("postOtaLocalRecoveryVerified") is True,
+             "The installed rehearsal did not verify local recovery after the update.")
+        approval["postOtaLocalRecoveryVerified"] = True
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
@@ -279,6 +282,9 @@ def validate_receipt(receipt, case):
             keys.add("legacyResponderCleanupVerified")
             need(receipt.get("legacyResponderCleanupVerified") is True,
                  "The rehearsal receipt did not verify temporary update responder cleanup.")
+            keys.add("postOtaLocalRecoveryVerified")
+            need(receipt.get("postOtaLocalRecoveryVerified") is True,
+                 "The rehearsal receipt did not verify local recovery after the update.")
     if case.removesuffix("-arm64") == "installed-cli-update":
         keys.add("installedOperatorResetVerified")
         need(isinstance(receipt, dict) and receipt.get("installedOperatorResetVerified") is True,
@@ -403,6 +409,7 @@ def chosen_pair(case_runs, public_run, work):
         item.pop("componentOrderVerified", None)
         item.pop("reloadDocumentVerified", None)
         item.pop("legacyResponderCleanupVerified", None)
+        item.pop("postOtaLocalRecoveryVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")
