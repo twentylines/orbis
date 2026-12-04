@@ -240,6 +240,10 @@ def rehearsal_receipt(result, environment):
     if case == SAME_RUNTIME_PUBLIC and "-" not in target_tag:
         need(result.get("stableChannelVerified") is True, "The public update did not verify the Stable channel.")
         approval["stableChannelVerified"] = True
+    if environment.get("DRAFT_VERIFY_CATALOGUE_UPDATE") == "true":
+        need(case == SAME_RUNTIME and result.get("draftStagedTarget") is True
+             and result.get("installedAppUpdateVerified") is True,
+             "The signed installed catalogue update was not verified.")
     if case == "installed-cli-update":
         approval["installedOperatorResetVerified"] = True
     return validate_receipt(approval, receipt_case)

@@ -454,6 +454,12 @@ def git_server_image(runtime, target_image):
 def installed_cli_update(runtime, cookie, source, target):
     runtime.require(runtime.source_pin(target) == source and source[1] == target[1] and source[2] != target[2],
                     'cli-update-release-pair-refused')
+    exercise_catalogue_update(runtime, cookie, source, target)
+
+
+def exercise_catalogue_update(runtime, cookie, source, target):
+    # Both callers select their exact release pair before reaching the isolated Store.
+    runtime.require(source[2] != target[2], 'cli-update-images-must-differ')
     token = secrets.token_hex(12)
     source_image, target_image = (f'{runtime.IMAGE}@{pin[2]}' for pin in (source, target))
     worktree, bare, revisions = fixture_catalogue(runtime.run, runtime.WORK / 'app-update-catalogue', source_image, target_image, token)

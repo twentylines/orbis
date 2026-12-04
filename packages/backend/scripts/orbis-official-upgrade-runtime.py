@@ -1883,6 +1883,12 @@ def fixture(environment, result, resources):
     require(restore_option in ('true', 'false') and (restore_option == 'false' or draft_case in FRESH_VERIFICATION_CASES),
             'installed-app-restore-rehearsal-scope-refused')
     app_restore = restore_option == 'true' or draft_case == NIGHTLY_FRESH_RESTORE
+    catalogue_option = environment.get('DRAFT_VERIFY_CATALOGUE_UPDATE', 'false')
+    require(catalogue_option in ('true', 'false')
+            and (catalogue_option == 'false'
+                 or draft_case == SAME_RUNTIME and environment.get('DRAFT_STAGED_TARGET') == 'true'),
+            'installed-catalogue-update-rehearsal-scope-refused')
+    app_catalogue = catalogue_option == 'true'
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
                            'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
                            PUBLIC_DISCOVERY_CASE, *SAME_RUNTIME_CASES, *LEGACY_UPDATES_CASES),
@@ -2278,7 +2284,7 @@ def fixture(environment, result, resources):
             result['updatesApiVerified'] = True
     if committed_fault:
         require(result['targetProgress']['boundToTerminalOperation'], 'commit-progress-operation-refused')
-    store_cli = load('orbis-official-store-cli', Path(__file__).parent) if installed_cli == 'true' else None
+    store_cli = load('orbis-official-store-cli', Path(__file__).parent) if installed_cli == 'true' or app_catalogue else None
     if draft_case == 'installed-cli-update':
         # Prove the installed credentials before seeding the separate Store fixture.
         result['phase'] = 'installed-operator-reset'
@@ -2328,7 +2334,10 @@ def fixture(environment, result, resources):
             # store update must preserve its post-backup runtime and OTA data.
             before_store_update = app_data(identity)
             require(before_store_update[:2] == original[:2], 'installed-cli-post-backup-markers-changed')
-            store_cli.installed_cli_update(sys.modules[__name__], cookie, predecessor, target)
+            if app_catalogue:
+                store_cli.exercise_catalogue_update(sys.modules[__name__], cookie, predecessor, target)
+            else:
+                store_cli.installed_cli_update(sys.modules[__name__], cookie, predecessor, target)
             require(app_data(identity) == before_store_update, 'installed-cli-update-changed-ota-markers')
             result['installedAppUpdateVerified'] = True
         if dashboard_reset:

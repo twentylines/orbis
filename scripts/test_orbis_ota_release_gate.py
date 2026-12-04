@@ -469,6 +469,29 @@ def seal(case, data=None, env=ENV):
 
 
 class UpgradeReleaseGateTest(unittest.TestCase):
+
+    def test_optional_catalogue_receipt_requires_the_actual_signed_installed_update(self):
+        case = gate.SAME_RUNTIME
+        environment = {**ENV, "DRAFT_VERIFY_CATALOGUE_UPDATE": "true"}
+        record = terminal(case, "amd64", environment)
+        record["draftStagedTarget"] = True
+        with self.assertRaisesRegex(gate.Refused, "signed installed catalogue update"):
+            seal(case, record, environment)
+        record["installedAppUpdateVerified"] = True
+        self.assertEqual(seal(case, record, environment), seal(case, record, ENV))
+        record["draftStagedTarget"] = False
+        with self.assertRaisesRegex(gate.Refused, "signed installed catalogue update"):
+            seal(case, record, environment)
+
+    def test_optional_catalogue_rehearsal_refuses_other_cases_before_acquisition(self):
+        for fields in ({"DRAFT_STAGED_TARGET": "false"}, {"DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME_PUBLIC},
+                       {"DRAFT_UPGRADE_CASE": gate.NIGHTLY_FRESH_RESTORE}, {"DRAFT_VERIFY_CATALOGUE_UPDATE": "yes"}):
+            environment = {**ENV, "DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME, "DRAFT_STAGED_TARGET": "true",
+                           "DRAFT_VERIFY_CATALOGUE_UPDATE": "true", **fields}
+            with self.subTest(fields=fields), patch.object(runtime, "draft_pins") as acquire:
+                with self.assertRaisesRegex(runtime.Refused, "installed-catalogue-update-rehearsal-scope-refused"):
+                    runtime.fixture(environment, {}, None)
+                acquire.assert_not_called()
     def test_every_rehearsal_can_seal_its_report(self):
         for case in CASES | gate.SAME_RUNTIME_REQUIRED | {gate.PUBLIC, gate.SAME_RUNTIME_PUBLIC, *gate.LEGACY_CASES}:
             with self.subTest(case=case):
