@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import type { WindowArea } from './window-geometry';
 import { initialAppBounds, restoreAppBounds } from './app-opening';
@@ -10,6 +10,7 @@ type Gesture = {
   bounds: DesktopWindowBounds;
   changed?: boolean;
   pointer?: { id: number; x: number; y: number };
+  translation?: HTMLElement;
 };
 
 type SnapTarget = Exclude<AppWindowMode, 'floating'> | null;
@@ -21,6 +22,7 @@ export function useAppWindowGeometry({
   saved,
   categories,
   canSnap = true,
+  moveTarget,
   save,
   place,
   onDetachChange,
@@ -31,6 +33,7 @@ export function useAppWindowGeometry({
   saved?: DesktopWindowBounds;
   categories?: string[];
   canSnap?: boolean;
+  moveTarget: RefObject<HTMLElement | null>;
   save: (bounds: DesktopWindowBounds) => void;
   place: (mode: AppWindowMode) => void;
   onDetachChange: (detached: boolean) => void;
@@ -43,25 +46,37 @@ export function useAppWindowGeometry({
   const latest = useRef<DesktopWindowBounds | null>(null);
   const target = useRef<SnapTarget>(null);
   const pending = useRef(0);
+  const translatedElement = useRef<HTMLElement | null>(null);
   const detached = useRef(false);
   const detachChanged = useRef(onDetachChange);
   detachChanged.current = onDetachChange;
   const placed = mode === 'floating' ? clampAppBounds(floating, area) : mode === 'maximized' ? area : splitAppBounds(mode, area, ratio);
   const bounds = draft ?? placed;
-  const cancel = useCallback(() => {
-    cancelAnimationFrame(pending.current);
-    pending.current = 0;
-    gesture.current = null;
-    latest.current = null;
-    target.current = null;
-    setDraft(null);
-    setGestureKind(null);
-    setPreview(null);
-    if (detached.current) {
-      detached.current = false;
-      detachChanged.current(false);
-    }
+  const clearTranslation = useCallback(() => {
+    translatedElement.current?.style.removeProperty('translate');
+    translatedElement.current = null;
   }, []);
+  const cancel = useCallback(
+    (keepTranslation = false) => {
+      cancelAnimationFrame(pending.current);
+      pending.current = 0;
+      gesture.current = null;
+      latest.current = null;
+      target.current = null;
+      if (!keepTranslation) clearTranslation();
+      setDraft(null);
+      setGestureKind(null);
+      setPreview(null);
+      if (detached.current) {
+        detached.current = false;
+        detachChanged.current(false);
+      }
+    },
+    [clearTranslation],
+  );
+  useLayoutEffect(() => {
+    if (gestureKind === null) clearTranslation();
+  }, [gestureKind, clearTranslation]);
   const constraint = useRef({ area, mode });
   useLayoutEffect(() => {
     if (constraint.current.area !== area || constraint.current.mode !== mode) cancel();
@@ -70,12 +85,13 @@ export function useAppWindowGeometry({
   useEffect(
     () => () => {
       cancelAnimationFrame(pending.current);
+      clearTranslation();
       if (detached.current) {
         detached.current = false;
         detachChanged.current(false);
       }
     },
-    [],
+    [clearTranslation],
   );
   const finish = (commit: boolean) => {
     if (commit && gesture.current?.changed && latest.current) {
@@ -83,8 +99,11 @@ export function useAppWindowGeometry({
       setFloating(next);
       save(next);
       place(target.current ?? 'floating');
+      // The next layout commit applies final bounds before clearing the drag offset.
+      cancel(true);
+    } else {
+      cancel();
     }
-    cancel();
   };
   const change = (next: DesktopWindowBounds, nextTarget: SnapTarget = null) => {
     if (gesture.current?.kind === 'move' && mode !== 'floating' && !detached.current) {
@@ -107,7 +126,16 @@ export function useAppWindowGeometry({
     if (!pending.current)
       pending.current = requestAnimationFrame(() => {
         pending.current = 0;
-        setDraft(latest.current);
+        const active = gesture.current;
+        const nextBounds = latest.current;
+        if (active?.translation && nextBounds) {
+          const x = nextBounds.x - active.bounds.x;
+          const y = nextBounds.y - active.bounds.y;
+          active.translation.style.translate = `${x}px ${y}px`;
+          translatedElement.current = active.translation;
+        } else {
+          setDraft(nextBounds);
+        }
         setPreview(target.current);
       });
   };
@@ -132,6 +160,9 @@ export function useAppWindowGeometry({
           gesture.current.bounds = clampAppBounds({ ...restored, x: event.clientX - restored.width * fraction, y: bounds.y }, area);
         }
         gesture.current.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        if (kind === 'move' && mode === 'floating' && globalThis.CSS?.supports('translate', '1px 1px')) {
+          gesture.current.translation = moveTarget.current ?? undefined;
+        }
       }
     },
     onPointerMove: (event: PointerEvent<HTMLElement>) => {

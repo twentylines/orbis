@@ -166,6 +166,7 @@ export function AppWindow({
     saved,
     categories: request.categories,
     canSnap: !blocked,
+    moveTarget: panel,
     save: onSave,
     place: capturePlacement,
     onDetachChange,
