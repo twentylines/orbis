@@ -16,9 +16,9 @@ import time
 from types import SimpleNamespace
 
 CASE = 'local-recovery-paired-install'
-SENTINEL_COMMIT = '7bd3e1f7ac0fd060d71387a074947a808898e1e8'
-SENTINEL_PACKAGE_RUN = '47330465928'
-SENTINEL_PACKAGE_SHA = '155410b676d8a73cea7604d9d5e87b901036e396356e3c0bac33a74b8c0dc506'
+SENTINEL_COMMIT = 'a4b6022ddda6d4052ec3d5ddfd6ceb184b36d2c6'
+SENTINEL_PACKAGE_RUN = '47350574927'
+SENTINEL_PACKAGE_SHA = '257b38e8c3d87e2d77b4b3f9d5b2fc552181ed6c17eafe2cce3293a8a815f779'
 SENTINEL = ('/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel')
 HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-recovery-admission.py')
 STATE = Path('/var/lib/orbis-sentinel')

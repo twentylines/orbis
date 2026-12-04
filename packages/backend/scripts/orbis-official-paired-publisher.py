@@ -7,7 +7,7 @@ import re
 
 
 CASE = 'local-recovery-paired-install'
-SENTINEL_PACKAGE_RUN = '47330465928'
+SENTINEL_PACKAGE_RUN = '47350574927'
 PREDICATE = 'https://slsa.dev/provenance/v1'
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_BUNDLES = 10
