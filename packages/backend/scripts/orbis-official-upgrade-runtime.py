@@ -78,10 +78,12 @@ PUBLIC_DISCOVERY_CASE = 'public-discovery-after-enrollment'
 SAME_RUNTIME = 'same-runtime-updates'
 SAME_RUNTIME_PUBLIC = 'public-same-runtime-updates'
 STABLE_FRESH = 'stable-fresh-install'
+NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
+FRESH_VERIFICATION_CASES = (STABLE_FRESH, NIGHTLY_FRESH_RESTORE)
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
 UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
 LEGACY_UPDATES_CASES = ('legacy-updates', 'legacy-adopted-layout-updates')
@@ -1876,9 +1878,10 @@ def legacy_bridge_updates(credential, predecessor, result):
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
-    app_restore = environment.get('DRAFT_VERIFY_APP_RESTORE', 'false')
-    require(app_restore in ('true', 'false') and (app_restore == 'false' or draft_case == STABLE_FRESH),
+    restore_option = environment.get('DRAFT_VERIFY_APP_RESTORE', 'false')
+    require(restore_option in ('true', 'false') and (restore_option == 'false' or draft_case in FRESH_VERIFICATION_CASES),
             'installed-app-restore-rehearsal-scope-refused')
+    app_restore = restore_option == 'true' or draft_case == NIGHTLY_FRESH_RESTORE
     require(draft_case in ('', *DRAFT_PRE_EFFECT, 'checkpoint-recovery', 'core-commit-recovery',
                            'installed-cli-update', 'updates-after-enrollment', ADOPTED_LAYOUT_CASE, ADOPTED_PROXY_CASE,
                            PUBLIC_DISCOVERY_CASE, *SAME_RUNTIME_CASES, *LEGACY_UPDATES_CASES),
@@ -1924,14 +1927,14 @@ def fixture(environment, result, resources):
         and (predecessor[0], target[0]) == ('v0.9.2-beta.10', 'v0.9.2-beta.11')
     )), 'ota-delivery-mode-refused')
     legacy_discovery = ota == 'legacy-discovery'
-    stable_fresh = draft_case == STABLE_FRESH
+    verify_fresh = draft_case in FRESH_VERIFICATION_CASES
     local_recovery_fresh = draft_case == LOCAL_RECOVERY_FRESH
-    fresh = stable_fresh or local_recovery_fresh
+    fresh = verify_fresh or local_recovery_fresh
     dashboard_reset = False
     component_order = False
     reload_documents = False
     legacy_handoff = False
-    if draft_case in (STABLE_FRESH, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
+    if draft_case in (*FRESH_VERIFICATION_CASES, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
         gate = load('orbis-ota-release-gate', SCRIPTS.parent / '.github' / 'scripts')
         dashboard_reset = gate.requires_dashboard_reset(draft_case, target[0])
         component_order = gate.requires_component_order(draft_case, target[0])
@@ -1944,7 +1947,7 @@ def fixture(environment, result, resources):
     else:
         initial = target if fresh else predecessor
     result['fixtureDefaultAclRemoved'], result['fixtureTimezoneProtected'] = preflight(environment)
-    if app_restore == 'true':
+    if app_restore:
         clean_app_host = load('orbis-official-clean-app-host', Path(__file__).parent)
         clean_app_host.assert_clean_source_runner(sys.modules[__name__], environment)
     if draft_case:
@@ -2037,8 +2040,9 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
-    if stable_fresh:
-        if app_restore == 'true':
+    if verify_fresh:
+        fresh_channel = 'nightly' if draft_case == NIGHTLY_FRESH_RESTORE else 'stable'
+        if app_restore:
             runtime = sys.modules[__name__]
             app_data_restore = load('orbis-official-app-data-restore', Path(__file__).parent)
             source_root = runtime.ROOT
@@ -2051,7 +2055,7 @@ def fixture(environment, result, resources):
             clean_app_host.retire_source(runtime, saved_app.container_ids)
             runtime.ROOT = WORK / 'restore-target'
             result['phase'] = 'clean-app-host-target-install'
-            launch(bootstrap, 'restore-target-install', 600, channel='stable', installed_pin=initial)
+            launch(bootstrap, 'restore-target-install', 600, channel=fresh_channel, installed_pin=initial)
             require(check_host(initial).get('job') is None, 'clean-app-host-target-job-refused')
             context, _ = http('GET', '/api/user-context')
             require(context.get('isConfigured') is False, 'clean-app-host-target-account-already-exists')
@@ -2061,11 +2065,11 @@ def fixture(environment, result, resources):
             credential = {'username': 'ota-fixture-' + secrets.token_hex(5), 'password': secrets.token_urlsafe(32)}
             cookie = session('register', credential)
             build(cookie, initial)
-        result['phase'] = 'stable-fresh-verification'
+        result['phase'] = f'{fresh_channel}-fresh-verification'
         try:
             helper = load('orbis-official-in-app-ota', Path(__file__).parent)
             channel = helper.get(sys.modules[__name__], helper.CHANNEL, cookie)
-            require(channel.get('current') == 'stable', 'fresh-stable-channel-refused')
+            require(channel.get('current') == fresh_channel, f'fresh-{fresh_channel}-channel-refused')
             fresh_identity = seed(cookie, initial)
             app_data(fresh_identity)
             if target[0] == 'v0.9.4':
@@ -2073,20 +2077,21 @@ def fixture(environment, result, resources):
                 verify_frozen_compose_ownership(fresh_identity, target)
                 result['frozenComposeOwnershipVerified'] = True
             verify_internal_network()
-            if app_restore == 'true':
+            if app_restore:
                 original = app_data(fresh_identity)
                 app_data_restore.restore(runtime, cookie, initial, saved_app, result)
                 clean_app_host.verify_separate_installation(runtime, saved_app, source_root)
                 require(app_data(fresh_identity) == original, 'installed-app-restore-disturbed-unrelated-app')
             if dashboard_reset:
-                result['phase'] = 'stable-fresh-dashboard-reset'
+                result['phase'] = f'{fresh_channel}-fresh-dashboard-reset'
                 verify_dashboard_reset(cookie, credential, fresh_identity, target)
                 result['dashboardResetVerified'] = True
         finally:
             http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
         result.update(phase='complete', passed=True, target=target[0], targetCommit=target[1], targetDigest=target[2],
-                      runtipi=target[3], sentinel=sentinel_pin(target)['version'], stableFreshInstallVerified=True,
+                      runtipi=target[3], sentinel=sentinel_pin(target)['version'],
                       privateNetworkVerified=True)
+        result[f'{fresh_channel}FreshInstallVerified'] = True
         return
     if draft_case == PUBLIC_DISCOVERY_CASE:
         result['phase'] = 'legacy-catalogue-readback'

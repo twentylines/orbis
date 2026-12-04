@@ -57,6 +57,7 @@ on:
           - same-runtime-updates
           - public-same-runtime-updates
           - stable-fresh-install
+          - nightly-fresh-restore
           - local-recovery-install
           - stock-412-keep
           - stock-412-fresh

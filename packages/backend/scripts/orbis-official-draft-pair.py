@@ -15,10 +15,11 @@ from urllib.request import Request, urlopen
 INPUT = Path('/run/orbis-official-draft-input')
 REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
+NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
-                      LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
+                      NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
 
 
 def selection(environment):
@@ -33,6 +34,7 @@ def selection(environment):
             and bridge_tag != target_tag and bridge_run != target_run
             and (same_runtime or all('-' in tag for tag in (bridge_tag, target_tag)))
             and (case != STABLE_FRESH or '-' not in target_tag)
+            and (case != NIGHTLY_FRESH_RESTORE or '-' in target_tag)
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
         raise ValueError('draft-selection-refused')

@@ -26,6 +26,9 @@ SAME_RUNTIME = "same-runtime-updates"
 SAME_RUNTIME_PUBLIC = "public-same-runtime-updates"
 SAME_RUNTIME_REQUIRED = {SAME_RUNTIME, SAME_RUNTIME + "-arm64"}
 STABLE_FRESH = "stable-fresh-install"
+NIGHTLY_FRESH_RESTORE = "nightly-fresh-restore"
+FRESH_CASES = (STABLE_FRESH, NIGHTLY_FRESH_RESTORE)
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_CASES)
 STABLE_REQUIRED = SAME_RUNTIME_REQUIRED | {STABLE_FRESH, STABLE_FRESH + "-arm64"}
 STOCK_MODES = {
     "stock-412-keep": "keep",
@@ -64,6 +67,7 @@ SAME_RUNTIME_CHECKS = ("complete", "sameRuntimeVerified", "noSnapshotVerified", 
                        "componentTerminalVerified", "appAndProxyUninterrupted")
 CASES = {
     STABLE_FRESH: ("complete", "stableFreshInstallVerified", "privateNetworkVerified"),
+    NIGHTLY_FRESH_RESTORE: ("complete", "nightlyFreshInstallVerified", "privateNetworkVerified"),
     SAME_RUNTIME: SAME_RUNTIME_CHECKS,
     SAME_RUNTIME_PUBLIC: (*SAME_RUNTIME_CHECKS, "updatesApiVerified"),
     "source-selection-recovery": PRE_EFFECT,
@@ -85,7 +89,7 @@ CASES = {
 
 # Orbis 0.9.1 needs a one-time installer upgrade before it can use Updates.
 # The legacy direct cases remain available for diagnosis.
-REQUIRED_CASES = (CASES.keys() - {PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH, *LEGACY_CASES}) | {
+REQUIRED_CASES = (CASES.keys() - {PUBLIC, *SAME_RUNTIME_CASES, *LEGACY_CASES}) | {
     case + "-arm64" for case in KEEP_MIGRATION_CASES
 }
 
@@ -105,7 +109,7 @@ def release_at_least(tag, minimum):
 
 
 def requires_dashboard_reset(case, target_tag):
-    return (case.removesuffix("-arm64") in (STABLE_FRESH, SAME_RUNTIME)
+    return (case.removesuffix("-arm64") in (*FRESH_CASES, SAME_RUNTIME)
             and release_at_least(target_tag, DASHBOARD_RESET_MINIMUM))
 
 
@@ -146,7 +150,7 @@ def rehearsal_receipt(result, environment):
     bridge_tag, target_tag = (environment[f"DRAFT_{role}_TAG"] for role in ("BRIDGE", "TARGET"))
     commit = environment.get("DRAFT_RELEASE_COMMIT") or environment["GITHUB_SHA"]
     bridge_digest, target_digest = (result[f"draft{role}Digest"] for role in ("Source", "Target"))
-    fresh = case == STABLE_FRESH
+    fresh = case in FRESH_CASES
     progress = result.get("targetProgress")
     need(
         result.get("schema") == "orbis.official-upgrade-runtime.v1"
@@ -173,7 +177,7 @@ def rehearsal_receipt(result, environment):
             and bridge_progress["operations"] != progress["operations"],
             "Legacy Updates must finish two distinct operations from the released installation with continuous progress.",
         )
-    if case in (PUBLIC, SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH):
+    if case in (PUBLIC, *SAME_RUNTIME_CASES):
         need(
             result.get("runtipi") == "4.12.0"
             and result.get("draftManifestAsset") == "qualified-release-manifest.json"
@@ -188,7 +192,7 @@ def rehearsal_receipt(result, environment):
         "target": {"tag": target_tag, "publisher": target_run, "digest": target_digest,
                    "assets": result["draftAssetDigests"][target_tag]},
     }
-    if case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH):
+    if case in SAME_RUNTIME_CASES:
         approval["sourceCommit"] = result["draftSourceCommit"]
         if not fresh:
             need(progress.get("operations") and len(progress["operations"]) == 1 and result.get("source") == bridge_tag,
@@ -197,6 +201,13 @@ def rehearsal_receipt(result, environment):
         need(result.get("frozenComposeOwnershipVerified") is True,
              "Orbis 0.9.4 must verify frozen Compose ownership on the installed host.")
         approval["frozenComposeOwnershipVerified"] = True
+    if case == NIGHTLY_FRESH_RESTORE:
+        restore = result.get("installedAppDataRestore")
+        need(isinstance(restore, dict) and type(restore.get("archiveBytes")) is int and restore["archiveBytes"] > 0
+             and all(restore.get(field) is True for field in
+                     ("freshGeneration", "archiveRoundTrip", "httpAppData", "postgresRow", "freshInstallation")),
+             "The Nightly rehearsal did not verify a clean installation and app archive restore.")
+        approval["installedAppDataRestoreVerified"] = True
     if requires_dashboard_reset(case, target_tag):
         need(result.get("dashboardResetVerified") is True,
              "The installed rehearsal did not verify dashboard reset.")
@@ -233,7 +244,7 @@ def rehearsal_receipt(result, environment):
 def validate_receipt(receipt, case):
     keys = {"schema", "case", "commit", "bridge", "target"}
     base_case = case.removesuffix("-arm64")
-    same_runtime = base_case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH)
+    same_runtime = base_case in SAME_RUNTIME_CASES
     target = receipt.get("target") if isinstance(receipt, dict) else None
     target_tag = target.get("tag") if isinstance(target, dict) else None
     stable = isinstance(target_tag, str) and "-" not in target_tag
@@ -242,6 +253,10 @@ def validate_receipt(receipt, case):
         need(receipt.get("stableChannelVerified") is True, "The public receipt did not verify the Stable channel.")
     need((not stable or same_runtime) and (base_case != STABLE_FRESH or stable),
          "Stable qualification requires the Stable rehearsal set.")
+    if base_case == NIGHTLY_FRESH_RESTORE:
+        keys.add("installedAppDataRestoreVerified")
+        need(not stable and receipt.get("installedAppDataRestoreVerified") is True,
+             "The Nightly rehearsal receipt requires a prerelease and verified clean app restore.")
     if same_runtime:
         keys.add("sourceCommit")
     if base_case == STABLE_FRESH and target_tag == "v0.9.4":

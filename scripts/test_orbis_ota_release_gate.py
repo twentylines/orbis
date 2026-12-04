@@ -353,7 +353,7 @@ class LocalRecoveryReadbackTests(unittest.TestCase):
 
 def terminal(case, arch="amd64", env=ENV):
     phase, *requirements = gate.CASES[case]
-    same_runtime = case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME_PUBLIC, gate.STABLE_FRESH)
+    same_runtime = case in gate.SAME_RUNTIME_CASES
     result = {
         "schema": "orbis.official-upgrade-runtime.v1", "passed": True, "phase": phase,
         "draftRehearsal": case, "rehearsalArchitecture": arch, "draftPublisherRuns": [20, 21], "markerChecks": 2,
@@ -371,7 +371,7 @@ def terminal(case, arch="amd64", env=ENV):
         "target": env["DRAFT_TARGET_TAG"], "targetCommit": SOURCE, "targetDigest": "sha256:" + "b" * 64,
         **dict.fromkeys(requirements, True)
     }
-    if case == gate.STABLE_FRESH:
+    if case in gate.FRESH_CASES:
         for field in ("source", "markerChecks", "targetProgress"):
             result.pop(field)
     if case == gate.SAME_RUNTIME_PUBLIC and "-" not in env["DRAFT_TARGET_TAG"]:
@@ -416,6 +416,24 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 self.assertNotIn("stableChannelVerified", receipt)
         with self.assertRaises(gate.Refused):
             seal(gate.STABLE_FRESH, env=environment)
+
+    def test_nightly_fresh_restore_requires_clean_app_and_verified_archive_data(self):
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.14-beta.1"}
+        case = gate.NIGHTLY_FRESH_RESTORE
+        restore = dict.fromkeys(("freshGeneration", "archiveRoundTrip", "httpAppData", "postgresRow", "freshInstallation"), True)
+        restore["archiveBytes"] = 65536
+        for arch in ("amd64", "arm64"):
+            report = terminal(case, arch, environment)
+            receipt_case = case if arch == "amd64" else case + "-arm64"
+            receipt = seal(receipt_case, {**report, "installedAppDataRestore": restore}, environment)
+            self.assertIs(receipt["installedAppDataRestoreVerified"], True)
+            self.assertIs(receipt["dashboardResetVerified"], True)
+            for incomplete in (None, {**restore, "archiveBytes": 0}, {**restore, "postgresRow": False},
+                               {**restore, "freshInstallation": False}, {**restore, "archiveRoundTrip": False}):
+                with self.subTest(architecture=arch, restore=incomplete), self.assertRaisesRegex(gate.Refused, "app archive restore"):
+                    seal(receipt_case, {**report, "installedAppDataRestore": incomplete}, environment)
+            with self.assertRaises(gate.Refused):
+                gate.validate_receipt({**receipt, "installedAppDataRestoreVerified": False}, receipt_case)
 
     def test_arm64_is_required_and_cannot_be_claimed_by_an_amd64_rehearsal(self):
         case = "adopted-layout-updates"
@@ -1255,6 +1273,18 @@ class DraftSentinelReplayTest(unittest.TestCase):
             self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.STABLE_FRESH})
         self.assertNotIn(case, gate.CASES)
         self.assertNotIn(case, gate.STABLE_STOCK_REQUIRED)
+
+    def test_nightly_fresh_restore_acquires_only_prerelease_targets(self):
+        case = gate.NIGHTLY_FRESH_RESTORE
+        environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_UPGRADE_CASE": case}
+        for tag in ("v0.9.14-beta.1", "v0.9.14-rc.1"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.pair.selection({**environment, "DRAFT_TARGET_TAG": tag})[1],
+                                 (("v0.9.13", "4.12.0", 20), (tag, "4.12.0", 21)))
+        with self.assertRaisesRegex(ValueError, "draft-selection-refused"):
+            self.pair.selection({**environment, "DRAFT_TARGET_TAG": "v0.9.14"})
+        self.assertNotIn(case, gate.STABLE_REQUIRED)
+        self.assertNotIn(case, gate.REQUIRED_CASES)
 
     def test_rehearsal_acquisition_and_transport_accept_the_golden_candidate(self):
         tag = "v0.9.14-rc.1"
