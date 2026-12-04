@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 from urllib.parse import quote
@@ -19,6 +20,7 @@ POSTGRES_PIN = re.compile(r'^(?:docker\.io/library/)?postgres@sha256:[a-f0-9]{64
 VOLUME = 'orbis-adoption-postgres-original'
 PG_PATH = '/var/lib/postgresql/data'
 PG_RUNTIME = '/run/postgresql'
+PG_RUNTIME_MARKER = 'orbis-adoption-runtime-proof'
 
 
 class ComposeAdapter:
@@ -76,10 +78,36 @@ class ComposeAdapter:
                                        for value in identity), 'postgres-vendor-identity-refused')
         self.original_runtime.mkdir(mode=0o755)
         # Stock chown postgres changes only UID. Pre-own this new empty leaf in both dimensions.
-        os.chown(self.original_runtime, int(identity[0]), int(identity[1]), follow_symlinks=False)
+        self.postgres_owner = tuple(map(int, identity))
+        os.chown(self.original_runtime, *self.postgres_owner, follow_symlinks=False)
+        identity = self.original_runtime.lstat()
+        self.original_runtime_identity = (identity.st_dev, identity.st_ino)
         compose['services']['database']['volumes'] = ['pgdata:' + PG_PATH, f'{self.original_runtime}:{PG_RUNTIME}']
         compose['volumes'] = {'pgdata': {'name': VOLUME, 'driver': 'local',
                                        'labels': {'io.orbis.qa.signed-adoption': 'compose'}}}
+
+    def prepare_stopped_source(self, runtime, marker):
+        # The stock entrypoint sets 03775 and clean shutdown removes its socket.
+        # Give this fixture-only bind ordinary, nonempty storage for adoption.
+        directory = os.open(self.original_runtime, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            current = os.fstat(directory)
+            self.single.check(runtime, (current.st_dev, current.st_ino) == self.original_runtime_identity
+                              and (current.st_uid, current.st_gid) == self.postgres_owner
+                              and stat.S_IMODE(current.st_mode) == 0o3775 and not os.listdir(directory)
+                              and re.fullmatch(r'[a-f0-9]{32}', marker),
+                              'postgres-stopped-runtime-storage-refused')
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            with os.fdopen(os.open(PG_RUNTIME_MARKER, flags, 0o640, dir_fd=directory), 'wb') as proof:
+                proof.write(marker.encode('ascii'))
+                proof.flush()
+                os.fchown(proof.fileno(), *self.postgres_owner)
+                os.fchmod(proof.fileno(), 0o640)
+                os.fsync(proof.fileno())
+            os.fchmod(directory, 0o775)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
     def sql(self, runtime, database, sql):
         return runtime.run(runtime.DOCKER + ['exec', database, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
@@ -223,6 +251,8 @@ class ComposeAdapter:
         single.check(runtime, label == str(version) and runtime.run(runtime.DOCKER + ['exec', web, 'cat', '/ota-data/marker']) == marker,
                      'compose-managed-marker-or-revision')
         self.web_marker(runtime, web, marker)
+        self.single.check(runtime, runtime.run(runtime.DOCKER + ['exec', self.managed_db, 'cat',
+                           PG_RUNTIME + '/' + PG_RUNTIME_MARKER]) == marker, 'managed-postgres-runtime-marker-changed')
         self.rows(runtime, self.managed_db, {'original': marker} if not hasattr(self, 'extra') else {'original': marker, 'target-only': self.extra})
         single.check(runtime, self.ownership(runtime, self.managed_db) == self.pg_owner, 'managed-postgres-ownership-changed')
         return web
@@ -244,7 +274,8 @@ class ComposeAdapter:
 
     def evidence(self):
         return {**self.retained_resources(),
-                'composePostgresAdoptionVerified': True, 'originalSqlRetained': True, 'targetSqlSurvivedUpdateRestart': True}
+                'composePostgresAdoptionVerified': True, 'originalSqlRetained': True, 'targetSqlSurvivedUpdateRestart': True,
+                'postgresRuntimeFixtureMarkerCopied': True}
 
 
 def run(runtime, helper, cookie, source, target, environment):

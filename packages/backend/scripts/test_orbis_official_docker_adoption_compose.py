@@ -1,7 +1,9 @@
 """Focused local contracts; no Docker or PostgreSQL process is started."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -137,6 +139,45 @@ class ComposeContracts(unittest.TestCase):
         self.assertEqual(calls[2], ['docker', 'exec', DB, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
                                    '-U', 'postgres', '-d', 'adoption', '-c', 'SELECT 1;'])
 
+    def stopped_source(self):
+        adapter = self.adapter()
+        directory = self.runtime.WORK / 'original-postgres-runtime'
+        directory.mkdir()
+        directory.chmod(0o3775)
+        info = directory.lstat()
+        adapter.original_runtime = directory
+        adapter.original_runtime_identity = (info.st_dev, info.st_ino)
+        adapter.postgres_owner = (info.st_uid, info.st_gid)
+        return adapter, directory
+
+    def test_stopped_source_copies_an_ordinary_owned_directory_and_marker(self):
+        adapter, directory = self.stopped_source()
+        adapter.prepare_stopped_source(self.runtime, 'a' * 32)
+        info = directory.lstat()
+        self.assertEqual((info.st_dev, info.st_ino), adapter.original_runtime_identity)
+        self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (*adapter.postgres_owner, 0o775))
+        proof = directory / subject.PG_RUNTIME_MARKER
+        self.assertEqual(list(directory.iterdir()), [proof])
+        self.assertEqual(proof.read_text(), 'a' * 32)
+        self.assertEqual(stat.S_IMODE(proof.lstat().st_mode), 0o640)
+
+    def test_stopped_source_refuses_unexpected_contents_or_directory_identity(self):
+        adapter, directory = self.stopped_source()
+        unexpected = directory / '.s.PGSQL.5432.lock'
+        unexpected.write_text('existing')
+        with self.assertRaisesRegex(base.Refused, 'postgres-stopped-runtime-storage-refused'):
+            adapter.prepare_stopped_source(self.runtime, 'a' * 32)
+        self.assertEqual(unexpected.read_text(), 'existing')
+        self.assertEqual(stat.S_IMODE(directory.lstat().st_mode), 0o3775)
+        retained = directory.with_name('retained-source')
+        os.rename(directory, retained)
+        directory.mkdir()
+        directory.chmod(0o3775)
+        with self.assertRaisesRegex(base.Refused, 'postgres-stopped-runtime-storage-refused'):
+            adapter.prepare_stopped_source(self.runtime, 'a' * 32)
+        self.assertEqual(list(directory.iterdir()), [])
+        self.assertEqual((retained / unexpected.name).read_text(), 'existing')
+
     def test_review_requires_both_original_services_and_named_volume(self):
         adapter = self.adapter()
         adapter.original_web, adapter.original_db = base.ORIGINAL, DB
@@ -184,6 +225,7 @@ class ComposeContracts(unittest.TestCase):
              patch.object(single, 'discover', return_value=base.SOURCE_ID) as discovered, \
              patch.object(single, 'target_only'), patch.object(adapter, 'seed'), \
              patch.object(adapter, 'original_readback', return_value={'state': {'ExitCode': 0}}), \
+             patch.object(adapter, 'prepare_stopped_source', side_effect=lambda *_: self.runtime.calls.append(('copyable-source',))), \
              patch.object(adapter, 'deployment', side_effect=lambda r,h,c,v,l,i,m: 'e'*64 if v==1 else 'f'*64), \
              patch.object(adapter, 'target_sql', side_effect=sql_check), patch.object(adapter, 'managed_stopped') as stopped:
             result = single.run(self.runtime, self.helper, 'private-session', base.SOURCE, base.TARGET, env, adapter=adapter)
@@ -197,6 +239,12 @@ class ComposeContracts(unittest.TestCase):
         self.assertTrue(result['composePostgresAdoptionVerified'])
         self.assertEqual([task[1] for task in self.helper.tasks], ['install', 'start', 'update', 'restart', 'stop', 'start'])
         self.assertEqual(events, [('sql', True), ('sql', False), ('sql', False), ('sql', False)])
+        calls = self.runtime.calls
+        stopped = next(index for index, row in enumerate(calls) if row[0] == 'command' and row[1][-3:] == ['stop', '--timeout', '15'])
+        copied = calls.index(('copyable-source',))
+        reviewed = next(index for index, row in enumerate(calls) if row[0] == 'POST' and row[1].endswith('/review'))
+        self.assertLess(stopped, copied)
+        self.assertLess(copied, reviewed)
         commands = [row[1] for row in self.runtime.calls if row[0] == 'command']
         returned = [command for command in commands if command[-1:] == ['start']]
         self.assertEqual(len(returned), 1)

@@ -236,6 +236,8 @@ def run(runtime, helper, cookie, source, target, environment, *, adapter=None):
             runtime.run(command + ['stop', '--timeout', '15'], timeout=30)
             old = original_readback(False)
             check(runtime, old['state']['ExitCode'] == 0, 'original-clean-exit-required')
+            if adapter:
+                adapter.prepare_stopped_source(runtime, marker)
             evidence['phase'] = 'review'
             review, _ = runtime.http('POST', route + 'review', cookie=cookie,
                                       body={'appUrn': URN, 'installId': prepared['requestId']}, expect=(200, 201), timeout=60)
