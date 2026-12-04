@@ -18,6 +18,7 @@ CASE = 'docker-adoption-compose'
 POSTGRES_PIN = re.compile(r'^(?:docker\.io/library/)?postgres@sha256:[a-f0-9]{64}$')
 VOLUME = 'orbis-adoption-postgres-original'
 PG_PATH = '/var/lib/postgresql/data'
+PG_RUNTIME = '/run/postgresql'
 
 
 class ComposeAdapter:
@@ -51,7 +52,7 @@ class ComposeAdapter:
             'image': self.postgres, 'command': ['postgres'], 'restart': 'no',
             'healthcheck': {'disable': True},
             'environment': {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust'},
-            'volumes': ['${APP_DATA_DIR}/postgres:' + PG_PATH],
+            'volumes': ['${APP_DATA_DIR}/postgres:' + PG_PATH, '${APP_DATA_DIR}/postgres-runtime:' + PG_RUNTIME],
             'networks': [self.single.PRIVATE_NETWORK],
         }
         return compose
@@ -67,7 +68,10 @@ class ComposeAdapter:
     def original_compose(self, runtime, compose, work):
         self.single.check(runtime, not runtime.run(runtime.DOCKER + ['volume', 'ls', '-q', '--filter', 'name=' + VOLUME]),
                           'original-postgres-volume-preexists')
-        compose['services']['database']['volumes'] = ['pgdata:' + PG_PATH]
+        self.original_runtime = work / 'original-postgres-runtime'
+        # Stock root entrypoint assigns the vendor's postgres UID/GID and mode.
+        self.original_runtime.mkdir(mode=0o755)
+        compose['services']['database']['volumes'] = ['pgdata:' + PG_PATH, f'{self.original_runtime}:{PG_RUNTIME}']
         compose['volumes'] = {'pgdata': {'name': VOLUME, 'driver': 'local',
                                        'labels': {'io.orbis.qa.signed-adoption': 'compose'}}}
 
@@ -115,9 +119,12 @@ class ComposeAdapter:
         runtime.run(runtime.DOCKER + ['exec', web, 'node', '-e', probe], timeout=5)
 
     def ownership(self, runtime, database):
-        result = runtime.run(runtime.DOCKER + ['exec', database, 'stat', '-c', '%u:%g:%a', PG_PATH, PG_PATH + '/PG_VERSION'])
-        self.single.check(runtime, len(result.splitlines()) == 2 and all(re.fullmatch(r'[0-9]+:[0-9]+:[0-7]{3,4}', row)
+        result = runtime.run(runtime.DOCKER + ['exec', database, 'stat', '-c', '%u:%g:%a', PG_PATH, PG_PATH + '/PG_VERSION', PG_RUNTIME])
+        rows = result.splitlines()
+        self.single.check(runtime, len(rows) == 3 and all(re.fullmatch(r'[0-9]+:[0-9]+:[0-7]{3,4}', row)
                           for row in result.splitlines()), 'postgres-ownership-readback')
+        self.single.check(runtime, rows[2].rsplit(':', 1)[0] == rows[0].rsplit(':', 1)[0]
+                          and rows[2].rsplit(':', 1)[1] == '3775', 'postgres-runtime-ownership')
         return result
 
     def original_readback(self, runtime, web, data, marker, *, running):
@@ -129,13 +136,18 @@ class ComposeAdapter:
               and observed['state']['Running'] is running and db['state']['Running'] is running
               and observed['restart'] in ('', 'no') and db['restart'] in ('', 'no'), 'compose-original-identity-state')
         check(db['image'] == self.postgres_id and db['reference'] == self.postgres, 'original-postgres-image-changed')
-        check(len(observed['mounts']) == len(db['mounts']) == 1, 'compose-original-mount-count')
-        web_mount, db_mount = observed['mounts'][0], db['mounts'][0]
+        check(len(observed['mounts']) == 1 and len(db['mounts']) == 2, 'compose-original-mount-count')
+        web_mount = observed['mounts'][0]
+        db_mounts = {mount['Destination']: mount for mount in db['mounts']}
+        check(set(db_mounts) == {PG_PATH, PG_RUNTIME}, 'compose-original-postgres-mount-targets')
+        db_mount, runtime_mount = db_mounts[PG_PATH], db_mounts[PG_RUNTIME]
         check(web_mount['Type'] == 'bind' and web_mount['Source'] == str(data)
               and web_mount['Destination'] == '/ota-data' and web_mount['RW'] is True,
               'compose-original-web-mount-changed')
         check(db_mount['Type'] == 'volume' and db_mount['Name'] == VOLUME
               and db_mount['Destination'] == PG_PATH and db_mount['RW'] is True, 'original-postgres-volume-changed')
+        check(runtime_mount['Type'] == 'bind' and runtime_mount['Source'] == str(self.original_runtime)
+              and runtime_mount['RW'] is True, 'original-postgres-runtime-bind-changed')
         volume, = json.loads(runtime.run(runtime.DOCKER + ['volume', 'inspect', VOLUME]))
         check(volume['Name'] == VOLUME and volume['Driver'] == 'local' and volume['Scope'] == 'local'
               and not volume.get('Options') and volume['Mountpoint'] == db_mount['Source'], 'original-postgres-volume-binding')
@@ -161,10 +173,11 @@ class ComposeAdapter:
 
     def review_storage(self, review):
         mounts = review.get('storage', [])
-        wanted = {('web', self.original_web, 'bind'), ('database', self.original_db, 'volume')}
-        actual = {(row.get('service'), row.get('sourceId'), row.get('sourceType')) for row in mounts}
-        return len(mounts) == 2 and actual == wanted and next(
-            row for row in mounts if row['service'] == 'database').get('sourceName') == VOLUME
+        wanted = {('web', self.original_web, 'bind', '/ota-data'), ('database', self.original_db, 'volume', PG_PATH),
+                  ('database', self.original_db, 'bind', PG_RUNTIME)}
+        actual = {(row.get('service'), row.get('sourceId'), row.get('sourceType'), row.get('containerPath')) for row in mounts}
+        return len(mounts) == 3 and actual == wanted and next(
+            row for row in mounts if row.get('sourceType') == 'volume').get('sourceName') == VOLUME
 
     def service(self, runtime, name):
         identifiers = runtime.run(runtime.DOCKER + ['ps', '-aq', '--no-trunc', '--filter',
@@ -189,11 +202,13 @@ class ComposeAdapter:
                      and db_info['state']['Running'] is True, 'compose-managed-image-running')
         app, store = single.URN.split(':')
         expected_data = str(runtime.ROOT / 'app-data' / store / app)
-        for info, relative, destination in ((web_info, 'data', '/ota-data'), (db_info, 'postgres', PG_PATH)):
-            single.check(runtime, len(info['mounts']) == 1 and info['mounts'][0]['Type'] == 'bind'
-                         and info['mounts'][0]['Source'] == expected_data + '/' + relative
-                         and info['mounts'][0]['Destination'] == destination and info['mounts'][0]['RW'] is True,
-                         'compose-managed-distinct-bind')
+        for info, expected in ((web_info, {'/ota-data': 'data'}), (db_info, {PG_PATH: 'postgres', PG_RUNTIME: 'postgres-runtime'})):
+            mounts = {mount['Destination']: mount for mount in info['mounts']}
+            single.check(runtime, len(info['mounts']) == len(expected) and set(mounts) == set(expected), 'compose-managed-mount-count')
+            for destination, relative in expected.items():
+                mount = mounts[destination]
+                single.check(runtime, mount['Type'] == 'bind' and mount['Source'] == expected_data + '/' + relative
+                             and mount['RW'] is True, 'compose-managed-distinct-bind')
         label = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{index .Config.Labels "io.orbis.cli-update-revision"}}', web])
         single.check(runtime, label == str(version) and runtime.run(runtime.DOCKER + ['exec', web, 'cat', '/ota-data/marker']) == marker,
                      'compose-managed-marker-or-revision')
@@ -214,7 +229,8 @@ class ComposeAdapter:
 
     def retained_resources(self):
         return {'originalDatabaseId': self.original_db, 'managedDatabaseId': self.managed_db,
-                'originalVolume': VOLUME, 'postgresImage': self.postgres, 'postgresPlatform': self.postgres_arch}
+                'originalVolume': VOLUME, 'postgresImage': self.postgres, 'postgresPlatform': self.postgres_arch,
+                'postgresRuntimeStorage': 'separate-original-bind-to-managed-owned-bind'}
 
     def evidence(self):
         return {**self.retained_resources(),

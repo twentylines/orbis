@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import time
 from urllib.parse import quote
@@ -111,6 +112,43 @@ def managed_stopped(runtime):
         active = runtime.run(runtime.DOCKER + ['ps', '-q', '--no-trunc', '--filter', 'label=' + label],
                              code='docker-adoption-managed-stop-inventory-refused')
         check(runtime, not active, 'managed-still-running-on-return')
+
+
+def layer_readback(runtime, original, adapter=None):
+    # Only fixed service/scope/kind counts escape; never Docker diff paths or contents.
+    services = {'web': original}
+    if adapter:
+        services['database'] = adapter.original_db
+    result = {}
+    for service, identifier in services.items():
+        try:
+            if not isinstance(identifier, str) or not IDENTITY.fullmatch(identifier):
+                raise ValueError()
+            output = runtime.run(runtime.DOCKER + ['diff', identifier], timeout=10,
+                                 code='docker-adoption-layer-inventory-refused')
+            lines = output.splitlines()
+            if len(lines) > 256:
+                result[service] = {'readback': 'too-many-changes'}
+                continue
+            counts = {}
+            for line in lines:
+                pieces = line.split(None, 1)
+                kind = {'A': 'added', 'C': 'changed', 'D': 'deleted'}.get(pieces[0] if pieces else '', 'unclassified')
+                location = pieces[1] if len(pieces) == 2 else ''
+                if location in ('/run/postgresql', '/var/run/postgresql'):
+                    scope = 'postgres-runtime-directory'
+                elif location.startswith(('/run/postgresql/', '/var/run/postgresql/')):
+                    scope = 'postgres-runtime-child'
+                elif location in ('/ota-data', '/var/lib/postgresql/data'):
+                    scope = 'data-mountpoint'
+                else:
+                    scope = 'other-layer-path'
+                key = scope + ':' + kind
+                counts[key] = counts.get(key, 0) + 1
+            result[service] = {'readback': 'available', 'counts': counts}
+        except (runtime.Refused, OSError, ValueError, TypeError, subprocess.SubprocessError):
+            result[service] = {'readback': 'unavailable'}
+    return result
 
 
 def target_only(runtime, identifier, value, *, write=False):
@@ -286,6 +324,8 @@ def run(runtime, helper, cookie, source, target, environment, *, adapter=None):
                 evidence.update(adapter.evidence())
     except runtime.Refused as error:
         error.evidence['dockerAdoptionPhase'] = evidence['phase']
+        if evidence['phase'] == 'review' and error.evidence.get('dockerAdoptionRefusal') == 'original-layer-data':
+            error.evidence['dockerAdoptionLayerReadback'] = layer_readback(runtime, original, adapter)
         if 'returnStep' in evidence:
             error.evidence['dockerAdoptionReturnStep'] = evidence['returnStep']
         raise

@@ -16,6 +16,12 @@ PG = 'docker.io/library/postgres@sha256:' + '5' * 64
 DB = '6' * 64
 
 
+def review_rows():
+    return [{'sourceId': base.ORIGINAL, 'sourceType': 'bind', 'service': 'web', 'containerPath': '/ota-data'},
+            {'sourceId': DB, 'sourceType': 'volume', 'service': 'database', 'sourceName': subject.VOLUME, 'containerPath': subject.PG_PATH},
+            {'sourceId': DB, 'sourceType': 'bind', 'service': 'database', 'containerPath': subject.PG_RUNTIME}]
+
+
 class Runtime(base.Runtime):
     def __init__(self, root):
         super().__init__(root)
@@ -44,8 +50,7 @@ class Runtime(base.Runtime):
     def http(self, method, route, **kwargs):
         result, cookies = super().http(method, route, **kwargs)
         if route.endswith('/review'):
-            result['storage'] = [{'sourceId': base.ORIGINAL, 'sourceType': 'bind', 'service': 'web'},
-                                 {'sourceId': DB, 'sourceType': 'volume', 'service': 'database', 'sourceName': subject.VOLUME}]
+            result['storage'] = review_rows()
         return result, cookies
 
 
@@ -78,8 +83,10 @@ class ComposeContracts(unittest.TestCase):
         self.assertEqual(set(package['services']), {'web', 'database'})
         target_database = package['services']['database']['volumes'][:]
         adapter.original_compose(self.runtime, package, self.runtime.WORK)
-        self.assertEqual(target_database, ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH])
-        self.assertEqual(package['services']['database']['volumes'], ['pgdata:' + subject.PG_PATH])
+        self.assertEqual(target_database, ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH,
+                                         '${APP_DATA_DIR}/postgres-runtime:' + subject.PG_RUNTIME])
+        self.assertEqual(package['services']['database']['volumes'], ['pgdata:' + subject.PG_PATH,
+                         str(self.runtime.WORK / 'original-postgres-runtime') + ':' + subject.PG_RUNTIME])
         self.assertEqual(package['volumes']['pgdata']['name'], subject.VOLUME)
         self.assertEqual(package['networks'][single.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
         self.assertEqual(package['services']['database']['image'], PG)
@@ -108,7 +115,8 @@ class ComposeContracts(unittest.TestCase):
                 self.assertEqual(database['command'], ['postgres'])
                 self.assertNotIn('entrypoint', database)
                 self.assertEqual(database['environment'], {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust'})
-                self.assertEqual(database['volumes'], ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH])
+                self.assertEqual(database['volumes'], ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH,
+                                                      '${APP_DATA_DIR}/postgres-runtime:' + subject.PG_RUNTIME])
                 self.assertEqual(database['networks'], [single.PRIVATE_NETWORK])
                 self.assertEqual(package['networks'][single.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
                 self.assertNotIn('ports', database)
@@ -127,11 +135,11 @@ class ComposeContracts(unittest.TestCase):
     def test_review_requires_both_original_services_and_named_volume(self):
         adapter = self.adapter()
         adapter.original_web, adapter.original_db = base.ORIGINAL, DB
-        rows = [{'sourceId': base.ORIGINAL, 'sourceType': 'bind', 'service': 'web'},
-                {'sourceId': DB, 'sourceType': 'volume', 'service': 'database', 'sourceName': subject.VOLUME}]
+        rows = review_rows()
         self.assertTrue(adapter.review_storage({'storage': rows}))
         self.assertFalse(adapter.review_storage({'storage': rows[:1]}))
-        self.assertFalse(adapter.review_storage({'storage': [rows[0], {**rows[1], 'sourceName': 'other'}]}))
+        self.assertFalse(adapter.review_storage({'storage': [rows[0], {**rows[1], 'sourceName': 'other'}, rows[2]]}))
+        self.assertFalse(adapter.review_storage({'storage': rows[:2]}))
 
     def test_missing_original_or_target_sql_rows_refuse(self):
         adapter = self.adapter()
