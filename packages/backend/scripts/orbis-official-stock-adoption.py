@@ -210,8 +210,8 @@ def link_access(runtime, *, token=None, cookie=None):
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{runtime.PORT}'}
     if token is not None:
         headers['Authorization'] = 'Bearer ' + token
-    if cookie is not None:
-        headers['Cookie'] = cookie
+    elif cookie is not None:
+        headers.update(runtime.dashboard_session_headers(cookie))
     with closing(HTTPConnection('127.0.0.1', runtime.PORT, timeout=12)) as connection:
         connection.request('GET', '/api/links', headers=headers)
         reply = connection.getresponse()

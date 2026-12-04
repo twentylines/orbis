@@ -30,6 +30,39 @@ RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
 
 
 class DashboardTransportTests(unittest.TestCase):
+    def test_stock_link_readback_preserves_browser_and_cli_authentication(self):
+        stock = runtime.load('orbis-official-stock-adoption', Path(runtime.__file__).parent)
+        authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
+        cookie = 'runtipi-sid=legacy-fixture'
+        for arguments, expected in (({'cookie': cookie}, {'Cookie': cookie}),
+                                    ({'cookie': authorization}, {'Authorization': authorization}),
+                                    ({'token': 'fixture-cli'}, {'Authorization': 'Bearer fixture-cli'})):
+            with self.subTest(header=next(iter(expected))), patch.object(stock, 'HTTPConnection') as connection:
+                http = connection.return_value
+                reply = http.getresponse.return_value
+                reply.status = 200
+                reply.read.return_value = b'{"links":[]}'
+                self.assertEqual(stock.link_access(runtime, **arguments), (200, {'links': []}))
+                headers = http.request.call_args.kwargs['headers']
+                self.assertEqual({key: value for key, value in headers.items() if key in ('Cookie', 'Authorization')}, expected)
+
+    def test_archive_download_and_upload_use_the_current_dashboard_session(self):
+        restore = runtime.load('orbis-official-app-data-restore', Path(runtime.__file__).parent)
+        authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
+        cookie = 'runtipi-sid=legacy-fixture'
+        for credential, header in ((cookie, 'Cookie'), (authorization, 'Authorization')):
+            for method, code, body in (('GET', 200, b'\x1f\x8bfixture'), ('POST', 201, b'{"success":true}')):
+                with self.subTest(method=method, header=header), patch.object(restore, 'HTTPConnection') as connection:
+                    http = connection.return_value
+                    reply = http.getresponse.return_value
+                    reply.status = code
+                    reply.read.return_value = body
+                    reply.getheader.return_value = 'application/gzip'
+                    restore.transfer(runtime, method, '/fixture/archive', credential)
+                    headers = http.request.call_args.kwargs['headers']
+                    self.assertEqual({key: value for key, value in headers.items() if key in ('Cookie', 'Authorization')},
+                                     {header: credential})
+
     def test_reads_older_cookie_and_current_header_without_sending_either_to_issuers(self):
         authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
         legacy = 'runtipi-sid=legacy-fixture'

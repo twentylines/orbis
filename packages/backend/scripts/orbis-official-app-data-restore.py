@@ -125,7 +125,7 @@ def wait_contents(runtime, urn, token, expected):
 
 def transfer(runtime, method, route, cookie, *, payload=None, content_type=None):
     connection = HTTPConnection('127.0.0.1', runtime.PORT, timeout=45)
-    headers = {'Cookie': cookie, 'Origin': f'http://127.0.0.1:{runtime.PORT}'}
+    headers = {'Origin': f'http://127.0.0.1:{runtime.PORT}', **runtime.dashboard_session_headers(cookie)}
     if content_type:
         headers['Content-Type'] = content_type
     try:

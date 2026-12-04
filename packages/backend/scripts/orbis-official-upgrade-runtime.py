@@ -720,6 +720,11 @@ BROWSER_AUTHORIZATION = re.compile(r'OrbisSession [a-f0-9]{8}-[a-f0-9]{4}-4[a-f0
 AUTH_ISSUERS = {'/api/auth/login', '/api/auth/register', '/api/auth/verify-totp'}
 
 
+def dashboard_session_headers(credential):
+    header = 'Authorization' if BROWSER_AUTHORIZATION.fullmatch(credential) else 'Cookie'
+    return {header: credential}
+
+
 def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maximum=2 * 1024 * 1024):
     routes = {'/api/health': 'health', '/api/user-context': 'setup-context', '/api/auth/register': 'register',
               '/api/auth/login': 'login', '/api/auth/logout': 'logout', '/api/system/build': 'build',
@@ -737,7 +742,7 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
     if issuing:
         headers['X-Orbis-Session-Transport'] = 'authorization-v1'
     if cookie:
-        headers['Authorization' if BROWSER_AUTHORIZATION.fullmatch(cookie) else 'Cookie'] = cookie
+        headers.update(dashboard_session_headers(cookie))
     if body is not None:
         body = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
