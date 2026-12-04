@@ -35,6 +35,8 @@ class Runtime(base.Runtime):
             return f'0:{single.os.getegid()}:640'
         if 'exec' in command and 'cat' in command:
             return (self.WORK / subject.CASE / 'original-data/marker').read_text()
+        if command[1:3] == ['ps', '-q']:
+            return ''
         if 'ps' in command and '--no-trunc' in command:
             return base.ORIGINAL
         return ''

@@ -104,6 +104,15 @@ def source_readback(runtime, identifier, data, marker, *, running):
     return observed
 
 
+def managed_stopped(runtime):
+    # Regular Stop uses Compose down and may remove every former container ID.
+    # Independently check both ownership selectors before returning to the original.
+    for label in ('runtipi.appurn=' + URN, 'com.docker.compose.project=' + URN.replace(':', '_')):
+        active = runtime.run(runtime.DOCKER + ['ps', '-q', '--no-trunc', '--filter', 'label=' + label],
+                             code='docker-adoption-managed-stop-inventory-refused')
+        check(runtime, not active, 'managed-still-running-on-return')
+
+
 def target_only(runtime, identifier, value, *, write=False):
     code = "const f=require('node:fs');"
     if write:
@@ -245,18 +254,28 @@ def run(runtime, helper, cookie, source, target, environment, *, adapter=None):
                 adapter.target_sql(runtime, extra)
             original_readback(False)
             evidence['phase'] = 'manual-original-return'
+            evidence['returnStep'] = 'stop-managed'
             lifecycle('POST', 'stop')
-            runtime.run(command + ['start'] if adapter else runtime.DOCKER + ['start', original])
+            evidence['returnStep'] = 'verify-managed-stopped'
+            managed_stopped(runtime)
+            if adapter:
+                adapter.managed_stopped(runtime)
+            evidence['returnStep'] = 'start-original'
+            runtime.run(command + ['start'] if adapter else runtime.DOCKER + ['start', original],
+                        code='docker-adoption-original-return-start-refused')
+            evidence['returnStep'] = 'verify-original-running'
             original_readback(True)
             check(runtime, runtime.run(runtime.DOCKER + ['exec', original, 'cat', '/ota-data/marker']) == marker,
                   'original-return-readback')
-            check(runtime, inspect(runtime, updated)['state']['Running'] is False, 'managed-still-running-on-return')
-            if adapter:
-                adapter.managed_stopped(runtime)
+            evidence['returnStep'] = 'stop-original'
             runtime.run(command + ['stop', '--timeout', '15'] if adapter else
-                        runtime.DOCKER + ['stop', '--time', '15', original], timeout=30)
+                        runtime.DOCKER + ['stop', '--time', '15', original], timeout=30,
+                        code='docker-adoption-original-return-stop-refused')
+            evidence['returnStep'] = 'verify-original-stopped'
             original_readback(False)
+            evidence['returnStep'] = 'reactivate-managed'
             lifecycle('POST', 'start')
+            evidence['returnStep'] = 'verify-managed-reactivated'
             updated = deployment(2, 2, target_image)
             target_only(runtime, updated, extra)
             if adapter:
@@ -267,6 +286,8 @@ def run(runtime, helper, cookie, source, target, environment, *, adapter=None):
                 evidence.update(adapter.evidence())
     except runtime.Refused as error:
         error.evidence['dockerAdoptionPhase'] = evidence['phase']
+        if 'returnStep' in evidence:
+            error.evidence['dockerAdoptionReturnStep'] = evidence['returnStep']
         raise
     finally:
         if adapter:

@@ -59,6 +59,8 @@ class Runtime:
             return ORIGINAL if self.preexists else ''
         if command[1:3] == ['network', 'ls']:
             return ''
+        if command[1:3] == ['ps', '-q']:
+            return ''
         if 'ps' in command and '--no-trunc' in command:
             return ORIGINAL
         if 'exec' in command and 'cat' in command:

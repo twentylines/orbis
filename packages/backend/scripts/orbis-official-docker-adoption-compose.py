@@ -209,8 +209,7 @@ class ComposeAdapter:
         self.rows(runtime, self.managed_db, {'original': self.marker, 'target-only': extra})
 
     def managed_stopped(self, runtime):
-        self.single.check(runtime, self.single.inspect(runtime, self.managed_db)['state']['Running'] is False,
-                          'managed-postgres-still-running-on-return')
+        self.single.managed_stopped(runtime)
 
     def retained_resources(self):
         return {'originalDatabaseId': self.original_db, 'managedDatabaseId': self.managed_db,
