@@ -236,6 +236,42 @@ class StorageTests(unittest.TestCase):
             with self.subTest(base=base), self.assertRaises(ValueError): M._data_scope(self.service, base)
         M._data_scope(self.service, str(self.base))
 
+    @contextmanager
+    def changing_mounts(self, after_host, after_main):
+        sources = {'self/mountinfo': iter((self.host_mounts, after_host)),
+                   'mountinfo': iter((self.main_mounts, after_main))}
+        def mount_read(_fd, name, _maximum):
+            return next(sources[name])
+        with self.environment(), mock.patch.object(M.PEER, '_read', side_effect=mount_read):
+            yield
+
+    def test_unrelated_host_mount_churn_does_not_refuse_storage_readback(self):
+        with self.environment():
+            baseline = M.observe(self.service, self.connection, self.request)
+        unrelated = '/var/lib/docker/overlay2/fixture/merged'
+        with self.changing_mounts(self.host_mounts + row(unrelated, 7), self.main_mounts):
+            changed = M.observe(self.service, self.connection, self.request)
+        self.assertEqual(changed, baseline)
+
+    def test_second_read_refuses_mount_changes_that_could_affect_app_storage(self):
+        app = self.base / 'store/demo'
+        for change, host, main in (
+            ('host child', self.host_mounts + row(str(app / 'db'), 7), self.main_mounts),
+            ('host ancestor', self.host_mounts + row(str(self.base), 7), self.main_mounts),
+            ('main child', self.host_mounts, self.main_mounts + row('/app-data/store/demo/db', 7)),
+            ('main unrelated', self.host_mounts, self.main_mounts + row('/elsewhere', 7)),
+            ('malformed host', self.host_mounts + b'incomplete mount record', self.main_mounts),
+        ):
+            with self.subTest(change=change), self.changing_mounts(host, main), self.assertRaises(ValueError):
+                M.observe(self.service, self.connection, self.request)
+
+    def test_higher_host_ancestor_change_refuses_with_the_same_nearest_mount(self):
+        closest = row(str(self.base), 7)
+        self.host_mounts = row('/') + closest
+        changed = row('/').replace(b'8:1', b'9:1') + closest
+        with self.changing_mounts(changed, self.main_mounts), self.assertRaises(ValueError):
+            M.observe(self.service, self.connection, self.request)
+
     def test_unrelated_mounts_do_not_change_the_operation_storage_binding(self):
         before = M._boundaries(M.mounts(self.host_mounts), M.mounts(self.main_mounts), str(self.base / 'store/demo'), '/app-data/store/demo')
         after = M._boundaries(M.mounts(self.host_mounts + row('/unrelated', 3)), M.mounts(self.main_mounts), str(self.base / 'store/demo'), '/app-data/store/demo')

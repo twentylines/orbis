@@ -172,6 +172,10 @@ def _data_scope(service, base):
     if any(not _path(value) or _inside(base, value) or _inside(value, base) for value in protected): fail()
 
 
+def _host_path_mounts(rows, host_path):
+    return [row for row in rows if _inside(row['destination'], host_path) or _inside(host_path, row['destination'])]
+
+
 def _boundaries(host_rows, main_rows, host_path, main_path):
     if any(_inside(host_path, row['destination']) for row in host_rows): fail()
     if any(_inside(main_path, row['destination']) for row in main_rows): fail()
@@ -288,12 +292,18 @@ def observe(service, connection, request):
             base, host_path, main_path = _storage_paths(witness.before['raw'], request['appUrn'])
             _data_scope(service, base)
             with Directory(host_path) as directory:
-                before_mounts = witness.mount_tables()
-                mount_digest = _boundaries(*before_mounts, host_path, main_path)
+                host_mounts, main_mounts = witness.mount_tables()
+                mount_digest = _boundaries(host_mounts, main_mounts, host_path, main_path)
                 metadata = directory.metadata()
                 witness.verify()
                 directory.verify()
-                if before_mounts != witness.mount_tables() or metadata != directory.metadata(): fail()
+                next_host_mounts, next_main_mounts = witness.mount_tables()
+                # The Host namespace also contains unrelated Docker mounts that can change
+                # during an image pull. Recheck the full app path ancestry and everything
+                # mounted under it while retaining exact controller mount equality.
+                if (main_mounts != next_main_mounts or metadata != directory.metadata()
+                        or _host_path_mounts(host_mounts, host_path) != _host_path_mounts(next_host_mounts, host_path)):
+                    fail()
                 value = {'schema': SCHEMA, **request, 'controller': witness.before['controller'],
                          'daemonSha256': witness.before['daemonSha256'],
                          'dockerSocket': {'device': witness.before['socketIdentity'][0], 'inode': witness.before['socketIdentity'][1]},
