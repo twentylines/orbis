@@ -1,8 +1,10 @@
 import hashlib
 import importlib.util
 import os
+from os import close as os_close
 import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -64,6 +66,35 @@ class PairedRootTests(unittest.TestCase):
             with self.assertRaises(Refused):
                 root._scope(self.runtime, self.target, '1', self.bundle, self.result)
         self.runtime.run.assert_not_called()
+
+    def test_fixed_verifier_cache_is_prepared_only_by_the_signed_installer(self):
+        with TemporaryDirectory(dir=Path(__file__).resolve().parent) as scratch:
+            self.runtime.WORK = Path(scratch)
+            self.runtime.load = Mock()
+            source = self.selection / 'scripts'
+            installer = self.runtime.load.return_value
+            def prepare(work, verified_cache):
+                self.assertEqual(work.parent, self.runtime.WORK)
+                self.assertEqual(verified_cache, root.VERIFIER_CACHE)
+                self.assertEqual({item.name for item in work.iterdir()},
+                                 {'toolkit', 'inputs', 'tmp', 'cache', 'config', 'state', 'data'})
+                self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
+                return verified_cache / 'verified-gh', ['protected installer input']
+            installer._prepare_verifier.side_effect = prepare
+            with patch.object(root, '_directory', return_value=77) as directory, patch.object(root.os, 'close') as close:
+                # Use a controlled descriptor close without replacing the tempfile runtime's closes.
+                close.side_effect = lambda fd: os_close(fd) if fd != 77 else None
+                root._prepare_verifier_cache(self.runtime, source)
+            self.runtime.load.assert_called_once_with('orbis-sentinel-install', source)
+            self.assertEqual([call.args[1] for call in directory.call_args_list],
+                             [root.VERIFIER_CACHE.parent, root.VERIFIER_CACHE])
+            installer._check_files.assert_called_once_with(['protected installer input'])
+            self.assertEqual(list(self.runtime.WORK.iterdir()), [])
+
+    def test_verifier_cache_failure_is_redacted_and_prevents_ready_result(self):
+        with patch.object(root, '_directory', side_effect=OSError('private installer path')):
+            with self.assertRaisesRegex(Refused, '^paired-root-verifier-cache-provision-refused$'):
+                root._prepare_verifier_cache(self.runtime, self.selection / 'scripts')
 
     def test_staged_source_carries_exact_detached_publisher_and_distinct_approval(self):
         raw = b'synthetic staged bundle'

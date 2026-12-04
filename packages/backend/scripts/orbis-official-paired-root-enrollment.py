@@ -9,6 +9,7 @@ import re
 import select
 import stat
 import subprocess
+from tempfile import TemporaryDirectory
 import termios
 import time
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-reco
 STATE = Path('/var/lib/orbis-sentinel')
 WORK = Path('/opt/orbis-official-upgrade-fixture')
 TRUST = STATE / 'core-publisher-trust'
+VERIFIER_CACHE = Path('/var/lib/orbis/installer/sentinel-verifiers')
 ORIGIN = 'https://localhost:9443'
 ASSETS = {'core': 'qualified-release-manifest.json', 'launcher': 'install-orbis.py',
           'manifest': 'orbis-installer-manifest.json', 'archive': 'orbis-installer.tar.gz'}
@@ -156,6 +158,24 @@ def _scope(runtime, target, attempt, bundle, result):
     return assets
 
 
+def _prepare_verifier_cache(runtime, source):
+    # The guided installer uses the retained selection's transaction cache.
+    # Staged Root review deliberately trusts only the fixed host cache. Initialize
+    # that cache through the byte-verified signed installer before entering review.
+    try:
+        os.close(_directory(runtime, VERIFIER_CACHE.parent, create=True))
+        os.close(_directory(runtime, VERIFIER_CACHE, create=True))
+        installer = runtime.load('orbis-sentinel-install', source)
+        with TemporaryDirectory(prefix='paired-verifier-', dir=runtime.WORK) as scratch:
+            work = Path(scratch)
+            for name in ('toolkit', 'inputs', 'tmp', 'cache', 'config', 'state', 'data'):
+                (work / name).mkdir(mode=0o700)
+            _, files = installer._prepare_verifier(work, VERIFIER_CACHE)
+            installer._check_files(files)
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        raise runtime.Refused('paired-root-verifier-cache-provision-refused') from None
+
+
 def _source(runtime, target, attempt, bundle, selection, copy_sha, assets):
     os.close(_directory(runtime, TRUST, create=True))
     bundle_sha = runtime.sha(_read(runtime, bundle, 4 * 1024 * 1024))
@@ -163,7 +183,7 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets):
     response = _phase(runtime, _call(runtime, (*SENTINEL, '--review-staged-host-source', operation,
         '--installer-selection', str(selection), '--host-copy-sha256', copy_sha, '--staged-publisher-bundle',
         str(bundle), '--staged-publisher-run', str(target[4]), '--staged-publisher-attempt', attempt),
-        'paired-root-publisher-review-refused', timeout=180), 'review-required', {'schema', 'operationId', 'planSha256'})
+        'paired-root-publisher-review-command-refused', timeout=180), 'review-required', {'schema', 'operationId', 'planSha256'})
     directory = STATE / 'source-publication' / operation
     plan = _review(runtime, directory / 'plan.json', response['planSha256'])
     schema = 'orbis.host-source-staged-plan.v1'
@@ -176,7 +196,7 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets):
                     and staged['attestations']['sha256'] == bundle_sha and _hex(staged['trustGeneration'])
                     and staged['assets'].keys() == ASSETS.keys()
                     and all('sha256:' + staged['assets'][key]['sha256'] == assets[name]
-                            for key, name in ASSETS.items()), 'paired-root-publisher-review-refused')
+                            for key, name in ASSETS.items()), 'paired-root-publisher-review-binding-refused')
     _approve(runtime, directory / 'approval.json', {'schema': 'orbis.host-source-staged-approval.v1',
              'operationId': operation, 'planSha256': response['planSha256']})
     verified = _phase(runtime, _call(runtime, (*SENTINEL, '--verify-host-source', operation),
@@ -367,6 +387,8 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
                             'paired-root-installed-origin-refused')
             check()
 
+        _prepare_verifier_cache(runtime, source)
+        result['localRecoveryRootReadback'] = 'verifier-cache-ready'
         publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets)
         result['localRecoveryRootReadback'] = 'publisher-verified'
         _quiesce(runtime, review)
