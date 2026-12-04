@@ -46,10 +46,11 @@ class ComposeAdapter:
         compose['services']['web']['command'][0] += (
             "require('node:http').createServer((q,s)=>s.end(f.readFileSync('/ota-data/marker')))"
             ".listen(3000,'0.0.0.0');")
+        # The image initializer clears PGHOST; retain its stock server/client socket defaults.
         compose['services']['database'] = {
-            'image': self.postgres, 'command': ['postgres', '-c', 'unix_socket_directories=' + PG_PATH], 'restart': 'no',
+            'image': self.postgres, 'command': ['postgres'], 'restart': 'no',
             'healthcheck': {'disable': True},
-            'environment': {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust', 'PGHOST': PG_PATH},
+            'environment': {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust'},
             'volumes': ['${APP_DATA_DIR}/postgres:' + PG_PATH],
             'networks': [self.single.PRIVATE_NETWORK],
         }

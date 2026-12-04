@@ -83,7 +83,9 @@ class ComposeContracts(unittest.TestCase):
         self.assertEqual(package['volumes']['pgdata']['name'], subject.VOLUME)
         self.assertEqual(package['networks'][single.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
         self.assertEqual(package['services']['database']['image'], PG)
-        self.assertEqual(package['services']['database']['environment']['PGHOST'], subject.PG_PATH)
+        self.assertEqual(package['services']['database']['command'], ['postgres'])
+        self.assertEqual(package['services']['database']['environment'], {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust'})
+        self.assertNotIn('entrypoint', package['services']['database'])
         self.assertNotIn('ports', package['services']['database'])
         self.assertIn("createServer((q,s)=>s.end(f.readFileSync('/ota-data/marker')))",
                       package['services']['web']['command'][0])
@@ -95,6 +97,32 @@ class ComposeContracts(unittest.TestCase):
         second = adapter.compose(2, self.runtime.IMAGE + '@' + base.TARGET[2], 'a' * 32)
         self.assertEqual(first['services']['database'], second['services']['database'])
         self.assertNotEqual(first['services']['web']['image'], second['services']['web']['image'])
+
+    def test_both_database_revisions_keep_stock_socket_entrypoint_and_pgdata(self):
+        adapter = self.adapter()
+        for version, pin in ((1, base.SOURCE), (2, base.TARGET)):
+            with self.subTest(version=version):
+                package = adapter.compose(version, self.runtime.IMAGE + '@' + pin[2], 'a' * 32)
+                database = package['services']['database']
+                self.assertEqual(database['image'], PG)
+                self.assertEqual(database['command'], ['postgres'])
+                self.assertNotIn('entrypoint', database)
+                self.assertEqual(database['environment'], {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust'})
+                self.assertEqual(database['volumes'], ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH])
+                self.assertEqual(database['networks'], [single.PRIVATE_NETWORK])
+                self.assertEqual(package['networks'][single.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
+                self.assertNotIn('ports', database)
+
+    def test_readiness_and_sql_keep_stock_local_socket_client_defaults(self):
+        adapter = self.adapter()
+        with patch.object(self.runtime, 'run', return_value='') as invoke:
+            adapter.ready(self.runtime, DB)
+            adapter.sql(self.runtime, DB, 'SELECT 1;')
+        calls = [call.args[0] for call in invoke.call_args_list]
+        self.assertEqual(calls[0], ['docker', 'exec', DB, 'sh', '-c', 'test "$(cat /proc/1/comm)" = postgres'])
+        self.assertEqual(calls[1], ['docker', 'exec', DB, 'pg_isready', '-U', 'postgres', '-d', 'adoption'])
+        self.assertEqual(calls[2], ['docker', 'exec', DB, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1',
+                                   '-U', 'postgres', '-d', 'adoption', '-c', 'SELECT 1;'])
 
     def test_review_requires_both_original_services_and_named_volume(self):
         adapter = self.adapter()
