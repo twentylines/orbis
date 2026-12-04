@@ -181,6 +181,46 @@ class NativeTailscaleTests(unittest.TestCase):
                     self.assertFalse((state/'current.json').exists())
                     self.assertEqual(list(cache.iterdir()), [])
 
+    def test_rollback_stages_retained_signed_archive_in_the_apt_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            rollback = directory/'rollback'
+            rollback.mkdir()
+            old = rollback/'tailscale_1.104.7_arm64.deb'
+            old.write_bytes(b'reviewed fixture package')
+            item = {'path': str(old), 'sha256': P.sha(old), 'version': '1.104.7'}
+            plan_path = directory/'plan.json'
+
+            def guarded_apply(arguments, **_):
+                self.assertIn('--no-remove', arguments)
+                plan = P.read(plan_path)
+                selected = plan['packages']['tailscale']
+                staged = directory/'archives'/old.name
+                self.assertEqual(selected['path'], str(staged))
+                self.assertEqual(selected['retainedPath'], str(old))
+                self.assertEqual((selected['direction'], selected['old']), ('>', '1.106.3'))
+                self.assertTrue(plan['recovery'])
+                self.assertEqual(P.sha(staged), P.sha(old))
+                P.save(directory/'guard-receipt.json', {'verified': True, 'planSha256': P.sha(plan_path)})
+
+            def ensure_directory(path):
+                path.mkdir(exist_ok=True)
+                return path
+
+            with (mock.patch.object(P, 'public_directory', side_effect=ensure_directory),
+                  mock.patch.object(P, 'package_apply_command', return_value=['apt']),
+                  mock.patch.object(P, 'installed_packages', return_value={'tailscale': '1.104.7'}),
+                  mock.patch.object(P, 'run', side_effect=guarded_apply)):
+                P.apply_tailscale_archive(directory, item, '1.106.3', rollback=True)
+            self.assertTrue(old.exists())
+
+    def test_noexec_package_cache_fails_before_apt_activation(self):
+        with (mock.patch.object(P, 'public_directory', side_effect=lambda path: path),
+              mock.patch.object(P.os, 'ST_NOEXEC', 8, create=True),
+              mock.patch.object(P.os, 'statvfs', return_value=mock.Mock(f_flag=8))):
+            with self.assertRaisesRegex(P.PrerequisiteError, 'protected APT verification hook'):
+                P.tailscale_package_cache(Path('/cache'))
+
     def test_managed_upgrade_refuses_unapproved_or_non_forward_version_pairs(self):
         with mock.patch.object(P, 'host'), mock.patch.object(P, 'managed_tailscale_repository') as repository:
             for old, target, accepted in (('1.104.7', '1.106.3', False), ('1.106.3', '1.104.7', True),

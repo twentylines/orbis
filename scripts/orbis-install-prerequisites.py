@@ -733,6 +733,13 @@ def download_tailscale_package(directory, system, key):
     return acquire_tailscale_archive(directory, system)
 
 
+def tailscale_package_cache(path):
+    folder = public_directory(path)
+    if os.statvfs(folder).f_flag & getattr(os, "ST_NOEXEC", 0):
+        raise PrerequisiteError('The Tailscale package cache cannot run its protected APT verification hook.')
+    return folder
+
+
 def install_tailscale(context, *, cache=Path('/var/cache/orbis-installer'), apt_etc=Path('/etc/apt')):
     """Install a missing native Tailscale package after explicit Orbis opt-in."""
     host()
@@ -749,7 +756,7 @@ def install_tailscale(context, *, cache=Path('/var/cache/orbis-installer'), apt_
     key = tailscale_key(system)
     tailscale_repository_paths(apt_etc, system, key)
 
-    with tempfile.TemporaryDirectory(prefix='tailscale-', dir=public_directory(cache)) as staging:
+    with tempfile.TemporaryDirectory(prefix='tailscale-', dir=tailscale_package_cache(cache)) as staging:
         directory = Path(staging)
         directory.chmod(0o755)
         package = download_tailscale_package(directory, system, key)
@@ -815,6 +822,7 @@ def apply_tailscale_archive(directory, package, old_version, *, rollback=False):
     plan = directory/'plan.json'
     receipt = directory/'guard-receipt.json'
     receipt.unlink(missing_ok=True)
+    package = stage_archives(directory, {'tailscale': package})['tailscale']
     item = {**package, 'old': old_version, 'direction': '>' if rollback else '<'}
     save(plan, {'aptDirectory': str(directory), 'packages': {'tailscale': item}, 'removed': {}, 'recovery': rollback})
     run([*package_apply_command(directory, plan), '--no-remove'], timeout=360)
@@ -900,7 +908,7 @@ def update_managed_tailscale(old, target, *, accepted=False, cache=Path('/var/ca
         if installed_packages().get('tailscale') != old or 'tailscale' in run(['/usr/bin/apt-mark', 'showhold']).splitlines():
             raise PrerequisiteError('The installed Tailscale package changed or is held by the administrator.')
         device = tailscale_device()
-        directory = Path(tempfile.mkdtemp(prefix='tailscale-update-', dir=public_directory(cache)))
+        directory = Path(tempfile.mkdtemp(prefix='tailscale-update-', dir=tailscale_package_cache(cache)))
         directory.chmod(0o755)
         retain = False
         try:
