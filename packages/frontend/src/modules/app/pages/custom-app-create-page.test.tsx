@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { fireEvent, render, screen, waitFor } from '@/tests/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMultiServiceStore } from '@/stores/multiServiceStore';
+import type { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
 import CustomAppCreatePage from './custom-app-create-page';
 
 const mutate = vi.fn();
@@ -45,8 +46,8 @@ vi.mock('@/components/ui/Input/Input', () => ({
 }));
 
 vi.mock('@/components/multi-service-form/multi-service-form', () => ({
-  MultiServiceForm: ({ onSubmit }: { onSubmit?: (data: { schemaVersion: 2; services: [] }) => void }) => (
-    <button type="button" onClick={() => onSubmit?.({ schemaVersion: 2, services: [] })}>
+  MultiServiceForm: ({ onSubmit }: { onSubmit?: (data: typeof dynamicComposeSchemaArk.infer) => void }) => (
+    <button type="button" onClick={() => onSubmit?.({ schemaVersion: 2, services: [{ name: 'web', image: 'nginx:1.29' }] })}>
       submit-services
     </button>
   ),

@@ -17,6 +17,7 @@ export function characterEntry(input: Field, inserted?: string) {
 
 type Model = NonNullable<ReturnType<typeof characterEntry>> & { sequence: number; clip: CSSProperties; run: CSSProperties };
 const pixels = (value: number) => `${Math.round(value * 1000) / 1000}px`;
+const supportsCharacterMotion = () => typeof ResizeObserver === 'function' && globalThis.CSS?.supports?.('-webkit-text-fill-color', 'transparent');
 export function useCharacterMotion(enabled: boolean) {
   const root = useRef<HTMLDivElement>(null);
   const previous = useRef<Model | null>(null);
@@ -25,7 +26,7 @@ export function useCharacterMotion(enabled: boolean) {
   const composing = useRef(false);
   const sync = useCallback(
     (input: HTMLInputElement, event?: Event) => {
-      if (composing.current || !enabled || !CSS.supports('-webkit-text-fill-color', 'transparent') || prefersReducedMotion()) {
+      if (composing.current || !enabled || !supportsCharacterMotion() || prefersReducedMotion()) {
         if (previous.current) {
           previous.current = null;
           setModel(null);
@@ -96,7 +97,7 @@ export function useCharacterMotion(enabled: boolean) {
   });
   useLayoutEffect(() => {
     const input = root.current?.querySelector('input');
-    if (!input || !enabled) return;
+    if (!input || !enabled || !supportsCharacterMotion()) return;
     const resize = new ResizeObserver(() => sync(input));
     resize.observe(input);
     const reset = () => queueMicrotask(() => sync(input));

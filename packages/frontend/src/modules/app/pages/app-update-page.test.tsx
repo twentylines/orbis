@@ -80,7 +80,8 @@ vi.mock('@/components/ui/Switch', () => ({
   ),
 }));
 
-vi.mock('@uiw/react-codemirror', () => ({
+vi.mock('@uiw/react-codemirror', async (original) => ({
+  ...await original<typeof import('@uiw/react-codemirror')>(),
   default: () => <div />,
 }));
 
