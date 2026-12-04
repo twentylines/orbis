@@ -1,0 +1,79 @@
+"""Keep detached Core proof outside the disposable fixture's release transport."""
+
+import base64
+import json
+import os
+import re
+
+
+CASE = 'local-recovery-paired-install'
+SENTINEL_PACKAGE_RUN = '47330465928'
+PREDICATE = 'https://slsa.dev/provenance/v1'
+MAX_RESPONSE = 4 * 1024 * 1024
+MAX_BUNDLES = 10
+MANIFEST = 'qualified-release-manifest.json'
+
+
+def select_bundle(response, expected, invocation):
+    if not 0 < len(response) <= MAX_RESPONSE:
+        raise ValueError('paired-publisher-response-size-refused')
+    records = json.loads(response)['attestations']
+    if not isinstance(records, list) or not 0 < len(records) <= MAX_BUNDLES:
+        raise ValueError('paired-publisher-response-count-refused')
+    selected = []
+    for record in records:
+        bundle = record['bundle']
+        envelope = bundle['dsseEnvelope']
+        statement = json.loads(base64.b64decode(envelope['payload'], validate=True))
+        if statement.get('predicateType') != PREDICATE:
+            continue
+        if statement['predicate']['runDetails']['metadata']['invocationId'] != invocation:
+            continue
+        if envelope.get('payloadType') != 'application/vnd.in-toto+json':
+            raise ValueError('paired-publisher-envelope-refused')
+        subjects = statement['subject']
+        if len(subjects) != len(expected) or any(entry not in subjects for entry in expected):
+            raise ValueError('paired-publisher-subjects-refused')
+        selected.append(bundle)
+    if len(selected) != 1:
+        raise ValueError('paired-publisher-selection-refused')
+    return (json.dumps(selected[0], separators=(',', ':')) + '\n').encode()
+
+
+def acquire(runtime, root, gh, assets, pin, attempt):
+    expected = [{'name': item['name'], 'digest': {'sha256': item['digest'].removeprefix('sha256:')}}
+                for item in assets]
+    manifest, = (item['digest']['sha256'] for item in expected if item['name'] == MANIFEST)
+    run = pin[-1]
+    runtime.require(type(attempt) is int and 0 < attempt < 10**9 and type(run) is int and run > 0
+                    and len(expected) == 4 and re.fullmatch(r'[a-f0-9]{64}', manifest),
+                    'paired-publisher-acquisition-refused')
+    invocation = f'https://github.com/{runtime.REPO}/actions/runs/{run}/attempts/{attempt}'
+    route = f'repos/{runtime.REPO}/attestations/sha256:{manifest}?per_page={MAX_BUNDLES}'
+    bundle = select_bundle(gh('api', route, limit=MAX_RESPONSE), expected, invocation)
+    root.mkdir(mode=0o700)
+    with (root / 'attestations.jsonl').open('xb') as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(bundle)
+    scope = {'run': run, 'attempt': attempt, 'commit': pin[1], 'bundleSha256': runtime.sha(bundle)}
+    with (root / 'selection.json').open('x', encoding='ascii') as output:
+        os.fchmod(output.fileno(), 0o600)
+        json.dump(scope, output)
+
+
+def copy_to_fixture(runtime, transport, root, destination, target):
+    root = transport.private_directory(root)
+    runtime.require({item.name for item in root.iterdir()} == {'attestations.jsonl', 'selection.json'},
+                    'paired-publisher-inventory-refused')
+    bundle = transport.read(root / 'attestations.jsonl', MAX_RESPONSE)
+    scope = json.loads(transport.read(root / 'selection.json', 4096))
+    attempt = scope['attempt']
+    runtime.require(type(attempt) is int and 0 < attempt < 10**9 and scope == {
+        'run': target[-1], 'attempt': attempt, 'commit': target[1], 'bundleSha256': runtime.sha(bundle),
+    }, 'paired-publisher-target-refused')
+    destination.mkdir(mode=0o700)
+    path = destination / 'attestations.jsonl'
+    with path.open('xb') as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(bundle)
+    return str(attempt), path

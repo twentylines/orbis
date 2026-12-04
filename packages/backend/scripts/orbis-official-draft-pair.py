@@ -18,12 +18,14 @@ REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
+LOCAL_RECOVERY_PAIRED = 'local-recovery-paired-install'
 DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, NIGHTLY_FRESH_RESTORE,
+STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED, NIGHTLY_FRESH_RESTORE,
                 *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
-                      NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
+                      NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED,
+                      *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 
 
 def selection(environment):
@@ -41,7 +43,7 @@ def selection(environment):
             and (case != STABLE_FRESH or '-' not in target_tag)
             and (case != NIGHTLY_FRESH_RESTORE or '-' in target_tag)
             and staged in ('false', 'true')
-            and (case not in DOCKER_ADOPTION_CASES or staged == 'true')
+            and (case not in (*DOCKER_ADOPTION_CASES, LOCAL_RECOVERY_PAIRED) or staged == 'true')
             and (staged == 'false' or case in STAGED_CASES and '-beta.' in target_tag)
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
@@ -210,6 +212,11 @@ def acquire(runtime, environment):
     sentinel_run = environment.get('DRAFT_SENTINEL_PACKAGE_RUN', '')
     require(not sentinel_run or (not public_target and re.fullmatch(r'[1-9][0-9]{0,19}', sentinel_run)),
             'sentinel-preview-draft-scope-refused')
+    paired_publisher = None
+    if case == LOCAL_RECOVERY_PAIRED:
+        paired_publisher = runtime.load('orbis-official-paired-publisher', Path(__file__).parent)
+        require(staged_target and sentinel_run == paired_publisher.SENTINEL_PACKAGE_RUN,
+                'paired-publisher-sentinel-preview-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     reader = runtime.load('orbis-release-check')
     boot = runtime.load('install-orbis')
@@ -301,6 +308,9 @@ def acquire(runtime, environment):
                 'browser_download_url': f'https://github.com/{REPO}/releases/download/{tag}/{item["name"]}'}
                 for item in assets]}))
         pins.append((tag, selected_commit, digest, base, run))
+        if index == 1 and paired_publisher:
+            paired_publisher.acquire(runtime, INPUT / 'paired-publisher', gh, assets, pins[-1],
+                                     run_info['run_attempt'])
     # Keep the target off the replay map so the installed Core and Host must
     # resolve the real public release during the post-publication proof.
     (INPUT / 'tags.json').write_text(json.dumps([item[0] for item in (pins[:1] if public_target else pins)]))

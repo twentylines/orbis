@@ -1,0 +1,359 @@
+import hashlib
+import importlib.util
+import os
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+spec = importlib.util.spec_from_file_location('paired_root', Path(__file__).with_name('orbis-official-paired-root-enrollment.py'))
+root = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(root)
+
+
+class Refused(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refused(reason)
+
+
+def digest(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+class PairedRootTests(unittest.TestCase):
+    def setUp(self):
+        self.runtime = SimpleNamespace(
+            require=require, sha=digest, Refused=Refused, WORK=root.WORK, ROOT=root.WORK / 'server',
+            REPO='twentylines/orbis', DOCKER=['docker', '--context', 'default'], run=Mock(),
+            sentinel_pin=Mock(return_value={'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA, 'version': '0.1.0-dev.33'}),
+        )
+        self.target = ('v0.9.14-beta.1', 'b' * 40, 'sha256:' + 'c' * 64, '4.12.0', 42)
+        self.bundle = root.WORK / 'rehearsal-proofs' / 'attestations.jsonl'
+        self.selection = root.WORK / 'verified-selection'
+        self.assets = {name: 'sha256:' + 'd' * 64 for name in root.ASSETS.values()}
+        self.result = {'draftRehearsal': root.CASE, 'draftStagedTarget': True, 'draftTargetDigest': self.target[2],
+                       'draftPublisherRuns': [20, 42], 'draftAssetDigests': {self.target[0]: self.assets}}
+        self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+                            'GITHUB_REPOSITORY': self.runtime.REPO, 'DRAFT_UPGRADE_CASE': root.CASE,
+                            'DRAFT_STAGED_TARGET': 'true', 'DRAFT_SENTINEL_PACKAGE_RUN': root.SENTINEL_PACKAGE_RUN}
+
+    def test_scoped_preflight_requires_signed_candidate_to_pin_exact_sentinel(self):
+        with patch.dict(os.environ, self.environment, clear=True), patch.object(root.os, 'geteuid', return_value=0):
+            self.assertEqual(root._scope(self.runtime, self.target, '1', self.bundle, self.result), self.assets)
+            self.runtime.sentinel_pin.return_value = {'sourceCommit': '51ee508aa913c48adeb7c8959e789fa8a3022726',
+                                                      'sha256': 'a' * 64}
+            with self.assertRaisesRegex(Refused, 'paired-root-core-sentinel-pin-refused'):
+                root._scope(self.runtime, self.target, '1', self.bundle, self.result)
+        self.runtime.run.assert_not_called()
+
+    def test_refuses_wrong_case_runner_proof_path_or_assets(self):
+        for field, altered in (('RUNNER_ENVIRONMENT', 'self-hosted'), ('DRAFT_UPGRADE_CASE', 'local-recovery-install'),
+                               ('DRAFT_SENTINEL_PACKAGE_RUN', '99')):
+            with self.subTest(field=field), patch.dict(os.environ, {**self.environment, field: altered}, clear=True):
+                with patch.object(root.os, 'geteuid', return_value=0), self.assertRaises(Refused):
+                    root._scope(self.runtime, self.target, '1', self.bundle, self.result)
+        with patch.dict(os.environ, self.environment, clear=True), patch.object(root.os, 'geteuid', return_value=0):
+            with self.assertRaises(Refused):
+                root._scope(self.runtime, self.target, '1', self.runtime.ROOT / self.bundle.name, self.result)
+            self.result['draftAssetDigests'][self.target[0]] = {'bad': 'shape'}
+            with self.assertRaises(Refused):
+                root._scope(self.runtime, self.target, '1', self.bundle, self.result)
+        self.runtime.run.assert_not_called()
+
+    def test_staged_source_carries_exact_detached_publisher_and_distinct_approval(self):
+        raw = b'synthetic staged bundle'
+        copy_sha, plan_sha, receipt_sha = 'f' * 64, '1' * 64, '2' * 64
+        operation = digest(root._encode([root.CASE, *self.target[1:3], self.target[4], '1', copy_sha, digest(raw)]))
+        core = dict(zip(('tag', 'commit', 'digest'), self.target[:3]))
+        stage = {'run': '42', 'attempt': '1', 'attestations': {'sha256': digest(raw)}, 'trustGeneration': '5' * 64,
+                 'assets': {key: {'sha256': self.assets[value][7:]} for key, value in root.ASSETS.items()}}
+        plan = {'schema': 'orbis.host-source-staged-plan.v1', 'operationId': operation, 'mode': 'release',
+                'root': str(self.runtime.ROOT), 'context': 'default', 'copyCustodySha256': copy_sha,
+                'staged': stage, 'core': core}
+        receipt = {'schema': 'orbis.host-source-staged-receipt.v1', 'policy': 'orbis.attested-staged-installer.v1',
+                   'operationId': operation, 'planSha256': plan_sha, 'staged': stage, 'associatedCore': core}
+        canned = [
+            {'phase': 'review-required', 'schema': plan['schema'], 'operationId': operation, 'planSha256': plan_sha},
+            {'phase': 'publisher-evidence-complete', 'schema': receipt['schema'],
+             'operationId': operation, 'receiptSha256': receipt_sha},
+        ]
+        with (patch.object(root, '_directory'), patch.object(root.os, 'close'),
+              patch.object(root, '_read', return_value=raw), patch.object(root, '_review', side_effect=[plan, receipt]),
+              patch.object(root, '_call', side_effect=canned) as commands, patch.object(root, '_approve') as approve):
+            result = root._source(self.runtime, self.target, '1', self.bundle, self.selection, copy_sha, self.assets)
+        self.assertEqual(result, {'operationId': operation, 'receiptSha256': receipt_sha})
+        self.assertEqual(commands.call_args_list[0].args[1], (
+            *root.SENTINEL, '--review-staged-host-source', operation, '--installer-selection', str(self.selection),
+            '--host-copy-sha256', copy_sha, '--staged-publisher-bundle', str(self.bundle),
+            '--staged-publisher-run', '42', '--staged-publisher-attempt', '1'))
+        self.assertEqual(commands.call_args_list[1].args[1], (*root.SENTINEL, '--verify-host-source', operation))
+        self.assertEqual(approve.call_args.args[2], {'schema': 'orbis.host-source-staged-approval.v1',
+                                                     'operationId': operation, 'planSha256': plan_sha})
+
+    def test_cannot_stop_when_any_unexpected_docker_workload_is_active(self):
+        ids = [str(value) * 64 for value in range(1, 6)]
+        inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids[:4])
+        self.runtime.run.side_effect = [inventory, '\n'.join(ids)]
+        with self.assertRaises(Refused):
+            root._quiesce(self.runtime, {'priorMain': {'id': ids[0]}})
+        self.assertEqual(self.runtime.run.call_count, 2)
+        self.assertTrue(all('stop' not in call.args[0] for call in self.runtime.run.call_args_list))
+
+    def test_stops_only_bound_main_and_reverse_proxy_after_inventory_check(self):
+        ids = [str(value) * 64 for value in range(1, 5)]
+        inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids)
+        self.runtime.run.side_effect = [inventory, '\n'.join(ids), '', '', '\n'.join(ids[1:3])]
+        root._quiesce(self.runtime, {'priorMain': {'id': ids[0]}})
+        self.assertEqual(self.runtime.run.call_args_list[2].args[0], ['/usr/bin/systemctl', 'stop', 'orbis-host.service'])
+        self.assertEqual(self.runtime.run.call_args_list[3].args[0], [*self.runtime.DOCKER, 'stop', ids[0], ids[3]])
+
+    def test_origin_commit_requires_new_exact_v1_review_and_approval(self):
+        namespace = root.WORK / 'namespace'
+        product = SimpleNamespace(ORIGIN_LOCAL_REVIEWS='local-recovery-reviews',
+                                  ORIGIN_OPERATIONS='recovery-origin-operations', ORIGIN_COMPLETE='terminal schema fixture')
+        operation, plan_sha, approval, receipt, installation = (str(value) * 64 for value in range(1, 6))
+        reviewed = {'installationId': installation}
+        plan = {'root': str(self.runtime.ROOT), 'context': 'default', 'dependencies': {
+            'namespace': str(namespace), 'installationId': installation},
+            'request': {'mode': 'unmanaged', 'origin': root.ORIGIN}}
+        terminal = {'schema': product.ORIGIN_COMPLETE, 'origin': root.ORIGIN, 'operationId': operation,
+                    'installationId': installation, 'planSha256': plan_sha, 'v1AuthorizationSha256': approval, 'main': {'id': 'a' * 64}}
+        with (patch.object(root, '_call', side_effect=[{'phase': 'awaits-v1-approval', 'planSha256': plan_sha},
+                                                     {'phase': 'complete', 'receiptSha256': receipt}]) as commands,
+              patch.object(root, '_review', side_effect=[plan, terminal]), patch.object(root, '_approve', return_value=approval) as approve):
+            self.assertEqual(root._origin(self.runtime, product, namespace, operation, '6' * 64, '7' * 64,
+                                          reviewed, '8' * 64, '9' * 64),
+                             {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64})
+        self.assertEqual(commands.call_args_list[0].args[1][:7], (*root.HOST, 'origin', 'stage', operation))
+        self.assertEqual(commands.call_args_list[1].args[1][-2:], ('--phase-sha256', approval))
+        self.assertEqual(approve.call_args.args[2]['schema'], 'orbis.recovery-admission-authorization.v1')
+        self.assertEqual(approve.call_args.args[2]['planSha256'], plan_sha)
+
+
+    def test_worker_then_builtin_listener_bind_real_product_review_contracts(self):
+        namespace = root.WORK / 'namespace'
+        installation = '1' * 64
+        publisher = {'operationId': '2' * 64, 'receiptSha256': '3' * 64}
+        origin = {'operationId': '4' * 64, 'receiptSha256': '5' * 64}
+        worker_plan, worker_receipt, listener_plan, listener_receipt = (str(number) * 64 for number in range(6, 10))
+        listener_operation = 'a' * 64
+        image = 'sha256:' + 'b' * 64
+        approve = 'c' * 64
+        scope = {'installationId': installation, 'root': str(self.runtime.ROOT), 'context': 'default',
+                 'origin': root.ORIGIN}
+        reviewed_worker = {'schema': 'orbis.sentinel-retained-worker-review.v1', 'scope': scope,
+                           'publication': publisher, 'imageId': image}
+        verified_worker = {**reviewed_worker, 'schema': 'orbis.sentinel-retained-worker-receipt.v1'}
+        reviewed_listener = {'schema': 'orbis.sentinel-recovery-listener-review.v2', 'operationId': listener_operation,
+                             'scope': scope, 'listenPort': 9444, 'publication': publisher,
+                             'workerReceiptSha256': worker_receipt, 'transport': {'origin': origin}, 'proxyContainerId': 'e' * 64}
+        verified_listener = {**reviewed_listener, 'schema': 'orbis.sentinel-recovery-listener-receipt.v2',
+                             'reviewSha256': listener_plan, 'approvalSha256': approve}
+        replies = [
+            {'phase': 'worker-awaits-approval', 'publisherOperationId': publisher['operationId'], 'reviewSha256': worker_plan},
+            {'phase': 'retained-worker-verified', 'operationId': digest(root._encode(
+                ['orbis.sentinel-retained-worker.v1', publisher['operationId'], worker_plan])),
+             'receiptSha256': worker_receipt, 'imageId': image},
+            {'phase': 'listener-awaits-approval', 'operationId': listener_operation, 'reviewSha256': listener_plan},
+            {'phase': 'backend-prepared', 'operationId': listener_operation, 'pairSha256': 'd' * 64},
+            {'phase': 'listener-verified', 'operationId': listener_operation, 'receiptSha256': listener_receipt},
+        ]
+        with (patch.object(root, '_call', side_effect=replies) as commands,
+              patch.object(root, '_review', side_effect=[reviewed_worker, verified_worker, reviewed_listener, verified_listener]),
+              patch.object(root, '_approve', return_value=approve) as approvals):
+            self.assertEqual(root._worker_listener(self.runtime, namespace, installation, publisher, origin),
+                             {'operationId': listener_operation, 'receiptSha256': listener_receipt, 'proxyId': 'e' * 64})
+        self.assertEqual([call.args[1][4] for call in commands.call_args_list], [
+            '--review-recovery-worker', '--apply-recovery-worker', '--review-recovery-listener',
+            '--prepare-recovery-listener-backend', '--apply-builtin-recovery-listener'])
+        for call in commands.call_args_list[2:]:
+            self.assertIn(origin['operationId'], call.args[1])
+            self.assertIn(origin['receiptSha256'], call.args[1])
+            self.assertIn('9444', call.args[1])
+        self.assertEqual([call.args[2]['schema'] for call in approvals.call_args_list],
+                         ['orbis.sentinel-retained-worker-approval.v1', 'orbis.sentinel-recovery-listener-approval.v1'])
+        reviewed_listener['transport'] = {'origin': {**origin, 'receiptSha256': '0' * 64}}
+        with (patch.object(root, '_call', side_effect=replies) as commands,
+              patch.object(root, '_review', side_effect=[reviewed_worker, verified_worker, reviewed_listener]),
+              patch.object(root, '_approve', return_value=approve) as approvals, self.assertRaises(Refused)):
+            root._worker_listener(self.runtime, namespace, installation, publisher, origin)
+        self.assertEqual(commands.call_count, 3)
+        self.assertEqual(approvals.call_count, 1)
+
+
+class BootstrapSequenceTests(unittest.TestCase):
+    def test_published_bootstrap_uses_separate_product_review_plan_and_activation_approvals(self):
+        runtime = SimpleNamespace(require=require, Refused=Refused, sha=digest, ROOT=root.WORK / 'server')
+        installation, main, review_sha, plan_sha, revision, ack, terminal, packet_sha = (
+            str(number) * 64 for number in range(1, 9))
+        publisher = {'operationId': 'a' * 64, 'receiptSha256': 'b' * 64}
+        listener = {'operationId': 'c' * 64, 'receiptSha256': 'd' * 64, 'proxyId': 'e' * 64}
+        prepared = {'publisher': publisher, 'listener': listener, 'origin': {'mainId': main},
+                    'installationId': installation}
+        operation = digest(root._encode([root.CASE, 'bootstrap', installation, publisher, listener]))
+        stage_request = digest(root._encode([root.CASE, operation, plan_sha, 'stage']))
+        activation_request = digest(root._encode([root.CASE, operation, plan_sha, 'activate']))
+        review = {'schema': 'orbis.sentinel-bootstrap-review.v2', 'operationId': operation,
+                  'installationId': installation, 'root': str(runtime.ROOT), 'context': 'default',
+                  'origin': root.ORIGIN, 'publisher': publisher, 'main': {'id': main}}
+        plan = {'schema': 'orbis.sentinel-bootstrap-plan.v2', 'operationId': operation, 'installationId': installation,
+                'origin': root.ORIGIN, 'reviewSha256': review_sha, 'sourceSha256': 'f' * 64}
+        packet = {'schema': 'orbis.sentinel-bootstrap-activation-packet.v1', 'operationId': operation,
+                  'activationRequestId': activation_request, 'installationId': installation, 'publisher': publisher,
+                  'publication': publisher, 'origin': root.ORIGIN, 'planSha256': plan_sha, 'reviewSha256': review_sha,
+                  'key': {'revision': revision, 'ackReceiptId': ack}, 'stage': {'terminalReceiptSha256': terminal},
+                  'candidate': {'projectedCommitSha256': '0' * 64}}
+        release = {'phase': 'paired-published', 'operationId': operation, 'publicationSha256': 'e' * 64}
+        replies = [
+            {'phase': 'v1-bootstrap-review', 'plan': review, 'planSha256': review_sha},
+            {'phase': 'plan-awaits-approval', 'operationId': operation, 'planSha256': plan_sha},
+            {'phase': 'held-stage-complete', 'operationId': operation, 'planSha256': plan_sha,
+             'requestId': stage_request, 'terminalReceiptSha256': terminal},
+            {'phase': 'key-prepared', 'operationId': operation, 'planSha256': plan_sha, 'keyRevision': revision,
+             'terminalReceiptSha256': terminal},
+            {'phase': 'key-saved', 'operationId': operation, 'keyRevision': revision},
+            {'phase': 'activation-awaits-approval', 'operationId': operation, 'packetSha256': packet_sha,
+             'requestId': activation_request},
+            {'phase': 'activation-armed', 'operationId': operation, 'packetSha256': packet_sha, 'intentSha256': 'f' * 64},
+            {'phase': 'activation-committed', 'operationId': operation, 'planSha256': plan_sha, 'packetSha256': packet_sha,
+             'commitSha256': '0' * 64, 'terminalReceiptSha256': terminal},
+            {'phase': 'host-config-committed-held', 'operationId': operation, 'packetSha256': packet_sha,
+             'completionSha256': '0' * 64},
+            release,
+        ]
+        with (patch.object(root, '_call', side_effect=replies) as commands, patch.object(root, '_review',
+              side_effect=[review, plan, {}, packet, {}]), patch.object(root, '_approve', return_value='1' * 64) as approval,
+              patch.object(root, '_directory'), patch.object(root.os, 'close'), patch.object(root.os.path, 'lexists', return_value=False),
+              patch.object(root, '_key_identity', return_value=('saved identity',)),
+              patch.object(root, '_acknowledge', return_value={'ackReceiptId': ack, 'keyRevision': revision}) as hidden):
+            saved, identity, accepted = root._bootstrap(runtime, prepared, Mock())
+        self.assertEqual(accepted, release)
+        self.assertEqual(identity, ('saved identity',))
+        self.assertEqual(saved.name, 'emergency-key.txt')
+        self.assertEqual(commands.call_args_list[0].args[1][4], 'review-bootstrap')
+        self.assertEqual([command.args[1][5] for command in commands.call_args_list[1:]], [
+            'prepare-plan', 'stage', 'prepare-key', 'save-key', 'prepare-activation', 'arm-activation',
+            'collect-activation', 'commit-activation', 'release-activation'])
+        self.assertEqual(hidden.call_args.args[1][5], 'acknowledge-key')
+        self.assertEqual(hidden.call_args.args[2], saved)
+        self.assertEqual([item.args[2]['schema'] for item in approval.call_args_list], [
+            'orbis.sentinel-bootstrap-review-approval.v2', 'orbis.sentinel-bootstrap-approval.v2',
+            'orbis.sentinel-bootstrap-activation-approval.v1'])
+
+
+class HiddenKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.runtime = SimpleNamespace(require=require, Refused=Refused, WORK=root.WORK)
+        self.command = (*root.SENTINEL, '--bootstrap', 'acknowledge-key')
+        self.key_file = root.WORK / 'paired-saved-key' / 'emergency-key.txt'
+        self.key = b'fixture synthetic key\n'
+        self.child = MagicMock()
+        self.child.__enter__.return_value = self.child
+        self.child.poll.side_effect = [None, 0]
+        self.child.communicate.return_value = (b'{"ackReceiptId":"fixture"}', None)
+        self.child.returncode = 0
+
+    def exercise(self, after_prompt_flags=0):
+        with (patch.object(root, '_read', return_value=self.key),
+              patch.object(root.pty, 'openpty', return_value=(101, 102)),
+              patch.object(root.termios, 'tcgetattr', side_effect=[
+                  [0, 0, 0, root.termios.ECHO | root.termios.ECHONL], [0, 0, 0, after_prompt_flags]]),
+              patch.object(root.termios, 'tcsetattr') as settings,
+              patch.object(root.subprocess, 'Popen', return_value=self.child) as process,
+              patch.object(root.select, 'select', return_value=([101], [], [])),
+              patch.object(root.os, 'read', return_value=root._PROMPT),
+              patch.object(root.os, 'write', return_value=len(self.key)) as write,
+              patch.object(root.os, 'close') as close):
+            try:
+                result = root._acknowledge(self.runtime, self.command, self.key_file, key_is_valid=lambda key: True)
+            except Refused as error:
+                result = error
+        return result, settings, process, write, close
+
+    def test_saved_copy_is_only_written_to_hidden_controlling_tty(self):
+        result, settings, process, write, close = self.exercise()
+        self.assertEqual(result, {'ackReceiptId': 'fixture'})
+        self.assertFalse(settings.call_args.args[2][3] & (root.termios.ECHO | root.termios.ECHONL))
+        args, kwargs = process.call_args
+        self.assertTrue(kwargs['start_new_session'])
+        self.assertEqual(kwargs['stdin'], 102)
+        self.assertEqual(kwargs['stderr'], root.subprocess.DEVNULL)
+        self.assertNotIn('fixture synthetic key', repr(args))
+        self.assertNotIn('fixture synthetic key', repr(kwargs['env']))
+        write.assert_called_once_with(101, self.key)
+        self.assertEqual([call.args[0] for call in close.call_args_list], [102, 101])
+
+    def test_echo_regression_refuses_before_writing_key(self):
+        result, _, _, write, _ = self.exercise(after_prompt_flags=root.termios.ECHO)
+        self.assertIsInstance(result, Refused)
+        write.assert_not_called()
+
+    def test_native_output_containing_key_is_refused_without_a_raw_error(self):
+        self.child.communicate.return_value = (self.key, None)
+        result, _, _, _, _ = self.exercise()
+        self.assertIsInstance(result, Refused)
+        self.assertEqual(str(result), 'paired-root-key-ack-refused')
+
+
+class OwnedKeyCleanupTests(unittest.TestCase):
+    def test_only_original_root_owned_key_identity_can_be_unlinked(self):
+        runtime = SimpleNamespace(require=require, Refused=Refused)
+        directory = SimpleNamespace(st_dev=1, st_ino=2, st_mode=stat.S_IFDIR | 0o700, st_uid=0, st_nlink=1,
+                                    st_size=128, st_mtime_ns=3, st_ctime_ns=4)
+        key = SimpleNamespace(st_dev=1, st_ino=3, st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1,
+                              st_size=59, st_mtime_ns=3, st_ctime_ns=4)
+        expected = (root._seal(directory), root._seal(key))
+        path = root.WORK / 'paired-saved-key' / 'emergency-key.txt'
+        for replacement in (False, True):
+            seen = SimpleNamespace(**vars(key))
+            seen.st_ino += int(replacement)
+            with (patch.object(root, '_directory', return_value=55), patch.object(root.os, 'open', return_value=56),
+                  patch.object(root.os, 'fstat', side_effect=[seen, directory]),
+                  patch.object(root.os, 'stat', return_value=seen), patch.object(root.os, 'close'),
+                  patch.object(root.os, 'fsync') as sync, patch.object(root.os, 'unlink') as unlink):
+                self.assertEqual(root._remove_key(runtime, path, expected), not replacement)
+            if replacement:
+                unlink.assert_not_called()
+                sync.assert_not_called()
+            else:
+                unlink.assert_called_once_with(path.name, dir_fd=55)
+                sync.assert_called_once_with(55)
+
+
+class CaseEntryTests(unittest.TestCase):
+    def test_case_starts_exact_released_workloads_and_only_calls_existing_outage_adapter(self):
+        main, proxy, generation = 'a' * 64, 'b' * 64, 'c' * 64
+        pair = Mock()
+        recovery = Mock()
+        runtime = SimpleNamespace(require=require, Refused=Refused, DOCKER=['docker'],
+                                  load=Mock(return_value=pair), run=Mock(side_effect=[
+                                      main + ' false', proxy + ' false', '', '']))
+        prepared = {'origin': {'mainId': main}, 'listener': {'proxyId': proxy}, 'edgeGeneration': generation}
+        key_file = root.WORK / 'paired-saved-key' / 'emergency-key.txt'
+        release = {'phase': 'paired-published', 'operationId': 'f' * 64, 'publicationSha256': 'e' * 64}
+        result = {}
+        pair.verify_outage.side_effect = lambda *args, **kwargs: kwargs['result'].update(
+            localRecoveryIndependentTransportVerified=True)
+        with (patch.object(root, 'prepare', return_value=prepared),
+              patch.object(root, '_bootstrap', return_value=(key_file, ('fixture custody',), release)),
+              patch.object(root, '_remove_key', return_value=True)):
+            root.run(runtime, recovery, 'asset fixture', ('target fixture',), attempt='1',
+                     bundle=root.WORK / 'proof' / 'attestations.jsonl', operator_session='session fixture', result=result)
+        self.assertEqual(runtime.run.call_args_list[2].args[0], ['/usr/bin/systemctl', 'start', 'orbis-host.service'])
+        self.assertEqual(runtime.run.call_args_list[3].args[0], ['docker', 'start', main, proxy])
+        recovery.wait_for_restored_controller.assert_called_once_with(runtime, result)
+        pair.verify_outage.assert_called_once_with(runtime, recovery, ('target fixture',), generation,
+                                                     key_file=key_file, operator_session='session fixture',
+                                                     paired_release=release, result=result)
+        self.assertEqual(result, {'localRecoveryRootReadback': 'paired-published',
+                                  'localRecoveryIndependentTransportVerified': True,
+                                  'localRecoveryFixtureKeyRemoved': True})
+
+
+if __name__ == '__main__':
+    unittest.main()

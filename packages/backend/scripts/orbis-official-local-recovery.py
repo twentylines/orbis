@@ -150,9 +150,22 @@ def local_https_leaf(runtime, ca):
 
 def verify_independent_transport(runtime, generation, result):
     """Check the first approved local TLS edge without exposing a recovery login."""
+    return _verify_independent_transport(runtime, generation, result, runtime.LOCAL_RECOVERY_FRESH,
+                                         lambda ca: local_https_leaf(runtime, ca))
+
+
+def verify_paired_transport(runtime, generation, result, probe):
+    """Use the same disposable outage guard after the paired scenario validates its baseline."""
+    runtime.require(os.environ.get('DRAFT_STAGED_TARGET') == 'true'
+                    and result.get('draftStagedTarget') is True,
+                    'local-recovery-outage-scope-refused')
+    return _verify_independent_transport(runtime, generation, result, 'local-recovery-paired-install', probe)
+
+
+def _verify_independent_transport(runtime, generation, result, case, probe):
     runtime.require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
                     and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
-                    and os.environ.get('DRAFT_UPGRADE_CASE') == runtime.LOCAL_RECOVERY_FRESH
+                    and os.environ.get('DRAFT_UPGRADE_CASE') == case
                     and runtime.ROOT.is_relative_to(runtime.WORK), 'local-recovery-outage-scope-refused')
     control = ['/usr/bin/systemctl']
     edge = 'orbis-sentinel-recovery-https.socket'
@@ -184,7 +197,7 @@ def verify_independent_transport(runtime, generation, result):
     runtime.require(set(pids) == {'/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy'}
                     and all(pid > 1 for pid in pids.values()), 'local-recovery-outage-custody-refused')
     before = trust()
-    leaf = local_https_leaf(runtime, before)
+    leaf = probe(before)
     held = ('orbis-host.service', 'docker.socket', 'docker.service') + ((tailscale,) if online(tailscale) else ())
     result['localRecoveryReadback'] = 'independent-transport'
     try:
@@ -192,7 +205,7 @@ def verify_independent_transport(runtime, generation, result):
         runtime.require(all(not online(unit) for unit in (*core, tailscale)) and online(edge)
                         and all(not Path(f'/proc/{pid}').exists() for pid in pids.values()),
                         'local-recovery-outage-stopped-service-refused')
-        runtime.require(trust() == before and local_https_leaf(runtime, before) == leaf,
+        runtime.require(trust() == before and probe(before) == leaf,
                         'local-recovery-outage-trust-changed')
     finally:
         runtime.run(control + ['start', 'docker.socket', 'docker.service'], timeout=90)
@@ -206,7 +219,7 @@ def verify_independent_transport(runtime, generation, result):
     while workload_ids() != initial and time.monotonic() < until:
         time.sleep(0.5)
     runtime.require(workload_ids() == initial and all(online(unit) for unit in (*held, edge))
-                    and trust() == before and local_https_leaf(runtime, before) == leaf,
+                    and trust() == before and probe(before) == leaf,
                     'local-recovery-outage-restoration-refused')
     result['localRecoveryIndependentTransportVerified'] = True
 

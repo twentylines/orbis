@@ -67,6 +67,7 @@ on:
           - stable-fresh-install
           - nightly-fresh-restore
           - local-recovery-install
+          - local-recovery-paired-install
           - docker-adoption-single
           - docker-adoption-compose
           - stock-412-keep
@@ -116,11 +117,11 @@ jobs:
         run: |
           umask 077
           mkdir .orbis-upgrade-qualification
-          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_VERIFY_APP_RESTORE,DRAFT_VERIFY_CATALOGUE_UPDATE,DRAFT_STAGED_TARGET \
+          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_VERIFY_APP_RESTORE,DRAFT_VERIFY_CATALOGUE_UPDATE,DRAFT_STAGED_TARGET \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence
-        if: ${{ inputs.rehearsal != 'local-recovery-install' && !startsWith(inputs.rehearsal, 'docker-adoption-') && !startsWith(inputs.rehearsal, 'stock-412-') }}
+        if: ${{ !startsWith(inputs.rehearsal, 'local-recovery-') && !startsWith(inputs.rehearsal, 'docker-adoption-') && !startsWith(inputs.rehearsal, 'stock-412-') }}
         run: |
           python3 -B .github/scripts/orbis-ota-release-gate.py seal .orbis-upgrade-qualification/result.json .orbis-upgrade-qualification/rehearsal.json
 
@@ -150,6 +151,17 @@ jobs:
                    and .dockerAdoptionReadback.passed == true and .dockerAdoptionReadback.originalRetained == true
                    and .dockerAdoptionReadback.originalReturnVerified == true and .dockerAdoptionReadback.catalogueUpdateVerified == true)
             | .schema = "orbis.docker-adoption-single.v1"
+          ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
+
+      - name: Retain verified paired local recovery evidence
+        if: ${{ inputs.rehearsal == 'local-recovery-paired-install' }}
+        run: |
+          jq -e '
+            select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
+                   and .draftRehearsal == "local-recovery-paired-install" and .draftStagedTarget == true
+                   and .localRecoveryIndependentTransportVerified == true and .localRecoveryPairedSignInVerified == true
+                   and .localRecoveryFixtureKeyRemoved == true)
+            | .schema = "orbis.local-recovery-paired-install.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 
       - name: Retain verified Compose Docker adoption evidence

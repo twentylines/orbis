@@ -82,12 +82,14 @@ STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 FRESH_VERIFICATION_CASES = (STABLE_FRESH, NIGHTLY_FRESH_RESTORE)
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
+LOCAL_RECOVERY_PAIRED = 'local-recovery-paired-install'
 DOCKER_ADOPTION_SINGLE = 'docker-adoption-single'
 DOCKER_ADOPTION_COMPOSE = 'docker-adoption-compose'
 DOCKER_ADOPTION_CASES = (DOCKER_ADOPTION_SINGLE, DOCKER_ADOPTION_COMPOSE)
 UPDATE_RELOAD_PATHS = {'home': '/', 'updates': '/updates'}
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
-SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES, LOCAL_RECOVERY_FRESH,
+SAME_RUNTIME_CASES = (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, *FRESH_VERIFICATION_CASES,
+                      LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED,
                       *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 ADOPTED_LAYOUT_CASE = 'adopted-layout-updates'
 ADOPTED_PROXY_CASE = 'adopted-proxy-updates'
@@ -1956,10 +1958,14 @@ def fixture(environment, result, resources):
     legacy_discovery = ota == 'legacy-discovery'
     verify_fresh = draft_case in FRESH_VERIFICATION_CASES
     local_recovery_fresh = draft_case == LOCAL_RECOVERY_FRESH
+    local_recovery_paired = draft_case == LOCAL_RECOVERY_PAIRED
     docker_adoption = draft_case in DOCKER_ADOPTION_CASES
     require(not docker_adoption or environment.get('DRAFT_STAGED_TARGET') == 'true',
             'docker-adoption-rehearsal-scope-refused')
-    fresh = verify_fresh or local_recovery_fresh or docker_adoption
+    require(not local_recovery_paired or environment.get('DRAFT_STAGED_TARGET') == 'true',
+            'paired-local-recovery-rehearsal-scope-refused')
+    fresh = verify_fresh or local_recovery_fresh or local_recovery_paired or docker_adoption
+    paired_proof = None
     dashboard_reset = False
     component_order = False
     reload_documents = False
@@ -1997,7 +2003,14 @@ def fixture(environment, result, resources):
         expected_replay_tags = [predecessor[0]] if public_discovery else [predecessor[0], target[0]]
         require(json.loads(transport.read(private_input / 'tags.json', 4096)) == expected_replay_tags,
                 'draft-replay-scope-refused')
-        shutil.copytree(private_input, WORK / 'draft-release-responses')
+        proof_input = private_input / 'paired-publisher'
+        require(local_recovery_paired == os.path.lexists(proof_input), 'paired-publisher-input-scope-refused')
+        if local_recovery_paired:
+            publisher_input = load('orbis-official-paired-publisher', directory)
+            paired_proof = publisher_input.copy_to_fixture(runtime=sys.modules[__name__], transport=transport,
+                root=proof_input, destination=WORK / 'paired-publisher', target=target)
+        shutil.copytree(private_input, WORK / 'draft-release-responses',
+                        ignore=shutil.ignore_patterns('paired-publisher'))
         resources.enter_context(transport.activate())
         result['draftTransport'] = True
         if environment.get('DRAFT_STAGED_TARGET') == 'true':
@@ -2072,6 +2085,22 @@ def fixture(environment, result, resources):
     finally:
         result['registrationElapsedMs'] = round(1000 * (time.monotonic() - started))
     build(cookie, initial)
+    if local_recovery_paired:
+        result['phase'] = 'paired-local-recovery'
+        require(paired_proof is not None, 'paired-publisher-input-scope-refused')
+        attempt, bundle = paired_proof
+        recovery = load('orbis-official-local-recovery', Path(__file__).parent)
+        enrollment = load('orbis-official-paired-root-enrollment', Path(__file__).parent)
+        enrollment.run(sys.modules[__name__], recovery, bootstrap, initial, attempt=attempt,
+                       bundle=bundle, operator_session=cookie, result=result)
+        require(result.get('localRecoveryPairedSignInVerified') is True
+                and result.get('localRecoveryIndependentTransportVerified') is True
+                and result.get('localRecoveryFixtureKeyRemoved') is True,
+                'paired-local-recovery-result-refused')
+        http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
+        result.update(phase='complete', passed=True, target=target[0], targetCommit=target[1],
+                      targetDigest=target[2], runtipi=target[3])
+        return
     if docker_adoption:
         result['phase'] = 'installed-docker-adoption'
         runtime = sys.modules[__name__]

@@ -1,0 +1,609 @@
+"""Drive the staged-only, disposable Root review and listener setup mechanisms."""
+
+import fcntl
+import json
+import os
+import pty
+from pathlib import Path
+import re
+import select
+import stat
+import subprocess
+import termios
+import time
+from types import SimpleNamespace
+
+CASE = 'local-recovery-paired-install'
+SENTINEL_COMMIT = '7bd3e1f7ac0fd060d71387a074947a808898e1e8'
+SENTINEL_PACKAGE_RUN = '47330465928'
+SENTINEL_PACKAGE_SHA = '155410b676d8a73cea7604d9d5e87b901036e396356e3c0bac33a74b8c0dc506'
+SENTINEL = ('/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel')
+HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-recovery-admission.py')
+STATE = Path('/var/lib/orbis-sentinel')
+WORK = Path('/opt/orbis-official-upgrade-fixture')
+TRUST = STATE / 'core-publisher-trust'
+ORIGIN = 'https://localhost:9443'
+ASSETS = {'core': 'qualified-release-manifest.json', 'launcher': 'install-orbis.py',
+          'manifest': 'orbis-installer-manifest.json', 'archive': 'orbis-installer.tar.gz'}
+ID = re.compile(r'[1-9][0-9]{0,17}')
+HASH = re.compile(r'[a-f0-9]{64}')
+
+
+def _encode(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+def _hex(value):
+    return type(value) is str and HASH.fullmatch(value) is not None
+
+
+def _phase(runtime, response, phase, fields):
+    runtime.require(type(response) is dict and response.keys() == {'phase', *fields}
+                    and response['phase'] == phase, 'paired-root-product-response-refused')
+    return response
+
+
+def _call(runtime, command, code, *, timeout=60):
+    parsed = json.loads(runtime.run(list(command), timeout=timeout, code=code))
+    runtime.require(type(parsed) is dict, code)
+    return parsed
+
+
+def _directory(runtime, path, *, create=False):
+    runtime.require(path.is_absolute() and path.resolve() == path,
+                    'paired-root-directory-refused')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open('/', flags)
+    try:
+        base = os.fstat(fd)
+        runtime.require(base.st_uid == 0 and not base.st_mode & 0o022, 'paired-root-directory-refused')
+        for index, part in enumerate(path.parts[1:], 2):
+            if create and index == len(path.parts):
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            info = os.fstat(fd)
+            runtime.require(info.st_uid == 0 and not info.st_mode & 0o022, 'paired-root-directory-refused')
+        runtime.require(stat.S_IMODE(os.fstat(fd).st_mode) == 0o700, 'paired-root-directory-refused')
+        result, fd = fd, None
+        return result
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _seal(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _read(runtime, path, maximum):
+    parent = _directory(runtime, path.parent)
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open(path.name, flags, dir_fd=parent), 'rb') as source:
+            before = os.fstat(source.fileno())
+            runtime.require(stat.S_ISREG(before.st_mode) and before.st_uid == 0 and before.st_nlink == 1
+                            and stat.S_IMODE(before.st_mode) == 0o600 and 0 < before.st_size <= maximum,
+                            'paired-root-record-refused')
+            body = source.read(maximum + 1)
+            runtime.require(len(body) == before.st_size and _seal(os.fstat(source.fileno())) == _seal(before)
+                            and _seal(os.stat(path.name, dir_fd=parent, follow_symlinks=False)) == _seal(before),
+                            'paired-root-record-refused')
+            return body
+    finally:
+        os.close(parent)
+
+
+def _review(runtime, path, expected):
+    runtime.require(_hex(expected), 'paired-root-review-refused')
+    body = _read(runtime, path, 65536)
+    runtime.require(runtime.sha(body) == expected, 'paired-root-review-refused')
+    return json.loads(body)
+
+
+def _approve(runtime, path, fields, *, create_parent=False):
+    """Act as the authorized Root reviewer only in the disposable staged case."""
+    body = _encode({**fields, 'approvalId': runtime.sha(_encode(['orbis-disposable-paired-fixture', fields]))})
+    parent = _directory(runtime, path.parent, create=create_parent)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        try:
+            descriptor = os.open(path.name, flags, 0o600, dir_fd=parent)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(descriptor, 'wb') as output:
+                os.fchmod(output.fileno(), 0o600)
+                output.write(body)
+                output.flush()
+                os.fsync(output.fileno())
+            os.fsync(parent)
+        runtime.require(_read(runtime, path, 4096) == body, 'paired-root-approval-conflict')
+        return runtime.sha(body)
+    finally:
+        os.close(parent)
+
+
+def _scope(runtime, target, attempt, bundle, result):
+    runs = result.get('draftPublisherRuns')
+    assets = result.get('draftAssetDigests', {}).get(target[0], {})
+    runtime.require(os.geteuid() == 0 and os.environ.get('GITHUB_ACTIONS') == 'true'
+                    and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+                    and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
+                    and os.environ.get('DRAFT_UPGRADE_CASE') == CASE
+                    and os.environ.get('DRAFT_STAGED_TARGET') == 'true'
+                    and os.environ.get('DRAFT_SENTINEL_PACKAGE_RUN') == SENTINEL_PACKAGE_RUN
+                    and runtime.WORK == WORK and runtime.ROOT == WORK / 'server'
+                    and result.get('draftRehearsal') == CASE and result.get('draftStagedTarget') is True
+                    and result.get('draftTargetDigest') == target[2]
+                    and type(target[4]) is int and ID.fullmatch(str(target[4]))
+                    and type(runs) is list and runs[-1:] == [target[4]]
+                    and type(attempt) is str and ID.fullmatch(attempt)
+                    and type(assets) is dict and assets.keys() == set(ASSETS.values())
+                    and all(type(value) is str and re.fullmatch(r'sha256:[a-f0-9]{64}', value)
+                            for value in assets.values())
+                    and bundle.is_relative_to(WORK) and not bundle.is_relative_to(runtime.ROOT)
+                    and bundle.name == 'attestations.jsonl', 'paired-root-disposable-scope-refused')
+    identity = runtime.sentinel_pin(target)
+    runtime.require(identity == {'sourceCommit': SENTINEL_COMMIT, 'sha256': SENTINEL_PACKAGE_SHA, 'version': '0.1.0-dev.33'},
+                    'paired-root-core-sentinel-pin-refused')
+    return assets
+
+
+def _source(runtime, target, attempt, bundle, selection, copy_sha, assets):
+    os.close(_directory(runtime, TRUST, create=True))
+    bundle_sha = runtime.sha(_read(runtime, bundle, 4 * 1024 * 1024))
+    operation = runtime.sha(_encode([CASE, target[1], target[2], target[4], attempt, copy_sha, bundle_sha]))
+    response = _phase(runtime, _call(runtime, (*SENTINEL, '--review-staged-host-source', operation,
+        '--installer-selection', str(selection), '--host-copy-sha256', copy_sha, '--staged-publisher-bundle',
+        str(bundle), '--staged-publisher-run', str(target[4]), '--staged-publisher-attempt', attempt),
+        'paired-root-publisher-review-refused', timeout=180), 'review-required', {'schema', 'operationId', 'planSha256'})
+    directory = STATE / 'source-publication' / operation
+    plan = _review(runtime, directory / 'plan.json', response['planSha256'])
+    schema = 'orbis.host-source-staged-plan.v1'
+    staged, core = plan['staged'], plan['core']
+    runtime.require(response['schema'] == plan['schema'] == schema
+                    and response['operationId'] == plan['operationId'] == operation and plan['mode'] == 'release'
+                    and plan['root'] == str(runtime.ROOT) and plan['context'] == 'default'
+                    and plan['copyCustodySha256'] == copy_sha and (core['tag'], core['commit'], core['digest']) == target[:3]
+                    and (staged['run'], staged['attempt']) == (str(target[4]), attempt)
+                    and staged['attestations']['sha256'] == bundle_sha and _hex(staged['trustGeneration'])
+                    and staged['assets'].keys() == ASSETS.keys()
+                    and all('sha256:' + staged['assets'][key]['sha256'] == assets[name]
+                            for key, name in ASSETS.items()), 'paired-root-publisher-review-refused')
+    _approve(runtime, directory / 'approval.json', {'schema': 'orbis.host-source-staged-approval.v1',
+             'operationId': operation, 'planSha256': response['planSha256']})
+    verified = _phase(runtime, _call(runtime, (*SENTINEL, '--verify-host-source', operation),
+                      'paired-root-publisher-verify-refused', timeout=180),
+                      'publisher-evidence-complete', {'schema', 'operationId', 'receiptSha256'})
+    receipt = _review(runtime, directory / 'receipt.json', verified['receiptSha256'])
+    runtime.require(verified['schema'] == receipt['schema'] == 'orbis.host-source-staged-receipt.v1'
+                    and verified['operationId'] == receipt['operationId'] == operation
+                    and receipt['policy'] == 'orbis.attested-staged-installer.v1'
+                    and receipt['planSha256'] == response['planSha256']
+                    and receipt['staged'] == staged and receipt['associatedCore'] == core,
+                    'paired-root-publisher-verify-refused')
+    return {'operationId': operation, 'receiptSha256': verified['receiptSha256']}
+
+
+def _quiesce(runtime, origin_review):
+    # Capture exact already-running fixture workloads. Leave the database, queue
+    # and native HTTPS edge up for the protected setup procedures.
+    names = ('runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy')
+    format_string = '{{.Id}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.project.working_dir"}}'
+    observed = runtime.run(runtime.DOCKER + ['inspect', '--format', format_string, *names]).splitlines()
+    runtime.require(len(observed) == len(names), 'paired-root-workloads-refused')
+    ids = []
+    for line in observed:
+        fields = line.split()
+        runtime.require(len(fields) == 3 and _hex(fields[0]) and fields[1:] == ['true', str(runtime.ROOT)],
+                        'paired-root-workloads-refused')
+        ids.append(fields[0])
+    runtime.require(len(set(ids)) == 4 and origin_review['priorMain']['id'] == ids[0]
+                    and set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
+                        == set(ids), 'paired-root-workloads-refused')
+    runtime.run(['/usr/bin/systemctl', 'stop', 'orbis-host.service'], timeout=90, code='paired-root-host-stop-refused')
+    runtime.run(runtime.DOCKER + ['stop', ids[0], ids[3]], timeout=90, code='paired-root-workload-stop-refused')
+    runtime.require(set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
+                    == set(ids[1:3]), 'paired-root-workloads-refused')
+
+
+def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha):
+    options = ('--root', str(runtime.ROOT), '--confirm-root', str(runtime.ROOT), '--docker-context', 'default',
+               '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', selection_sha,
+               '--host-copy-sha256', copy_sha, '--review-sha256', review_sha, '--approval-sha256', approval_sha)
+    staged = _phase(runtime, _call(runtime, (*HOST, 'origin', 'stage', operation, *options),
+                                 'paired-root-origin-stage-refused'), 'awaits-v1-approval', {'planSha256'})
+    draft = namespace / product.ORIGIN_LOCAL_REVIEWS / operation
+    plan = _review(runtime, draft / 'v1-plan.json', staged['planSha256'])
+    request, dependencies = plan['request'], plan['dependencies']
+    runtime.require(plan['root'] == str(runtime.ROOT) and plan['context'] == 'default'
+                    and dependencies['namespace'] == str(namespace)
+                    and dependencies['installationId'] == review['installationId']
+                    and request['mode'] == 'unmanaged' and request['origin'] == ORIGIN,
+                    'paired-root-origin-authorization-refused')
+    authorization = _approve(runtime, namespace / 'recovery-admission-approvals' / (operation + '.json'), {
+        'schema': 'orbis.recovery-admission-authorization.v1', 'planSha256': staged['planSha256'],
+        'installationId': review['installationId'], 'root': str(runtime.ROOT), 'context': 'default',
+        'mode': 'unmanaged'}, create_parent=True)
+    committed = _phase(runtime, _call(runtime, (*HOST, 'origin', 'commit', operation, *options,
+                        '--phase-sha256', authorization), 'paired-root-origin-commit-refused'), 'complete', {'receiptSha256'})
+    terminal = _review(runtime, namespace / product.ORIGIN_OPERATIONS / operation / 'complete.json',
+                       committed['receiptSha256'])
+    runtime.require(terminal['schema'] == product.ORIGIN_COMPLETE and terminal['origin'] == ORIGIN
+                    and terminal['operationId'] == operation and terminal['installationId'] == review['installationId']
+                    and terminal['planSha256'] == staged['planSha256']
+                    and terminal['v1AuthorizationSha256'] == authorization, 'paired-root-origin-commit-refused')
+    runtime.require(_hex(terminal['main']['id']), 'paired-root-origin-commit-refused')
+    return {'operationId': operation, 'receiptSha256': committed['receiptSha256'], 'mainId': terminal['main']['id']}
+
+
+def _worker_listener(runtime, namespace, installation, publisher, origin):
+    publication = (publisher['operationId'], '--publisher-receipt-sha256', publisher['receiptSha256'])
+    worker_review = _phase(runtime, _call(runtime, (*SENTINEL, '--review-recovery-worker', *publication),
+                          'paired-root-worker-review-refused', timeout=120),
+                          'worker-awaits-approval', {'publisherOperationId', 'reviewSha256'})
+    directory = namespace / 'retained-recovery-worker-operations' / publisher['operationId']
+    worker = _review(runtime, directory / 'review.json', worker_review['reviewSha256'])
+    scope = worker['scope']
+    runtime.require(worker_review['publisherOperationId'] == publisher['operationId']
+                    and worker['schema'] == 'orbis.sentinel-retained-worker-review.v1'
+                    and worker['publication'] == publisher and scope['installationId'] == installation
+                    and scope['root'] == str(runtime.ROOT) and scope['context'] == 'default' and scope['origin'] == ORIGIN,
+                    'paired-root-worker-review-refused')
+    approved = _approve(runtime, directory / 'approval.json', {'schema': 'orbis.sentinel-retained-worker-approval.v1',
+                        'publisherOperationId': publisher['operationId'], 'installationId': installation,
+                        'reviewSha256': worker_review['reviewSha256']})
+    applied = _phase(runtime, _call(runtime, (*SENTINEL, '--apply-recovery-worker', *publication,
+                     '--worker-review-sha256', worker_review['reviewSha256'], '--worker-approval-sha256', approved),
+                     'paired-root-worker-apply-refused', timeout=180),
+                     'retained-worker-verified', {'operationId', 'receiptSha256', 'imageId'})
+    runtime.require(applied['imageId'] == worker['imageId'] and _hex(applied['receiptSha256'])
+                    and applied['operationId'] == runtime.sha(_encode(
+                        ['orbis.sentinel-retained-worker.v1', publisher['operationId'], worker_review['reviewSha256']]))
+                    and re.fullmatch(r'sha256:[a-f0-9]{64}', applied['imageId']), 'paired-root-worker-apply-refused')
+    worker_receipt = _review(runtime, namespace / 'retained-recovery-workers' / (applied['imageId'][7:] + '.json'),
+                             applied['receiptSha256'])
+    runtime.require(worker_receipt['schema'] == 'orbis.sentinel-retained-worker-receipt.v1'
+                    and worker_receipt['publication'] == publisher and worker_receipt['scope'] == scope
+                    and worker_receipt['imageId'] == applied['imageId'], 'paired-root-worker-apply-refused')
+
+    args = (*publication, '--listener-worker-receipt-sha256', applied['receiptSha256'],
+            '--listener-loopback-port', '9444', '--listener-origin-operation', origin['operationId'],
+            '--listener-origin-receipt-sha256', origin['receiptSha256'])
+    listener_review = _phase(runtime, _call(runtime, (*SENTINEL, '--review-recovery-listener', *args),
+                             'paired-root-listener-review-refused', timeout=120),
+                             'listener-awaits-approval', {'operationId', 'reviewSha256'})
+    operation = listener_review['operationId']
+    runtime.require(_hex(operation), 'paired-root-listener-review-refused')
+    directory = namespace / 'recovery-listener-install-operations' / operation
+    plan = _review(runtime, directory / 'review.json', listener_review['reviewSha256'])
+    retained_origin = plan['transport']['origin']
+    runtime.require(plan['schema'] == 'orbis.sentinel-recovery-listener-review.v2' and plan['operationId'] == operation
+                    and {key: retained_origin[key] for key in origin} == origin
+                    and plan['scope'] == scope and plan['listenPort'] == 9444 and plan['publication'] == publisher
+                    and plan['workerReceiptSha256'] == applied['receiptSha256'], 'paired-root-listener-review-refused')
+    approved = _approve(runtime, directory / 'approval.json', {'schema': 'orbis.sentinel-recovery-listener-approval.v1',
+                        'operationId': operation, 'installationId': installation,
+                        'reviewSha256': listener_review['reviewSha256']})
+    args = (*args, '--listener-review-sha256', listener_review['reviewSha256'], '--listener-approval-sha256', approved)
+    backend = _phase(runtime, _call(runtime, (*SENTINEL, '--prepare-recovery-listener-backend', *args),
+                     'paired-root-listener-backend-refused', timeout=180),
+                     'backend-prepared', {'operationId', 'pairSha256'})
+    runtime.require(backend['operationId'] == operation and _hex(backend['pairSha256']), 'paired-root-listener-backend-refused')
+    listener = _phase(runtime, _call(runtime, (*SENTINEL, '--apply-builtin-recovery-listener', *args),
+                      'paired-root-listener-apply-refused', timeout=180),
+                      'listener-verified', {'operationId', 'receiptSha256'})
+    installed = _review(runtime, STATE / 'recovery' / 'listener-setup-receipt.json', listener['receiptSha256'])
+    runtime.require(listener['operationId'] == installed['operationId'] == operation
+                    and installed['schema'] == 'orbis.sentinel-recovery-listener-receipt.v2'
+                    and installed['scope'] == scope and installed['publication'] == publisher
+                    and installed['reviewSha256'] == listener_review['reviewSha256']
+                    and installed['approvalSha256'] == approved
+                    and installed['workerReceiptSha256'] == applied['receiptSha256'],
+                    'paired-root-listener-apply-refused')
+    runtime.require(_hex(plan['proxyContainerId']), 'paired-root-listener-apply-refused')
+    return {'operationId': operation, 'receiptSha256': listener['receiptSha256'], 'proxyId': plan['proxyContainerId']}
+
+
+def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operator_session, result):
+    """Prepare a real installed listener. Leave credential/bootstrap activation to its own gate."""
+    try:
+        assets = _scope(runtime, target, attempt, bundle, result)
+        runtime.build(operator_session, target)
+        runtime.require(runtime.check_host(target)['job'] is None, 'paired-root-baseline-refused')
+        access, _ = runtime.http('GET', '/api/system/sentinel/recovery-access', cookie=operator_session)
+        runtime.require(access == local_recovery.PREPARED_ACCESS, 'paired-root-baseline-refused')
+        selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel='nightly')
+        source = selection / 'scripts'
+        launcher = runtime.load('orbis-host-upgrade-launcher')
+        for name, (size, digest) in release[2].items():
+            body = launcher.read_file(selection / name, max(1, size))
+            runtime.require((len(body), runtime.sha(body)) == (size, digest), 'paired-root-signed-member-refused')
+        product = runtime.load('orbis-host-recovery-admission', source)
+        host = runtime.load('orbis-host', source)
+        namespace = host.AUTHORITY.LAYOUT.namespace(runtime.ROOT)
+        scope = SimpleNamespace(root=runtime.ROOT, context='default', HOST=host)
+        result['localRecoveryInstallerPhases'] = local_recovery.installer_recovery_status(WORK / 'source' / 'installer.log')
+        runtime.require(result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'ingress-registered',
+                        'paired-root-installer-registration-refused')
+        directory, records = local_recovery.read_registration(runtime, product, selection, selection_sha,
+                                                              runtime.ROOT, namespace, result)
+        request_body, review_body, approval_body, ingress_body = records
+        request, review, _, ingress = map(json.loads, records)
+        review_sha, approval_sha = runtime.sha(review_body), runtime.sha(approval_body)
+        operation = directory.name
+        observed = product.OriginObservations(scope)
+        daemon = observed.local_daemon()
+        runtime.require(host.AUTHORITY.LAYOUT.read(runtime.ROOT, daemon, 'default') is not None,
+                        'paired-root-installed-origin-refused')
+        product._origin_request(request, operation, runtime.ROOT, 'default', daemon)
+        binding = {'operationId': operation, 'installationId': request['installationId'], 'reviewSha256': review_sha}
+        runtime.require(request['schema'] == product.ORIGIN_LOCAL_REQUEST and request['origin'] == ORIGIN
+                        and review['schema'] == product.ORIGIN_REVIEW and review['operationId'] == operation
+                        and review['requestSha256'] == runtime.sha(request_body)
+                        and review['installationId'] == request['installationId']
+                        and review['origin'] == ORIGIN
+                        and request['address'] == product.LOCAL_RECOVERY_BIND
+                        and review['priorOriginFields'] == {'dotenv': False, 'container': False}
+                        and all(review[key] is None for key in ('oldOrigin', 'oldHistorySha256', 'oldAdmissionSha256', 'priorJournal'))
+                        and approval_body == product.OriginTransition._default_local_approval(request, review_body)
+                        and ingress == {'schema': product.ORIGIN_INGRESS, **binding, 'approvalSha256': approval_sha,
+                                       'guardSha256': None, 'ingress': product.LOCAL_ORIGIN_INGRESS,
+                                       'evidence': product.LOCAL_ORIGIN_EVIDENCE, 'edge': review['edge']},
+                        'paired-root-installed-origin-refused')
+        copy_sha = review['custody']['hostCopySha256']
+        with product._origin_retained_source(scope, selection_sha, copy_sha) as (custody, check):
+            runtime.require(custody == review['custody'] and observed.registered_edge(request, live=True) == review['edge'],
+                            'paired-root-installed-origin-refused')
+            main = observed.named('runtipi')
+            runtime.require(main['State']['Running'] is True and product._origin_prior_runtime(main) == review['priorMain'],
+                            'paired-root-installed-origin-refused')
+            check()
+
+        publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets)
+        result['localRecoveryRootReadback'] = 'publisher-verified'
+        _quiesce(runtime, review)
+        origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha)
+        result['localRecoveryRootReadback'] = 'origin-committed'
+        listener = _worker_listener(runtime, namespace, review['installationId'], publisher,
+                                    {key: origin[key] for key in ('operationId', 'receiptSha256')})
+        result['localRecoveryRootReadback'] = 'listener-verified'
+        return {'publisher': publisher, 'origin': origin, 'listener': listener, 'edgeGeneration': request['edge']['generation'],
+                'installationId': review['installationId']}
+    except runtime.Refused:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        raise runtime.Refused('paired-root-enrollment-refused') from None
+
+# This child inherits an isolated slave terminal on stdin. The fixed wrapper
+# acquires that controlling terminal so Sentinel's native /dev/tty getpass is
+# the only recipient of the already-saved copy.
+_TTY_EXEC = (
+    'import fcntl,os,sys,termios;'
+    'fcntl.ioctl(0,termios.TIOCSCTTY,0);'
+    'os.execv(sys.argv[1],sys.argv[1:])'
+)
+_PROMPT = b'Enter the recovery key from your saved copy: '
+
+
+def _acknowledge(runtime, command, key_file, *, key_is_valid):
+    key = _read(runtime, key_file, 128)
+    runtime.require(key.endswith(b'\n') and key_is_valid(key[:-1].decode('ascii')),
+                    'paired-root-saved-key-refused')
+    master, slave = pty.openpty()
+    try:
+        settings = termios.tcgetattr(slave)
+        settings[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, settings)
+        environment = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8',
+                       'TERM': 'dumb', 'TMPDIR': str(runtime.WORK / 'tmp')}
+        with subprocess.Popen(['/usr/bin/python3', '-I', '-B', '-c', _TTY_EXEC, *command],
+                              cwd=runtime.WORK, env=environment, stdin=slave, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, start_new_session=True) as child:
+            try:
+                deadline = time.monotonic() + 20
+                prompt = bytearray()
+                while _PROMPT not in prompt:
+                    remaining = deadline - time.monotonic()
+                    runtime.require(remaining > 0 and child.poll() is None and len(prompt) < 512
+                                    and select.select([master], [], [], remaining)[0],
+                                    'paired-root-hidden-prompt-refused')
+                    data = os.read(master, 512 - len(prompt))
+                    runtime.require(data, 'paired-root-hidden-prompt-refused')
+                    prompt.extend(data)
+                runtime.require(not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ECHONL),
+                                'paired-root-hidden-prompt-refused')
+                runtime.require(os.write(master, key) == len(key), 'paired-root-key-delivery-refused')
+                output, _ = child.communicate(timeout=max(1, deadline - time.monotonic()))
+                runtime.require(child.returncode == 0 and 0 < len(output) <= 4096 and key[:-1] not in output,
+                                'paired-root-key-ack-refused')
+                return json.loads(output)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
+    except runtime.Refused:
+        raise
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError, termios.error):
+        raise runtime.Refused('paired-root-key-ack-refused') from None
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def _bootstrap(runtime, prepared, paired):
+    publisher, origin, listener = (prepared[name] for name in ('publisher', 'origin', 'listener'))
+    installation = prepared['installationId']
+    operation = runtime.sha(_encode([CASE, 'bootstrap', installation, publisher, listener]))
+    directory = STATE / 'recovery' / 'bootstrap' / operation
+    review = _phase(runtime, _call(runtime, (*HOST, 'review-bootstrap', '--root', str(runtime.ROOT),
+        '--docker-context', 'default', '--state-dir', '/var/lib/orbis/state', '--snapshots', '/var/lib/orbis/snapshots',
+        '--origin', ORIGIN, '--bootstrap-operation', operation, '--publisher-operation', publisher['operationId'],
+        '--publication-sha256', publisher['receiptSha256']), 'paired-root-bootstrap-review-refused', timeout=120),
+        'v1-bootstrap-review', {'plan', 'planSha256'})
+    review_sha = review['planSha256']
+    plan = _review(runtime, directory / 'review-plan.json', review_sha)
+    runtime.require(plan == review['plan'] and plan['schema'] == 'orbis.sentinel-bootstrap-review.v2'
+                    and plan['operationId'] == operation and plan['installationId'] == installation
+                    and plan['origin'] == ORIGIN and plan['root'] == str(runtime.ROOT) and plan['context'] == 'default'
+                    and plan['publisher'] == publisher and plan['main']['id'] == origin['mainId'],
+                    'paired-root-bootstrap-review-refused')
+    _approve(runtime, directory / 'review-approval.json', {'schema': 'orbis.sentinel-bootstrap-review-approval.v2',
+             'operationId': operation, 'installationId': installation, 'reviewSha256': review_sha})
+    base = ('--bootstrap-operation', operation, '--review-sha256', review_sha)
+    plan_result = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'prepare-plan', *base),
+                         'paired-root-bootstrap-plan-refused', timeout=180),
+                         'plan-awaits-approval', {'operationId', 'planSha256'})
+    plan_sha = plan_result['planSha256']
+    proposal = _review(runtime, directory / 'plan.json', plan_sha)
+    runtime.require(plan_result['operationId'] == proposal['operationId'] == operation
+                    and proposal['schema'] == 'orbis.sentinel-bootstrap-plan.v2'
+                    and proposal['installationId'] == installation and proposal['origin'] == ORIGIN
+                    and proposal['reviewSha256'] == review_sha and _hex(proposal['sourceSha256']),
+                    'paired-root-bootstrap-plan-refused')
+    _approve(runtime, directory / 'approval.json', {'schema': 'orbis.sentinel-bootstrap-approval.v2',
+             'operationId': operation, 'installationId': installation, 'planSha256': plan_sha})
+
+    bound = (*base, '--plan-sha256', plan_sha)
+    request = runtime.sha(_encode([CASE, operation, plan_sha, 'stage']))
+    staged = _call(runtime, (*SENTINEL, '--bootstrap', 'stage', *bound, '--request-id', request),
+                   'paired-root-bootstrap-stage-refused', timeout=180)
+    runtime.require(staged.get('phase') == 'held-stage-complete' and staged.get('operationId') == operation
+                    and staged.get('planSha256') == plan_sha and staged.get('requestId') == request
+                    and _hex(staged.get('terminalReceiptSha256')), 'paired-root-bootstrap-stage-refused')
+    _review(runtime, directory / 'held-stage-terminal.json', staged['terminalReceiptSha256'])
+
+    delivery = _call(runtime, (*SENTINEL, '--bootstrap', 'prepare-key', *bound),
+                     'paired-root-prepare-key-refused')
+    revision = delivery.get('keyRevision')
+    runtime.require(delivery.get('phase') == 'key-prepared' and delivery.get('operationId') == operation
+                    and delivery.get('planSha256') == plan_sha and _hex(revision)
+                    and delivery.get('terminalReceiptSha256') == staged['terminalReceiptSha256'],
+                    'paired-root-prepare-key-refused')
+    private_key = WORK / 'paired-saved-key' / 'emergency-key.txt'
+    os.close(_directory(runtime, private_key.parent, create=True))
+    runtime.require(not os.path.lexists(private_key), 'paired-root-saved-key-already-exists')
+    saved = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'save-key', *bound,
+                   '--save-key-to', str(private_key)), 'paired-root-save-key-refused'),
+                   'key-saved', {'operationId', 'keyRevision'})
+    runtime.require(saved['operationId'] == operation and saved['keyRevision'] == revision,
+                    'paired-root-save-key-refused')
+    saved_identity = _key_identity(runtime, private_key)
+    acknowledged = _acknowledge(runtime, (*SENTINEL, '--bootstrap', 'acknowledge-key', *bound),
+                                private_key, key_is_valid=paired._key)
+    runtime.require(type(acknowledged) is dict and acknowledged.keys() == {'ackReceiptId', 'keyRevision'}
+                    and acknowledged['keyRevision'] == revision and _hex(acknowledged['ackReceiptId']),
+                    'paired-root-key-ack-refused')
+
+    activation_request = runtime.sha(_encode([CASE, operation, plan_sha, 'activate']))
+    projected = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'prepare-activation', *bound,
+                        '--request-id', activation_request), 'paired-root-activation-plan-refused', timeout=120),
+                        'activation-awaits-approval', {'operationId', 'requestId', 'packetSha256'})
+    packet_sha = projected['packetSha256']
+    packet = _review(runtime, directory / 'activation-packet.json', packet_sha)
+    runtime.require(projected['operationId'] == packet['operationId'] == operation
+                    and projected['requestId'] == packet['activationRequestId'] == activation_request
+                    and packet['schema'] == 'orbis.sentinel-bootstrap-activation-packet.v1'
+                    and packet['installationId'] == installation and packet['publication'] == publisher
+                    and packet['origin'] == ORIGIN and packet['planSha256'] == plan_sha
+                    and packet['reviewSha256'] == review_sha and packet['key'] == {
+                        'revision': revision, 'ackReceiptId': acknowledged['ackReceiptId']}
+                    and packet['stage']['terminalReceiptSha256'] == staged['terminalReceiptSha256'],
+                    'paired-root-activation-plan-refused')
+    approval = _approve(runtime, directory / 'activation-approval.json', {
+        'schema': 'orbis.sentinel-bootstrap-activation-approval.v1', 'operationId': operation,
+        'installationId': installation, 'packetSha256': packet_sha, 'activationRequestId': activation_request})
+    activation = (*bound, '--activation-packet-sha256', packet_sha, '--activation-approval-sha256', approval)
+    armed = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'arm-activation', *activation),
+                  'paired-root-activation-arm-refused'), 'activation-armed', {'operationId', 'packetSha256', 'intentSha256'})
+    runtime.require(armed['operationId'] == operation and armed['packetSha256'] == packet_sha
+                    and _hex(armed['intentSha256']), 'paired-root-activation-arm-refused')
+    collected = _call(runtime, (*SENTINEL, '--bootstrap', 'collect-activation', *activation),
+                      'paired-root-activation-collection-refused', timeout=180)
+    runtime.require(collected.get('phase') == 'activation-committed' and collected.get('operationId') == operation
+                    and collected.get('planSha256') == plan_sha and collected.get('packetSha256') == packet_sha
+                    and collected.get('commitSha256') == packet['candidate']['projectedCommitSha256']
+                    and _hex(collected.get('terminalReceiptSha256')), 'paired-root-activation-collection-refused')
+    _review(runtime, directory / 'held-activation-terminal.json', collected['terminalReceiptSha256'])
+    committed = _call(runtime, (*SENTINEL, '--bootstrap', 'commit-activation', *activation),
+                      'paired-root-activation-commit-refused', timeout=180)
+    runtime.require(committed.get('phase') == 'host-config-committed-held' and committed.get('operationId') == operation
+                    and committed.get('packetSha256') == packet_sha and _hex(committed.get('completionSha256')),
+                    'paired-root-activation-commit-refused')
+    released = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'release-activation', *activation),
+                      'paired-root-activation-release-refused', timeout=180), 'paired-published',
+                      {'operationId', 'publicationSha256'})
+    runtime.require(released['operationId'] == operation and _hex(released['publicationSha256']),
+                    'paired-root-activation-release-refused')
+    return private_key, saved_identity, released
+
+
+def _key_identity(runtime, path, *, remove=None):
+    runtime.require(path == WORK / 'paired-saved-key' / 'emergency-key.txt', 'paired-root-saved-key-refused')
+    parent = _directory(runtime, path.parent)
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        descriptor = os.open(path.name, flags, dir_fd=parent)
+        try:
+            info = os.fstat(descriptor)
+            identity = (_seal(os.fstat(parent)), _seal(info))
+            runtime.require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                            and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 128
+                            and _seal(os.stat(path.name, dir_fd=parent, follow_symlinks=False)) == identity[1],
+                            'paired-root-saved-key-refused')
+            if remove is not None:
+                runtime.require(identity == remove, 'paired-root-saved-key-changed')
+                os.unlink(path.name, dir_fd=parent)
+                os.fsync(parent)
+            return identity
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(parent)
+
+
+def _remove_key(runtime, key_file, saved_identity):
+    try:
+        _key_identity(runtime, key_file, remove=saved_identity)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def run(runtime, local_recovery, release, target, *, attempt, bundle, operator_session, result):
+    """Run the complete opt-in paired case after the caller's ordinary fresh install."""
+    try:
+        prepared = prepare(runtime, local_recovery, release, target, attempt=attempt, bundle=bundle,
+                           operator_session=operator_session, result=result)
+        paired = runtime.load('orbis-official-paired-local-recovery', Path(__file__).parent)
+        key_file, saved_identity, activation = _bootstrap(runtime, prepared, paired)
+        result['localRecoveryRootReadback'] = 'paired-published'
+        # Resume exactly the published fresh fixture's stopped controller and
+        # original proxy after the protected release has removed its hold.
+        for name, expected in (('runtipi', prepared['origin']['mainId']),
+                               ('runtipi-reverse-proxy', prepared['listener']['proxyId'])):
+            state = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Id}} {{.State.Running}}', name])
+            runtime.require(state == expected + ' false', 'paired-root-dashboard-return-refused')
+        runtime.run(['/usr/bin/systemctl', 'start', 'orbis-host.service'], timeout=90,
+                    code='paired-root-dashboard-return-refused')
+        runtime.run(runtime.DOCKER + ['start', prepared['origin']['mainId'], prepared['listener']['proxyId']],
+                    timeout=90, code='paired-root-dashboard-return-refused')
+        local_recovery.wait_for_restored_controller(runtime, result)
+        runtime.require(not result.get('localRecoveryIndependentTransportVerified'), 'paired-root-outage-result-reused')
+        try:
+            paired.verify_outage(runtime, local_recovery, target, prepared['edgeGeneration'], key_file=key_file,
+                                 operator_session=operator_session, paired_release=activation, result=result)
+        finally:
+            if result.get('localRecoveryIndependentTransportVerified') is True:
+                result['localRecoveryFixtureKeyRemoved'] = _remove_key(runtime, key_file, saved_identity)
+    except runtime.Refused:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
+        raise runtime.Refused('paired-root-bootstrap-refused') from None
