@@ -132,6 +132,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
   assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.match(html, /id="sentinel"[^>]*>Open Sentinel<\/a>/);
+  assert.match(html, /class="transfer" data-active="true" data-measured="false"/);
   const head = await fetch(pageUrl, { method: 'HEAD', headers: { accept: 'text/html' } });
   assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(html)));
   assert.equal(await head.text(), '');
@@ -164,12 +165,25 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     [storageSlot, marker],
     [sentinelKey, 'https://sentinel.example:8443/sentinel/recovery/'],
   ]);
+  const transfer = { dataset: { active: 'true', measured: 'false' } };
+  const progressAttributes = new Map();
   const elements = {
     main: { dataset: { jobId: id, targetTag } },
     h1: { textContent: 'Updating Orbis' },
     '#status': { textContent: 'Checking update progress' },
     '#detail': {},
-    progress: { hidden: true },
+    progress: {
+      hidden: false,
+      parentElement: transfer,
+      setAttribute: (attribute, value) => progressAttributes.set(attribute, String(value)),
+      removeAttribute: (attribute) => progressAttributes.delete(attribute),
+      get value() {
+        return Number(progressAttributes.get('value') ?? 0);
+      },
+      set value(value) {
+        progressAttributes.set('value', String(value));
+      },
+    },
     '#sentinel': { hidden: true },
   };
   const nextPoll = () => Promise.withResolvers();
@@ -228,10 +242,13 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   job = { id, targetTag, state: 'running', phase: 'downloading', download };
   await advance();
   assert.equal(elements['#detail'].textContent, '2.0 KiB downloaded');
-  assert.equal(elements.progress.hidden, true);
+  assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
+  assert.equal(elements.progress.hidden, false);
+  assert.equal(progressAttributes.has('value'), false);
   job.download = { ...download, totalBytes: 8192, totalKnown: true };
   await advance();
-  assert.equal(elements['#detail'].textContent, '2.0 KiB of 8.0 KiB downloaded');
+  assert.equal(elements['#detail'].textContent, '2.0 KiB of 8.0 KiB downloaded · 25%');
+  assert.deepEqual(transfer.dataset, { active: 'true', measured: 'true' });
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.value, 2048);
   assert.equal(elements.progress.max, 8192);
@@ -240,7 +257,9 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance('online');
   assert.equal(pollDelays.at(-1), 0);
   assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
-  assert.equal(elements['#detail'].textContent, 'The last confirmed status was “Downloading files”. 2.0 KiB of 8.0 KiB downloaded');
+  assert.equal(elements['#detail'].textContent, 'The last confirmed status was “Downloading files”. 2.0 KiB of 8.0 KiB downloaded · 25%');
+  assert.equal(transfer.dataset.measured, 'true');
+  assert.equal(progressAttributes.get('aria-label'), 'Reconnecting to update progress');
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.value, 2048);
   assert.equal(deadlines.size, 0);
@@ -251,23 +270,35 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance();
   assert.equal(elements['#sentinel'].hidden, false);
   job = confirmedDownload;
-  job.download = { ...job.download, currentBytes: 8192, phase: 'extracting' };
+  job.download = { ...job.download, currentBytes: 8192, phase: 'extracting', layersComplete: 1, layersTotal: 2 };
   await advance();
   assert.equal(elements['#status'].textContent, 'Extracting update files');
-  assert.equal(elements.progress.hidden, true);
+  assert.equal(elements['#detail'].textContent, '1 image layer ready');
+  assert.equal(transfer.dataset.measured, 'false');
+  assert.equal(elements.progress.hidden, false);
+  assert.equal(progressAttributes.has('value'), false);
   assert.equal(elements['#sentinel'].hidden, true);
+  job.download = { ...job.download, phase: 'complete' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Update files downloaded');
+  assert.equal(transfer.dataset.measured, 'true');
+  assert.equal(elements.progress.value, 8192);
   job = { id, targetTag, state: 'failed', phase: null };
   await advance();
   assert.equal(elements['#status'].textContent, 'Update needs attention');
+  assert.equal(transfer.dataset.active, 'false');
+  assert.equal(elements.progress.hidden, true);
   assert.equal(elements['#sentinel'].hidden, false);
   job = { id, targetTag, state: 'running', phase: 'updating-sentinel' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Updating Sentinel');
-  assert.equal(elements.progress.hidden, true);
+  assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
+  assert.equal(elements.progress.hidden, false);
   job = { id, targetTag, state: 'running', phase: 'updating-host' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Updating Orbis Host');
-  assert.equal(elements.progress.hidden, true);
+  assert.equal(transfer.dataset.measured, 'false');
+  assert.equal(elements.progress.hidden, false);
   job = { id, targetTag, state: 'running', phase: 'starting' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Starting Orbis');
