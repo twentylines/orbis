@@ -261,7 +261,7 @@ describe('AppService', () => {
     configurationService.getConfig.mockReturnValue(fromPartial({ version: '4.10.1', userSettings: {}, __prod__: false }));
     vi.spyOn(appService, 'copyAssets').mockResolvedValue();
     vi.spyOn(appService, 'generateTlsCertificates').mockResolvedValue();
-    appStatusSyncService.syncAllAppStatuses.mockResolvedValue({ success: false, message: 'failed', syncedCount: 0, skippedCount: 0, totalApps: 0 });
+    appStatusSyncService.syncAllAppStatuses.mockRejectedValueOnce(new Error('Could not reconcile app status'));
 
     await appService.bootstrap();
     appService.refreshCatalogueAfterListen();

@@ -134,7 +134,7 @@ export class AppService {
       if ((installation.phase === 'resume' || preserveControllerNetwork) && !statuses.success)
         throw new Error('App status reconciliation failed during installation resume.');
       if (restoreStartupRole() !== 'candidate') await this.queueFactory.completeInstallationResume();
-      this.catalogueRefreshPending = deferCatalogueRefresh && statuses.success;
+      this.catalogueRefreshPending = deferCatalogueRefresh;
     } catch (e) {
       this.logger.error(e);
       if (installation.phase === 'resume' || preserveControllerNetwork) throw e;
