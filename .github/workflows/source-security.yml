@@ -2,7 +2,16 @@ name: Source security
 
 on:
   workflow_dispatch:
+    inputs:
+      include_history:
+        description: Audit reachable commit history
+        default: true
+        type: boolean
   workflow_call:
+    inputs:
+      include_history:
+        default: false
+        type: boolean
   schedule:
     - cron: '22 5 * * 2'
   push:
@@ -19,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["tree","history"]' || '["tree"]') }}
+        scope: ${{ fromJSON((github.event_name == 'schedule' || inputs.include_history == true) && '["tree","history"]' || '["tree"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
