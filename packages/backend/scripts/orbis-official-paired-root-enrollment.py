@@ -540,8 +540,31 @@ def _quiesce(runtime, origin_review):
     runtime.require(len(set(ids)) == 4 and origin_review['priorMain']['id'] == ids[0]
                     and set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
                         == set(ids), 'paired-root-workloads-refused')
+    main = ids[0]
+    previous_policy = origin_review['priorMain']['restartPolicy']
+    stopped_policies = ({'Name': 'no', 'MaximumRetryCount': 0}, {'Name': '', 'MaximumRetryCount': 0})
+    automatic_policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
+    runtime.require(previous_policy in (*stopped_policies, automatic_policy), 'paired-root-main-restart-policy-refused')
+
+    def main_state(running, policies, code):
+        format_state = '{{.Id}} {{.State.Running}} {{json .HostConfig.RestartPolicy}}'
+        observed = runtime.run(runtime.DOCKER + ['inspect', '--format', format_state, main], code=code).split(maxsplit=2)
+        runtime.require(len(observed) == 3 and observed[:2] == [main, running], code)
+        try:
+            policy = json.loads(observed[2])
+        except ValueError:
+            raise runtime.Refused(code) from None
+        runtime.require(policy in policies, code)
+
+    main_state('true', (previous_policy,), 'paired-root-main-restart-policy-refused')
     runtime.run(['/usr/bin/systemctl', 'stop', 'orbis-host.service'], timeout=90, code='paired-root-host-stop-refused')
-    runtime.run(runtime.DOCKER + ['stop', ids[0], ids[3]], timeout=90, code='paired-root-workload-stop-refused')
+    if previous_policy == automatic_policy:
+        # Docker stop preserves the configured policy. The signed origin
+        # transition requires restart to be disabled on the prior Main.
+        runtime.run(runtime.DOCKER + ['update', '--restart', 'no', main], timeout=90,
+                    code='paired-root-main-restart-disable-refused')
+    runtime.run(runtime.DOCKER + ['stop', main, ids[3]], timeout=90, code='paired-root-workload-stop-refused')
+    main_state('false', stopped_policies, 'paired-root-main-quiescence-refused')
     runtime.require(set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
                     == set(ids[1:3]), 'paired-root-workloads-refused')
 
@@ -704,6 +727,7 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets, result)
         result['localRecoveryRootReadback'] = 'publisher-verified'
         _quiesce(runtime, review)
+        result['localRecoveryRootReadback'] = 'workloads-quiesced'
         origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha)
         result['localRecoveryRootReadback'] = 'origin-committed'
         listener = _worker_listener(runtime, namespace, review['installationId'], publisher,

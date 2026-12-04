@@ -332,10 +332,64 @@ class PairedRootTests(unittest.TestCase):
     def test_stops_only_bound_main_and_reverse_proxy_after_inventory_check(self):
         ids = [str(value) * 64 for value in range(1, 5)]
         inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids)
-        self.runtime.run.side_effect = [inventory, '\n'.join(ids), '', '', '\n'.join(ids[1:3])]
-        root._quiesce(self.runtime, {'priorMain': {'id': ids[0]}})
-        self.assertEqual(self.runtime.run.call_args_list[2].args[0], ['/usr/bin/systemctl', 'stop', 'orbis-host.service'])
-        self.assertEqual(self.runtime.run.call_args_list[3].args[0], [*self.runtime.DOCKER, 'stop', ids[0], ids[3]])
+        policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
+        stopped = False
+        operations = []
+
+        def run(arguments, **_):
+            nonlocal policy, stopped
+            action = arguments[len(self.runtime.DOCKER):]
+            if arguments[0] == '/usr/bin/systemctl':
+                operations.append(arguments)
+                return ''
+            if action[0] == 'inspect':
+                if action[1] != '--format' or action[-1] != ids[0]:
+                    return inventory
+                return f'{ids[0]} {"false" if stopped else "true"} {root._encode(policy).decode()}'
+            if action[0] == 'ps':
+                return '\n'.join(ids[1:3] if stopped else ids)
+            operations.append(arguments)
+            if action[0] == 'update':
+                self.assertEqual(action, ['update', '--restart', 'no', ids[0]])
+                policy = {'Name': 'no', 'MaximumRetryCount': 0}
+            elif action[0] == 'stop':
+                self.assertEqual(action, ['stop', ids[0], ids[3]])
+                # Docker stop changes the running state, not its configured restart policy.
+                stopped = True
+            else:
+                self.fail('Unexpected fixture mutation')
+            return ''
+
+        self.runtime.run.side_effect = run
+        root._quiesce(self.runtime, {'priorMain': {'id': ids[0], 'restartPolicy': policy}})
+        self.assertTrue(stopped)
+        self.assertEqual(policy, {'Name': 'no', 'MaximumRetryCount': 0})
+        self.assertEqual(operations, [
+            ['/usr/bin/systemctl', 'stop', 'orbis-host.service'],
+            [*self.runtime.DOCKER, 'update', '--restart', 'no', ids[0]],
+            [*self.runtime.DOCKER, 'stop', ids[0], ids[3]],
+        ])
+
+    def test_quiescence_refuses_main_policy_drift_before_any_mutation(self):
+        ids = [str(value) * 64 for value in range(1, 5)]
+        policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
+        inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids)
+        self.runtime.run.side_effect = [inventory, '\n'.join(ids), f'{ids[0]} true {{"Name":"always","MaximumRetryCount":0}}']
+        with self.assertRaisesRegex(Refused, '^paired-root-main-restart-policy-refused$'):
+            root._quiesce(self.runtime, {'priorMain': {'id': ids[0], 'restartPolicy': policy}})
+        self.assertEqual(self.runtime.run.call_count, 3)
+        self.assertTrue(all('stop' not in call.args[0] and 'update' not in call.args[0] for call in self.runtime.run.call_args_list))
+
+    def test_quiescence_requires_observed_restart_disable_and_stopped_main(self):
+        ids = [str(value) * 64 for value in range(1, 5)]
+        policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
+        inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids)
+        initial = f'{ids[0]} true {root._encode(policy).decode()}'
+        for final in (f'{ids[0]} false {root._encode(policy).decode()}', f'{ids[0]} true {{"Name":"no","MaximumRetryCount":0}}'):
+            with self.subTest(final=final):
+                self.runtime.run.side_effect = [inventory, '\n'.join(ids), initial, '', '', '', final]
+                with self.assertRaisesRegex(Refused, '^paired-root-main-quiescence-refused$'):
+                    root._quiesce(self.runtime, {'priorMain': {'id': ids[0], 'restartPolicy': policy}})
 
     def test_origin_commit_requires_new_exact_v1_review_and_approval(self):
         namespace = root.WORK / 'namespace'
