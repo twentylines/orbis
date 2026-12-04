@@ -1,12 +1,12 @@
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { SESSION_COOKIE_NAME } from '@/common/constants';
 import type { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthMiddleware } from '../auth.middleware';
+import { issueBrowserSession } from '../browser-session';
 
 const encryption = 'encryption-fixture';
 const cli = 'c'.repeat(64);
@@ -60,12 +60,16 @@ test.each(['absent-key', 'absent-operator', 'wrong-subject', 'expired', 'wrong-s
   },
 );
 
-test('preserves browser-session precedence without reading the CLI key', async () => {
+test('authenticates an origin-bound browser session without reading the CLI key', async () => {
   const { middleware, config, users, cache } = setup();
-  cache.get.mockImplementation((key) => (key === 'session:session-fixture' ? '1' : undefined));
+  const sessionId = '550e8400-e29b-41d4-a716-446655440000';
+  const { authorization, record } = issueBrowserSession(sessionId, 'https://dashboard.example.test');
+  cache.get.calledWith(`session:${sessionId}`).mockReturnValue('1');
+  cache.get.calledWith(`browser-session:${sessionId}`).mockReturnValue(record);
   users.getUserDtoById.mockResolvedValue(user as never);
-  const req = { cookies: { [SESSION_COOKIE_NAME]: 'session-fixture' }, headers: { authorization: 'Bearer invalid' } } as unknown as Request;
+  const req = { cookies: {}, headers: { authorization, host: 'dashboard.example.test' }, protocol: 'https' } as unknown as Request;
   await middleware.use(req, {} as Response, vi.fn());
   expect(req.authMethod).toBe('session');
+  expect(req.dashboardSessionId).toBe(sessionId);
   expect(config.get).not.toHaveBeenCalled();
 });
