@@ -226,7 +226,7 @@ class Contracts(unittest.TestCase):
         body = subject.package(self.helper, self.runtime.WORK, subject.APP, 1, f'{self.runtime.IMAGE}@{SOURCE[2]}', 'marker')
         service = body['services']['web']
         self.assertNotIn('network_mode', service)
-        self.assertEqual(body['networks']['default'], {'driver': 'bridge', 'internal': True})
+        self.assertEqual(body['networks'][subject.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
         self.assertIn("readFileSync('/ota-data/marker'", service['command'][0])
         self.assertNotIn('writeFileSync', service['command'][0])
         self.assertIn("process.on('SIGTERM',()=>process.exit(0))", service['command'][0])

@@ -79,7 +79,7 @@ class ComposeContracts(unittest.TestCase):
         self.assertEqual(target_database, ['${APP_DATA_DIR}/postgres:' + subject.PG_PATH])
         self.assertEqual(package['services']['database']['volumes'], ['pgdata:' + subject.PG_PATH])
         self.assertEqual(package['volumes']['pgdata']['name'], subject.VOLUME)
-        self.assertEqual(package['networks']['default'], {'driver': 'bridge', 'internal': True})
+        self.assertEqual(package['networks'][single.PRIVATE_NETWORK], {'driver': 'bridge', 'internal': True})
         self.assertEqual(package['services']['database']['image'], PG)
         self.assertEqual(package['services']['database']['environment']['PGHOST'], subject.PG_PATH)
         self.assertNotIn('ports', package['services']['database'])

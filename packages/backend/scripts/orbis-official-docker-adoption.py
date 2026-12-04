@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 APP = 'orbis-adoption-probe'
 URN = APP + ':orbis-qa'
+PRIVATE_NETWORK = URN.replace(':', '_') + '_network'
 FORM = {'openPort': False, 'exposed': False, 'exposedLocal': False, 'maxBackups': 2}
 PIN = re.compile(r'^ghcr\.io/twentylines/orbis@sha256:[a-f0-9]{64}$')
 IDENTITY = re.compile(r'^[a-f0-9]{64}$')
@@ -40,10 +41,10 @@ def fixture_compose(version, image, marker):
         'image': image, 'entrypoint': ['node', '-e'], 'command': [program(marker)],
         'restart': 'no', 'healthcheck': {'disable': True},
         'volumes': ['${APP_DATA_DIR}/data:/ota-data'],
-        'networks': ['default'],
+        'networks': [PRIVATE_NETWORK],
         'labels': {'io.orbis.cli-update-revision': str(version)},
         'x-runtipi': {'is_main': True, 'internal_port': 3000},
-    }}, 'networks': {'default': {'driver': 'bridge', 'internal': True}}}
+    }}, 'networks': {PRIVATE_NETWORK: {'driver': 'bridge', 'internal': True}}}
 
 
 def package(helper, directory, app, version, image, marker):

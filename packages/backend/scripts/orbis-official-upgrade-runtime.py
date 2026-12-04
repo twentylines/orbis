@@ -734,6 +734,39 @@ def dashboard_session_headers(credential):
     return {header: credential}
 
 
+def docker_adoption_refusal(data):
+    # Only fixed public refusal classes leave the bounded response parser.
+    if not 0 < len(data) <= 4096:
+        return 'unclassified'
+    try:
+        result = json.loads(data)
+    except (UnicodeError, ValueError):
+        return 'unclassified'
+    message = result.get('message') if isinstance(result, dict) else None
+    reasons = {
+        'Wait for the catalogue app installation to finish.': 'install-still-active',
+        'The selected app needs a verified stopped catalogue installation without migration scripts.': 'stopped-install-proof',
+        'Choose the matching installed Runtipi-format package from the selected catalogue.': 'catalogue-package-unavailable',
+        'The selected catalogue package differs from the version used to prepare this app.': 'catalogue-package-changed',
+        'Adoption requires the same local rootful Docker daemon without user remapping.': 'daemon-scope',
+        'The prepared catalogue app services do not match the original deployment.': 'service-membership',
+        'A prepared app container changed.': 'prepared-container-changed',
+        'The original deployment needs a private Compose network with no unrelated services or containers.': 'original-network-scope',
+        'The prepared app uses a network outside its catalogue deployment.': 'target-network-scope',
+        'The app network is not a verified local bridge.': 'bridge-identity',
+        'The original and catalogue containers have different image digests.': 'image-mismatch',
+        'Stop the original app cleanly and disable its Docker restart policy before requesting adoption.': 'original-stop-state',
+        'Use a catalogue installation prepared with its containers stopped and never started.': 'prepared-start-state',
+        'The deployment uses proxy routing, special networking, or privileges that require a separate migration.': 'unsupported-runtime',
+        'Runtime settings differ. Match the environment, published ports, health check and resource limits before adoption.': 'runtime-settings',
+        'A name used on the original Docker network is missing from the catalogue deployment.': 'network-aliases',
+        'The original container has changes in its writable layer. Move that data into a supported mount before adopting it.': 'original-layer-data',
+        'A data directory is shared with another workload. Keep it external until its writers can be isolated.': 'shared-storage',
+        'Docker workload membership or storage changed during review.': 'workload-changed',
+    }
+    return reasons.get(message, 'unclassified') if isinstance(message, str) else 'unclassified'
+
+
 def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maximum=2 * 1024 * 1024):
     routes = {'/api/health': 'health', '/api/user-context': 'setup-context', '/api/auth/register': 'register',
               '/api/auth/login': 'login', '/api/auth/logout': 'logout', '/api/system/build': 'build',
@@ -747,6 +780,9 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
               '/api/marketplace/pull': 'catalogue-refresh', '/api/marketplace/create': 'catalogue-create'}
     prefixes = {'/api/app-lifecycle/': 'app-install', '/api/apps/': 'installed-app', '/api/backups/': 'app-backups'}
     kind = routes.get(path) or next((name for prefix, name in prefixes.items() if path.startswith(prefix)), 'other')
+    adoption = re.fullmatch(r'/api/docker-apps/[a-f0-9]{64}/adoption/(prepare|review|apply)', path)
+    if adoption:
+        kind = 'docker-adoption-' + adoption.group(1)
     connection = HTTPConnection('127.0.0.1', PORT, timeout=timeout)
     headers = {'Accept': 'application/json', 'Origin': f'http://127.0.0.1:{PORT}'}
     issuing = method == 'POST' and path in AUTH_ISSUERS
@@ -801,6 +837,8 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
                         selected = set(failed.split(', '))
                         reason['catalogueRefreshFixtureFailed'] = bool(fixtures & selected)
                         reason['catalogueRefreshOtherStoresFailed'] = bool(selected - fixtures)
+            if adoption:
+                reason['dockerAdoptionRefusal'] = docker_adoption_refusal(data)
             raise Refused('loopback-api-refused', loopbackRoute=kind, loopbackStatus=response.status, **reason)
         mime = (response.getheader('Content-Type') or '').split(';')[0]
         cookies = [value for name, value in response.getheaders() if name.lower() == 'set-cookie']

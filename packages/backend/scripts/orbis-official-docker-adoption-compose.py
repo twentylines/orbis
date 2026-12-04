@@ -51,7 +51,7 @@ class ComposeAdapter:
             'healthcheck': {'disable': True},
             'environment': {'POSTGRES_DB': 'adoption', 'POSTGRES_HOST_AUTH_METHOD': 'trust', 'PGHOST': PG_PATH},
             'volumes': ['${APP_DATA_DIR}/postgres:' + PG_PATH],
-            'networks': ['default'],
+            'networks': [self.single.PRIVATE_NETWORK],
         }
         return compose
 
