@@ -17,6 +17,7 @@ POLICY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(POLICY)
 
 MAX_NOTES_BYTES = 64 * 1024
+MAX_RELEASE_CATALOGUE_BYTES = 1024 * 1024
 HEADER = re.compile(
     r"^[\t ]*<!--[\t ]*(orbis-release-kind|orbis-update-priority):[\t ]*"
     r"(feature|maintenance|critical|normal)[\t ]*-->[\t ]*\r?\n*"
@@ -90,14 +91,41 @@ def append_github_output(path: Path, metadata: dict[str, object]) -> None:
             output.write(f"{field}={value}\n")
 
 
+def verify_beta_sequence(tag: str, releases: object) -> None:
+    requested = POLICY.parse_version(tag)
+    if requested is None or requested["prerelease"] != "beta":
+        return
+    if not isinstance(releases, list):
+        raise ValueError("The release catalogue could not be verified.")
+    highest_published = 0
+    for item in releases:
+        if not isinstance(item, dict) or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool:
+            raise ValueError("The release catalogue could not be verified.")
+        if item["draft"] or not item["prerelease"] or not POLICY.is_published_release_tag(item.get("tag_name")):
+            continue
+        published = POLICY.parse_version(item["tag_name"])
+        if published["base"] == requested["base"] and published["prerelease"] == "beta":
+            highest_published = max(highest_published, published["iteration"])
+    if requested["iteration"] != highest_published + 1:
+        raise ValueError(f"The next public beta for {requested['base']} is Beta {highest_published + 1}. "
+                         "Use the candidate workflow for internal builds.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--notes", required=True, type=Path)
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--release-catalogue", type=Path)
     args = parser.parse_args(argv)
     try:
         metadata = release_metadata(args.tag, args.notes)
+        if args.release_catalogue:
+            with args.release_catalogue.open('rb') as catalogue:
+                raw = catalogue.read(MAX_RELEASE_CATALOGUE_BYTES + 1)
+            if len(raw) > MAX_RELEASE_CATALOGUE_BYTES:
+                raise ValueError("The release catalogue exceeds its size limit.")
+            verify_beta_sequence(args.tag, json.loads(raw))
         if args.github_output:
             append_github_output(args.github_output, metadata)
     except (OSError, ValueError) as error:

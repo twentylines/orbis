@@ -49,6 +49,38 @@ class ReleaseMetadataTests(unittest.TestCase):
                 self.assertEqual(result["tag"],tag)
                 self.assertEqual(result["channel"],"stable" if "-" not in tag else "nightly")
 
+    def test_only_public_betas_advance_the_next_ota_number(self):
+        catalogue = [
+            {"tag_name": "v0.9.14-beta.1", "draft": True, "prerelease": True},
+            {"tag_name": "v0.9.14-beta.4", "draft": True, "prerelease": True},
+            {"tag_name": "v0.9.15-beta.1", "draft": True, "prerelease": True},
+            {"tag_name": "v0.9.13-beta.8", "draft": False, "prerelease": True},
+            {"tag_name": "v0.9.13", "draft": False, "prerelease": False},
+        ]
+        METADATA.verify_beta_sequence("v0.9.14-beta.1", catalogue)
+        with self.assertRaisesRegex(ValueError, "0.9.14 is Beta 1"):
+            METADATA.verify_beta_sequence("v0.9.14-beta.4", catalogue)
+        catalogue[0]["draft"] = False
+        METADATA.verify_beta_sequence("v0.9.14-beta.2", catalogue)
+        with self.assertRaisesRegex(ValueError, "0.9.14 is Beta 2"):
+            METADATA.verify_beta_sequence("v0.9.14-beta.3", catalogue)
+        METADATA.verify_beta_sequence("v0.9.14-rc.1", catalogue)
+        METADATA.verify_beta_sequence("v0.9.14", catalogue)
+
+    def test_unverified_beta_catalogue_does_not_write_publication_metadata(self):
+        notes = self.notes_file("v0.9.14-beta.1", "Milestone changes")
+        catalogue = Path(self.temp.name) / "catalogue.json"
+        catalogue.write_text('[{"tag_name":"v0.9.14-beta.1","draft":"unknown"}]')
+        output = Path(self.temp.name) / "github-output"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--tag", "v0.9.14-beta.1", "--notes", str(notes),
+             "--release-catalogue", str(catalogue), "--github-output", str(output)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("could not be verified", result.stderr)
+        self.assertFalse(output.exists())
+
     def test_leading_headers_are_order_independent_and_only_headers_are_removed(self):
         for headers in (
             "<!-- orbis-release-kind: feature -->\n<!-- orbis-update-priority: critical -->\n",

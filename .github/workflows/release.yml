@@ -39,8 +39,19 @@ jobs:
       - name: Validate the source-bound release notes
         id: identity
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: python3 -B scripts/orbis-release-metadata.py --tag "$RELEASE_TAG" --notes "releases/${RELEASE_TAG}.md" --github-output "$GITHUB_OUTPUT"
+        run: |
+          beta_catalogue=()
+          if [[ "$RELEASE_TAG" == *-beta.* ]]; then
+            umask 077
+            catalogue="$(mktemp "$GITHUB_WORKSPACE/.orbis-beta-catalogue.XXXXXX")"
+            trap 'rm -f -- "$catalogue"' EXIT
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq '[.[][] | {tag_name, draft, prerelease}]' > "$catalogue"
+            beta_catalogue=(--release-catalogue "$catalogue")
+          fi
+          python3 -B scripts/orbis-release-metadata.py --tag "$RELEASE_TAG" --notes "releases/${RELEASE_TAG}.md" --github-output "$GITHUB_OUTPUT" "${beta_catalogue[@]}"
 
   verify:
     needs: metadata
