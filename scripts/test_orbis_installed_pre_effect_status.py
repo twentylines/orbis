@@ -48,13 +48,24 @@ class InstalledStatusSelectionTests(unittest.TestCase):
                                  (SOURCE_COMMIT, ((SOURCE_TAG, '4.12.0', int(SOURCE_RUN)),
                                                   (TARGET_TAG, '4.12.0', int(TARGET_RUN)))))
         for change in ({'DRAFT_TARGET_TAG': SOURCE_TAG}, {'DRAFT_BRIDGE_RUN': TARGET_RUN, 'DRAFT_TARGET_RUN': SOURCE_RUN},
-                       {'DRAFT_BRIDGE_RUN': '47402992308'}, {'DRAFT_RELEASE_COMMIT': CONTROLLER},
-                       {'DRAFT_RELEASE_COMMIT': 'aceff59aa71b314c9b0f8dd157bd42e1f67dec9c'},
-                       {'DRAFT_BRIDGE_RUN': '47402992308',
-                        'DRAFT_RELEASE_COMMIT': 'aceff59aa71b314c9b0f8dd157bd42e1f67dec9c'},
+                       {'DRAFT_RELEASE_COMMIT': CONTROLLER},
                        {'DRAFT_SENTINEL_PACKAGE_RUN': '47369105432'}, {'DRAFT_STAGED_TARGET': 'true'}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'installed-status-publisher-scope-refused'):
                 DRAFT.selection({**WANTED, **change})
+
+    def test_superseded_same_tag_publishers_cannot_be_replayed_or_mixed_with_current_pins(self):
+        previous = (
+            ('47402992308', 'aceff59aa71b314c9b0f8dd157bd42e1f67dec9c'),
+            ('47410408022', '94e5a91ef0cad7f5f3a9d461fe992b39ac9ea95c'),
+        )
+        for case in DRAFT.INSTALLED_STATUS_CASES:
+            for run, commit in previous:
+                for candidate_run, candidate_commit in ((run, commit), (run, SOURCE_COMMIT), (SOURCE_RUN, commit)):
+                    with self.subTest(case=case, run=candidate_run, commit=candidate_commit), self.assertRaisesRegex(
+                        ValueError, 'installed-status-publisher-scope-refused'
+                    ):
+                        DRAFT.selection({**WANTED, 'DRAFT_UPGRADE_CASE': case, 'DRAFT_BRIDGE_RUN': candidate_run,
+                                         'DRAFT_RELEASE_COMMIT': candidate_commit})
 
     def test_retained_pins_cannot_cross_the_staged_and_published_roles(self):
         source = [SOURCE_TAG, SOURCE_COMMIT, 'sha256:' + 'b' * 64, '4.12.0', int(SOURCE_RUN)]

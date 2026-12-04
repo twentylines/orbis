@@ -1,18 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests"
-  ],
-  "enabledManagers": [
-    "bun",
-    "npm",
-    "github-actions",
-    "dockerfile",
-    "docker-compose",
-    "nodenv",
-    "custom.regex"
-  ],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["bun", "npm", "github-actions", "dockerfile", "docker-compose", "nodenv", "custom.regex"],
   "automerge": false,
   "dependencyDashboard": {
     "enabled": false
@@ -25,10 +14,7 @@
   "vulnerabilityAlerts": {
     "enabled": true,
     "automerge": false,
-    "labels": [
-      "dependencies",
-      "security"
-    ],
+    "labels": ["dependencies", "security"],
     "prPriority": 100
   },
   "lockFileMaintenance": {
@@ -36,40 +22,28 @@
     "automerge": false
   },
   "docker-compose": {
-    "managerFilePatterns": [
-      "/(^|/)[^/]+\\.compose\\.ya?ml$/"
-    ]
+    "managerFilePatterns": ["/(^|/)[^/]+\\.compose\\.ya?ml$/"]
   },
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^Dockerfile(?:\\.dev)?$/"
-      ],
-      "matchStrings": [
-        "ARG BUN_IMAGE=\"oven/bun:(?<currentValue>[^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
-      ],
+      "managerFilePatterns": ["/^Dockerfile(?:\\.dev)?$/"],
+      "matchStrings": ["ARG BUN_IMAGE=\"oven/bun:(?<currentValue>[^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
       "depNameTemplate": "oven/bun",
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^Dockerfile(?:\\.dev)?$/"
-      ],
-      "matchStrings": [
-        "ARG DOCKER_COMPOSE_VERSION=\"(?<currentValue>v[0-9][^\"\\r\\n]+)\""
-      ],
+      "managerFilePatterns": ["/^Dockerfile(?:\\.dev)?$/"],
+      "matchStrings": ["ARG DOCKER_COMPOSE_VERSION=\"(?<currentValue>v[0-9][^\"\\r\\n]+)\""],
       "depNameTemplate": "docker/compose",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^scripts\\/orbis-(?:install-new|host-discovery)\\.py$/"
-      ],
+      "managerFilePatterns": ["/^scripts\\/orbis-(?:install-new|host-discovery)\\.py$/"],
       "matchStrings": [
         "\"(?<depName>postgres|rabbitmq|traefik)@(?<currentDigest>sha256:[a-f0-9]{64})\",?[ \\t]+# renovate: tag=(?<currentValue>[^\\s]+)"
       ],
@@ -78,12 +52,8 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^scripts\\/orbis-sentinel-install\\.py$/"
-      ],
-      "matchStrings": [
-        "RELEASE = \\{'version': '(?<currentValue>[^'\\r\\n]+)'"
-      ],
+      "managerFilePatterns": ["/^scripts\\/orbis-sentinel-install\\.py$/"],
+      "matchStrings": ["RELEASE = \\{'version': '(?<currentValue>[^'\\r\\n]+)'"],
       "depNameTemplate": "twentylines/orbis-sentinel",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$",
@@ -91,12 +61,8 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^scripts\\/orbis-sentinel-install\\.py$/"
-      ],
-      "matchStrings": [
-        "GH_VERIFIER_VERSION = '(?<currentValue>[^'\\r\\n]+)'"
-      ],
+      "managerFilePatterns": ["/^scripts\\/orbis-sentinel-install\\.py$/"],
+      "matchStrings": ["GH_VERIFIER_VERSION = '(?<currentValue>[^'\\r\\n]+)'"],
       "depNameTemplate": "cli/cli",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$",
@@ -104,12 +70,8 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/scripts\\/orbis-image-security\\.sh$/"
-      ],
-      "matchStrings": [
-        "trivy_version=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
-      ],
+      "managerFilePatterns": ["/^\\.github\\/scripts\\/orbis-image-security\\.sh$/"],
+      "matchStrings": ["trivy_version=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"],
       "depNameTemplate": "aquasecurity/trivy",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$",
@@ -134,123 +96,65 @@
   ],
   "packageRules": [
     {
-      "matchDepTypes": [
-        "migration-fixture"
-      ],
-      "matchPackageNames": [
-        "docker.io/library/postgres"
-      ],
+      "matchDepTypes": ["migration-fixture"],
+      "matchPackageNames": ["docker.io/library/postgres"],
       "groupName": "PostgreSQL migration test image"
     },
     {
-      "matchPackageNames": [
-        "bun",
-        "oven-sh/bun",
-        "oven/bun"
-      ],
+      "matchPackageNames": ["bun", "oven-sh/bun", "oven/bun"],
       "groupName": "Bun toolchain",
       "prPriority": 15
     },
     {
-      "matchPackageNames": [
-        "docker/compose"
-      ],
+      "matchPackageNames": ["docker/compose"],
       "groupName": "bundled Docker Compose",
       "prPriority": 15
     },
     {
-      "matchPackageNames": [
-        "aquasecurity/trivy"
-      ],
-      "addLabels": [
-        "release-custody"
-      ],
+      "matchPackageNames": ["aquasecurity/trivy"],
+      "addLabels": ["release-custody"],
       "prPriority": 15
     },
     {
-      "matchDatasources": [
-        "docker"
-      ],
-      "matchPackageNames": [
-        "traefik"
-      ],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["traefik"],
       "groupName": "Traefik images",
       "prPriority": 15
     },
     {
-      "matchPackageNames": [
-        "node"
-      ],
+      "matchPackageNames": ["node"],
       "groupName": "Node.js runtime"
     },
     {
-      "matchPackageNames": [
-        "twentylines/orbis-sentinel",
-        "cli/cli"
-      ],
+      "matchPackageNames": ["twentylines/orbis-sentinel", "cli/cli"],
       "groupName": "Sentinel and its publisher verifier",
-      "addLabels": [
-        "release-custody"
-      ],
+      "addLabels": ["release-custody"],
       "ignoreUnstable": false
     },
     {
-      "matchManagers": [
-        "bun",
-        "npm"
-      ],
-      "matchDepTypes": [
-        "peerDependencies"
-      ],
+      "matchManagers": ["bun", "npm"],
+      "matchDepTypes": ["peerDependencies"],
       "rangeStrategy": "widen"
     },
     {
-      "matchManagers": [
-        "bun",
-        "npm"
-      ],
-      "matchPackageNames": [
-        "@nestjs/*"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
+      "matchManagers": ["bun", "npm"],
+      "matchPackageNames": ["@nestjs/*"],
+      "matchUpdateTypes": ["minor", "patch"],
       "groupName": "NestJS dependencies"
     },
     {
-      "matchManagers": [
-        "bun",
-        "npm"
-      ],
-      "matchPackageNames": [
-        "react",
-        "react-dom",
-        "@types/react",
-        "@types/react-dom"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
+      "matchManagers": ["bun", "npm"],
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
+      "matchUpdateTypes": ["minor", "patch"],
       "groupName": "React dependencies"
     },
     {
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchUpdateTypes": [
-        "pin",
-        "pinDigest",
-        "digest"
-      ],
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["pin", "pinDigest", "digest"],
       "minimumReleaseAge": null
     },
     {
-      "matchUpdateTypes": [
-        "major",
-        "replacement"
-      ],
+      "matchUpdateTypes": ["major", "replacement"],
       "enabled": false
     }
   ]
