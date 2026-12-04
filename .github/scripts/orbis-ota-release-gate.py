@@ -413,6 +413,17 @@ def load_script(name):
     return module
 
 
+def verify_next_beta_publication(tag):
+    metadata = load_script("orbis-release-metadata")
+    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
+    need(isinstance(pages, list) and pages and all(isinstance(page, list) for page in pages),
+         "The release catalogue could not be verified.")
+    try:
+        metadata.verify_beta_sequence(tag, [entry for page in pages for entry in page])
+    except ValueError as error:
+        raise Refused(str(error)) from None
+
+
 def release(identity, commit, base, expected_draft, directory, reader, *, require_attestation=False):
     tag = identity["tag"]
     publication = workflow(identity["publisher"], PUBLISH_WORKFLOW)
@@ -503,6 +514,8 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
         if not still_draft:
             need(latest == target["tag"], "The verified target is no longer the public Stable release.")
     if still_draft:
+        if same_runtime and "-beta." in identity["tag"]:
+            verify_next_beta_publication(identity["tag"])
         flags = ("--prerelease=false", "--latest=true") if stable_target else ("--prerelease", "--latest=false")
         gh("release", "edit", identity["tag"], "--repo", REPO, "--draft=false", *flags)
     if not first_phase and installer_approval is not None:

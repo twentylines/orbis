@@ -869,6 +869,16 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                     self.assertEqual(gh.call_args.args,
                         ("release", "edit", "v0.9.3", "--repo", gate.REPO, "--draft=false", "--prerelease=false", "--latest=true"))
 
+    def test_existing_internal_drafts_cannot_advance_public_beta_promotion(self):
+        releases = [[
+            {"tag_name": "v0.9.14-beta.4", "draft": True, "prerelease": True},
+            {"tag_name": "v0.9.13", "draft": False, "prerelease": False},
+        ]]
+        with patch.object(gate, "gh", return_value=json.dumps(releases)):
+            gate.verify_next_beta_publication("v0.9.14-beta.1")
+            with self.assertRaisesRegex(gate.Refused, "0.9.14 is Beta 1"):
+                gate.verify_next_beta_publication("v0.9.14-beta.4")
+
     def test_same_runtime_rollout_never_republishes_the_predecessor(self):
         runs = {case: run for run, case in enumerate(sorted(gate.SAME_RUNTIME_REQUIRED), 700)}
         pair = seal(gate.SAME_RUNTIME)
@@ -882,6 +892,7 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                  patch.object(gate, "gh", side_effect=[json.dumps({"object": {"sha": SOURCE}}), b""]) as gh, \
                  patch.object(gate, "load_script", return_value=reader), \
                  patch.object(gate, "chosen_pair", return_value=pair), \
+                 patch.object(gate, "verify_next_beta_publication") as verify_beta, \
                  patch.object(gate, "release", side_effect=(False, public_run is None)) as release:
                 directory = Path(tmp)
                 approval = directory / "approval.json"
@@ -892,9 +903,11 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                 self.assertEqual([call.kwargs for call in release.call_args_list], [{}, {"require_attestation": True}])
                 self.assertIn("public_case=" + gate.SAME_RUNTIME_PUBLIC, output.read_text())
                 if public_run is None:
+                    verify_beta.assert_called_once_with(ENV["DRAFT_TARGET_TAG"])
                     self.assertEqual(gh.call_args.args[:3], ("release", "edit", ENV["DRAFT_TARGET_TAG"]))
                     self.assertFalse(approval.exists())
                 else:
+                    verify_beta.assert_not_called()
                     self.assertEqual(gh.call_count, 1)
                     self.assertEqual(json.loads(approval.read_text())["tag"], ENV["DRAFT_TARGET_TAG"])
 
