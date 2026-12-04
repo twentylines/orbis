@@ -15,6 +15,10 @@ on:
         description: 'Deprecated compatibility input. All builds are draft candidates.'
         type: boolean
         default: true
+      archived_image_digest:
+        description: 'Verified digest of an archived unpublished image when reusing its version'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -71,7 +75,16 @@ jobs:
           fetch-depth: 0
 
       - name: Verify the draft publication scope before building
-        run: python3 scripts/release-artifact-privacy.py draft-scope --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVED_IMAGE_DIGEST: ${{ inputs.archived_image_digest }}
+        run: |
+          python3 scripts/release-artifact-privacy.py draft-scope --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          if [[ -n "$ARCHIVED_IMAGE_DIGEST" ]]; then
+            [[ "$ARCHIVED_IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -e --arg tag "$RELEASE_TAG" 'all(.[][]; .tag_name != $tag)' > /dev/null
+          fi
 
       - name: Prepare private local release files
         run: |
@@ -209,8 +222,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.sha }}
+          ARCHIVED_IMAGE_DIGEST: ${{ inputs.archived_image_digest }}
         run: |
-          python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" --create-tag
+          archived_image=()
+          if [[ -n "$ARCHIVED_IMAGE_DIGEST" ]]; then
+            archived_image=(--archived-image-digest "$ARCHIVED_IMAGE_DIGEST")
+          fi
+          python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" --create-tag "${archived_image[@]}"
 
       - name: Create an unpublished update candidate
         env:

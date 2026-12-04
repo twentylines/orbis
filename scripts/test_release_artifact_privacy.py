@@ -680,6 +680,42 @@ class ArtifactTests(unittest.TestCase):
                 SCAN.publish_image(self.oci, 'sha256:' + 'b' * 64, TAG, auth, COMMIT)
             run.assert_not_called()
 
+    def test_reusing_an_unpublished_version_preserves_the_archived_registry_index(self):
+        auth = self.root / 'auth.json'
+        auth.write_text('{}')
+        old, new = b'archived index', b'qualified index'
+        archived_digest, digest = ('sha256:' + SCAN.sha(body) for body in (old, new))
+        env = {'GH_TOKEN': 'synthetic', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+               'GITHUB_WORKFLOW_REF': SCAN.STABLE_DRAFT_WORKFLOW}
+
+        def response(body, identity):
+            stream = io.BytesIO(body)
+            stream.headers = {'Docker-Content-Digest': identity}
+            return stream
+
+        for observed in (archived_digest, digest, 'sha256:' + 'a' * 64):
+            missing = urllib.error.HTTPError('https://example.test', 404, 'absent', {}, None)
+            replies = [missing, io.BytesIO(encoded({'token': 'synthetic'})), response(b'', observed),
+                       response(old, archived_digest), response(old, archived_digest)]
+            with self.subTest(observed=observed), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(SCAN.urllib.request, 'urlopen', side_effect=replies) as read, \
+                    mock.patch.object(SCAN, 'ensure_release_tag') as assign, \
+                    mock.patch.object(SCAN.subprocess, 'run', side_effect=[
+                        mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=new)]) as docker:
+                if observed not in (archived_digest, digest):
+                    with self.assertRaisesRegex(SCAN.Rejected, 'archived-registry-tag-mismatch'):
+                        SCAN.publish_image(self.oci, digest, TAG, auth, COMMIT, create_tag=True,
+                                           archived_image_digest=archived_digest)
+                    assign.assert_not_called()
+                    docker.assert_not_called()
+                    continue
+                SCAN.publish_image(self.oci, digest, TAG, auth, COMMIT, create_tag=True,
+                                   archived_image_digest=archived_digest)
+                assign.assert_called_once_with(TAG, COMMIT, 'synthetic', True)
+                self.assertEqual(docker.call_count, 2)
+                self.assertTrue(read.call_args_list[3].args[0].full_url.endswith('/manifests/' + archived_digest))
+                self.assertTrue(read.call_args_list[4].args[0].full_url.endswith('/manifests/' + archived_digest))
+
     def test_copy_preserves_all_scanned_digests_and_registry_index_must_match(self):
         auth = self.root / 'auth.json'
         auth.write_text('{}')

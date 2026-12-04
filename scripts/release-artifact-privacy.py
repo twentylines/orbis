@@ -718,9 +718,22 @@ def candidate_registry_tag(tag, candidate_ref):
     reject('invalid-candidate-publication')
 
 
-def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None):
+def verify_archived_image(digest, headers):
+    request = urllib.request.Request(f'https://ghcr.io/v2/twentylines/orbis/manifests/{digest}', headers=headers)
+    with urllib.request.urlopen(request, timeout=15) as response:
+        if response.headers.get('Docker-Content-Digest') != digest or 'sha256:' + sha(response.read(4 * 1024 * 1024 + 1)) != digest:
+            reject('archived-registry-index-mismatch')
+
+
+def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None,
+                  archived_image_digest=None):
     if (candidate and create_tag) or (not candidate and candidate_ref is not None):
         reject('invalid-candidate-publication')
+    if archived_image_digest is not None and (
+            candidate or not create_tag or not DIGEST.fullmatch(archived_image_digest) or archived_image_digest == digest
+            or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or os.environ.get('GITHUB_WORKFLOW_REF') != STABLE_DRAFT_WORKFLOW):
+        reject('invalid-archived-image-replacement')
     registry_tag = candidate_registry_tag(tag, candidate_ref) if candidate else tag
     if not authfile or authfile.is_symlink() or not authfile.is_file():
         reject('missing-registry-authentication')
@@ -740,17 +753,22 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
             reject('release-absence-unverified')
     with urllib.request.urlopen('https://ghcr.io/token?scope=repository:twentylines/orbis:pull&service=ghcr.io', timeout=15) as response:
         pull_token = json.loads(response.read(16384))['token']
-    request = urllib.request.Request(
-        f'https://ghcr.io/v2/twentylines/orbis/manifests/{registry_tag}', method='HEAD',
-        headers={'Authorization': 'Bearer ' + pull_token, 'Accept': INDEX},
-    )
+    headers = {'Authorization': 'Bearer ' + pull_token, 'Accept': INDEX}
+    request = urllib.request.Request(f'https://ghcr.io/v2/twentylines/orbis/manifests/{registry_tag}', method='HEAD', headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=15):
-            reject('registry-tag-already-exists')
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if archived_image_digest is None:
+                reject('registry-tag-already-exists')
+            if response.headers.get('Docker-Content-Digest') not in {archived_image_digest, digest}:
+                reject('archived-registry-tag-mismatch')
     except urllib.error.HTTPError as error:
         error.close()
         if error.code != 404:
             reject('registry-absence-unverified')
+        if archived_image_digest is not None:
+            reject('archived-registry-tag-missing')
+    if archived_image_digest is not None:
+        verify_archived_image(archived_image_digest, headers)
     if candidate:
         if os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('GITHUB_SHA') != commit:
             reject('candidate-must-use-main')
@@ -772,6 +790,8 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
     published = subprocess.run(['skopeo', 'inspect', '--raw', '--authfile', str(authfile), target], capture_output=True)
     if published.returncode or 'sha256:' + sha(published.stdout) != digest:
         reject('published-index-digest-mismatch')
+    if archived_image_digest is not None:
+        verify_archived_image(archived_image_digest, headers)
 
 
 def main(argv=None):
@@ -788,12 +808,15 @@ def main(argv=None):
     parser.add_argument('--registry-auth', type=Path)
     parser.add_argument('--create-tag', action='store_true')
     parser.add_argument('--candidate-ref')
+    parser.add_argument('--archived-image-digest')
     args = parser.parse_args(argv)
     image = None
     stage = 'image-read'
     try:
         if args.candidate_ref is not None and args.mode != 'publish-candidate':
             reject('invalid-candidate-publication')
+        if args.archived_image_digest is not None and (args.mode != 'publish' or not args.create_tag):
+            reject('invalid-archived-image-replacement')
         if args.mode == 'publish-candidate':
             if args.create_tag:
                 reject('invalid-candidate-publication')
@@ -837,7 +860,8 @@ def main(argv=None):
                 stage = 'image-publication'
                 if args.create_tag and '-' not in args.tag and image.runtipi_bases != {'4.12.0'}:
                     reject('stable-draft-requires-qualified-runtime')
-                publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit, args.create_tag)
+                publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit, args.create_tag,
+                              archived_image_digest=args.archived_image_digest)
             elif args.mode == 'publish-candidate':
                 stage = 'image-publication'
                 publish_image(args.oci, digest, args.tag, args.registry_auth, args.commit,
