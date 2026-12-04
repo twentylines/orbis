@@ -64,6 +64,23 @@ class PublisherPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def test_checked_bundle_verification_uses_its_real_temporary_workspace(self):
+        result = [{'verificationResult': self.result}]
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            manifest = work / 'qualified-release-manifest.json'
+            bundle = work / 'attestation.json'
+            with (patch.object(publisher.shutil, 'which', return_value='/opt/tools/gh'),
+                  patch.object(publisher.POLICY, 'run_verifier', return_value=json.dumps(result).encode()) as run):
+                self.assertEqual(publisher.verified_attestations(manifest, COMMIT, work, bundle=bundle), result)
+            command, temporary = run.call_args.args
+            environment = run.call_args.kwargs['environment']
+            self.assertEqual(Path(temporary).parent, work)
+            self.assertEqual(command[command.index('--bundle') + 1], str(bundle))
+            self.assertEqual(environment['XDG_CACHE_HOME'], str(Path(temporary) / 'cache'))
+            self.assertEqual(environment['GH_CONFIG_DIR'], str(Path(temporary) / 'config'))
+            self.assertNotIn('GH_TOKEN', environment)
+
     def test_promotion_binds_the_downloaded_manifest_to_the_completed_attempt(self):
         manifest = Path('qualified-release-manifest.json')
         publication = {

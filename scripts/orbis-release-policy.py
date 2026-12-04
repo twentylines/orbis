@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import tempfile
@@ -141,6 +142,7 @@ def verify_claims(records, expected, commit, run, attempt, *, now, maximum_age):
 
 
 def verifier_environment(work):
+    work = Path(work)
     return {
         'PATH': os.defpath, 'HOME': str(work), 'TMPDIR': str(work), 'GH_HOST': 'github.com',
         'XDG_CACHE_HOME': str(work / 'cache'), 'XDG_STATE_HOME': str(work / 'state'),
