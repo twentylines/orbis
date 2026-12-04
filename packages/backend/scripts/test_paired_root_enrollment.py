@@ -68,7 +68,7 @@ class PairedRootTests(unittest.TestCase):
         self.runtime.run.assert_not_called()
 
     def test_prior_and_current_package_runs_cannot_verify_each_others_pins(self):
-        newer = '47400776479'
+        newer = '47445835977'
         with patch.dict(os.environ, {**self.environment, 'DRAFT_SENTINEL_PACKAGE_RUN': newer}, clear=True), \
                 patch.object(root.os, 'geteuid', return_value=0):
             with self.assertRaisesRegex(Refused, 'paired-root-core-sentinel-pin-refused'):
