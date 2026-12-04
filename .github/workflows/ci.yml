@@ -106,6 +106,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Docker build context inputs
+        run: |
+          docker buildx build --output=type=cacheonly --file - . <<'DOCKERFILE'
+          FROM scratch
+          COPY bun.lock bunfig.toml package.json turbo.json /workspace/
+          DOCKERFILE
+
       - name: Install dependencies
         uses: "./.github/actions/install-dependencies"
 

@@ -6,6 +6,7 @@
 !packages/**/assets/**
 !packages/**/scripts/**
 !bun.lock
+!bunfig.toml
 !package.json
 !turbo.json
 !patches/**
