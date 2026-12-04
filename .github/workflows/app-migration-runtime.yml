@@ -3,6 +3,8 @@ name: App migration runtime
 on:
   workflow_dispatch:
   workflow_call:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
