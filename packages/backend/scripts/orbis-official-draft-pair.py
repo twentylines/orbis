@@ -17,8 +17,8 @@ REPO = 'twentylines/orbis'
 STABLE_FRESH = 'stable-fresh-install'
 NIGHTLY_FRESH_RESTORE = 'nightly-fresh-restore'
 LOCAL_RECOVERY_FRESH = 'local-recovery-install'
-STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH)
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
+STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, NIGHTLY_FRESH_RESTORE, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
                       NIGHTLY_FRESH_RESTORE, LOCAL_RECOVERY_FRESH, *STOCK_ADOPTION_CASES)
 

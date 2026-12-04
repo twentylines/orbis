@@ -1395,10 +1395,14 @@ class DraftSentinelReplayTest(unittest.TestCase):
     def test_staged_installer_is_limited_to_disposable_beta_cases(self):
         environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.14-beta.1",
                        "DRAFT_STAGED_TARGET": "true"}
-        for case in (gate.SAME_RUNTIME, self.pair.LOCAL_RECOVERY_FRESH):
-            self.assertEqual(self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": case})[1][1],
-                             ("v0.9.14-beta.1", "4.12.0", 21))
-        for changes in ({"DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME_PUBLIC}, {"DRAFT_TARGET_TAG": "v0.9.14-rc.1"},
+        for case in (gate.SAME_RUNTIME, self.pair.LOCAL_RECOVERY_FRESH, gate.NIGHTLY_FRESH_RESTORE,
+                     "stock-412-keep", "stock-412-fresh", "stock-412-fresh-rollback"):
+            with self.subTest(case=case):
+                self.assertEqual(self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": case})[1],
+                                 (("v0.9.13", "4.12.0", 20), ("v0.9.14-beta.1", "4.12.0", 21)))
+        for changes in ({"DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME_PUBLIC},
+                        {"DRAFT_UPGRADE_CASE": runtime.PUBLIC_DISCOVERY_CASE},
+                        {"DRAFT_UPGRADE_CASE": gate.STABLE_FRESH}, {"DRAFT_TARGET_TAG": "v0.9.14-rc.1"},
                         {"DRAFT_TARGET_TAG": "v0.9.14"}, {"DRAFT_STAGED_TARGET": "yes"}):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "draft-selection-refused"):
                 self.pair.selection({**environment, "DRAFT_UPGRADE_CASE": gate.SAME_RUNTIME, **changes})
