@@ -51,10 +51,61 @@ try:
 except (OSError, ValueError, KeyError):
     raise SystemExit(10)
 try:
-    trust._cache_verifier(architecture)
+    _, binary, _ = trust._cache_verifier(architecture)
 except (OSError, ValueError, KeyError):
     raise SystemExit(11)
 """
+_TUF_ACQUISITION = """
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+trust.STORE = Path(sys.argv[2])
+vendor = trust.subprocess
+validate_roots = trust._validate_roots
+
+def observe_vendor(*args, **kwargs):
+    try:
+        return vendor.run(*args, **kwargs)
+    except vendor.TimeoutExpired:
+        raise SystemExit(21) from None
+    except vendor.CalledProcessError:
+        raise SystemExit(22) from None
+    except OSError:
+        raise SystemExit(20) from None
+
+def observe_roots(body):
+    if not 0 < len(body) <= trust.ROOT_LIMIT:
+        raise SystemExit(23)
+    lines = [line for line in body.splitlines() if line.strip()]
+    try:
+        if not 1 <= len(lines) <= 4 or any(type(json.loads(line)) is not dict for line in lines):
+            raise SystemExit(23)
+    except (ValueError, RecursionError):
+        raise SystemExit(23) from None
+    try:
+        validate_roots(body)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise SystemExit(24) from None
+
+trust.subprocess = SimpleNamespace(run=observe_vendor, DEVNULL=vendor.DEVNULL)
+trust._validate_roots = observe_roots
+try:
+    trust._acquire_roots(binary)
+except (OSError, ValueError):
+    raise SystemExit(25) from None
+"""
+_CACHE_READBACK_STAGES = {10: 'trust-platform-refused', 11: 'installed-cache-refused'}
+_TUF_STAGES = {
+    **_CACHE_READBACK_STAGES,
+    0: 'tuf-roots-validated',
+    20: 'tuf-spawn-refused',
+    21: 'tuf-timed-out',
+    22: 'tuf-process-refused',
+    23: 'tuf-stdout-shape-refused',
+    24: 'tuf-root-validation-refused',
+    25: 'tuf-scratch-refused',
+}
 
 ID = re.compile(r'[1-9][0-9]{0,17}')
 HASH = re.compile(r'[a-f0-9]{64}')
@@ -302,9 +353,8 @@ def _review_footprint(runtime, directory):
         return 'state-unreadable'
 
 
-def _installed_cache_readback(runtime):
-    # Only execute the read-only cache parser from this exact signed runtime.
-    # Do not invoke vendor TUF or modify either cache or trust material here.
+def _installed_cache_readback(runtime, *, tuf_scratch=None):
+    # Trust only this exact signed runtime. The diagnostic never calls its publisher.
     try:
         installed = json.loads(_read(runtime, STATE / 'installed.json', 1024 * 1024))
         if any(installed.get(name) != value for name, value in (
@@ -336,15 +386,36 @@ def _installed_cache_readback(runtime):
             os.close(descriptor)
     except (AttributeError, OSError, ValueError, RecursionError):
         return 'installed-cache-reader-unverified'
+    probe = tuf_scratch is not None
+    unavailable = 'tuf-diagnostic-unavailable' if probe else 'installed-cache-reader-unavailable'
+    command = [*SENTINEL[:3], '-S', '-c', _CACHE_READER + (_TUF_ACQUISITION if probe else ''), str(source_root)]
+    if probe:
+        command.append(str(tuf_scratch))
     try:
-        child = subprocess.run([*SENTINEL[:3], '-S', '-c', _CACHE_READER, str(source_root)],
+        child = subprocess.run(command,
                                cwd=runtime.WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, env={'PATH': os.defpath, 'LC_ALL': 'C'},
-                               timeout=15, check=False)
+                               timeout=85 if probe else 15, check=False)
     except (OSError, subprocess.SubprocessError):
-        return 'installed-cache-reader-unavailable'
-    return {0: 'cache-verified-trust-unretained', 10: 'trust-platform-refused',
-            11: 'installed-cache-refused'}.get(child.returncode, 'installed-cache-reader-unavailable')
+        return unavailable
+    stages = _TUF_STAGES if probe else {**_CACHE_READBACK_STAGES, 0: 'cache-verified-trust-unretained'}
+    return stages.get(child.returncode, unavailable)
+
+
+def _installed_tuf_readback(runtime):
+    try:
+        os.close(_directory(runtime, runtime.WORK))
+        with TemporaryDirectory(prefix='paired-tuf-readback-', dir=runtime.WORK) as scratch:
+            work = Path(scratch)
+            descriptor = _directory(runtime, work)
+            try:
+                if os.fstatvfs(descriptor).f_flag & getattr(os, 'ST_NOEXEC', 0):
+                    return 'tuf-diagnostic-scratch-noexec'
+                return _installed_cache_readback(runtime, tuf_scratch=work)
+            finally:
+                os.close(descriptor)
+    except (OSError, ValueError):
+        return 'tuf-diagnostic-scratch-refused'
 
 
 def _trust_footprint(runtime):
@@ -418,7 +489,10 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, resul
         footprint = _review_footprint(runtime, directory)
         result['localRecoveryPublisherReviewFootprint'] = footprint
         if footprint == 'operation-created-without-trust':
-            result['localRecoveryPublisherTrustCheck'] = _trust_footprint(runtime)
+            trust = _trust_footprint(runtime)
+            result['localRecoveryPublisherTrustCheck'] = trust
+            if trust == 'cache-verified-trust-unretained':
+                result['localRecoveryPublisherTufCheck'] = _installed_tuf_readback(runtime)
         raise runtime.Refused('paired-root-publisher-review-command-refused')
     response = _phase(runtime, response, 'review-required', {'schema', 'operationId', 'planSha256'})
     plan = _review(runtime, directory / 'plan.json', response['planSha256'])

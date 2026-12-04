@@ -4,6 +4,7 @@ import importlib.util
 import os
 from os import close as os_close
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -157,9 +158,77 @@ class PairedRootTests(unittest.TestCase):
                 self.assertEqual(proposed.kwargs['stdout'], root.subprocess.DEVNULL)
                 self.assertEqual(proposed.kwargs['stderr'], root.subprocess.DEVNULL)
                 self.assertNotIn('GH_TOKEN', proposed.kwargs['env'])
+                invoke.return_value = SimpleNamespace(returncode=21)
+                self.assertEqual(root._installed_cache_readback(self.runtime, tuf_scratch=install), 'tuf-timed-out')
+                proposed = invoke.call_args
+                self.assertEqual(proposed.args[0][-2:], [str(module.parent), str(install)])
+                self.assertEqual(proposed.kwargs['timeout'], 85)
+                self.assertEqual(proposed.kwargs['env'], {'PATH': os.defpath, 'LC_ALL': 'C'})
                 path.write_bytes(b'unmatched reader')
                 self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-cache-reader-unverified')
-                invoke.assert_called_once()
+                self.assertEqual(invoke.call_count, 2)
+
+    def test_tuf_readback_owns_and_removes_only_its_fixture_scratch(self):
+        with TemporaryDirectory() as parent:
+            self.runtime.WORK = Path(parent).resolve()
+            trust = self.runtime.WORK / 'existing-trust'
+            trust.mkdir()
+            keep = trust / 'existing-record'
+            keep.write_bytes(b'fixture retention')
+
+            def inspect(runtime, *, tuf_scratch):
+                self.assertIs(runtime, self.runtime)
+                self.assertEqual(tuf_scratch.parent, runtime.WORK)
+                self.assertEqual(stat.S_IMODE(tuf_scratch.stat().st_mode), 0o700)
+                (tuf_scratch / 'temporary-root-output').write_bytes(b'synthetic vendor result')
+                return 'tuf-roots-validated'
+
+            with (patch.object(root, '_directory', side_effect=lambda runtime, path:
+                    os.open(path, os.O_RDONLY | os.O_DIRECTORY)),
+                  patch.object(root, '_installed_cache_readback', side_effect=inspect) as readback):
+                self.assertEqual(root._installed_tuf_readback(self.runtime), 'tuf-roots-validated')
+                readback.assert_called_once()
+            self.assertEqual(list(self.runtime.WORK.iterdir()), [trust])
+            self.assertEqual(keep.read_bytes(), b'fixture retention')
+
+    def test_tuf_probe_maps_exact_vendor_and_root_validation_stages(self):
+        tests = (
+            (OSError('private path'), b'', None, 20),
+            (subprocess.TimeoutExpired(['private argument'], 60), b'', None, 21),
+            (subprocess.CalledProcessError(3, ['private argument'], stderr=b'private diagnostic'), b'', None, 22),
+            (None, b'', None, 23),
+            (None, b'x' * 129, None, 23),
+            (None, b'{:malformed}', None, 23),
+            (None, b'[]', None, 23),
+            (None, b'{}\n' * 5, None, 23),
+            (None, b'{}', ValueError('private vendor body'), 24),
+            (None, b'{}', None, None),
+        )
+        for error, output, validation, code in tests:
+            with self.subTest(code=code, size=len(output)):
+                vendor = SimpleNamespace(run=Mock(side_effect=error), DEVNULL=subprocess.DEVNULL,
+                                         TimeoutExpired=subprocess.TimeoutExpired, CalledProcessError=subprocess.CalledProcessError)
+                trust = SimpleNamespace(subprocess=vendor, ROOT_LIMIT=128, _validate_roots=Mock(side_effect=validation))
+                validate = trust._validate_roots
+                def acquire(binary):
+                    self.assertEqual(binary, b'fixture pinned binary')
+                    trust.subprocess.run('fixture vendor command')
+                    trust._validate_roots(output)
+                trust._acquire_roots = Mock(side_effect=acquire)
+                namespace = {'trust': trust, 'binary': b'fixture pinned binary',
+                             'sys': SimpleNamespace(argv=['-', 'fixture source', 'fixture scratch'])}
+                if code is None:
+                    exec(root._TUF_ACQUISITION, namespace)
+                else:
+                    with self.assertRaises(SystemExit) as enclosed:
+                        exec(root._TUF_ACQUISITION, namespace)
+                    self.assertEqual(enclosed.exception.code, code)
+                trust._acquire_roots.assert_called_once_with(b'fixture pinned binary')
+                vendor.run.assert_called_once_with('fixture vendor command')
+                if code in (None, 24):
+                    validate.assert_called_once_with(output)
+                else:
+                    validate.assert_not_called()
 
     def test_review_remains_refused_after_recording_only_the_fixed_diagnostic(self):
         raw = b'fixture staged input'
@@ -170,14 +239,17 @@ class PairedRootTests(unittest.TestCase):
               patch.object(root, '_review_process', return_value=(None, 'installed-review-refused')),
               patch.object(root, '_review_footprint', return_value='operation-created-without-trust'),
               patch.object(root, '_trust_footprint', return_value='cache-verified-trust-unretained') as trust,
+              patch.object(root, '_installed_tuf_readback', return_value='tuf-roots-validated') as tuf,
               patch.object(root, '_approve') as approval):
             with self.assertRaisesRegex(Refused, '^paired-root-publisher-review-command-refused$'):
                 root._source(self.runtime, self.target, '1', self.bundle, self.selection, 'a' * 64, assets, facts)
         self.assertEqual(facts, {'localRecoveryPublisherInputCheck': 'verified',
                                  'localRecoveryPublisherReviewCommand': 'installed-review-refused',
                                  'localRecoveryPublisherReviewFootprint': 'operation-created-without-trust',
-                                 'localRecoveryPublisherTrustCheck': 'cache-verified-trust-unretained'})
+                                 'localRecoveryPublisherTrustCheck': 'cache-verified-trust-unretained',
+                                 'localRecoveryPublisherTufCheck': 'tuf-roots-validated'})
         trust.assert_called_once_with(self.runtime)
+        tuf.assert_called_once_with(self.runtime)
         approval.assert_not_called()
 
     def test_staged_source_carries_exact_detached_publisher_and_distinct_approval(self):
