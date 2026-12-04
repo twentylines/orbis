@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -125,6 +125,30 @@ class ExecutedLauncherCustodyTests(unittest.TestCase):
 
 
 class LocalRecoveryReadbackTests(unittest.TestCase):
+    def test_dashboard_recovery_reports_verified_transport_without_premature_enrollment(self):
+        recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
+        access = {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/', 'unitState': None}
+        for signed_response in (access, {**access, 'state': 'missing'}, {**access, 'enrollment': 'activated'}):
+            with self.subTest(access=signed_response):
+                fixture = Mock(require=runtime.require)
+                fixture.session.return_value = 'local-fixture-session'
+                fixture.http.side_effect = [({}, []), (signed_response, []), (None, [])]
+                result = {}
+                if signed_response == access:
+                    recovery.verify_dashboard_recovery_access(fixture, 'signed-target', result)
+                    self.assertTrue(result['localRecoveryDashboardAccessVerified'])
+                else:
+                    with self.assertRaisesRegex(runtime.Refused, 'local-recovery-dashboard-transport-state-refused'):
+                        recovery.verify_dashboard_recovery_access(fixture, 'signed-target', result)
+                    self.assertNotIn('localRecoveryDashboardAccessVerified', result)
+                endpoint = '/api/system/sentinel/recovery-access'
+                self.assertEqual(fixture.http.call_args_list, [
+                    call('GET', endpoint, expect=(401,)),
+                    call('GET', endpoint, cookie='local-fixture-session'),
+                    call('POST', '/api/auth/logout', cookie='local-fixture-session', expect=(204,)),
+                ])
+                fixture.build.assert_called_once_with('local-fixture-session', 'signed-target')
+
     def test_restored_controller_waits_only_while_health_is_starting(self):
         recovery = runtime.load('orbis-official-local-recovery', Path(runtime.__file__).parent)
         for initial, final, elapsed, waits, passed in (

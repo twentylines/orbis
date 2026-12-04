@@ -6,6 +6,7 @@ import json
 import os
 import re
 import resource
+import secrets
 import socket
 import ssl
 import stat
@@ -222,6 +223,22 @@ def wait_for_restored_controller(runtime, result):
         time.sleep(0.5)
 
 
+def verify_dashboard_recovery_access(runtime, target, result):
+    result['localRecoveryReadback'] = 'dashboard-recovery-access'
+    endpoint = '/api/system/sentinel/recovery-access'
+    runtime.http('GET', endpoint, expect=(401,))
+    credential = {'username': 'recovery-fixture-' + secrets.token_hex(5), 'password': secrets.token_urlsafe(32)}
+    session = runtime.session('register', credential)
+    try:
+        runtime.build(session, target)
+        access, _ = runtime.http('GET', endpoint, cookie=session)
+        runtime.require(access == {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/',
+                                   'unitState': None}, 'local-recovery-dashboard-transport-state-refused')
+    finally:
+        runtime.http('POST', '/api/auth/logout', cookie=session, expect=(204,))
+    result['localRecoveryDashboardAccessVerified'] = True
+
+
 def verify(runtime, release, target, baseline, result):
     result['localRecoveryInstallerPhases'] = installer_recovery_status(runtime.WORK / 'source' / 'installer.log')
     result['localRecoveryReadback'] = 'installer-selection'
@@ -295,6 +312,7 @@ def verify(runtime, release, target, baseline, result):
     result['localRecoveryHostReturnFacts'] = facts
     after = runtime.check_host(target, facts=facts)
     runtime.require(after.get('job') is None and baseline.get('job') is None, 'local-recovery-dispatched-update')
+    verify_dashboard_recovery_access(runtime, target, result)
     result.update(localRecoveryReadback='complete', localRecoveryRegistrationVerified=True, localRecoveryTransportVerified=True,
                   localRecoveryLayoutVerified=True,
                   localRecoveryWorkerEnrolled=False, installedChannel=channel,
