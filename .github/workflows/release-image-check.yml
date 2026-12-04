@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - .github/actions/build-release-image/action.yml
+      - .github/scripts/orbis-image-security.sh
+      - .github/scripts/orbis-compose-advisory.py
       - .github/workflows/candidate.yml
       - .github/workflows/release-image-check.yml
       - .github/workflows/release.yml
@@ -49,6 +51,8 @@ jobs:
         run: |
           umask 077
           mkdir -p "$RELEASE_DIR" "$TMPDIR" "$DOCKER_CONFIG"
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y skopeo
 
       - name: Build the release archive
         uses: ./.github/actions/build-release-image
@@ -75,3 +79,16 @@ jobs:
           printf 'Orbis release image check.\n\nImage: %s@%s\n' "$image" "$digest" > "$RELEASE_DIR/release-notes.md"
           python3 scripts/orbis-installer-bundle.py "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/installer-assets"
           python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --manifest "$RELEASE_DIR/release-manifest.json" --installer "$RELEASE_DIR/installer-assets" --notes "$RELEASE_DIR/release-notes.md" --report "$RELEASE_DIR/privacy-receipt.json"
+
+      - name: Scan the exact Linux release images for vulnerabilities
+        run: bash .github/scripts/orbis-image-security.sh "$RELEASE_DIR/image.oci.tar" "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/image-security"
+
+      - name: Summarize the image security checks
+        if: always()
+        run: |
+          receipt="$RELEASE_DIR/image-security/receipt.json"
+          if [[ -s "$receipt" ]]; then
+            jq -r '.platforms[] | "- Linux \(.architecture) has \(.actionableHighOrCritical) high or critical package findings with an available fix."' "$receipt" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' 'No complete image security receipt.' >> "$GITHUB_STEP_SUMMARY"
+          fi

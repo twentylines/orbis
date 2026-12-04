@@ -1,5 +1,5 @@
-ARG NODE_IMAGE="node:22.23.4-alpine3.23@sha256:206878a60dc7014193f418ab9259b6110c15fbd514b3044a267be706509944e4"
-ARG ALPINE_IMAGE="alpine:3.23.6@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0"
+ARG NODE_IMAGE="node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475"
+ARG ALPINE_IMAGE="alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 ARG BUN_IMAGE="oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 
 FROM ${BUN_IMAGE} AS bun_base
@@ -23,7 +23,7 @@ ARG TARGETARCH
 ARG DOCKER_COMPOSE_VERSION="v5.8.1"
 ENV TARGETARCH=${TARGETARCH}
 
-RUN apk add --no-cache curl python3 make g++ git && \
+RUN apk upgrade --no-cache && apk add --no-cache curl python3 make g++ git && \
     node /usr/local/lib/orbis/verify-node-security.cjs
 
 RUN echo "Building for ${TARGETARCH}"
@@ -42,8 +42,9 @@ FROM ${ALPINE_IMAGE} AS runner_base
 
 COPY --from=node_base /usr/local/bin/node /usr/local/bin/node
 COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
+# Apply signed fixes from the same Alpine branch after selecting the base image.
 # apk.log records build-time package installation and includes the wall clock.
-RUN apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
+RUN apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
     node /usr/local/lib/orbis/verify-node-security.cjs && \
     rm -f /var/log/apk.log
 COPY --from=builder_base /deps/docker-binary /usr/local/bin/docker-compose

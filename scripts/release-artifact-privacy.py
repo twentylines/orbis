@@ -44,10 +44,10 @@ PUBLIC_BUILD_PATHS = {
         'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359',
     },
     # Exact executables from the immutable official Node index used by Dockerfile.
-    # registry-1.docker.io/v2/library/node/manifests/sha256:206878a60dc7014193f418ab9259b6110c15fbd514b3044a267be706509944e4
+    # registry-1.docker.io/v2/library/node/manifests/sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
     'usr/local/bin/node': {
-        '5a92a46a1d8279fec6776e3123ca22e26a6fddbb7cf1b55e019dbb38eea8ff26',
-        'c3be880da6ef2075b119ab02968a822ef96fe23c92c94a1e406b77d6d9c6e59e',
+        '2c1b08c4132e2bbba6ea77b14eb8c6c0298f64cf7e78b6fddd1b84fc5dc8f270',
+        '14a402d1e4fc0b7f7bfee2fdbc60dc8bb64d2f7d423e6ae08f9b58cb3523a0f0',
     },
 }
 # Alpine's compatibility certificate aliases refer to the public CA bundle.
@@ -55,11 +55,13 @@ PUBLIC_BUILD_PATHS = {
 PUBLIC_CERTIFICATE_LINKS = {'etc/ssl1.1/cert.pem': '/etc/ssl/cert.pem'}
 
 # Public APK version/cache markers, not authentication secrets.
-# github.com/alpinelinux/apk-tools/blob/v3.0.8/src/app_upgrade.c
-# Exact executables from the pinned Alpine platform layers used by Dockerfile.
+# github.com/alpinelinux/apk-tools/blob/v3.0.11/src/app_upgrade.c
+# Exact executables from Alpine 3.23.8 and the signed 3.23 apk-tools upgrade.
 PUBLIC_APK_FILES = {'sbin/apk': {
-    '7a7bdf9b9021b676b2842657257bb99d77b3047dbb08100600e6616e72e035b6',
-    'd77b885bef835f8cade6fe3feba2fe504896e16ecfe599fa54352fef68a11d4d',
+    'c4f4a939ce7dfe9ea4fe21bf88d70a980ed3e5ba34389c10ca7f0cbfec8b88e5',
+    'cfdb30b52fdaac5f9288961f0507a7251017465956ffb14dd56e30aa94521301',
+    '83f3f719c14a1b2729264c14d5f3563bfb9599e09cb77e53c0418c025c60bf51',
+    '4f5e8b909bc1594854044dbd8f05e455262bec0390b97a161785980938cef58c',
 }}
 PUBLIC_APK_MARKERS = {b'APK_PREUPGRADE_TOKEN', b'APK_SELFUPGRADE_TOKEN'}
 

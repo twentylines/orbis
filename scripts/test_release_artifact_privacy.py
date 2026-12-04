@@ -756,6 +756,20 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('RELEASE_TAG: ${{ inputs.tag || github.ref_name }}', workflow)
         self.assertIn('DOCKER_BUILD_RECORD_UPLOAD: \'false\'', workflow)
 
+    def test_release_scans_audited_archives_and_only_uploads_redacted_security_records(self):
+        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
+        self.assertLess(workflow.index('privacy.py scan '), workflow.index('orbis-image-security.sh '))
+        self.assertLess(workflow.index('orbis-image-security.sh '), workflow.index('privacy.py publish '))
+        _, report = workflow.split('      - name: Retain the redacted image security receipt\n', 1)
+        report = report.split('\n      - name: ', 1)[0]
+        self.assertIn("hashFiles('.orbis-release-artifacts/image-security/receipt.json') != ''", report)
+        paths = [line.strip() for line in report.splitlines() if line.lstrip().startswith('${{ env.RELEASE_DIR }}/')]
+        self.assertEqual(paths, [
+            '${{ env.RELEASE_DIR }}/image-security/receipt.json',
+            '${{ env.RELEASE_DIR }}/image-security/amd64.cdx.json',
+            '${{ env.RELEASE_DIR }}/image-security/arm64.cdx.json',
+        ])
+
     def test_shared_image_build_normalizes_only_the_local_runtime_base(self):
         project = Path(__file__).resolve().parent.parent
         action = (project / '.github/actions/build-release-image/action.yml').read_text()

@@ -101,6 +101,19 @@
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/scripts\\/orbis-image-security\\.sh$/"
+      ],
+      "matchStrings": [
+        "trivy_version=(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "aquasecurity/trivy",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
@@ -118,6 +131,15 @@
         "docker/compose"
       ],
       "groupName": "bundled Docker Compose",
+      "prPriority": 15
+    },
+    {
+      "matchPackageNames": [
+        "aquasecurity/trivy"
+      ],
+      "addLabels": [
+        "release-custody"
+      ],
       "prPriority": 15
     },
     {
