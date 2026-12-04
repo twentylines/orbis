@@ -16,10 +16,6 @@ import time
 from types import SimpleNamespace
 
 CASE = 'local-recovery-paired-install'
-SENTINEL_COMMIT = 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'
-SENTINEL_PACKAGE_RUN = '47369105432'
-SENTINEL_PACKAGE_SHA = 'ca7dd0e6181f18612254f51928a7abdbf317987d3bcfc0cadd5ac4960f3e18e3'
-SENTINEL_VERSION = '0.1.0-dev.34'
 SENTINEL_ROOT = Path('/opt/orbis-sentinel')
 SENTINEL = ('/usr/bin/python3', '-I', '-B', '/opt/orbis-sentinel/current/bin/orbis-sentinel')
 HOST = ('/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-recovery-admission.py')
@@ -128,9 +124,12 @@ finally:
         sys.stderr.write(prefix + ' '.join((failure[0], *failure[1])) + '\\n')
 """
 _CACHE_READER_MODULES = {
-    '__init__.py': '5d2c1a022e37ddc6a9746da787211388a668e03683d08c1c1a6c4ad2d8417aa4',
     'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
     'core_trust_bootstrap.py': 'a3758b8f9337db8bda04cf59a1098500c9ed36addfc16877acd98383641ed08b',
+}
+_CACHE_READER_INITIALIZERS = {
+    '0.1.0-dev.34': '5d2c1a022e37ddc6a9746da787211388a668e03683d08c1c1a6c4ad2d8417aa4',
+    '0.1.0-dev.35': '3f22b3fbaac70b6bdb8390a1253ef25283f0bddba769ace9a77dbcf511addc9c',
 }
 _CACHE_READER = """
 import sys
@@ -302,15 +301,21 @@ def _approve(runtime, path, fields, *, create_parent=False):
         os.close(parent)
 
 
+def _selected_sentinel(runtime):
+    publisher = runtime.load('orbis-official-paired-publisher', Path(__file__).parent)
+    return publisher.SENTINEL_PACKAGES.get(os.environ.get('DRAFT_SENTINEL_PACKAGE_RUN'))
+
+
 def _scope(runtime, target, attempt, bundle, result):
     runs = result.get('draftPublisherRuns')
     assets = result.get('draftAssetDigests', {}).get(target[0], {})
+    sentinel = _selected_sentinel(runtime)
     runtime.require(os.geteuid() == 0 and os.environ.get('GITHUB_ACTIONS') == 'true'
                     and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
                     and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
                     and os.environ.get('DRAFT_UPGRADE_CASE') == CASE
                     and os.environ.get('DRAFT_STAGED_TARGET') == 'true'
-                    and os.environ.get('DRAFT_SENTINEL_PACKAGE_RUN') == SENTINEL_PACKAGE_RUN
+                    and sentinel is not None
                     and runtime.WORK == WORK and runtime.ROOT == WORK / 'server'
                     and result.get('draftRehearsal') == CASE and result.get('draftStagedTarget') is True
                     and result.get('draftTargetDigest') == target[2]
@@ -323,8 +328,7 @@ def _scope(runtime, target, attempt, bundle, result):
                     and bundle.is_relative_to(WORK) and not bundle.is_relative_to(runtime.ROOT)
                     and bundle.name == 'attestations.jsonl', 'paired-root-disposable-scope-refused')
     identity = runtime.sentinel_pin(target)
-    runtime.require(identity == {'sourceCommit': SENTINEL_COMMIT, 'sha256': SENTINEL_PACKAGE_SHA, 'version': SENTINEL_VERSION},
-                    'paired-root-core-sentinel-pin-refused')
+    runtime.require(identity == sentinel, 'paired-root-core-sentinel-pin-refused')
     return assets
 
 
@@ -449,21 +453,24 @@ def _review_footprint(runtime, directory):
 def _installed_cache_readback(runtime, *, tuf_scratch=None):
     # Trust only this exact signed runtime. The diagnostic never calls its publisher.
     try:
+        sentinel = _selected_sentinel(runtime)
+        if sentinel is None:
+            return 'installed-package-pin-refused'
         installed = json.loads(_read(runtime, STATE / 'installed.json', 1024 * 1024))
-        if any(installed.get(name) != value for name, value in (
-                ('sourceCommit', SENTINEL_COMMIT), ('sha256', SENTINEL_PACKAGE_SHA), ('version', SENTINEL_VERSION))):
+        if any(installed.get(name) != value for name, value in sentinel.items()):
             return 'installed-package-pin-refused'
         pointer = SENTINEL_ROOT / 'current'
         info = pointer.lstat()
         if (not stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
-                or os.readlink(pointer) != 'releases/' + SENTINEL_VERSION):
+                or os.readlink(pointer) != 'releases/' + sentinel['version']):
             return 'installed-package-selector-refused'
-        source_root = SENTINEL_ROOT / 'releases' / SENTINEL_VERSION / 'src'
+        source_root = SENTINEL_ROOT / 'releases' / sentinel['version'] / 'src'
         descriptor = _directory(runtime, source_root / 'orbis_sentinel', mode=0o755)
         try:
             if os.path.lexists(source_root / 'orbis_sentinel' / '__pycache__'):
                 return 'installed-cache-reader-unverified'
-            for name, expected in _CACHE_READER_MODULES.items():
+            modules = {'__init__.py': _CACHE_READER_INITIALIZERS[sentinel['version']], **_CACHE_READER_MODULES}
+            for name, expected in modules.items():
                 flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
                 with os.fdopen(os.open(name, flags, dir_fd=descriptor), 'rb') as module:
                     before = os.fstat(module.fileno())
@@ -702,9 +709,10 @@ def _stage_origin(runtime, command, source_sha, result):
 
 
 def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
-            *, source_sha, result):
+            *, selection, source_sha, result):
     options = ('--root', str(runtime.ROOT), '--confirm-root', str(runtime.ROOT), '--docker-context', 'default',
-               '--snapshots', '/var/lib/orbis/snapshots', '--selection-sha256', selection_sha,
+               '--snapshots', '/var/lib/orbis/snapshots', '--installer-selection', str(selection),
+               '--selection-sha256', selection_sha,
                '--host-copy-sha256', copy_sha, '--review-sha256', review_sha, '--approval-sha256', approval_sha)
     staged = _phase(runtime, _stage_origin(runtime, (*HOST, 'origin', 'stage', operation, *options), source_sha, result),
                     'awaits-v1-approval', {'planSha256'})
@@ -862,7 +870,7 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         _quiesce(runtime, review)
         result['localRecoveryRootReadback'] = 'workloads-quiesced'
         origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
-                         source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1], result=result)
+                         selection=selection, source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1], result=result)
         result['localRecoveryRootReadback'] = 'origin-committed'
         listener = _worker_listener(runtime, namespace, review['installationId'], publisher,
                                     {key: origin[key] for key in ('operationId', 'receiptSha256')})

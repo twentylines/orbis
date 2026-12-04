@@ -1,4 +1,8 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import {
+  parseSentinelSecondaryRecoveryStatus,
+  type SentinelSecondaryRecoveryStatus,
+} from '@runtipi/common/schemas/sentinel-secondary-recovery-status';
 import { queryOptions } from '@tanstack/react-query';
 
 const states = ['unknown', 'healthy', 'unavailable', 'updating', 'recovering'] as const;
@@ -41,15 +45,20 @@ export function parseSentinelStatus(value: unknown): SentinelStatus {
 }
 
 export async function readSentinelJson(
-  endpoint: '/api/system/sentinel' | '/api/system/sentinel/recovery-access' | '/api/system/sentinel/update-progress',
+  endpoint:
+    | '/api/system/sentinel'
+    | '/api/system/sentinel/recovery-access'
+    | '/api/system/sentinel/update-progress'
+    | '/api/system/sentinel/tailscale-recovery-status',
   signal: AbortSignal,
   maxBytes = 4096,
+  timeoutMs = 5000,
 ): Promise<unknown> {
   const response = await dashboardFetch(endpoint, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   });
   if (!response.ok) throw new SentinelStatusError(response.status);
   const reader = response.body?.getReader();
@@ -129,6 +138,29 @@ export async function readSentinelRecoveryAccess(signal: AbortSignal): Promise<S
 export function recoveryAccessNeedsSignIn(error: unknown) {
   return error instanceof SentinelStatusError && (error.status === 401 || error.status === 403);
 }
+
+export function secondaryRecoveryUnsupported(error: unknown) {
+  return error instanceof SentinelStatusError && error.status === 404;
+}
+
+export async function readSecondaryRecoveryStatus(signal: AbortSignal): Promise<SentinelSecondaryRecoveryStatus> {
+  const value = await readSentinelJson('/api/system/sentinel/tailscale-recovery-status', signal, 512, 8000);
+  const status = parseSentinelSecondaryRecoveryStatus(value);
+  if (!status) throw new SentinelStatusError();
+  return status;
+}
+
+export const sentinelSecondaryRecoveryStatusOptions = (active: boolean) =>
+  queryOptions({
+    queryKey: ['orbis-sentinel-tailscale-recovery-status'],
+    queryFn: ({ signal }) => readSecondaryRecoveryStatus(signal),
+    enabled: active,
+    refetchInterval: (query) =>
+      active && !recoveryAccessNeedsSignIn(query.state.error) && !secondaryRecoveryUnsupported(query.state.error) ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
 
 export const sentinelRecoveryAccessOptions = (active: boolean) =>
   queryOptions({

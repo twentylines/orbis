@@ -208,6 +208,38 @@ describe('SentinelService local status', () => {
     expect(await service.readRecoveryAccess()).toEqual({ state: 'missing', portalUrl: null, unitState: null });
   });
 
+  it('keeps local recovery available while the optional Tailscale status is still being read', async () => {
+    process.env.ORBIS_HOST_SOCKET = socketPath;
+    const local = { state: 'configured', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: 'active' };
+    const remote = { state: 'available-on-tailnet', url: 'https://recovery.example.ts.net:9443/sentinel/recovery/' };
+    let waiting!: () => void;
+    let sendRemote!: () => void;
+    const reachedRemote = new Promise<void>((resolve) => {
+      waiting = resolve;
+    });
+    await start((req, res) => {
+      expect(req.headers['content-length']).toBeUndefined();
+      if (req.url === '/v1/sentinel/tailscale-recovery-status') {
+        sendRemote = () => res.end(JSON.stringify(remote));
+        waiting();
+        return;
+      }
+      expect(req.url).toBe('/v1/sentinel/recovery-access');
+      res.end(JSON.stringify({ version: 1, ...local }));
+    });
+    const service = new TestService();
+    const firstCheck = service.readSecondaryRecoveryStatus();
+    await reachedRemote;
+    const coalescedCheck = service.readSecondaryRecoveryStatus();
+    try {
+      expect(await service.readRecoveryAccess()).toEqual(local);
+    } finally {
+      sendRemote();
+    }
+    await expect(Promise.all([firstCheck, coalescedCheck])).resolves.toEqual([remote, remote]);
+    expect(calls).toBe(2);
+  });
+
   it('suppresses URLs on old helpers, oversized replies, unsafe URLs and changed socket identity', async () => {
     process.env.ORBIS_HOST_SOCKET = socketPath;
     const unknownAccess = { state: 'unavailable', portalUrl: null, unitState: null };

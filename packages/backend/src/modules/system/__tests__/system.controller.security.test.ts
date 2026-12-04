@@ -91,6 +91,7 @@ describe('SystemController certificate security', () => {
     drives.read.mockReset();
     sentinel.read.mockReset();
     sentinel.readRecoveryAccess.mockReset();
+    sentinel.readSecondaryRecoveryStatus.mockReset();
     sentinelReleases.list.mockReset();
     releaseChannels.read.mockReset().mockResolvedValue({ version: 1, channel: 'stable', revision: 'a65a9a64-f57e-4c73-9dc8-8d35d0b5b5a1' });
     releaseChannels.status.mockReset().mockResolvedValue({
@@ -128,6 +129,25 @@ describe('SystemController certificate security', () => {
     const operator = await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer synthetic-operator');
     expect(member.body).toEqual(access);
     expect(operator.body).toEqual({ ...access, enrollment: 'key-prepared' });
+  });
+
+  it('only checks Tailscale recovery for an authenticated operator and allows an authorized LAN connection', async () => {
+    const endpoint = '/system/sentinel/tailscale-recovery-status';
+    const status = { state: 'available-on-tailnet', url: 'https://recovery.example.ts.net:9443/sentinel/recovery/' } as const;
+    sentinel.readSecondaryRecoveryStatus.mockResolvedValue(status);
+    expect((await request(app.getHttpServer()).get(endpoint)).status).toBe(401);
+    expect((await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer cli-token')).status).toBe(403);
+    expect(sentinel.readSecondaryRecoveryStatus).not.toHaveBeenCalled();
+    const operator = await request(app.getHttpServer())
+      .get(endpoint)
+      .set('Authorization', 'Bearer synthetic-operator-session')
+      .set('X-Forwarded-Host', '192.168.1.5')
+      .set('X-Forwarded-Proto', 'http');
+    expect(operator.status).toBe(200);
+    expect(operator.headers['cache-control']).toBe('private, no-store');
+    expect(operator.body).toEqual(status);
+    expect(sentinel.readSecondaryRecoveryStatus).toHaveBeenCalledExactlyOnceWith();
+    expect(sentinel.readRecoveryAccess).not.toHaveBeenCalled();
   });
 
   it('requires a same-origin HTTPS Main operator session for both fixed recovery handoffs', async () => {

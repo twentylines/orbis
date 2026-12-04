@@ -4,6 +4,10 @@ import { lstat } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import {
+  parseSentinelSecondaryRecoveryStatus,
+  type SentinelSecondaryRecoveryStatus,
+} from '@runtipi/common/schemas/sentinel-secondary-recovery-status';
+import {
   parseSentinelUpdateProgress,
   sentinelUpdateProgressMaxBytes,
   type SentinelUpdateProgress,
@@ -13,6 +17,7 @@ const ENDPOINT = '/sentinel/api/v1/status';
 const HOST_ENDPOINT = '/v1/sentinel/status';
 const RECOVERY_ACCESS_ENDPOINT = '/v1/sentinel/recovery-access';
 const RECOVERY_TRANSPORT_ENDPOINT = '/v1/sentinel/recovery-transport';
+const TAILSCALE_RECOVERY_STATUS_ENDPOINT = '/v1/sentinel/tailscale-recovery-status';
 const LOCAL_RECOVERY_PORTAL = 'https://localhost:9443/sentinel/recovery/';
 const UPDATE_PROGRESS_ENDPOINT = '/v1/sentinel/update-progress';
 type ReadEndpoint =
@@ -20,6 +25,7 @@ type ReadEndpoint =
   | typeof HOST_ENDPOINT
   | typeof RECOVERY_ACCESS_ENDPOINT
   | typeof RECOVERY_TRANSPORT_ENDPOINT
+  | typeof TAILSCALE_RECOVERY_STATUS_ENDPOINT
   | typeof UPDATE_PROGRESS_ENDPOINT;
 const CONTROLLER_HANDOFF = '/v1/sentinel/controller-handoff';
 const HANDOFF_PLAN_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?![\s\S])/;
@@ -165,6 +171,7 @@ export class SentinelService {
   private cached?: { key: string; until: number; value: SentinelStatus };
   private pending?: { key: string; promise: Promise<SentinelStatus> };
   private recoveryPending?: { socketPath: string | undefined; promise: Promise<SentinelRecoveryAccess> };
+  private secondaryRecoveryPending?: { socketPath: string | undefined; promise: Promise<SentinelSecondaryRecoveryStatus> };
 
   protected socketInfo(socketPath: string): Promise<Stats> {
     return lstat(socketPath);
@@ -210,6 +217,19 @@ export class SentinelService {
         if (this.recoveryPending?.promise === promise) this.recoveryPending = undefined;
       });
     this.recoveryPending = { socketPath, promise };
+    return promise;
+  }
+
+  readSecondaryRecoveryStatus(): Promise<SentinelSecondaryRecoveryStatus> {
+    const socketPath = process.env.ORBIS_HOST_SOCKET;
+    const pending = this.secondaryRecoveryPending;
+    if (pending && pending.socketPath === socketPath) return pending.promise;
+    const promise = this.readProtected(socketPath, TAILSCALE_RECOVERY_STATUS_ENDPOINT, 512)
+      .then((value): SentinelSecondaryRecoveryStatus => parseSentinelSecondaryRecoveryStatus(value) ?? { state: 'check-recovery-setup', url: null })
+      .finally(() => {
+        if (this.secondaryRecoveryPending?.promise === promise) this.secondaryRecoveryPending = undefined;
+      });
+    this.secondaryRecoveryPending = { socketPath, promise };
     return promise;
   }
 
@@ -270,6 +290,7 @@ export class SentinelService {
   ): Promise<unknown> {
     if (!socketPath || !path.isAbsolute(socketPath) || socketPath.includes('\0') || Buffer.byteLength(socketPath) > 107) return null;
     const handoff = endpoint.startsWith(`${CONTROLLER_HANDOFF}/`);
+    const secondaryRecovery = endpoint === TAILSCALE_RECOVERY_STATUS_ENDPOINT;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>((resolve) => {
@@ -278,7 +299,7 @@ export class SentinelService {
           controller.abort();
           resolve(null);
         },
-        requestBody === undefined ? (handoff ? 30000 : 2000) : handoff ? 90000 : 6000,
+        requestBody === undefined ? (handoff ? 30000 : secondaryRecovery ? 7000 : 2000) : handoff ? 90000 : 6000,
       );
     });
     const work = (async () => {

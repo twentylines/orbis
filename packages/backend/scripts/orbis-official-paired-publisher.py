@@ -7,7 +7,14 @@ import re
 
 
 CASE = 'local-recovery-paired-install'
-SENTINEL_PACKAGE_RUN = '47369105432'
+SENTINEL_PACKAGES = {
+    '47369105432': {'version': '0.1.0-dev.34',
+                    'sha256': 'ca7dd0e6181f18612254f51928a7abdbf317987d3bcfc0cadd5ac4960f3e18e3',
+                    'sourceCommit': 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'},
+    '47400776479': {'version': '0.1.0-dev.35',
+                    'sha256': '219f608409af14ed3ab13474f9aca80de976c6405debd49324a55f38d5a0bf3c',
+                    'sourceCommit': 'a71cf0ffeb8f220a29042ab0812313ffad022193'},
+}
 PREDICATE = 'https://slsa.dev/provenance/v1'
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_BUNDLES = 10

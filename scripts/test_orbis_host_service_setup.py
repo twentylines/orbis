@@ -1,8 +1,10 @@
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import shutil
 import subprocess
 import socket
 import stat
@@ -117,6 +119,8 @@ class OrbisHostServiceSetupTests(unittest.TestCase):
                 })
                 self.assertEqual(document["bindings"]["unit"][1], unit.stat().st_ino)
                 self.assertEqual(document["bindings"]["environment"][1], environment.stat().st_ino)
+                if full:
+                    self.assert_verified_origin_cli(root, extraction, install, unit, digest, receipt)
                 with SETUP.hold_source_selection(source, digest) as selected:
                     expected = SETUP.actual_copy(install, unit)
                     self.assertEqual(SETUP.record_source_copy(root, "test", selected, expected), receipt)
@@ -128,6 +132,86 @@ class OrbisHostServiceSetupTests(unittest.TestCase):
                     unit.write_bytes(unit.read_bytes() + b"# changed unit\n")
                     with self.assertRaisesRegex(ValueError, "installed Host copy differs"):
                         SETUP.record_source_copy(root, "test", selected, expected)
+
+    def assert_verified_origin_cli(self, root, selection, installed, unit, selection_sha, copy_sha):
+        product = SETUP.load_script('orbis-host-recovery-admission.py', 'verified_origin_cli')
+        def service(actual_root, context, *_args, **_options):
+            return SimpleNamespace(root=actual_root, context=context)
+
+        host = SimpleNamespace(HostService=service, HOST=SETUP.HOST)
+        transition = mock.Mock()
+        operation = 'd' * 64
+        package_entry = selection / 'scripts' / 'orbis-host-recovery-admission.py'
+        installed_entry = installed / package_entry.name
+        base = ['--root', str(root), '--confirm-root', str(root), '--docker-context', 'test',
+                '--snapshots', str(root / 'snapshots'), '--selection-sha256', selection_sha,
+                '--host-copy-sha256', copy_sha]
+
+        def bind(custody, source_check):
+            self.assertEqual(custody, {'selectionSha256': selection_sha, 'hostCopySha256': copy_sha})
+            source_check()
+
+        def register(generation, digest, *, custody, source_check):
+            self.assertEqual((generation, digest), (operation, 'a' * 64))
+            bind(custody, source_check)
+            return {'phase': 'ingress-registered'}
+
+        def resume(phase, actual_operation, *, custody, source_check, **_):
+            self.assertEqual(actual_operation, operation)
+            bind(custody, source_check)
+            return {'phase': phase}
+
+        transition.register_local.side_effect = register
+        transition.run.side_effect = resume
+        modules = {'orbis-host-service.py': host, 'orbis-host-service-setup.py': SETUP}
+        with (mock.patch.object(product, 'load', side_effect=lambda name, _: modules[name]),
+              mock.patch.object(product, '_root'), mock.patch.object(product.C, 'OWNER', os.geteuid()),
+              mock.patch.object(product, 'HOST_SOURCE', installed), mock.patch.object(product, 'Admission'),
+              mock.patch.object(product, 'OriginObservations'),
+              mock.patch.object(product, 'OriginTransition', return_value=transition),
+              mock.patch.object(sys, 'stdout', io.StringIO()) as output,
+              mock.patch.object(sys, 'stderr', io.StringIO())):
+            with mock.patch.object(product, '__file__', str(package_entry)):
+                self.assertEqual(product._origin_main(['register-local', operation, *base,
+                                                       '--edge-receipt-sha256', 'a' * 64]), 0)
+                self.assertEqual(json.loads(output.getvalue()), {'phase': 'ingress-registered'})
+                transition.register_local.assert_called_once()
+                output.truncate(0)
+                output.seek(0)
+
+            entry_alias = selection / 'scripts' / 'installed-entry-alias.py'
+            entry_alias.symlink_to(installed_entry)
+            with mock.patch.object(product, '__file__', str(entry_alias)):
+                self.assertEqual(product._origin_main(['stage', operation, *base]), 1)
+
+            with mock.patch.object(product, '__file__', str(installed_entry)):
+                for phase in ('stage', 'commit'):
+                    self.assertEqual(product._origin_main([phase, operation, *base, '--installer-selection', str(selection)]), 0)
+                self.assertEqual(transition.run.call_count, 2)
+
+                # Even a byte-identical unit next to the private Host copy is not a selection.
+                sibling = installed.parent / 'packaging/systemd/orbis-host.service'
+                sibling.parent.mkdir(parents=True)
+                sibling.write_bytes(unit.read_bytes())
+                self.assertEqual(SETUP.source_files(installed)[1], sibling)
+                self.assertEqual(product._origin_main(['stage', operation, *base]), 1)
+                self.assertEqual(product._origin_main(['stage', operation, *base,
+                                                       '--installer-selection', str(installed.parent)]), 1)
+
+                alias = selection.with_name('selection-alias')
+                alias.symlink_to(selection, target_is_directory=True)
+                copied_selection = selection.with_name('different-selection')
+                shutil.copytree(selection, copied_selection)
+                for foreign in (alias, copied_selection):
+                    with self.subTest(foreign=foreign.name):
+                        self.assertEqual(product._origin_main(['stage', operation, *base,
+                                                               '--installer-selection', str(foreign)]), 1)
+                for field in ('--selection-sha256', '--host-copy-sha256'):
+                    changed = list(base)
+                    changed[changed.index(field) + 1] = 'f' * 64
+                    self.assertEqual(product._origin_main(['stage', operation, *changed,
+                                                           '--installer-selection', str(selection)]), 1)
+                self.assertEqual(transition.run.call_count, 2)
 
     def test_copy_snapshot_keeps_original_descriptors_until_closed(self):
         with tempfile.TemporaryDirectory() as temporary:

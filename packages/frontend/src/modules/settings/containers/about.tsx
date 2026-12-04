@@ -18,8 +18,10 @@ import { SentinelKeyHandoff } from '@/modules/updates/pages/sentinel-key-handoff
 import {
   localRecoveryPortal,
   recoveryAccessNeedsSignIn,
+  secondaryRecoveryUnsupported,
   type SentinelEnrollmentStage,
   sentinelRecoveryAccessOptions,
+  sentinelSecondaryRecoveryStatusOptions,
   sentinelStatusOptions,
 } from '@/modules/updates/sentinel-status';
 import './about.css';
@@ -79,6 +81,44 @@ function RecoveryFallback({ portalUrl }: { portalUrl: string }) {
       )}
       <p>Keep the SSH command running, open the same HTTPS address in your browser and sign in with your emergency key.</p>
     </details>
+  );
+}
+
+const secondaryRecoveryGuidance = {
+  disconnected: 'The recovery companion is disconnected. Reconnect it to Tailscale on the Orbis host.',
+  'companion-changed': 'The recovery companion identity changed. Review the approved Tailscale companion on the Orbis host.',
+  'device-key-expired': 'The recovery companion’s Tailscale device key expired. Reauthenticate the companion on the Orbis host.',
+  'relay-inactive': 'The Tailscale recovery relay is inactive. Check the recovery relay on the Orbis host.',
+  'check-recovery-setup': 'Tailscale recovery could not be verified. Check the recovery setup on the Orbis host.',
+};
+
+function SecondaryRecoveryAccess({ active }: { active: boolean }) {
+  const recovery = useQuery(sentinelSecondaryRecoveryStatusOptions(active));
+  if (secondaryRecoveryUnsupported(recovery.error) || recovery.isPending) return null;
+  const status = recovery.isError ? undefined : recovery.data;
+  if (status?.state === 'local-only') return null;
+  return (
+    <div className="settings-recovery-summary">
+      <div>
+        <h4>Tailscale recovery</h4>
+        <output>
+          {status?.state === 'available-on-tailnet'
+            ? 'Available to approved administrators on your tailnet.'
+            : recoveryAccessNeedsSignIn(recovery.error)
+              ? 'Sign in again to check Tailscale recovery.'
+              : secondaryRecoveryGuidance[status?.state ?? 'check-recovery-setup']}
+        </output>
+      </div>
+      {status?.state === 'available-on-tailnet' ? (
+        <div className="settings-recovery-actions">
+          <Button asChild variant="outline">
+            <a href={status.url} target="_blank" rel="noopener noreferrer">
+              Open Tailscale recovery
+            </a>
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -164,6 +204,7 @@ function RecoveryAccess({
         </div>
       ) : null}
       {secureConnection && stage === 'key-prepared' ? <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} /> : null}
+      {operator ? <SecondaryRecoveryAccess active={active} /> : null}
     </section>
   );
 }

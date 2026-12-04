@@ -3362,7 +3362,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self.send_json(200, sentinel_component_status())
             return
-        if self.path in ('/v1/sentinel/recovery-access', '/v1/sentinel/recovery-transport'):
+        if self.path in ('/v1/sentinel/recovery-access', '/v1/sentinel/recovery-transport',
+                         '/v1/sentinel/tailscale-recovery-status'):
             self.close_connection = True
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {'error': 'Sentinel recovery access is unavailable.'})
@@ -3373,6 +3374,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if self.path.endswith('/recovery-access'):
                 self.send_json(200, sentinel_recovery_access())
+                return
+            if self.path.endswith('/tailscale-recovery-status'):
+                try:
+                    installer = load_script('orbis-sentinel-install.py', 'orbis_sentinel_secondary_recovery_observer')
+                    status = installer.read_secondary_recovery_status()
+                except (OSError, ValueError, AttributeError, ImportError):
+                    status = {'state': 'check-recovery-setup', 'url': None}
+                self.send_json(200, status)
                 return
             try:
                 recovery = load_script('orbis-host-recovery-admission.py', 'orbis_recovery_transport_readback')

@@ -6,10 +6,12 @@ import { AppContextProvider } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
 import { telemetryQueryKey } from '@/desktop/telemetry';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import type { SentinelSecondaryRecoveryStatus } from '@runtipi/common/schemas/sentinel-secondary-recovery-status';
 import {
   type SentinelRecoveryAccess,
   type SentinelStatus,
   sentinelRecoveryAccessOptions,
+  sentinelSecondaryRecoveryStatusOptions,
   sentinelStatusOptions,
   SentinelStatusError,
 } from '@/modules/updates/sentinel-status';
@@ -30,6 +32,7 @@ function render({
   operator = false,
   access,
   accessError,
+  secondary,
   visible = true,
   secureConnection = true,
   localConnection = false,
@@ -41,6 +44,7 @@ function render({
   operator?: boolean;
   access?: SentinelRecoveryAccess;
   accessError?: Error;
+  secondary?: SentinelSecondaryRecoveryStatus;
   visible?: boolean;
   secureConnection?: boolean;
   localConnection?: boolean;
@@ -62,6 +66,7 @@ function render({
   const recoveryKey = sentinelRecoveryAccessOptions(visible).queryKey;
   if (access) client.setQueryData(recoveryKey, access);
   if (accessError) client.getQueryCache().build(client, { queryKey: recoveryKey }).setState({ status: 'error', error: accessError });
+  if (secondary) client.setQueryData(sentinelSecondaryRecoveryStatusOptions(visible).queryKey, secondary);
   if (failure)
     for (const queryKey of [softwareKey, sentinelKey])
       client
@@ -91,6 +96,33 @@ test('About reports installed Sentinel, OS and Docker alongside the Orbis versio
   expect(markup).not.toContain('0.9.0');
   expect(markup).toContain('<dt>Operating system</dt><dd>Ubuntu 24.04.4 LTS</dd>');
   expect(markup).toContain('<dt>Docker</dt><dd>29.2.1</dd>');
+});
+
+test('About offers only the remote recovery link on authorized LAN, separately from local SSH instructions', () => {
+  const url = 'https://recovery.example.ts.net:9443/sentinel/recovery/';
+  const secondary = { state: 'available-on-tailnet', url } as const;
+  const access = { state: 'configured', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: 'active' } as const;
+  const markup = render({ operator: true, secureConnection: false, localConnection: false, access, secondary });
+  expect(markup).toContain(`href="${url}"`);
+  expect(markup).toContain('>Open Tailscale recovery</a>');
+  expect(markup).toContain('Recover from the console or over SSH');
+  expect(markup).not.toContain('>Open Sentinel</a>');
+  expect(render({ access, secondary })).not.toContain(url);
+});
+
+test('About omits the unconfigured Tailscale action and gives the operator specific recovery guidance', () => {
+  expect(render({ operator: true, secondary: { state: 'local-only', url: null } })).not.toContain('Tailscale recovery');
+  for (const [state, guidance] of [
+    ['disconnected', 'Reconnect it to Tailscale'],
+    ['companion-changed', 'Review the approved Tailscale companion'],
+    ['device-key-expired', 'Reauthenticate the companion'],
+    ['relay-inactive', 'Check the recovery relay'],
+    ['check-recovery-setup', 'Check the recovery setup'],
+  ] as const) {
+    const markup = render({ operator: true, secondary: { state, url: null } });
+    expect(markup).toContain(guidance);
+    expect(markup).not.toContain('Open Tailscale recovery');
+  }
 });
 
 const portalUrl = 'https://independent.example:8443/sentinel/recovery/';

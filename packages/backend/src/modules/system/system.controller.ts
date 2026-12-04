@@ -165,6 +165,14 @@ export class SystemController {
   }
 
   @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @Get('/sentinel/tailscale-recovery-status')
+  sentinelSecondaryRecoveryStatus(@Req() request: Request) {
+    if (request.user?.operator !== true) throw new ForbiddenException('An operator session is required.');
+    return this.sentinel.readSecondaryRecoveryStatus();
+  }
+
+  @UseGuards(AuthGuard)
   @Header('Cache-Control', 'no-store')
   @HttpCode(200)
   @Post('/sentinel/enrollment/save-key')

@@ -30,13 +30,23 @@ def digest(body):
     return hashlib.sha256(body).hexdigest()
 
 
+publisher_spec = importlib.util.spec_from_file_location(
+    'paired_publisher', Path(__file__).with_name('orbis-official-paired-publisher.py'))
+publisher = importlib.util.module_from_spec(publisher_spec)
+publisher_spec.loader.exec_module(publisher)
+
+
 class PairedRootTests(unittest.TestCase):
     def setUp(self):
+        self.release_run = '47369105432'
+        self.sentinel = publisher.SENTINEL_PACKAGES[self.release_run]
+        environment = patch.dict(os.environ, {'DRAFT_SENTINEL_PACKAGE_RUN': self.release_run})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.runtime = SimpleNamespace(
             require=require, sha=digest, Refused=Refused, WORK=root.WORK, ROOT=root.WORK / 'server',
             REPO='twentylines/orbis', DOCKER=['docker', '--context', 'default'], run=Mock(),
-            sentinel_pin=Mock(return_value={'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA,
-                                            'version': root.SENTINEL_VERSION}),
+            sentinel_pin=Mock(return_value=self.sentinel), load=Mock(return_value=publisher),
         )
         self.target = ('v0.9.14-beta.1', 'b' * 40, 'sha256:' + 'c' * 64, '4.12.0', 42)
         self.bundle = root.WORK / 'rehearsal-proofs' / 'attestations.jsonl'
@@ -46,7 +56,7 @@ class PairedRootTests(unittest.TestCase):
                        'draftPublisherRuns': [20, 42], 'draftAssetDigests': {self.target[0]: self.assets}}
         self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
                             'GITHUB_REPOSITORY': self.runtime.REPO, 'DRAFT_UPGRADE_CASE': root.CASE,
-                            'DRAFT_STAGED_TARGET': 'true', 'DRAFT_SENTINEL_PACKAGE_RUN': root.SENTINEL_PACKAGE_RUN}
+                            'DRAFT_STAGED_TARGET': 'true', 'DRAFT_SENTINEL_PACKAGE_RUN': self.release_run}
 
     def test_scoped_preflight_requires_signed_candidate_to_pin_exact_sentinel(self):
         with patch.dict(os.environ, self.environment, clear=True), patch.object(root.os, 'geteuid', return_value=0):
@@ -56,6 +66,15 @@ class PairedRootTests(unittest.TestCase):
             with self.assertRaisesRegex(Refused, 'paired-root-core-sentinel-pin-refused'):
                 root._scope(self.runtime, self.target, '1', self.bundle, self.result)
         self.runtime.run.assert_not_called()
+
+    def test_prior_and_current_package_runs_cannot_verify_each_others_pins(self):
+        newer = '47400776479'
+        with patch.dict(os.environ, {**self.environment, 'DRAFT_SENTINEL_PACKAGE_RUN': newer}, clear=True), \
+                patch.object(root.os, 'geteuid', return_value=0):
+            with self.assertRaisesRegex(Refused, 'paired-root-core-sentinel-pin-refused'):
+                root._scope(self.runtime, self.target, '1', self.bundle, self.result)
+            self.runtime.sentinel_pin.return_value = publisher.SENTINEL_PACKAGES[newer]
+            self.assertEqual(root._scope(self.runtime, self.target, '1', self.bundle, self.result), self.assets)
 
     def test_refuses_wrong_case_runner_proof_path_or_assets(self):
         for field, altered in (('RUNNER_ENVIRONMENT', 'self-hosted'), ('DRAFT_UPGRADE_CASE', 'local-recovery-install'),
@@ -133,25 +152,27 @@ class PairedRootTests(unittest.TestCase):
     def test_cache_diagnostic_checks_package_and_reader_bytes_before_running(self):
         with TemporaryDirectory() as scratch:
             install = Path(scratch).resolve()
-            module = install / 'releases' / root.SENTINEL_VERSION / 'src' / 'orbis_sentinel'
+            module = install / 'releases' / self.sentinel['version'] / 'src' / 'orbis_sentinel'
             module.mkdir(parents=True)
             path = module / 'core_trust_bootstrap.py'
             pinned = b'fixture exact source'
             path.write_bytes(pinned)
             path.chmod(0o644)
-            (install / 'current').symlink_to('releases/' + root.SENTINEL_VERSION)
-            identity = {'sourceCommit': root.SENTINEL_COMMIT, 'sha256': root.SENTINEL_PACKAGE_SHA,
-                        'version': root.SENTINEL_VERSION}
+            initializer = module / '__init__.py'
+            initializer.write_bytes(pinned)
+            initializer.chmod(0o644)
+            (install / 'current').symlink_to('releases/' + self.sentinel['version'])
             def directory(runtime, target, *, mode):
                 self.assertEqual((target, mode), (module, 0o755))
                 return os.open(target, os.O_RDONLY | os.O_DIRECTORY)
             with (patch.object(root, 'SENTINEL_ROOT', install), patch.object(root, '_directory', side_effect=directory),
+                  patch.object(root, '_CACHE_READER_INITIALIZERS', {self.sentinel['version']: digest(pinned)}),
                   patch.object(root, '_CACHE_READER_MODULES', {path.name: digest(pinned)}),
                   patch.object(root, '_read', return_value=root._encode({'wrong': 'package'})) as read,
                   patch.object(root.subprocess, 'run') as invoke):
                 self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-package-pin-refused')
                 invoke.assert_not_called()
-                read.return_value = root._encode(identity)
+                read.return_value = root._encode(self.sentinel)
                 invoke.return_value = SimpleNamespace(returncode=11)
                 self.assertEqual(root._installed_cache_readback(self.runtime), 'installed-cache-refused')
                 proposed = invoke.call_args
@@ -406,10 +427,15 @@ class PairedRootTests(unittest.TestCase):
               patch.object(root, '_call', return_value={'phase': 'complete', 'receiptSha256': receipt}) as commit,
               patch.object(root, '_review', side_effect=[plan, terminal]), patch.object(root, '_approve', return_value=approval) as approve):
             self.assertEqual(root._origin(self.runtime, product, namespace, operation, '6' * 64, '7' * 64,
-                                          reviewed, '8' * 64, '9' * 64, source_sha='a' * 64, result={}),
+                                          reviewed, '8' * 64, '9' * 64, selection=self.selection,
+                                          source_sha='a' * 64, result={}),
                              {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64})
         self.assertEqual(stage.call_args.args[1][:7], (*root.HOST, 'origin', 'stage', operation))
         self.assertEqual(stage.call_args.args[2], 'a' * 64)
+        for invocation in (stage.call_args.args[1], commit.call_args.args[1]):
+            selection_option = invocation.index('--installer-selection')
+            self.assertEqual(invocation[selection_option + 1:selection_option + 4],
+                             (str(self.selection), '--selection-sha256', '6' * 64))
         self.assertEqual(commit.call_args.args[1][-2:], ('--phase-sha256', approval))
         self.assertEqual(approve.call_args.args[2]['schema'], 'orbis.recovery-admission-authorization.v1')
         self.assertEqual(approve.call_args.args[2]['planSha256'], plan_sha)

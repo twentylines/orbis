@@ -214,8 +214,9 @@ def acquire(runtime, environment):
             'sentinel-preview-draft-scope-refused')
     publisher_proof = runtime.load('orbis-official-paired-publisher', Path(__file__).parent)
     transport = runtime.load('orbis-official-draft-transport', Path(__file__).parent)
+    paired_package = publisher_proof.SENTINEL_PACKAGES.get(sentinel_run)
     if case == LOCAL_RECOVERY_PAIRED:
-        require(staged_target and sentinel_run == publisher_proof.SENTINEL_PACKAGE_RUN,
+        require(staged_target and paired_package is not None,
                 'paired-publisher-sentinel-preview-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     reader = runtime.load('orbis-release-check')
@@ -292,6 +293,8 @@ def acquire(runtime, environment):
         if index == 1 and sentinel_run:
             component = runtime.load('orbis-host-upgrade-target')
             pin = component.sentinel_identity(closure['scripts/orbis-sentinel-install.py'])['release']
+            if case == LOCAL_RECOVERY_PAIRED:
+                require(pin == paired_package, 'paired-publisher-sentinel-preview-refused')
             acquire_sentinel(runtime, transport, INPUT / 'sentinel', pin, sentinel_run, api_token=environment['GH_TOKEN'])
         digest = manifest['digest']
         token = reader.read_json(f'{reader.GHCR}/token?scope=repository:{REPO}:pull&service=ghcr.io', 16384)['token']

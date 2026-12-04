@@ -2615,7 +2615,11 @@ def _origin_retained_source(service, selection_sha, copy_sha, *, source=None):
     if not valid_hash(selection_sha) or not valid_hash(copy_sha):
         raise _origin_fail()
     if source is None:
-        source = Path(__file__).absolute().parent
+        entry = Path(__file__).absolute()
+        # The installed scripts are a copy, with their unit installed separately.
+        if entry.resolve().parent == HOST_SOURCE:
+            raise _origin_fail()
+        source = entry.parent
     setup = load('orbis-host-service-setup.py', 'orbis_origin_setup')
     files, unit = setup.source_files(source)
     helpers = [source / name for name in ('install-orbis.py', 'orbis-host-service-setup.py')]
@@ -3391,6 +3395,7 @@ def _origin_main(arguments):
     command.add_argument('--confirm-root', required=True)
     command.add_argument('--docker-context', required=True)
     command.add_argument('--snapshots', type=Path, required=True)
+    command.add_argument('--installer-selection', type=Path, help='retained installer selection directory for the installed Host entry')
     command.add_argument('--selection-sha256', required=True)
     command.add_argument('--host-copy-sha256', required=True)
     command.add_argument('--review-sha256')
@@ -3402,11 +3407,17 @@ def _origin_main(arguments):
         _root()
         if str(args.root) != args.confirm_root:
             raise _origin_fail()
+        selection = args.installer_selection
+        if selection is not None and (not selection.is_absolute() or selection.resolve(strict=True) != selection
+                or any(ord(char) < 32 or ord(char) == 127 for char in str(selection))
+                or selection.is_relative_to(HOST_SOURCE) or HOST_SOURCE.is_relative_to(selection)):
+            raise _origin_fail()
+        source = selection / 'scripts' if selection is not None else None
         module = load('orbis-host-service.py', 'orbis_origin_service')
         service = module.HostService(args.root, args.docker_context, args.snapshots,
                                      module.HOST.AUTHORITY.LAYOUT.STATE_ROOT, recover_interrupted_job=False)
         admission = Admission(service)
-        with _origin_retained_source(service, args.selection_sha256, args.host_copy_sha256) as (custody, check):
+        with _origin_retained_source(service, args.selection_sha256, args.host_copy_sha256, source=source) as (custody, check):
             transition = OriginTransition(admission, OriginObservations(service))
             if args.phase in ('prepare-local', 'register-local', 'prepare-tailscale'):
                 if any(item is not None for item in (args.review_sha256, args.approval_sha256, args.phase_sha256)):

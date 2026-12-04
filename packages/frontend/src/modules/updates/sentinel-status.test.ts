@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import {
   parseSentinelStatus,
+  readSecondaryRecoveryStatus,
   readSentinelRecoveryAccess,
   readSentinelStatus,
   sentinelRecoveryAccessOptions,
@@ -13,6 +14,38 @@ import type { SentinelStatus } from './sentinel-status';
 
 const healthy = { available: true, installedVersion: '0.1.0-dev.11', availableVersion: null, state: 'healthy' as const };
 const unavailable = { available: false, installedVersion: null, availableVersion: null, state: 'unknown' as const };
+
+test('the independent remote query reads only the operator status path and rejects unsafe links', async () => {
+  const original = globalThis.fetch;
+  const available = { state: 'available-on-tailnet', url: 'https://recovery.example.ts.net:9443/sentinel/recovery/' } as const;
+  let body: unknown = available;
+  globalThis.fetch = Object.assign(
+    async (url: unknown, options?: RequestInit) => {
+      expect(url).toBe('/api/system/sentinel/tailscale-recovery-status');
+      expect(options).toMatchObject({ method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+      return Response.json(body);
+    },
+    { preconnect: original.preconnect },
+  );
+  try {
+    const signal = new AbortController().signal;
+    expect(await readSecondaryRecoveryStatus(signal)).toEqual(available);
+    for (body of [
+      { ...available, url: available.url.replace(':9443', ':443') },
+      { ...available, url: available.url.replace('recovery.example', 'node.recovery.example') },
+      { ...available, url: `${available.url}?secret=redacted` },
+      { ...available, url: 'javascript:alert(1)' },
+      { ...available, state: 'disconnected' },
+      { ...available, extra: 'private data' },
+    ])
+      await expect(readSecondaryRecoveryStatus(signal)).rejects.toBeInstanceOf(SentinelStatusError);
+    const inactive = { state: 'relay-inactive', url: null } as const;
+    body = inactive;
+    expect(await readSecondaryRecoveryStatus(signal)).toEqual(inactive);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 test('reads recovery access only from the fixed authenticated route and rejects unsafe portal links', async () => {
   const original = globalThis.fetch;

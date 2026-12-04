@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
+import signal
 import socket
 import stat
 import subprocess
@@ -32,6 +34,13 @@ LOCAL_RECOVERY_ACTIVATE_COMMAND = '--activate-local-recovery-https'
 RECOVERY_MAINTENANCE_COMMAND = '--enable-recovery-certificate-maintenance'
 RECOVERY_LAYOUT_COMMAND = '--migrate-recovery-credential-layout'
 RECOVERY_RUNTIME_COMMAND = '--adopt-recovery-runtime'
+SECONDARY_RECOVERY_STATUS_COMMAND = '--secondary-tailscale-recovery-status'
+SECONDARY_STATUS_UNAVAILABLE = {'state': 'check-recovery-setup', 'url': None}
+SECONDARY_RECOVERY_STATES = frozenset({
+    'local-only', 'disconnected', 'companion-changed', 'device-key-expired', 'relay-inactive', 'check-recovery-setup',
+})
+_DNS_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+_SECONDARY_PORTAL = re.compile(rf'https://{_DNS_LABEL}\.{_DNS_LABEL}\.ts\.net:([1-9][0-9]{{0,4}})/sentinel/recovery/')
 LOCAL_RECOVERY_HTTPS_REQUEST = 'orbis.sentinel-recovery-https-request.v4'
 LOCAL_RECOVERY_HTTPS_PROFILE = {'schema': 'orbis.sentinel-recovery-https-edge.v1', 'origin': 'https://localhost:9443',
                                 'bind': '127.0.0.1', 'allow': '127.0.0.0/8', 'upstreamPort': 9444}
@@ -44,7 +53,7 @@ RECOVERY_TAILSCALE_RESULT = 'orbis.sentinel-recovery-tailscale-relay-result.v1'
 RECOVERY_TAILSCALE_BOOT_COMMAND = '--enable-recovery-tailscale-boot'
 RECOVERY_TAILSCALE_BOOT_RESULT = 'orbis.sentinel-recovery-tailscale-boot-result.v1'
 HOST_SOURCE_PLAN = 'orbis.host-source-publication-plan.v2'
-TOOLKIT_COMMIT = 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'
+TOOLKIT_COMMIT = 'a71cf0ffeb8f220a29042ab0812313ffad022193'
 TOOLKIT = {
     'activate_release.py': (74801, 'd14e979d3fa7ead73ca836472e72d58c1cda573b38a1e371ff69fb5b781d4772'),
     'verify_release.py': (14462, '9461fb041d055bbae13cc3ce48f3daf09ff8835ceedb8a77c4bf15c237137629'),
@@ -53,7 +62,7 @@ TOOLKIT = {
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
 # The coordinated updater reads this identity without importing the target script.
-RELEASE = {'version': '0.1.0-dev.34', 'sha256': 'ca7dd0e6181f18612254f51928a7abdbf317987d3bcfc0cadd5ac4960f3e18e3', 'sourceCommit': 'f2fe16ce86fc03947c200389a59945c9c52ac0cb'}
+RELEASE = {'version': '0.1.0-dev.35', 'sha256': '219f608409af14ed3ab13474f9aca80de976c6405debd49324a55f38d5a0bf3c', 'sourceCommit': 'a71cf0ffeb8f220a29042ab0812313ffad022193'}
 GH_VERIFIER_VERSION = '2.106.1'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
@@ -1652,6 +1661,78 @@ def _recovery_command_available(launcher, command):
 def supports_local_recovery_preparation():
     with _installed_review_launcher() as launcher:
         return _recovery_command_available(launcher, LOCAL_RECOVERY_HTTPS_COMMAND)
+
+
+def _secondary_selection_present():
+    selection = INSTALLED_STATE / 'recovery-secondary-https' / 'launch-authorizations' / 'selected.json'
+    try:
+        with Directory(selection.parent, private=True):
+            _file(selection, None, None, mode=0o600, maximum=4096)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _secondary_recovery_status_output(interpreter, launcher):
+    limit = 512
+    deadline = time.monotonic() + 6
+    with subprocess.Popen(
+        [str(interpreter), '-I', '-B', str(launcher), SECONDARY_RECOVERY_STATUS_COMMAND],
+        cwd='/', env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'HOME': '/'},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+    ) as process:
+        complete = False
+        try:
+            output = bytearray()
+            while len(output) <= limit:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                    break
+                block = os.read(process.stdout.fileno(), limit + 1 - len(output))
+                if not block:
+                    result = process.wait(timeout=max(0, deadline - time.monotonic()))
+                    complete = True
+                    if result == 0:
+                        return bytes(output)
+                    break
+                output.extend(block)
+        finally:
+            if not complete:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    raise SentinelInstallError('Secondary recovery status could not be verified')
+
+
+def _parse_secondary_recovery_status(body):
+    value = _json(body)
+    if type(value) is not dict or set(value) != {'state', 'url'} or type(value['state']) is not str:
+        raise SentinelInstallError('Invalid secondary recovery status')
+    state, url = value['state'], value['url']
+    if state == 'available-on-tailnet' and type(url) is str:
+        match = _SECONDARY_PORTAL.fullmatch(url)
+        if match and 0 < int(match[1]) <= 65535 and match[1] != '443':
+            return value
+    if state in SECONDARY_RECOVERY_STATES and url is None:
+        return value
+    raise SentinelInstallError('Invalid secondary recovery status')
+
+
+def read_secondary_recovery_status():
+    """Read only the independently enrolled, optional secondary recovery route."""
+    try:
+        if not _secondary_selection_present():
+            return {'state': 'local-only', 'url': None}
+        with _installed_review_launcher() as launcher:
+            if _recovery_command_available(launcher, SECONDARY_RECOVERY_STATUS_COMMAND):
+                interpreter, identity = _python()
+                output = _secondary_recovery_status_output(interpreter, launcher)
+                if _seal(interpreter.lstat()) == identity:
+                    return _parse_secondary_recovery_status(output)
+    except (OSError, ValueError, RecursionError, SyntaxError, subprocess.SubprocessError):
+        pass
+    return dict(SECONDARY_STATUS_UNAVAILABLE)
 
 
 def _installed_recovery_command(command, input_path, arguments, *, timeout, allowed_exits=(0,)):
