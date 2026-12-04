@@ -9,6 +9,7 @@ import { usePlatformAccess } from './platform-access-context';
 import {
   accessModeLabel,
   isTailscaleAddress,
+  tailscaleHybridCapability,
   tailscaleSettingsPath,
   tailscaleSetupMessage,
   tailscaleStatusLabel,
@@ -126,6 +127,7 @@ export function TailscaleAccessControl() {
 export function TailscaleAccessSettings() {
   const { access, mode, status, waitingForStatus, privateDashboardOpen, choices } = useAccessChoices();
   const node = access.status?.nativeNode;
+  const hybrid = tailscaleHybridCapability(node?.version);
   const privateDashboard = access.status?.dashboardUrl;
   const guidance = privateDashboardOpen ? 'This Dashboard is open through its verified private HTTPS address.' : tailscaleSetupMessage(access.status);
   return (
@@ -152,6 +154,18 @@ export function TailscaleAccessSettings() {
           <div>
             <dt>Client version</dt>
             <dd>{node.version}</dd>
+          </div>
+        ) : null}
+        {access.status?.state === 'connected' ? (
+          <div>
+            <dt>Hybrid key exchange</dt>
+            <dd>
+              {hybrid === 'capable'
+                ? 'Supported by this host. Peer negotiation is unverified.'
+                : hybrid === 'unsupported'
+                  ? 'Requires a supported Tailscale release.'
+                  : 'Host capability unknown.'}
+            </dd>
           </div>
         ) : null}
         {node?.addresses.length ? (

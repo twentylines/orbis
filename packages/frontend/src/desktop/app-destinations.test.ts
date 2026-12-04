@@ -13,6 +13,7 @@ import {
   parsePrivateAppRoutes,
   privateAppAccessMessage,
   readPlatformAccess,
+  tailscaleHybridCapability,
   tailscaleSetupMessage,
   tailscaleStatusLabel,
   endpointsOnDashboardTailnet,
@@ -26,6 +27,15 @@ const fixture = () =>
     metadata: { localSubdomain: 'photos' },
   }) as GetAppDto & { app: NonNullable<GetAppDto['app']> };
 const settings = { localDomain: 'home.test', sslPort: 443 };
+
+test('reports capability for supported release versions without inferring a peer handshake', () => {
+  expect(tailscaleHybridCapability('1.106.3-tcd47bbd27-g31ea84788')).toBe('capable');
+  expect(tailscaleHybridCapability('1.108.0')).toBe('capable');
+  expect(tailscaleHybridCapability('1.104.7')).toBe('unsupported');
+  for (const version of [null, '1.106.2', '1.107.0', '1.108.0-dev', '2.0.0', 'unreported']) {
+    expect(tailscaleHybridCapability(version)).toBe('unknown');
+  }
+});
 
 test('uses the installed port, configured domains and app path', () => {
   expect(appDestinations(fixture(), settings, '192.0.2.10')).toEqual([

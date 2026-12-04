@@ -61,6 +61,15 @@ export function hasNativeTailscale(status: PlatformAccessStatus | undefined) {
   return Boolean(status && (status.nativeInstalled || (status.state !== 'not-installed' && status.state !== 'unavailable')));
 }
 
+export function tailscaleHybridCapability(version: string | null | undefined) {
+  const release = /^1\.(\d{1,4})\.(\d{1,4})(?:-t[\da-f]{7,40}(?:-g[\da-f]{7,40})?)?$/.exec(version ?? '');
+  if (!release) return 'unknown';
+  const minor = Number(release[1]);
+  const patch = Number(release[2]);
+  if (minor % 2 !== 0 || (minor === 106 && patch < 3)) return 'unknown';
+  return minor >= 106 ? 'capable' : 'unsupported';
+}
+
 export function privateTailscaleUrl(value: unknown) {
   if (typeof value !== 'string' || value.length > 512 || /[^!-~]|\\/.test(value)) return null;
   try {
