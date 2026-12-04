@@ -2,6 +2,7 @@ import { DepthTravel } from './depth-travel';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { formatBackupBytes, progressPercent } from '@/modules/system-backups/contracts';
+import type { CSSProperties } from 'react';
 import './recovery-progress.css';
 
 type Props = {
@@ -19,7 +20,15 @@ export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { la
   return (
     <div className="recovery-progress-bar" data-variant={variant} data-known={percentage !== undefined} data-motion={!reduced} data-visible={visible}>
       <progress aria-label={label} max={100} value={percentage} />
-      {percentage === undefined ? <span aria-hidden="true" /> : null}
+      {percentage === undefined ? (
+        <span className="recovery-progress-scan" aria-hidden="true" />
+      ) : (
+        <span
+          className="recovery-progress-fill"
+          style={{ '--recovery-fill': Math.min(1, Math.max(0, percentage / 100)) } as CSSProperties}
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }

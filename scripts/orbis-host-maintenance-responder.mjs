@@ -375,6 +375,7 @@ function watchCoreUpdate() {
   const status = document.querySelector('#status');
   const detail = document.querySelector('#detail');
   const progress = document.querySelector('progress');
+  const transfer = progress.parentElement;
   const sentinel = document.querySelector('#sentinel');
   let sentinelAvailable = false;
   const phaseLabels = {
@@ -465,16 +466,25 @@ function watchCoreUpdate() {
       const download = job.state === 'running' && job.phase === 'downloading' && job.download;
       if (download?.schema === 'orbis.download-progress.v1') {
         if (download.alreadyCached) message = 'Update files are already available locally.';
-        else if (download.phase === 'extracting') statusText = 'Extracting update files';
-        else if (download.phase === 'complete') statusText = 'Update files downloaded';
-        else if (Number.isSafeInteger(download.currentBytes) && download.currentBytes >= 0) {
+        else if (download.phase === 'extracting') {
+          statusText = 'Extracting update files';
+          message = `${download.layersComplete} image ${download.layersComplete === 1 ? 'layer' : 'layers'} ready`;
+        } else if (download.phase === 'complete') {
+          statusText = 'Update files downloaded';
+          if (download.totalKnown && download.totalBytes > 0) {
+            measured = true;
+            progress.max = download.totalBytes;
+            progress.value = download.totalBytes;
+            message = `${formatBytes(download.totalBytes)} downloaded`;
+          }
+        } else if (Number.isSafeInteger(download.currentBytes) && download.currentBytes >= 0) {
           const current = download.currentBytes;
           const total = download.totalBytes;
           measured = download.totalKnown === true && Number.isSafeInteger(total) && total > current;
           if (measured) {
             progress.max = total;
             progress.value = current;
-            message = `${formatBytes(current)} of ${formatBytes(total)} downloaded`;
+            message = `${formatBytes(current)} of ${formatBytes(total)} downloaded · ${Math.floor((current / total) * 100)}%`;
           } else message = `${formatBytes(current)} downloaded`;
         }
       }
@@ -488,8 +498,11 @@ function watchCoreUpdate() {
     }
     show(status, statusText);
     show(detail, message);
-    detail.hidden = !message;
-    progress.hidden = !measured;
+    transfer.dataset.measured = String(measured);
+    transfer.dataset.active = String(!lastProgress?.needsAttention);
+    progress.hidden = Boolean(lastProgress?.needsAttention);
+    if (!measured) progress.removeAttribute('value');
+    progress.setAttribute('aria-label', statusText);
     if (!job) unavailableSince ??= Date.now();
     sentinel.hidden =
       !sentinelAvailable || !(lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000));
@@ -576,9 +589,59 @@ const updateStyle = `
   }
   p { margin: 0; }
   #status { color: #d7dde4; font-weight: 550; }
-  #detail { color: #bdc9d2; font-size: 0.9375rem; }
-  .transfer { inline-size: 100%; min-block-size: 0.375rem; margin-block-start: 0.35rem; }
-  progress { display: block; inline-size: 100%; block-size: 0.375rem; accent-color: #c8dccb; }
+  #detail { color: #bdc9d2; font-size: 0.9375rem; min-block-size: 3em; }
+  .transfer {
+    position: relative;
+    overflow: hidden;
+    inline-size: 100%;
+    block-size: 1.25rem;
+    margin-block-start: 0.4rem;
+  }
+  .transfer[data-active="false"] { visibility: hidden; }
+  .transfer[data-measured="false"]::before {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 0.5px) 0 auto;
+    block-size: 1px;
+    background: linear-gradient(90deg, transparent, #728b80, transparent);
+    opacity: 0.38;
+  }
+  .transfer[data-measured="false"]::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    inline-size: 42%;
+    background:
+      radial-gradient(ellipse at 64% 50%, #ecfff2 1%, transparent 8%),
+      radial-gradient(ellipse 48% 24% at 64% 50%, #a1d6ba80, transparent 85%),
+      radial-gradient(ellipse 60% 10% at 59% 50%, #b9ebcc, transparent 90%);
+    animation: update-scan 2500ms linear infinite;
+    pointer-events: none;
+  }
+  @keyframes update-scan {
+    from { transform: translateX(-102%); }
+    to { transform: translateX(244%); }
+  }
+  progress {
+    appearance: none;
+    display: block;
+    box-sizing: border-box;
+    inline-size: 100%;
+    block-size: 0.625rem;
+    margin-block: 0.3125rem;
+    border: 0;
+    border-radius: 999px;
+    background: #263c36;
+    accent-color: #a8dcc0;
+  }
+  progress::-webkit-progress-bar { background: #263c36; border-radius: 999px; }
+  progress::-webkit-progress-value { background: linear-gradient(90deg, #76af95, #c1edd1); border-radius: 999px; transition: width 320ms ease-out; }
+  progress::-moz-progress-bar { background: linear-gradient(90deg, #76af95, #c1edd1); border-radius: 999px; }
+  .transfer[data-measured="false"] progress { opacity: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    .transfer[data-measured="false"]::after { animation: none; inset-inline-start: 29%; }
+    progress::-webkit-progress-value { transition: none; }
+  }
   .actions { display: grid; justify-items: center; min-block-size: max(44px, 2.75rem); inline-size: 100%; }
   #sentinel {
     box-sizing: border-box;
@@ -600,6 +663,8 @@ const updateStyle = `
   @media (forced-colors: active) {
     body { color: CanvasText; background: Canvas; }
     #status, #detail { color: CanvasText; }
+    .transfer[data-measured="false"]::before, .transfer[data-measured="false"]::after { display: none; }
+    progress, .transfer[data-measured="false"] progress { appearance: auto; opacity: 1; }
     #sentinel { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
     #sentinel:focus-visible { outline-color: Highlight; }
   }
@@ -620,7 +685,7 @@ function updateDocument(request, response, binding, state) {
 <div class="readout">
   <p id="status" role="status">Checking update progress</p>
   <p id="detail">Orbis will reopen automatically when it is ready.</p>
-  <div class="transfer"><progress aria-label="Last reported update file transfer" hidden></progress></div>
+  <div class="transfer" data-active="true" data-measured="false"><progress aria-label="Checking update progress"></progress></div>
 </div>
 <div class="actions"><a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a></div>
 <noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>

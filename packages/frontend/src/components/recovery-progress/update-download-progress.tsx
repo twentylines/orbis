@@ -11,7 +11,7 @@ export function UpdateDownloadProgress({ value, lastReported = false }: { value:
     : download.phase === 'extracting'
       ? undefined
       : download.totalBytes
-        ? (download.currentBytes / download.totalBytes) * 100
+        ? Math.min(99, (download.currentBytes / download.totalBytes) * 100)
         : undefined;
   const label = lastReported
     ? 'Last confirmed download'
@@ -26,13 +26,15 @@ export function UpdateDownloadProgress({ value, lastReported = false }: { value:
         <span>{label}</span>
         {percentage !== undefined ? <span>{Math.floor(percentage)}%</span> : null}
       </div>
-      <RecoveryProgressBar label={label} percentage={percentage} />
+      <RecoveryProgressBar label={label} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
       <small>
         {download.alreadyCached
           ? 'Update files are already downloaded.'
-          : download.totalBytes === null
-            ? `${formatBackupBytes(download.currentBytes)} downloaded`
-            : `${formatBackupBytes(download.currentBytes)} of ${formatBackupBytes(download.totalBytes)}`}
+          : download.phase === 'extracting'
+            ? `${download.layersComplete.toLocaleString()} image ${download.layersComplete === 1 ? 'layer' : 'layers'} ready`
+            : download.totalBytes === null
+              ? `${formatBackupBytes(download.currentBytes)} downloaded`
+              : `${formatBackupBytes(download.currentBytes)} of ${formatBackupBytes(download.totalBytes)}`}
       </small>
     </div>
   );

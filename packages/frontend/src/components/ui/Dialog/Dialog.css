@@ -564,6 +564,15 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
 .orbis-dialog-content[data-reduced="true"] .orbis-action-pending {
   animation: none;
 }
+@media (prefers-reduced-motion: reduce) {
+  .orbis-dialog-content[data-action-pill][data-placement][data-state] {
+    animation-duration: 0.01ms;
+  }
+  .orbis-dialog-content[data-action-pill][data-placement][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices),
+  .orbis-dialog-content[data-action-pill] .orbis-action-pending {
+    animation: none;
+  }
+}
 
 @keyframes orbis-anchored-confirmation-in {
   from {

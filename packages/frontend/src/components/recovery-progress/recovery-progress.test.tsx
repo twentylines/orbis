@@ -28,14 +28,15 @@ test('indeterminate glint is omitted from measured progress and receives a pause
   const indeterminate = renderToStaticMarkup(<RecoveryProgressBar label="Checking restore" />);
   expect(indeterminate).toContain('data-known="false"');
   expect(indeterminate).toContain('data-motion="true"');
-  expect(indeterminate).toContain('<span aria-hidden="true"></span>');
+  expect(indeterminate).toContain('<span class="recovery-progress-scan" aria-hidden="true"></span>');
   const scanning = renderToStaticMarkup(<RecoveryProgressBar label="Waiting for server" variant="scan" />);
   expect(scanning).toContain('data-variant="scan"');
   expect(scanning).not.toContain('value=');
 
   const measured = renderToStaticMarkup(<RecoveryProgressBar label="Checking restore" percentage={42} />);
   expect(measured).toContain('data-known="true"');
-  expect(measured).not.toContain('<span aria-hidden="true"></span>');
+  expect(measured).not.toContain('recovery-progress-scan');
+  expect(measured).toContain('class="recovery-progress-fill" style="--recovery-fill:0.42"');
   expect(measured).toContain('value="42"');
 
   const hidden = renderToStaticMarkup(
@@ -48,11 +49,12 @@ test('indeterminate glint is omitted from measured progress and receives a pause
 test('indeterminate glint stays within the track and pauses while hidden', async () => {
   const styles = await Bun.file(new URL('./recovery-progress.css', import.meta.url)).text();
   expect(styles).toMatch(/\.recovery-progress-bar\s*\{[^}]*overflow:\s*hidden/s);
-  expect(styles).toMatch(/\.recovery-progress-bar > span\s*\{[^}]*inset:\s*0 auto 0 0;[^}]*width:\s*35%;[^}]*animation:\s*recovery-glint-track/s);
+  expect(styles).toMatch(/\.recovery-progress-scan\s*\{[^}]*inset:\s*0 auto 0 0;[^}]*width:\s*35%;[^}]*animation:\s*recovery-glint-track/s);
   expect(styles).toContain('translateX(-100%)');
   expect(styles).toContain('translateX(285.72%)');
-  expect(styles).toMatch(/\[data-visible="false"\] > span\s*\{[^}]*animation-play-state:\s*paused/s);
-  expect(styles).not.toContain('.recovery-progress-bar > span::after');
+  expect(styles).toMatch(/\[data-visible="false"\] > \.recovery-progress-scan\s*\{[^}]*animation-play-state:\s*paused/s);
+  expect(styles).toContain('translateX(-102%)');
+  expect(styles).toContain('translateX(244%)');
   expect(styles).toContain('@media (prefers-reduced-motion: reduce)');
 });
 test('record preparation and reduced-motion preference retain honest accessible progress', () => {
@@ -113,6 +115,7 @@ test('update downloads show measured sizes, unknown totals and cached files with
   expect(cached).toContain('Update files are already downloaded.');
   expect(cached).toContain('value="100"');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).toContain('Unpacking update');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('1 image layer ready');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).not.toContain('value=');
   for (const changed of [{ currentBytes: -1 }, { totalBytes: 10 }, { totalKnown: false }, { layersComplete: 3 }, { updatedAt: Number.NaN }]) {
     expect(readDownloadProgress({ ...value, ...changed })).toBeUndefined();

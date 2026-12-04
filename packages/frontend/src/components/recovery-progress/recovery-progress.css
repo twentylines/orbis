@@ -72,8 +72,8 @@
 .recovery-progress-bar {
   position: relative;
   width: 100%;
-  height: 12px;
-  border-radius: 10px;
+  height: 10px;
+  border-radius: 999px;
   overflow: hidden;
   background: color-mix(in srgb, var(--desktop-ink) 10%, transparent);
 }
@@ -85,23 +85,19 @@
   border: 0;
   border-radius: 10px;
   background: transparent;
-}
-.recovery-progress-bar progress::-webkit-progress-bar {
-  background: transparent;
-}
-.recovery-progress-bar progress::-webkit-progress-value {
-  background: var(--desktop-accent);
-  border-radius: 8px;
-  transition: width 400ms ease;
-}
-.recovery-progress-bar progress::-moz-progress-bar {
-  background: var(--desktop-accent);
-  border-radius: 8px;
-}
-.recovery-progress-bar[data-known="false"] progress {
   opacity: 0;
 }
-.recovery-progress-bar > span {
+.recovery-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--desktop-accent), color-mix(in srgb, var(--desktop-accent) 74%, currentColor));
+  transform: scaleX(var(--recovery-fill));
+  transform-origin: left;
+  transition: transform 320ms ease-out;
+  pointer-events: none;
+}
+.recovery-progress-scan {
   position: absolute;
   inset: 0 auto 0 0;
   width: 35%;
@@ -134,7 +130,7 @@
     opacity: 0;
   }
 }
-.recovery-progress-bar[data-visible="false"] > span {
+.recovery-progress-bar[data-visible="false"] > .recovery-progress-scan {
   animation-play-state: paused;
 }
 .recovery-progress-bar[data-variant="scan"] {
@@ -149,27 +145,52 @@
   height: 1px;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 18%, transparent), transparent);
 }
-.recovery-progress-bar[data-variant="scan"] > span {
+.recovery-progress-bar[data-variant="scan"] > .recovery-progress-scan {
+  width: 42%;
   background:
-    radial-gradient(ellipse 5px 3px at 58% 50%, currentColor, transparent),
-    radial-gradient(ellipse 28px 8px at 58% 50%, color-mix(in srgb, currentColor 40%, transparent), transparent),
-    linear-gradient(transparent 47%, color-mix(in srgb, currentColor 65%, transparent) 50%, transparent 53%);
+    radial-gradient(ellipse at 64% 50%, currentColor 1%, transparent 8%),
+    radial-gradient(ellipse 48% 24% at 64% 50%, color-mix(in srgb, currentColor 38%, transparent), transparent 85%),
+    radial-gradient(ellipse 60% 10% at 59% 50%, color-mix(in srgb, currentColor 85%, transparent), transparent 90%);
+  animation-name: recovery-scan-sweep;
+  animation-duration: 2500ms;
 }
-.recovery-progress-bar[data-motion="false"] > span,
-:root[data-orbis-effects="low"] .recovery-progress-bar > span {
+@keyframes recovery-scan-sweep {
+  from {
+    transform: translateX(-102%);
+  }
+  to {
+    transform: translateX(244%);
+  }
+}
+.recovery-progress-bar[data-motion="false"] > .recovery-progress-scan,
+:root[data-orbis-effects="low"] .recovery-progress-scan {
   animation: none;
   left: 32.5%;
   opacity: 0.8;
   transform: none;
 }
-.recovery-progress-bar[data-motion="false"] progress::-webkit-progress-value {
+.recovery-progress-bar[data-motion="false"] > .recovery-progress-fill,
+:root[data-orbis-effects="low"] .recovery-progress-fill {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .recovery-progress-bar > span {
+  .recovery-progress-scan {
     animation: none;
     left: 32.5%;
     opacity: 0.8;
     transform: none;
+  }
+  .recovery-progress-fill {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .recovery-progress-bar progress {
+    appearance: auto;
+    opacity: 1;
+  }
+  .recovery-progress-scan,
+  .recovery-progress-fill {
+    display: none;
   }
 }

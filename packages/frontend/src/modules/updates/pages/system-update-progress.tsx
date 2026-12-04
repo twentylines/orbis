@@ -2,6 +2,7 @@ import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/Disclos
 import { Link } from 'react-router';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { UpdateTerminal } from './update-terminal';
+import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 
 type PackageJob = {
   id: string;
@@ -46,7 +47,7 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
           </div>
         </header>
       )}
-      {busy ? <progress aria-label={title} /> : null}
+      {busy ? <RecoveryProgressBar label={title} variant="scan" /> : null}
       {job.rebootRequired ? <p>Restart required to finish applying installed updates.</p> : null}
       <details>
         <summary>
