@@ -670,6 +670,26 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13")
         self.assertNotIn("reloadDocumentVerified", seal(gate.SAME_RUNTIME, env=prior))
 
+    def test_nightly_updates_require_the_same_installed_proof_from_0914(self):
+        fields = ("dashboardResetVerified", "componentOrderVerified", "reloadDocumentVerified", "legacyResponderCleanupVerified")
+        for tag in ("v0.9.14-beta.1", "v0.9.14-rc.1"):
+            env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG=tag)
+            for arch in ("amd64", "arm64"):
+                case = gate.SAME_RUNTIME if arch == "amd64" else gate.SAME_RUNTIME + "-arm64"
+                receipt = seal(case, env=env)
+                for field in fields:
+                    with self.subTest(tag=tag, arch=arch, field=field):
+                        self.assertIs(receipt[field], True)
+                        incomplete = {key: value for key, value in receipt.items() if key != field}
+                        with self.assertRaises(gate.Refused):
+                            gate.validate_receipt(incomplete, case)
+            public = seal(gate.SAME_RUNTIME_PUBLIC, env=env)
+            self.assertIs(public["reloadDocumentVerified"], True)
+            self.assertIs(public["legacyResponderCleanupVerified"], True)
+            self.assertNotIn("stableChannelVerified", public)
+        prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13-beta.1")
+        self.assertTrue(set(fields).isdisjoint(seal(gate.SAME_RUNTIME, env=prior)))
+
     def test_first_stable_update_requires_observed_responder_removal_on_both_architectures(self):
         env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
         for case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME + "-arm64", gate.SAME_RUNTIME_PUBLIC):

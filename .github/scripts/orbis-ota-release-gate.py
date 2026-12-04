@@ -99,23 +99,23 @@ def need(condition, message):
         raise Refused(message)
 
 
-def stable_at_least(tag, minimum):
-    return (isinstance(tag, str) and TAG.fullmatch(tag) is not None and "-" not in tag
-            and tuple(map(int, tag[1:].split("."))) >= minimum)
+def release_at_least(tag, minimum):
+    return (isinstance(tag, str) and TAG.fullmatch(tag) is not None
+            and tuple(map(int, tag[1:].partition("-")[0].split("."))) >= minimum)
 
 
 def requires_dashboard_reset(case, target_tag):
     return (case.removesuffix("-arm64") in (STABLE_FRESH, SAME_RUNTIME)
-            and stable_at_least(target_tag, DASHBOARD_RESET_MINIMUM))
+            and release_at_least(target_tag, DASHBOARD_RESET_MINIMUM))
 
 
 def requires_component_order(case, target_tag):
-    return case.removesuffix("-arm64") == SAME_RUNTIME and stable_at_least(target_tag, COMPONENT_ORDER_MINIMUM)
+    return case.removesuffix("-arm64") == SAME_RUNTIME and release_at_least(target_tag, COMPONENT_ORDER_MINIMUM)
 
 
 def requires_reload_document(case, target_tag):
     return (case.removesuffix("-arm64") in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC)
-            and stable_at_least(target_tag, RELOAD_DOCUMENT_MINIMUM))
+            and release_at_least(target_tag, RELOAD_DOCUMENT_MINIMUM))
 
 
 def requires_legacy_responder(case, source_tag, target_tag):
@@ -234,9 +234,9 @@ def validate_receipt(receipt, case):
     keys = {"schema", "case", "commit", "bridge", "target"}
     base_case = case.removesuffix("-arm64")
     same_runtime = base_case in (SAME_RUNTIME, SAME_RUNTIME_PUBLIC, STABLE_FRESH)
-    stable = isinstance(receipt, dict) and isinstance(receipt.get("target"), dict) and (
-        isinstance(receipt["target"].get("tag"), str) and "-" not in receipt["target"]["tag"]
-    )
+    target = receipt.get("target") if isinstance(receipt, dict) else None
+    target_tag = target.get("tag") if isinstance(target, dict) else None
+    stable = isinstance(target_tag, str) and "-" not in target_tag
     if base_case == SAME_RUNTIME_PUBLIC and stable:
         keys.add("stableChannelVerified")
         need(receipt.get("stableChannelVerified") is True, "The public receipt did not verify the Stable channel.")
@@ -244,23 +244,23 @@ def validate_receipt(receipt, case):
          "Stable qualification requires the Stable rehearsal set.")
     if same_runtime:
         keys.add("sourceCommit")
-    if base_case == STABLE_FRESH and stable and receipt["target"]["tag"] == "v0.9.4":
+    if base_case == STABLE_FRESH and target_tag == "v0.9.4":
         keys.add("frozenComposeOwnershipVerified")
         need(receipt.get("frozenComposeOwnershipVerified") is True,
              "The receipt did not verify frozen Compose ownership on the installed host.")
-    if stable and requires_dashboard_reset(case, receipt["target"]["tag"]):
+    if requires_dashboard_reset(case, target_tag):
         keys.add("dashboardResetVerified")
         need(receipt.get("dashboardResetVerified") is True,
              "The rehearsal receipt did not verify dashboard reset.")
-    if stable and requires_component_order(case, receipt["target"]["tag"]):
+    if requires_component_order(case, target_tag):
         keys.add("componentOrderVerified")
         need(receipt.get("componentOrderVerified") is True,
              "The rehearsal receipt did not verify the Sentinel and Core update order.")
-    if stable and requires_reload_document(case, receipt["target"]["tag"]):
+    if requires_reload_document(case, target_tag):
         keys.add("reloadDocumentVerified")
         need(receipt.get("reloadDocumentVerified") is True, "The rehearsal receipt did not verify update document reloads.")
         bridge = receipt.get("bridge")
-        if isinstance(bridge, dict) and requires_legacy_responder(case, bridge.get("tag"), receipt["target"]["tag"]):
+        if isinstance(bridge, dict) and requires_legacy_responder(case, bridge.get("tag"), target_tag):
             keys.add("legacyResponderCleanupVerified")
             need(receipt.get("legacyResponderCleanupVerified") is True,
                  "The rehearsal receipt did not verify temporary update responder cleanup.")
