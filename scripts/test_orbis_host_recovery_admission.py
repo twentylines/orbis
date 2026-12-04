@@ -3,7 +3,7 @@
 Optional ORBIS_RECOVERY_TEST_RUNTIME joins the genuine six-source Sentinel
 journal. This never substitutes fixture observations for installed qualification.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import copy
 import base64
 from dataclasses import dataclass
@@ -551,6 +551,40 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(retired.exists());self.assertIsNotNone(self.hold());self.assertFalse((self.namespace/P.INTENT).exists())
         self.assertEqual(self.apply(plan)['state'],'complete');self.assertIsNone(self.hold())
         self.assertEqual(len(set(calls)),1)
+
+
+class PreparedLocalTransportTests(unittest.TestCase):
+    def test_legacy_installation_reports_only_the_verified_loopback_transport(self):
+        root = Path('/fixture')
+        layout = SimpleNamespace(read=mock.Mock(return_value=None), review=mock.Mock(), prepare=mock.Mock())
+        service = SimpleNamespace(root=root, context='default',
+                                  HOST=SimpleNamespace(AUTHORITY=SimpleNamespace(LAYOUT=layout)))
+        expected_binding = [1, 2, 0, 0, 0o40700]
+        expected_identity = P.digest({'root': str(root), 'context': 'default', 'daemon': 'daemon-a',
+                                      'rootIdentity': expected_binding})
+        observed = SimpleNamespace(local_daemon=mock.Mock(return_value='daemon-a'), local_tls=mock.Mock(
+            side_effect=lambda *_: nullcontext({'ca': 'fixture CA', 'certificateSha256': 'a' * 64})))
+        with (mock.patch.object(P, 'OriginObservations', return_value=observed),
+              mock.patch.object(P, '_origin_identity', return_value=expected_binding),
+              mock.patch.object(P.ssl, 'create_default_context', return_value='fixture trust'),
+              mock.patch.object(P, '_origin_probe', return_value={'status': 503, 'cookies': [], 'location': None}) as probe):
+            self.assertEqual(P.prepared_local_transport(service), 'https://localhost:9443/sentinel/recovery/')
+            layout.review.assert_called_once_with(root, 'daemon-a', 'default')
+            observed.local_tls.assert_called_once_with(expected_identity, 'daemon-a')
+            probe.assert_called_once_with('127.0.0.1', 9443, host='localhost:9443', name='localhost',
+                                          context='fixture trust', path='/sentinel/recovery/', leaf_sha='a' * 64)
+            for failure in ({'status': 200}, {'cookies': ['unexpected']}, {'location': 'https://fixture.invalid/'}):
+                probe.return_value = {'status': 503, 'cookies': [], 'location': None} | failure
+                with self.assertRaisesRegex(ValueError, 'exact Root reconciliation'):
+                    P.prepared_local_transport(service)
+            layout.review.side_effect = ValueError('unsafe legacy layout')
+            with self.assertRaisesRegex(ValueError, 'unsafe legacy layout'):
+                P.prepared_local_transport(service)
+            layout.read.side_effect = ValueError('invalid existing layout')
+            with self.assertRaisesRegex(ValueError, 'invalid existing layout'):
+                P.prepared_local_transport(service)
+            self.assertEqual(probe.call_count, 4)
+        layout.prepare.assert_not_called()
 
 
 class QualificationTests(unittest.TestCase):

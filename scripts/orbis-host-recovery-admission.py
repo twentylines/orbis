@@ -2513,8 +2513,12 @@ def prepared_local_transport(service):
     observed = OriginObservations(service)
     daemon = observed.local_daemon()
     root, context = service.root, service.context
-    if service.HOST.AUTHORITY.LAYOUT.read(root, daemon, context) is None:
-        raise _origin_fail()
+    layout = service.HOST.AUTHORITY.LAYOUT
+    if layout.read(root, daemon, context) is None:
+        # An upgraded legacy install can have an approved TLS edge before
+        # its storage layout is adopted. Verify its paths without publishing
+        # a layout receipt or granting worker enrollment authority.
+        layout.review(root, daemon, context)
     installation = digest({'root': str(root), 'context': context, 'daemon': daemon, 'rootIdentity': _origin_identity(root)})
     origin = _origin(LOCAL_RECOVERY_ORIGIN)
     with observed.local_tls(installation, daemon) as held:
