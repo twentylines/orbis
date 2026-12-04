@@ -9,8 +9,9 @@ import {
   type FrameworkProjectionHost,
 } from '@runtipi/common/schemas/theme-framework-resolution';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { fetchFrameworkAsset } from './framework-assets';
 import { createFrameworkMeter, frameworkFontFamily } from './framework-layout-measure';
-import { frameworkAssetUrl, FrameworkLayoutView, type FrameworkLayoutBindings } from './framework-layout-view';
+import { FrameworkLayoutView, prepareFrameworkImage, type FrameworkLayoutBindings } from './framework-layout-view';
 import { applyFrameworkOverlayRegions, frameworkOverlayRegions } from './framework-overlay-placement';
 import { frameworkVariantTokens, type FrameworkShellPalette } from './framework-shell-palette';
 
@@ -71,8 +72,10 @@ function isVisibleImage(image: HTMLImageElement, viewport: HTMLElement) {
   return true;
 }
 
-function waitForImage(image: HTMLImageElement, signal: AbortSignal): Promise<void> {
+async function waitForImage(image: HTMLImageElement, signal: AbortSignal): Promise<void> {
   image.loading = 'eager';
+  await prepareFrameworkImage(image);
+  signal.throwIfAborted();
   if (typeof image.decode === 'function') return image.decode();
   if (image.complete) return image.naturalWidth ? Promise.resolve() : Promise.reject(new Error('Theme image unavailable.'));
   return new Promise((resolve, reject) => {
@@ -86,41 +89,38 @@ function useVerifiedFont(document: ThemeFrameworkDocument, family: string | unde
   const id = useId();
   const name = `OrbisFramework${id.replace(/[^a-zA-Z0-9]/g, '')}`;
   const [settled, setSettled] = useState<{ key: string; ready: boolean } | null>(null);
-  const key = `${document.id}@${document.version}/${family}`;
   const asset = document.assets.find((item) => item.kind === 'font' && item.id === family);
-  const url = asset ? frameworkAssetUrl(document, asset.id) : null;
+  const key = `${document.id}@${document.version}/${asset?.sha256}`;
 
   useEffect(() => {
-    if (!url) return;
-    let cancelled = false;
+    if (!asset) return;
     const fonts = window.document.fonts;
-    if (!fonts) {
+    if (!fonts || typeof FontFace !== 'function') {
       setSettled({ key, ready: false });
       return;
     }
+    const controller = new AbortController();
     let face: FontFace | undefined;
-    try {
-      face = new FontFace(name, `url("${url}")`);
-      void face
-        .load()
-        .then((loaded) => {
-          if (cancelled) return;
-          fonts.add(loaded);
-          setSettled({ key, ready: true });
-        })
-        .catch(() => {
-          if (!cancelled) setSettled({ key, ready: false });
-        });
-    } catch {
-      setSettled({ key, ready: false });
-    }
+    void fetchFrameworkAsset(document, asset, controller.signal)
+      .then(async (blob) => {
+        const bytes = await blob.arrayBuffer();
+        controller.signal.throwIfAborted();
+        face = new FontFace(name, bytes);
+        const loaded = await face.load();
+        if (controller.signal.aborted) return;
+        fonts.add(loaded);
+        setSettled({ key, ready: true });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSettled({ key, ready: false });
+      });
     return () => {
-      cancelled = true;
+      controller.abort();
       if (face) fonts.delete(face);
     };
-  }, [key, name, url]);
+  }, [asset, document, key, name]);
 
-  if (!url) return { ready: true, failed: false, name: undefined };
+  if (!asset) return { ready: true, failed: false, name: undefined };
   return { ready: settled?.key === key && settled.ready, failed: settled?.key === key && !settled.ready, name };
 }
 

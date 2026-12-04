@@ -17,7 +17,8 @@ import type {
   FrameworkRect,
 } from '@runtipi/common/schemas/theme-framework-resolution';
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { retainFrameworkImage } from './framework-assets';
 import { frameworkFontFamily, frameworkLineHeight } from './framework-layout-measure';
 import { frameworkVariantTokens } from './framework-shell-palette';
 import './framework-layout-view.css';
@@ -66,8 +67,9 @@ function bounds(rect: FrameworkRect): CSSProperties {
   return { left: rect.x, top: rect.y, width: rect.width, height: rect.height };
 }
 
-export function frameworkAssetUrl(document: ThemeFrameworkDocument, assetId: string) {
-  return `/api/theme-framework/installed/${encodeURIComponent(document.id)}/${encodeURIComponent(document.version)}/assets/${encodeURIComponent(assetId)}`;
+const imagePreparations = new WeakMap<HTMLImageElement, () => Promise<void>>();
+export async function prepareFrameworkImage(image: HTMLImageElement) {
+  await imagePreparations.get(image)?.();
 }
 
 function buildLayout(document: ThemeFrameworkDocument, projection: FrameworkProjection): Layer | null {
@@ -100,18 +102,53 @@ function buildLayout(document: ThemeFrameworkDocument, projection: FrameworkProj
 }
 
 function AssetImage({ asset, alt, model, icon = false }: { asset: FrameworkAsset; alt: string; model: FrameModel; icon?: boolean }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const { document, deferImages } = model;
+  const { onAssetError } = model.bindings;
+  useLayoutEffect(() => {
+    const image = ref.current;
+    if (!image) return;
+    const lease = retainFrameworkImage(document, asset);
+    let active = true;
+    const prepare = async () => {
+      const url = await lease.prepare();
+      if (active && image.src !== url) image.src = url;
+    };
+    imagePreparations.set(image, prepare);
+    const start = () => {
+      void prepare().catch(() => {
+        if (active) onAssetError();
+      });
+    };
+    const observer: IntersectionObserver | null =
+      deferImages && typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver((entries) => {
+            if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+            observer?.disconnect();
+            start();
+          })
+        : null;
+    if (observer) observer.observe(image);
+    else start();
+    return () => {
+      active = false;
+      observer?.disconnect();
+      imagePreparations.delete(image);
+      lease.release();
+    };
+  }, [asset, document, deferImages, onAssetError]);
   if (!('width' in asset)) return null;
   return (
     <img
+      ref={ref}
       className={icon ? 'framework-action-icon' : 'framework-layout-image'}
-      src={frameworkAssetUrl(model.document, asset.id)}
       alt={alt}
       width={asset.width}
       height={asset.height}
       data-framework-asset=""
       loading={model.deferImages ? 'lazy' : undefined}
       decoding="async"
-      onError={model.bindings.onAssetError}
+      onError={onAssetError}
     />
   );
 }
