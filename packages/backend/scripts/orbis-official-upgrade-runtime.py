@@ -2710,7 +2710,8 @@ def worker_failure_sites(supervision, operation):
     output = run(['/usr/bin/journalctl', '--no-pager', '--quiet', '--output=cat',
                   '--lines=100', '_SYSTEMD_UNIT=' + worker], timeout=5, code='worker-failure-journal-unavailable')
     bootstrap = str(supervision.operation_directory(STATE, operation) / 'bootstrap/scripts')
-    origins = (bootstrap, str(HOST))
+    selected = str(supervision.operation_directory(STATE, operation) / 'selection/scripts')
+    origins = (bootstrap, selected, str(HOST))
     files = {item.name for item in SCRIPTS.glob('orbis-*.py')}
     sites = []
     for origin in origins:
@@ -2720,6 +2721,134 @@ def worker_failure_sites(supervision, operation):
                      if match[1] in files]
         sites.extend(locations)
     return sites[-20:]
+
+
+def _worker_exit_result(operation, claim, supervision):
+    properties = ('InvocationID', 'ExecMainPID', 'ExecMainCode', 'ExecMainStatus', 'Result')
+    output = run(['/usr/bin/systemctl', 'show', supervision.unit_name(operation), '--no-pager',
+                  '--property=' + ','.join(properties)], timeout=4, code='worker-exit-unavailable')
+    pairs = [line.split('=', 1) for line in output.splitlines()]
+    require(len(pairs) == len(properties) and all(len(pair) == 2 for pair in pairs), 'worker-exit-incomplete')
+    fields = dict(pairs)
+    require(set(fields) == set(properties), 'worker-exit-incomplete')
+    invocation = fields['InvocationID']
+    pid_match = fields['ExecMainPID'] == str(claim['pid'])
+    if invocation == claim['invocationId'] and pid_match:
+        binding = 'invocation-and-pid'
+    elif not invocation and pid_match:
+        binding = 'pid-only'
+    else:
+        return {'binding': 'mismatch'}
+    result = fields['Result']
+    kind = {'1': 'exited', '2': 'signalled', '3': 'core-dumped'}.get(fields['ExecMainCode'], 'unverified')
+    evidence = {'binding': binding, 'result': result if result in (
+        'success', 'resources', 'protocol', 'timeout', 'exit-code', 'signal', 'core-dump',
+        'watchdog', 'start-limit-hit', 'oom-kill', 'exit-condition', 'dependency') else 'unverified', 'exitKind': kind}
+    status = fields['ExecMainStatus']
+    if kind != 'unverified' and re.fullmatch(r'[0-9]{1,3}', status) and int(status) <= 255:
+        evidence['exitStatus'] = int(status)
+    return evidence
+
+
+def _worker_durable_readback(operation, job, result):
+    """Observe bounded execution facts without taking the worker lock."""
+    evidence = result['otaWorkerReadback'] = {'claim': 'unverified', 'quiescence': 'unverified'}
+    launcher, supervision = load('orbis-host-upgrade-launcher'), load('orbis-host-upgrade-supervision')
+    root = supervision.operation_directory(STATE, operation)
+    request = job['worker']['requestSha256']
+    claim = launcher.decoded(launcher.read_file(root / 'claim.json', 16384))
+    require(set(claim) == {'schema', 'requestSha256', 'unit', 'unitSha256', 'pid', 'bootId', 'startTime',
+                          'invocationId'} and claim['schema'] == 'orbis.host-upgrade-claim.v1'
+            and claim['requestSha256'] == request and re.fullmatch('[a-f0-9]{64}', request)
+            and claim['unit'] == job['worker']['unit'] == supervision.unit_name(operation)
+            and claim['unitSha256'] == sha(supervision.unit_body(STATE, operation))
+            and type(claim['pid']) is int and 1 < claim['pid'] < 2**31
+            and supervision.INVOCATION.fullmatch(claim['invocationId']),
+            'worker-exit-unbound-claim')
+    evidence['claim'] = 'matched'
+    try:
+        evidence['exit'] = _worker_exit_result(operation, claim, supervision)
+    except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
+        evidence['exit'] = {'binding': 'unavailable'}
+    frame = {key: claim[key] for key in ('unit', 'unitSha256', 'pid', 'bootId', 'startTime', 'invocationId')}
+    try:
+        observed = supervision.observe_quiescence(launcher.Files(), STATE, operation, frame)
+        if observed['quiescent'] is True:
+            evidence['quiescence'] = 'verified'
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        pass
+    try:
+        receipt = launcher.decoded(launcher.read_file(root / 'component-progress.json', 16384))
+        require(set(receipt) == {'schema', 'requestSha256', 'progress'}
+                and receipt['schema'] == 'orbis.component-upgrade-progress.v1'
+                and receipt['requestSha256'] == request, 'worker-progress-unbound')
+        progress = load('orbis-host-sentinel-observer').validate_progress(receipt['progress'])['job']
+        require(progress['id'] == operation and progress['targetTag'] == job['targetTag'], 'worker-progress-unbound')
+        evidence['lastProgress'] = {key: progress[key] for key in ('state', 'phase')}
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        evidence['lastProgress'] = 'unverified'
+    try:
+        with launcher.directory(root / 'component-journal') as directory:
+            evidence['componentJournal'] = 'nonempty' if os.listdir(directory) else 'empty'
+    except (OSError, ValueError, RuntimeError):
+        evidence['componentJournal'] = 'unverified'
+
+
+def _worker_toolkit_readback(operation, expected_target, result):
+    """Classify just the two known toolkit pins and protected script transcripts."""
+    result['otaWorkerToolkit'] = 'unverified'
+    launcher = load('orbis-host-upgrade-launcher')
+    root = STATE / 'component-upgrades' / operation
+    target = launcher.decoded(launcher.read_file(root / 'target-set.json'))
+    require((target['core']['commit'], target['core']['digest']) == expected_target[1:3]
+            and target['selectionDirectory'] == str(root / 'selection'), 'worker-toolkit-unbound')
+    name = 'orbis-sentinel-install.py'
+    source = launcher.read_file(root / 'selection/scripts' / name, 1024 * 1024)
+    require(sha(source) == target['host']['inventory'][name], 'worker-toolkit-unbound')
+    assignments = [node.value for node in ast.parse(source).body if isinstance(node, ast.Assign)
+                   and any(isinstance(item, ast.Name) and item.id == 'TOOLKIT' for item in node.targets)]
+    require(len(assignments) == 1, 'worker-toolkit-missing-pins')
+    pins = ast.literal_eval(assignments[0])
+    names = ('activate_release.py', 'stage_release.py')
+    for name in names:
+        size, fingerprint = pins[name]
+        require(type(size) is int and 0 < size < 128 * 1024 and re.fullmatch(r'[a-f0-9]{64}', fingerprint),
+                'worker-toolkit-invalid-pin')
+    with launcher.directory(root) as directory:
+        prepared = sorted(name for name in os.listdir(directory) if re.fullmatch(r'sentinel-install-[a-f0-9]{32}', name))
+    require(len(prepared) <= 8, 'worker-toolkit-too-many-attempts')
+    observations = []
+    for folder in prepared:
+        attempt = {}
+        for name in names:
+            try:
+                body = launcher.read_file(root / folder / 'toolkit' / name, 128 * 1024)
+            except FileNotFoundError:
+                attempt[name] = 'missing'
+            else:
+                if not body:
+                    attempt[name] = 'empty'
+                else:
+                    attempt[name] = 'matches-target-pin' if pins[name] == (len(body), sha(body)) else 'target-pin-mismatch'
+        with launcher.directory(root / folder) as directory:
+            present = set(os.listdir(directory))
+        # A transcript pair means the command returned, not that it passed.
+        require(len(present) <= 128, 'worker-toolkit-too-many-transcripts')
+        commands = ('download-activate-release', 'download-stage-release', 'verify-package',
+                    'activate-sentinel', 'restore-sentinel')
+        attempt['transcriptPairs'] = [name for name in commands if {name + '.stdout', name + '.stderr'} <= present]
+        nested = sorted((entry, match[1]) for entry in present
+                        if (match := re.fullmatch(r'observer-(spec|observe|prepare|enroll|return|reconcile)-[a-f0-9]{32}', entry)))
+        require(len(nested) <= 16, 'worker-toolkit-too-many-observer-attempts')
+        returned = set()
+        for entry, action in nested:
+            with launcher.directory(root / folder / entry) as directory:
+                children = set(os.listdir(directory))
+            if {'observer-' + action + '.stdout', 'observer-' + action + '.stderr'} <= children:
+                returned.add('observer-' + action)
+        attempt['transcriptPairs'].extend(sorted(returned))
+        observations.append(attempt)
+    result['otaWorkerToolkit'] = observations
 
 
 def readback_update_worker(operation, result):
@@ -2810,6 +2939,11 @@ def failure_readback(environment, result):
         )
         if inspect_worker and job.get('worker'):
             readback_update_worker(operation, result)
+            for observe, data in ((_worker_durable_readback, job), (_worker_toolkit_readback, target)):
+                try:
+                    observe(operation, data, result)
+                except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+                    pass
         update = service.UPDATE
         snapshot = Path('/var/lib/orbis/snapshots') / f'orbis-{target[0]}-{operation}'
         journal = service.read_private(update.journal_path(snapshot))
