@@ -61,6 +61,9 @@ jobs:
       - name: Verify controller bootstrap probe bundle
         run: bun packages/backend/scripts/build-controller-bootstrap-profile.ts --check
 
+      - name: Check production dependency advisories
+        run: bun audit --production --audit-level high
+
       - name: Install theme media decoders
         run: |
           sudo apt-get update
