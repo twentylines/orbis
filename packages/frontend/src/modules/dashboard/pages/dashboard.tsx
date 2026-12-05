@@ -92,7 +92,6 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     (next: boolean) => {
       captureEditorLayout();
       setEditing(next);
-      window.dispatchEvent(new CustomEvent(workspaceEditingEvent, { detail: next }));
     },
     [captureEditorLayout],
   );
@@ -214,12 +213,13 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     editing,
   );
   const layout = workspace.layout ?? defaultWorkspaceLayout;
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    if (!editing) return;
+    window.dispatchEvent(new CustomEvent(workspaceEditingEvent, { detail: true }));
+    return () => {
       window.dispatchEvent(new CustomEvent(workspaceEditingEvent, { detail: false }));
-    },
-    [],
-  );
+    };
+  }, [editing]);
   useEffect(() => {
     if (!saveRequested) return;
     if (syncState === 'saved' || syncState === 'local') {

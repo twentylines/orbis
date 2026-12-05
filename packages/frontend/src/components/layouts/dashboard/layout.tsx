@@ -46,7 +46,7 @@ import { HostBatteryIndicator } from '@/desktop/host-battery';
 import { TailscaleAccessControl } from '@/desktop/tailscale-access';
 import { IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { Link, useLocation, useMatches, useNavigation, useNavigate } from 'react-router';
 import '@/desktop/category-styles.css';
 import './layout.css';
@@ -241,6 +241,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
       ? navigation.find((item) => pendingPath === item.path || pendingPath.startsWith(`${item.path}/`))
       : undefined;
   const dockSection = current;
+  const isHome = current?.path === '/dashboard';
   const isTool = current && current.path !== '/dashboard';
   const sectionLabel = current?.label ?? 'Application';
   const routeContent = <DesktopRouteContent label={sectionLabel}>{children}</DesktopRouteContent>;
@@ -328,9 +329,12 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                       ) : null}
                       {routeContent}
                     </RouteSurface>
-                  ) : (
+                  ) : isHome ? null : (
                     <div className="desktop-view desktop-view-home">{routeContent}</div>
                   )}
+                  <RetainedHome active={isHome} sessionEpoch={sessionEpoch}>
+                    {isHome ? children : null}
+                  </RetainedHome>
                 </main>
               }
               navigation={
@@ -462,6 +466,33 @@ function RestartUpdateCover() {
     );
   }
   return null;
+}
+
+function RetainedHome({ active, children, sessionEpoch }: PropsWithChildren<{ active: boolean; sessionEpoch: object }>) {
+  const [home, setHome] = useState<{ epoch: object; content: ReactNode } | null>(null);
+
+  useLayoutEffect(() => {
+    setHome((previous) => {
+      if (active && children) {
+        if (previous?.epoch === sessionEpoch && previous.content === children) return previous;
+        return { epoch: sessionEpoch, content: children };
+      }
+      return previous?.epoch === sessionEpoch ? previous : null;
+    });
+  }, [active, children, sessionEpoch]);
+
+  if (home && home.epoch !== sessionEpoch) return null;
+  if (!active && !home) return null;
+
+  // Keep loaded image elements in Home while React detaches its effects.
+  // Only the active Home surface should take part in startup and route motion.
+  return (
+    <Activity mode={active ? 'visible' : 'hidden'}>
+      <div className={active ? 'desktop-view desktop-view-home' : 'desktop-view'}>
+        <DesktopRouteContent label="Workspace">{active ? children : home?.content}</DesktopRouteContent>
+      </div>
+    </Activity>
+  );
 }
 
 function DesktopRouteContent({ children, label }: PropsWithChildren<{ label: string }>) {

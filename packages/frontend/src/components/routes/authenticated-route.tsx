@@ -5,7 +5,7 @@ import { GuestDashboard } from '@/modules/dashboard/pages/guest-dashboard';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Suspense } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
-import { Navigate, Outlet, useLocation } from 'react-router';
+import { Navigate, useLocation, useOutlet } from 'react-router';
 import { ErrorPage } from '../error/error-page';
 import { DashboardLayout, DashboardLayoutSuspense } from '../layouts/dashboard/layout';
 import { SSEProvider } from '../providers/sse/sse-provider';
@@ -16,6 +16,7 @@ import { authenticatedSessionId } from '@/components/startup/auth-session-naviga
 export default () => {
   const { isLoggedIn, isGuestDashboardEnabled } = useUserContext();
   const { pathname, search, hash } = useLocation();
+  const outlet = useOutlet();
 
   if (!isLoggedIn && !isGuestDashboardEnabled) {
     const target = safeReturnTo(pathname + search + hash);
@@ -52,9 +53,7 @@ export default () => {
                 <ReceiverRequestProvider>
                   <SSEProvider>
                     <Suspense fallback={<DashboardLayout />}>
-                      <DashboardLayout>
-                        <Outlet />
-                      </DashboardLayout>
+                      <DashboardLayout>{outlet}</DashboardLayout>
                     </Suspense>
                   </SSEProvider>
                 </ReceiverRequestProvider>
