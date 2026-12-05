@@ -749,6 +749,9 @@ def paired_origin_snapshot(runtime, origin):
     sources = [[mount['Source'] for mount in item['mounts'] if mount.get('Type') == 'bind'
                 and mount.get('Destination') == '/app-data' and mount.get('RW') is True] for item in (current, prior)]
     runtime.require(len(sources[0]) == 1 and sources[0] == sources[1] and Path(sources[0][0]).is_absolute(), refuse)
+    # Docker inspect can enumerate the same mount table in a different order.
+    for item in (current, prior):
+        item['mounts'].sort(key=lambda mount: json.dumps(mount, sort_keys=True))
     return current, prior
 
 
@@ -770,7 +773,14 @@ def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
     token = secrets.token_hex(12)
     with catalogue_fixture(runtime, APP, image, image, token) as (worktree, bare, revisions):
         seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token, retained=retained)
-    runtime.require(paired_origin_snapshot(runtime, origin) == retained, 'paired-store-origin-retention-changed')
+    observed = paired_origin_snapshot(runtime, origin)
+    if observed != retained:
+        changed = {
+            role: sorted(field for field in before.keys() | after.keys()
+                         if field not in before or field not in after or before[field] != after[field])
+            for role, before, after in zip(('active', 'prior'), retained, observed)
+        }
+        raise runtime.Refused('paired-store-origin-retention-changed', pairedStoreOriginChangedFields=changed)
     runtime.build(cookie, target)
 
 

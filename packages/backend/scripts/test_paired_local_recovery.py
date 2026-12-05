@@ -54,7 +54,7 @@ class PairedStoreTests(unittest.TestCase):
         self.origin = {'operationId': 'a' * 64, 'mainId': 'b' * 64, 'priorId': 'c' * 64}
         self.target = ('v0.9.16-beta.1', 'd' * 40, 'sha256:' + 'e' * 64, 'v4.14.0', '234/1')
         work = Path('/fixture')
-        self.runtime = SimpleNamespace(require=require, REPO='twentylines/orbis', IMAGE='ghcr.io/twentylines/orbis',
+        self.runtime = SimpleNamespace(require=require, Refused=Refused, REPO='twentylines/orbis', IMAGE='ghcr.io/twentylines/orbis',
                                        ROOT=work / 'server', WORK=work, DOCKER=['docker'], build=Mock(), run=Mock())
         self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
                             'GITHUB_REPOSITORY': self.runtime.REPO, 'DRAFT_UPGRADE_CASE': paired.CASE,
@@ -70,15 +70,16 @@ class PairedStoreTests(unittest.TestCase):
                       'running': False, 'status': 'exited', 'pid': 0, 'finishedAt': 'finish',
                       'policy': {'Name': 'no', 'MaximumRetryCount': 0}}
 
-    def snapshot(self, prior=None):
-        return '\n'.join(map(json.dumps, (self.current, self.prior if prior is None else prior)))
+    def snapshot(self, prior=None, current=None):
+        return '\n'.join(map(json.dumps, (self.current if current is None else current,
+                                          self.prior if prior is None else prior)))
 
-    def exercise(self, changed=None):
+    def exercise(self, prior=None, current=None):
         @contextmanager
         def fixture(*args):
             yield 'worktree', 'bare', (1, 2)
 
-        self.runtime.run.side_effect = [self.snapshot(), self.snapshot(changed)]
+        self.runtime.run.side_effect = [self.snapshot(), self.snapshot(prior, current)]
         with (patch.dict(os.environ, self.environment, clear=True),
               patch.object(store, 'catalogue_fixture', side_effect=fixture) as catalogue,
               patch.object(store, 'seed_and_update') as seed):
@@ -97,12 +98,29 @@ class PairedStoreTests(unittest.TestCase):
                          [[self.origin['mainId'], self.origin['priorId']]] * 2)
 
     def test_refuses_changed_or_automatically_restarted_predecessor(self):
-        with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-changed$'):
+        with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-changed$') as changed:
             self.exercise({**self.prior, 'finishedAt': 'later'})
+        self.assertEqual(changed.exception.evidence, {'pairedStoreOriginChangedFields': {'active': [], 'prior': ['finishedAt']}})
         self.runtime.run.side_effect = None
         self.runtime.run.return_value = self.snapshot({**self.prior, 'policy': {'Name': 'always', 'MaximumRetryCount': 0}})
         with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-refused$'):
             store.paired_origin_snapshot(self.runtime, self.origin)
+
+    def test_same_origin_mounts_can_be_reported_in_either_order(self):
+        mount = {'Type': 'bind', 'Source': '/fixture/socket', 'Destination': '/run/example', 'RW': False}
+        mounts = [*self.current['mounts'], mount]
+        self.current['mounts'] = self.prior['mounts'] = mounts
+        self.exercise({**self.prior, 'mounts': mounts[::-1]}, {**self.current, 'mounts': mounts[::-1]})
+
+    def test_refuses_changed_origin_mount_fields_and_multiplicity(self):
+        mount = {'Type': 'bind', 'Source': '/fixture/socket', 'Destination': '/run/example', 'RW': False}
+        app_bind, = self.current['mounts']
+        self.prior['mounts'] = [app_bind, mount]
+        for changed_mounts in ([app_bind, {**mount, 'RW': True}], [app_bind, mount, mount], [app_bind]):
+            with self.subTest(mounts=changed_mounts):
+                with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-changed$') as changed:
+                    self.exercise({**self.prior, 'mounts': changed_mounts})
+                self.assertEqual(changed.exception.evidence, {'pairedStoreOriginChangedFields': {'active': [], 'prior': ['mounts']}})
 
     def test_refuses_unstaged_or_wrong_publisher_before_store(self):
         for environment, result in (({**self.environment, 'DRAFT_STAGED_TARGET': 'false'}, self.result),
