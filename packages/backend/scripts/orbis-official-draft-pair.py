@@ -22,9 +22,12 @@ LOCAL_RECOVERY_PAIRED = 'local-recovery-paired-install'
 DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 INSTALLED_STATUS_CASES = ('installed-source-selection-status', 'installed-target-custody-status')
-STATUS_SOURCE = ('v0.9.14-beta.1', '47451475378', '8cc206217c0747af9371c06cac0d08dbaf856873')
+STATUS_SOURCE_SENTINEL_RUNS = {
+    ('v0.9.14-beta.1', '47451475378', '8cc206217c0747af9371c06cac0d08dbaf856873'): '47445835977',
+    ('v0.9.14-beta.1', '47462157261', 'f4dd2d0d01c9c24b43bd10b4de21eef2a56d782a'): '47461134519',
+    ('v0.9.14-beta.1', '47467401959', 'c51bbdef3e2d05bf8dbb3df9cdb2ad36795e8842'): '47462954071',
+}
 STATUS_TARGET = ('v0.9.13', '46532154243', 'ef584121caf955d8efc83e6053bf9579c2bcb269')
-STATUS_SENTINEL_RUN = '47445835977'
 STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED, NIGHTLY_FRESH_RESTORE,
                 *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,
@@ -39,10 +42,11 @@ def selection(environment):
     bridge_run, target_run = (environment.get(f'DRAFT_{role}_RUN', '') for role in ('BRIDGE', 'TARGET'))
     case = environment.get('DRAFT_UPGRADE_CASE')
     staged = environment.get('DRAFT_STAGED_TARGET', 'false')
-    if case in INSTALLED_STATUS_CASES and (
-            (bridge_tag, bridge_run, commit) != STATUS_SOURCE or (target_tag, target_run) != STATUS_TARGET[:2]
-            or staged != 'false' or environment.get('DRAFT_SENTINEL_PACKAGE_RUN') != STATUS_SENTINEL_RUN):
-        raise ValueError('installed-status-publisher-scope-refused')
+    if case in INSTALLED_STATUS_CASES:
+        sentinel_run = STATUS_SOURCE_SENTINEL_RUNS.get((bridge_tag, bridge_run, commit))
+        if (sentinel_run is None or (target_tag, target_run) != STATUS_TARGET[:2]
+                or staged != 'false' or environment.get('DRAFT_SENTINEL_PACKAGE_RUN') != sentinel_run):
+            raise ValueError('installed-status-publisher-scope-refused')
     same_runtime = case in SAME_RUNTIME_CASES
     tag_pattern = r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-(?:beta|rc)\.[0-9]{1,8})?'
     if not (re.fullmatch(r'[a-f0-9]{40}', harness) and re.fullmatch(r'[a-f0-9]{40}', commit)
