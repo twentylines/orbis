@@ -2203,6 +2203,20 @@ services:
         self.assertEqual(web, {})
         return tcp
 
+    def test_guided_udp_definition_explains_linux_tun_and_verification(self):
+        guidance = TAILSCALE.tailscale_setup_guidance({
+            "dashboardUrl": "https://" + HOST,
+            "pendingUdpServices": [{"app": self.urn, "service": "svc:fixture-udp", "ports": [self.public], "action": "define"}],
+        })
+        self.assertIn(f"{self.urn} (svc:fixture-udp) on udp:{self.public}", guidance)
+        self.assertIn("Linux TUN", guidance)
+        self.assertIn("pre-approve this tagged host", guidance)
+        self.assertIn("limit access to the intended peers", guidance)
+        self.assertIn("UDP routes stay unavailable until Orbis verifies the listed ports and the host firewall", guidance)
+        self.assertIn("https://tailscale.com/docs/features/tailscale-services#layer-3-endpoints-network-layer", guidance)
+        self.assertNotIn("Create a UDP-only service", guidance)
+        self.assertNotIn("tailscale serve", guidance)
+
     def test_udp_service_requires_exact_ports_private_approval_and_a_guarded_host_route(self):
         host = TAILSCALE.native_udp_alias(self.node, self.urn)
         service = "svc:" + host.partition(".")[0]

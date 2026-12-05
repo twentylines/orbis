@@ -4784,7 +4784,7 @@ def tailscale_setup_guidance(status):
         if pending_udp:
             output.append("Review these private UDP services in Tailscale Admin → Services.")
             guidance = {
-                "define": "Create a UDP-only service with the listed ports, restrict peer access and pre-approve this host in the tailnet policy.",
+                "define": "UDP requires a Linux TUN Service host. In your tailnet policy, pre-approve this tagged host and limit access to the intended peers.",
                 "review-approval": "Verify the exact UDP ports, the service IPs and the host's service auto-approval in your tailnet policy.",
                 "prepare-guard": "Check that nftables is installed and tailscaled is active. Review the host firewall and rerun Orbis setup.",
                 "review-existing": "Review the existing service and its host advertisement before changing it.",
@@ -4793,7 +4793,8 @@ def tailscale_setup_guidance(status):
                 ports = ", ".join(f"udp:{port}" for port in item["ports"])
                 output.append(f"  {item['app']} ({item['service']}) on {ports}")
                 output.append("    " + guidance[item["action"]])
-            output.append("See https://tailscale.com/docs/features/tailscale-services#set-up-automatic-approval")
+            output.append("UDP routes stay unavailable until Orbis verifies the listed ports and the host firewall.")
+            output.append("See https://tailscale.com/docs/features/tailscale-services#layer-3-endpoints-network-layer")
         return "\n".join(output)
     message = {
         "not-installed": f"Install the native Linux Tailscale package, then join your tailnet on this host: {INSTALL_HELP}",
