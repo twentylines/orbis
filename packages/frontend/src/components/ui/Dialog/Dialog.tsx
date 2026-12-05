@@ -200,8 +200,7 @@ const DialogContent = ({
           const menuTriggerId = active?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
           const menuTrigger = menuTriggerId ? document.getElementById(menuTriggerId) : null;
           opener.current = menuTrigger ?? active;
-          focusFallback.current =
-            (presentation === 'anchored' ? restoreFocusTo?.current : opener.current)?.closest<HTMLElement>('[data-dialog-focus-fallback]') ?? null;
+          focusFallback.current = (restoreFocusTo?.current ?? opener.current)?.closest<HTMLElement>('[data-dialog-focus-fallback]') ?? null;
           onOpenAutoFocus?.(event);
           if (!event.defaultPrevented) {
             event.preventDefault();
@@ -222,10 +221,7 @@ const DialogContent = ({
                 !element.matches(':disabled,[aria-disabled="true"]') &&
                 element.getClientRects().length,
             );
-          const candidates =
-            presentation === 'anchored'
-              ? [restoreFocusTo?.current, opener.current, focusFallback.current]
-              : [opener.current, restoreFocusTo?.current, focusFallback.current];
+          const candidates = [restoreFocusTo?.current, opener.current, focusFallback.current];
           const target =
             candidates.find(available) ??
             [
