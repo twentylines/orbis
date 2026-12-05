@@ -137,6 +137,8 @@ _WORKER_TRACE = r"""
 import hashlib
 import os
 from pathlib import Path
+import errno
+import resource
 import stat
 import sys
 import types
@@ -169,14 +171,18 @@ kinds = {'FileNotFoundError': 'missing', 'PermissionError': 'permission', 'OSErr
 def observe(frame, event, value):
     global failure
     if event == 'exception':
-        kind, _, tb = value
+        kind, error, tb = value
+        limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        resource_status = []
+        if isinstance(error, OSError) and error.errno in (errno.EMFILE, errno.ENFILE) and 1 <= limit <= 10000000:
+            resource_status = [f'{errno.errorcode[error.errno]}:{limit}']
         sites = []
         while tb:
             stem = Path(tb.tb_frame.f_code.co_filename).stem
             if stem in approved and 0 < tb.tb_lineno <= 9999:
                 sites.append(f'{stem}:{tb.tb_lineno}')
             tb = tb.tb_next
-        failure = (kinds.get(kind.__name__, 'other'), sites[-3:])
+        failure = (kinds.get(kind.__name__, 'other'), sites[:1] + sites[-3:] if len(sites) > 3 else sites, resource_status)
     return observe
 
 def trace(frame, event, value):
@@ -196,7 +202,7 @@ try:
 finally:
     sys.settrace(None)
     if failure and failure[1]:
-        sys.stderr.write(prefix + ' '.join((failure[0], *failure[1])) + '\n')
+        sys.stderr.write(prefix + ' '.join((failure[0], *failure[2], *failure[1])) + '\n')
 """
 _CACHE_READER_MODULES = {
     'core_staged_publisher.py': 'c8747b7474020d7de9238ff530da5b633766cb34c05fdbb39ffa2ed84faa648e',
@@ -830,12 +836,16 @@ def _component_review(runtime, command, result, *, handler, modules, state_key, 
             kind, *sites = line[len(_WORKER_TRACE_PREFIX):].decode('ascii').split()
         except (UnicodeDecodeError, ValueError):
             return
-        if kind == 'entry-refused' and not sites:
+        resource_failure = {}
+        if sites and re.fullmatch(r'(EMFILE|ENFILE):[1-9][0-9]{0,7}', sites[0]):
+            error_name, _, soft_limit = sites.pop(0).partition(':')
+            resource_failure = {'resourceError': error_name, 'descriptorSoftLimit': int(soft_limit)}
+        if kind == 'entry-refused' and not sites and not resource_failure:
             observations.append({'kind': kind})
-        elif kind in _ORIGIN_SITE_KINDS and 1 <= len(sites) <= 3 and all(
+        elif kind in _ORIGIN_SITE_KINDS and 1 <= len(sites) <= 4 and all(
                 site.partition(':')[0] in modules
                 and re.fullmatch(r'[1-9][0-9]{0,3}', site.partition(':')[2]) for site in sites):
-            observations.append({'kind': kind, 'sites': sites})
+            observations.append({'kind': kind, 'sites': sites, **resource_failure})
 
     reply, outcome = _review_process(runtime, diagnostic, timeout=120, observe_stderr=observe)
     result[state_key] = {'outcome': outcome}

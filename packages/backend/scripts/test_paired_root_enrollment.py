@@ -625,6 +625,23 @@ print('{"phase":"awaits-v1-approval","planSha256":"fixture"}')
 
 
 class ReviewDiagnosticTests(unittest.TestCase):
+    def test_listener_trace_records_only_the_allowed_resource_error_and_source_sites(self):
+        result = {}
+
+        def refused(runtime, command, *, timeout, observe_stderr):
+            self.assertEqual(timeout, 120)
+            observe_stderr(b'paired-worker-review-site os EMFILE:1024 recovery_listener_install:631 writer_journal:66')
+            return None, 'unclassified-exit'
+
+        with (patch.object(root, '_review_process', side_effect=refused),
+              self.assertRaisesRegex(Refused, '^listener-refused$')):
+            root._component_review(SimpleNamespace(require=require), root.SENTINEL, result,
+                                   handler='_run_listener_install', modules={'recovery_listener_install', 'writer_journal'},
+                                   state_key='listener', failure='listener-refused')
+        self.assertEqual(result, {'listener': {'outcome': 'unclassified-exit', 'kind': 'os',
+                         'resourceError': 'EMFILE', 'descriptorSoftLimit': 1024,
+                         'sites': ['recovery_listener_install:631', 'writer_journal:66']}})
+
     def test_allowlisted_diagnostics_recognize_fixed_messages_only(self):
         output = root._ReviewOutput()
         output.stderr(b'orbis-sentinel: error: Invalid staged Host source')
