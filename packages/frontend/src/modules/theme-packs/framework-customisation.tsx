@@ -193,6 +193,9 @@ function PreferencesForm({
     },
   });
 
+  const applyDisabled =
+    isApplied || dirty || mutation.isPending || framework.refreshing || Boolean(framework.problem) || framework.appearance?.revision == null;
+
   function edit(key: string, value: FrameworkSettingValue) {
     setStatus('');
     setDraft((current) => [...current.filter((item) => item.key !== key), { key, value }]);
@@ -310,10 +313,10 @@ function PreferencesForm({
           <Button
             type="button"
             loading={framework.pending}
-            disabled={isApplied || dirty || mutation.isPending || Boolean(framework.problem) || framework.appearance?.revision == null}
+            disabled={applyDisabled}
             onClick={() => {
               const expectedRevision = framework.appearance?.revision;
-              if (expectedRevision == null || dirty) return;
+              if (expectedRevision == null || applyDisabled) return;
               setApplyError('');
               void framework.change({ expectedRevision, selection: { kind: 'framework', theme } }).then(
                 (appearance) => {

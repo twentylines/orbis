@@ -2028,6 +2028,60 @@ class NativeTCPTests(unittest.TestCase):
                 owned[0] = self.urn, {**app, **unsafe}
                 self.assertEqual(read(), {})
 
+    def test_stock_dns_app_qualifies_literal_tcp_and_udp_with_a_configurable_interface(self):
+        manifest = """services:
+  dns:
+    image: dns-fixture
+    ports:
+      - ${NETWORK_INTERFACE:-0.0.0.0}:53:53/tcp
+      - ${NETWORK_INTERFACE:-0.0.0.0}:53:53/udp
+      - ${NETWORK_INTERFACE:-0.0.0.0}:853:853/tcp
+      - ${NETWORK_INTERFACE:-0.0.0.0}:853:853/udp
+      - ${NETWORK_INTERFACE:-0.0.0.0}:${DNS_PORT}:5353/udp
+      - ${OTHER_INTERFACE:-0.0.0.0}:5354:5354/udp
+    x-runtipi:
+      internal_port: 80
+      is_main: true
+x-runtipi:
+  schema_version: 2
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            package = root / "apps" / "store" / "broker"
+            package.mkdir(parents=True)
+            (package / "config.json").write_text('{"available":true,"port":8104}')
+            (package / "docker-compose.yml").write_text(manifest)
+            bridge = {TAILSCALE.MAIN_BRIDGE: {"NetworkID": self.network, "IPAddress": "172.18.0.4"}}
+            core = {"app_root": str(root / "apps"), "networks": bridge}
+            bindings = {
+                "53/tcp": [{"HostPort": "53", "HostIp": "0.0.0.0"}],
+                "53/udp": [{"HostPort": "53", "HostIp": "127.0.0.1"}],
+                "853/tcp": [{"HostPort": "953", "HostIp": "0.0.0.0"}],
+                "5353/udp": [{"HostPort": "5353", "HostIp": "0.0.0.0"}],
+                "5354/udp": [{"HostPort": "5354", "HostIp": "0.0.0.0"}],
+            }
+            app = {
+                "id": self.owned_id, "pid": 321, "sandbox": "/run/docker/netns/abcdef012345",
+                "mode": TAILSCALE.MAIN_BRIDGE, "labels": {"com.docker.compose.service": "dns"},
+                "networks": bridge, "ports": bindings,
+            }
+            with (patch.object(TAILSCALE.os, "pidfd_open", create=True),
+                  patch.object(TAILSCALE, "docker_read", return_value=b'"unix:///run/docker.sock"'),
+                  patch.object(TAILSCALE, "owned_app_containers", return_value=(core, [(self.urn, app)])),
+                  patch.object(TAILSCALE, "docker_nat_bridge", return_value=True)):
+                for transport in ("tcp", "udp"):
+                    with self.subTest(transport=transport):
+                        rows = TAILSCALE.namespace_app_publishers(root, "default", daemon=lambda: True,
+                                                                 transport=transport)
+                        self.assertEqual(set(rows), {(self.urn, 53)})
+                        self.assertEqual(rows[self.urn, 53].target, 53)
+                        self.assertTrue(rows[self.urn, 53].mixed_web)
+                app["labels"]["traefik.http.routers.broker.middlewares"] = "runtipi@file"
+                self.assertEqual(TAILSCALE.namespace_app_publishers(root, "default", daemon=lambda: True), {})
+                self.assertEqual(TAILSCALE.namespace_app_publishers(root, "default", daemon=lambda: True,
+                                                                   transport="udp"), {})
+        self.assertEqual(TAILSCALE.yaml_app_port_declarations(manifest), set())
+
     def test_mixed_app_keeps_https_and_qualifies_only_separate_published_tcp(self):
         manifest = """x-runtipi:
   schema_version: 2

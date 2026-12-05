@@ -2257,8 +2257,13 @@ def web_protocol_hint(value):
 
 def literal_app_port_pair(declaration, *, namespace=False, mixed_web=False, transport="tcp"):
     if isinstance(declaration, str):
-        match = re.fullmatch(r"(?:([0-9.]+|\[[0-9A-Fa-f:]+\]):)?([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(?:/(tcp|udp))?",
-                             declaration)
+        # Stock DNS apps can configure the bind interface, but their ports are literal.
+        # Namespace inventory below still requires the matching live Docker publication.
+        match = re.fullmatch(
+            r"(?:([0-9.]+|\[[0-9A-Fa-f:]+\]|\$\{NETWORK_INTERFACE:-0\.0\.0\.0\}):)?"
+            r"([1-9][0-9]{0,4}):([1-9][0-9]{0,4})(?:/(tcp|udp))?",
+            declaration,
+        )
         if not match or (match[4] or "tcp") != transport:
             return None
         address, published, target = match.groups()[:3]
@@ -2272,7 +2277,8 @@ def literal_app_port_pair(declaration, *, namespace=False, mixed_web=False, tran
     else:
         return None
     if address != "127.0.0.1" and not (namespace and isinstance(address, str)
-                                       and (address in ("0.0.0.0", "::", "::1") or app_bridge_address(address))):
+                                       and (address in ("0.0.0.0", "::", "::1", "${NETWORK_INTERFACE:-0.0.0.0}")
+                                            or app_bridge_address(address))):
         return None
     port, container = metadata_port(published), metadata_port(target)
     return (port, container) if port and container else None

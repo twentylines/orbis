@@ -3,7 +3,7 @@ import { AppContextProvider } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { GuestDashboard } from '@/modules/dashboard/pages/guest-dashboard';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
-import { Suspense } from 'react';
+import { Suspense, useMemo } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { Navigate, useLocation, useOutlet } from 'react-router';
 import { ErrorPage } from '../error/error-page';
@@ -18,7 +18,8 @@ export default () => {
   const { pathname, search, hash } = useLocation();
   const outlet = useOutlet();
 
-  if (!isLoggedIn && !isGuestDashboardEnabled) {
+  const signInRedirect = useMemo(() => {
+    if (isLoggedIn || isGuestDashboardEnabled) return null;
     const target = safeReturnTo(pathname + search + hash);
     let sessionId: string | null = null;
     try {
@@ -26,14 +27,13 @@ export default () => {
     } catch {
       /* Storage is optional. */
     }
-    return (
-      <Navigate
-        to={target ? `/login?${new URLSearchParams({ return_to: target })}` : '/login'}
-        state={sessionId && target ? { orbisSessionRecovery: target, orbisSessionId: sessionId } : null}
-        replace
-      />
-    );
-  }
+    // Keep Navigate's state stable while its login route loader is pending.
+    return {
+      to: target ? `/login?${new URLSearchParams({ return_to: target })}` : '/login',
+      state: sessionId && target ? { orbisSessionRecovery: target, orbisSessionId: sessionId } : null,
+    };
+  }, [isLoggedIn, isGuestDashboardEnabled, pathname, search, hash]);
+  if (signInRedirect) return <Navigate {...signInRedirect} replace />;
 
   if (isGuestDashboardEnabled && !isLoggedIn) {
     return <GuestDashboard />;
