@@ -350,6 +350,26 @@ services:
       expect(generatedPorts(['8080:80'])).toEqual(['8080:80', mainPort]);
     });
 
+    it('keeps the existing loopback publication when the app uses its default host port', () => {
+      const binding = { target: 80, published: '8080', host_ip: '127.0.0.1' };
+      const compose = composeWithPorts([binding]);
+      const form = { openPort: true };
+      const info = { port: 8080, form_fields: [] };
+      const defaults = composeBuilder.getDockerCompose(compose, form, urn, subnet, 'arm64', info);
+      expect(yaml.parse(defaults).services.web.ports).toEqual([binding]);
+      expect(form).toEqual({ openPort: true });
+
+      const changed = composeBuilder.getDockerCompose(compose, { ...form, port: 8081 }, urn, subnet, 'arm64', info);
+      expect(yaml.parse(changed).services.web.ports).toEqual([binding, mainPort]);
+
+      const override = {
+        ...info,
+        form_fields: [{ type: 'number' as const, label: 'Port', env_variable: 'APP_PORT', default: 8081, required: false }],
+      };
+      const customized = composeBuilder.getDockerCompose(compose, form, urn, subnet, 'arm64', override);
+      expect(yaml.parse(customized).services.web.ports).toEqual([binding, mainPort]);
+    });
+
     it('preserves long-form TCP address and other Compose options', () => {
       const binding = { target: 80, published: '${APP_PORT}', host_ip: '127.0.0.1', app_protocol: 'http', name: 'admin', mode: 'host' };
       expect(generatedPorts([binding])).toEqual([binding]);

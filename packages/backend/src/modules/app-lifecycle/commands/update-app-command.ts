@@ -106,7 +106,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const architecture = config.get('architecture');
       const builder = new DockerComposeBuilder();
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
-      await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture), environment);
+      await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);
       if (update instanceof AppUpdateStage) await update.recordUpdateSettings(settings);
       const targetMigrationIds = await appFilesManager.getAppMigrationIds(appUrn, update.targetDirectory);
       let adoptExistingBaseline = false;

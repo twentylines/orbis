@@ -124,7 +124,7 @@ export async function installFreshApp(input: {
     const subnet = await subnets.planUpdateSubnet(input.appUrn, app.subnet);
     await stage.recordFreshSubnet(subnet);
     await stage.stageTarget(
-      new DockerComposeBuilder().getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture')),
+      new DockerComposeBuilder().getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info),
       environment,
     );
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);

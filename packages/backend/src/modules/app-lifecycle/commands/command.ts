@@ -87,7 +87,11 @@ export class AppLifecycleCommand {
 
       const dockerComposeBuilder = new DockerComposeBuilder();
       const subnet = await subnetManager.allocateSubnet(appUrn);
-      const composeFile = dockerComposeBuilder.getDockerCompose(compose, form, appUrn, subnet, architecture);
+      const info =
+        form.openPort && form.port === undefined
+          ? await appFilesManager.getInstalledAppInfo(appUrn, undefined, { includeDescription: false })
+          : undefined;
+      const composeFile = dockerComposeBuilder.getDockerCompose(compose, form, appUrn, subnet, architecture, info);
 
       await appFilesManager.writeDockerComposeYml(appUrn, composeFile);
     } catch (err) {

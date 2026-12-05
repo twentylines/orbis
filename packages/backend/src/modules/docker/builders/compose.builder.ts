@@ -2,7 +2,7 @@ import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { AppEventFormInput } from '@/modules/queue/entities/app-events';
-import { type DynamicComposeSchemaYaml, type XRuntipiServiceParams } from '@runtipi/common/schemas';
+import { type AppInfo, type DynamicComposeSchemaYaml, type XRuntipiServiceParams } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import deepmerge from 'deepmerge';
 import * as yaml from 'yaml';
@@ -188,7 +188,14 @@ export class DockerComposeBuilder {
     return serviceCopy as NormalizedComposeService;
   };
 
-  public getDockerCompose = (input: DynamicComposeSchemaYaml, form: AppEventFormInput, appUrn: AppUrn, subnet: string, architecture?: string) => {
+  public getDockerCompose = (
+    input: DynamicComposeSchemaYaml,
+    form: AppEventFormInput,
+    appUrn: AppUrn,
+    subnet: string,
+    architecture?: string,
+    appInfo?: Pick<AppInfo, 'port' | 'form_fields'> | null,
+  ) => {
     const umbrel = input['x-orbis-umbrel'] as { requires_auth?: boolean } | undefined;
     if (umbrel?.requires_auth && (form.enableAuth !== true || form.openPort === true || (!form.exposedLocal && !form.exposed))) {
       throw new Error('This Umbrel application requires an authenticated Orbis proxy with direct port access disabled.');
@@ -236,12 +243,15 @@ export class DockerComposeBuilder {
 
     const services = Object.values(inputCopy.services).filter(Boolean);
     const hasMultipleServices = services.length > 1 || Boolean(umbrel);
+    // A package field can supply a different APP_PORT during environment generation.
+    const defaultAppPort = appInfo?.form_fields.some((field) => field.env_variable === 'APP_PORT') ? undefined : appInfo?.port;
+    const publicationForm = { ...form, port: form.port ?? defaultAppPort };
 
     for (const serviceName in inputCopy.services) {
       const service = inputCopy.services[serviceName];
       if (!service) continue;
 
-      const built = this.buildService(service, form, appUrn, hasMultipleServices, privateAliases.get(serviceName));
+      const built = this.buildService(service, publicationForm, appUrn, hasMultipleServices, privateAliases.get(serviceName));
 
       if (built.labels) {
         built.labels = interpolateLabels(built.labels, appId);
