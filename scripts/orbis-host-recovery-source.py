@@ -94,14 +94,43 @@ def mapped(raw,destination):
     return result,copy.deepcopy(mount)
 
 
-def pg_directory(path,profile):
+def pg_storage(docker, root, database, data_directory, profile):
+    path, mount = mapped(database, data_directory)
+    if mount.get('RW') is not True:
+        raise fail()
+    if mount['Type'] == 'bind':
+        # The fresh installer binds this one directory. Admitted custom or
+        # overlapping storage must not inherit that installation's authority.
+        destination = PurePosixPath('/var/lib/postgresql/data')
+        overlapping = [item for item in database['Mounts']
+                       if PurePosixPath(item.get('Destination', '/invalid')).is_relative_to(destination)
+                       or destination.is_relative_to(PurePosixPath(item.get('Destination', '/invalid')))]
+        if (data_directory != str(destination) or mount['Source'] != str(root / 'data' / 'postgres')
+                or mount['Destination'] != str(destination)
+                or mount.get('Propagation') != 'rprivate' or mount.get('Name') is not None or overlapping != [mount]):
+            raise fail()
+        binding = {'type': 'bind', 'source': mount['Source'], 'destination': str(destination),
+                   'propagation': mount['Propagation']}
+        return path, digest(binding), pg_directory(path, profile, fresh_install_bind=True)
+    volume = docker.object(['volume', 'inspect', '--format', '{{json .}}', mount['Name']])
+    if (volume.get('Name') != mount['Name'] or volume.get('Mountpoint') != mount['Source'] or volume.get('Driver') != 'local'
+            or volume.get('Scope') != 'local' or volume.get('Options') not in (None, {})):
+        raise fail()
+    return path, digest(volume), pg_directory(path, profile)
+
+
+def pg_directory(path,profile,*,fresh_install_bind=False):
     path=Path(path)
     if not path.is_absolute() or str(path)!=os.path.realpath(path):raise fail()
     fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
         info=os.fstat(fd)
-        if (info.st_uid!=profile['uid'] or info.st_gid!=profile['gid']
-                or stat.S_IMODE(info.st_mode) not in (0o700,0o750)):raise fail()
+        mode=stat.S_IMODE(info.st_mode)
+        # Postgres takes ownership of the installer directory but may leave
+        # its original root group. Mode 0700 denies that group all access.
+        installer_group=fresh_install_bind and info.st_gid==0 and mode==0o700
+        if (info.st_uid!=profile['uid'] or mode not in (0o700,0o750)
+                or (info.st_gid!=profile['gid'] and not installer_group)):raise fail()
         identity=list(P.C.seal(info)[:5]);mounted=P._mount_id(fd)
         fresh=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
         try:
@@ -318,7 +347,7 @@ class Collector:
             or dbstate.get('Running') is not True or type(dbstate.get('Pid')) is not int or dbstate['Pid']<=0
             or any(dbstate.get(k) is not False for k in ('Paused','Restarting','Dead','OOMKilled'))
             or hc.get('Privileged') is not False or hc.get('AutoRemove') is not False or hc.get('UsernsMode') not in ('','host')):raise fail()
-        image=self.docker.object(['image','inspect','--format','{{json .}}',database['Image']]);profile=PG.execution_image_profile(image)
+        image=self.docker.object(['image','inspect','--format','{{json .}}',database['Image']]);profile=PG.recovery_image_profile(image)
         common=set(main.get('NetworkSettings',{}).get('Networks',{})) & set(database.get('NetworkSettings',{}).get('Networks',{}))
         if len(common)!=1:raise fail()
         network_name=next(iter(common));endpoint=database['NetworkSettings']['Networks'][network_name]
@@ -333,17 +362,13 @@ class Collector:
         if len(env_map)!=len(env):raise fail()
         data_directory=env_map.get('PGDATA','/var/lib/postgresql/data')
         if not data_directory.startswith('/') or str(PurePosixPath(data_directory))!=data_directory or '..' in PurePosixPath(data_directory).parts:raise fail()
-        pgdata,mount=mapped(database,data_directory)
-        if mount.get('Type')!='volume' or mount.get('RW') is not True:raise fail()
-        volume=self.docker.object(['volume','inspect','--format','{{json .}}',mount['Name']])
-        if (volume.get('Name')!=mount['Name'] or volume.get('Mountpoint')!=mount['Source'] or volume.get('Driver')!='local'
-                or volume.get('Scope')!='local' or volume.get('Options') not in (None,{})):raise fail()
+        pgdata,storage,pgdata_identity=pg_storage(self.docker,self.service.root,database,data_directory,profile)
         net=os.stat('/proc/'+str(dbstate['Pid'])+'/ns/net')
         descriptor={'installationId':installation,'origin':origin,'daemon':daemon,'layoutSha256':digest(layout),'hostService':host_service,
             'main':{'id':main['Id'],'imageId':main['Image'],'publicationSha256':digest(publication),'definitionSha256':self._definition(main)},
             'postgres':{'id':database['Id'],'imageId':database['Image'],'definitionSha256':self._definition(database),
-                        'startedAt':dbstate['StartedAt'],'pid':dbstate['Pid'],'profile':profile,'pgdata':str(pgdata),'dataDirectory':data_directory,'dataDirectoryIdentity':pg_directory(pgdata,profile),
-                        'volume':digest(volume),'networkId':network['Id'],'networkSha256':digest({k:network.get(k) for k in ('Id','Name','Driver','Scope','Internal','Ingress','IPAM','Options','Labels')}),
+                        'startedAt':dbstate['StartedAt'],'pid':dbstate['Pid'],'profile':profile,'pgdata':str(pgdata),'dataDirectory':data_directory,'dataDirectoryIdentity':pgdata_identity,
+                        'volume':storage,'networkId':network['Id'],'networkSha256':digest({k:network.get(k) for k in ('Id','Name','Driver','Scope','Internal','Ingress','IPAM','Options','Labels')}),
                         'networkNamespace':[net.st_dev,net.st_ino],'allowedHosts':hosts}}
         return descriptor,main,database
 

@@ -36,6 +36,29 @@ class ExecutionProfileTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 P.execution_image_profile(value)
 
+    def test_exact_installer_postgres_identities_are_available_to_recovery_only(self):
+        identities = {
+            'amd64': ('sha256:aa90e97ee862e558111d34cfb8b2c4bec768c2b039fb791341686928560263b3',
+                       'sha256:79bd7c99e923138f136f8009d6bffa66e21e9d4fda5c0c561b00fc9c90cfe537'),
+            'arm64': ('sha256:0b2882c46a2b8d8e148431b333394348cf4d7f15aec6df7f17d51dc641e56cfa',
+                       'sha256:25a89970a83255ae96484d709005bb35aa71f7455f941bc1634514f31c5d5c62'),
+        }
+        for architecture, platform_ids in identities.items():
+            for image_id in (P.PG17_ARM64_IMAGE, *platform_ids):
+                observed = image(17) | {'Id': image_id, 'Architecture': architecture}
+                profile = P.recovery_image_profile(observed)
+                self.assertEqual(profile, {'profileId': f'pg17-alpine-{architecture}.v1', 'imageId': image_id,
+                                           'os': 'linux', 'architecture': architecture, 'major': 17, 'uid': 70, 'gid': 70})
+                if architecture == 'amd64' or image_id != P.PG17_ARM64_IMAGE:
+                    with self.assertRaises(ValueError):
+                        P.binary_for(profile, 'postgres')
+            other = 'arm64' if architecture == 'amd64' else 'amd64'
+            for value in (image(17) | {'Id': platform_ids[0], 'Architecture': other},
+                          image(17) | {'Id': 'sha256:' + 'f' * 64, 'Architecture': architecture}):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    P.recovery_image_profile(value)
+        self.assertEqual(P.recovery_image_profile(image(14)), P.execution_image_profile(image(14)))
+
     def test_profile_identity_changes_refuse_before_binary_selection(self):
         profile = P.execution_image_profile(image(14))
         for key, value in [('major', 17), ('major', True), ('uid', 70), ('gid', 0), ('architecture', 'arm64'),

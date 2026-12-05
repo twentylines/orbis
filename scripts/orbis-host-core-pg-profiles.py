@@ -17,6 +17,22 @@ _PROFILES = MappingProxyType({
     }),
 })
 
+# Docker image stores report either the verified index, platform manifest, or
+# config identity for the exact installer image. These extra identities are
+# scoped to first-party credential recovery, which does not run SQL tools.
+_RECOVERY_PG17_IMAGES = MappingProxyType({
+    'amd64': frozenset({
+        PG17_ARM64_IMAGE,
+        'sha256:aa90e97ee862e558111d34cfb8b2c4bec768c2b039fb791341686928560263b3',
+        'sha256:79bd7c99e923138f136f8009d6bffa66e21e9d4fda5c0c561b00fc9c90cfe537',
+    }),
+    'arm64': frozenset({
+        PG17_ARM64_IMAGE,
+        'sha256:0b2882c46a2b8d8e148431b333394348cf4d7f15aec6df7f17d51dc641e56cfa',
+        'sha256:25a89970a83255ae96484d709005bb35aa71f7455f941bc1634514f31c5d5c62',
+    }),
+})
+
 
 class ProfileError(ValueError):
     pass
@@ -34,6 +50,20 @@ def execution_image_profile(image):
                 and image.get('Architecture') == recipe['architecture']):
             return {'profileId': identifier, **{key: recipe[key] for key in BASE_FIELDS - {'profileId'}}}
     raise fail()
+
+
+def recovery_image_profile(image):
+    """Identify the installed database image without admitting a restore recipe."""
+    if isinstance(image, dict) and image.get('Os') == 'linux':
+        architecture = image.get('Architecture')
+        identity = image.get('Id')
+        config = image.get('Config')
+        if (type(architecture) is str and type(identity) is str and isinstance(config, dict)
+                and identity in _RECOVERY_PG17_IMAGES.get(architecture, ())
+                and config.get('Volumes') == {'/var/lib/postgresql/data': {}}):
+            return {'profileId': f'pg17-alpine-{architecture}.v1', 'imageId': identity, 'os': 'linux',
+                    'architecture': architecture, 'major': 17, 'uid': 70, 'gid': 70}
+    return execution_image_profile(image)
 
 
 def _recipe(profile):

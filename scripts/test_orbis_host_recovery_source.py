@@ -70,6 +70,73 @@ class SourceFileTests(unittest.TestCase):
         path.chmod(0o755)
         with self.assertRaises(ValueError):S.pg_directory(path,profile)
 
+    def test_postgres_admits_the_exact_fresh_bind_and_preserves_legacy_volume(self):
+        destination = '/var/lib/postgresql/data'
+        fixture = self.base / 'data' / 'postgres'
+        fixture.mkdir(parents=True, mode=0o700)
+        observer = mock.Mock()
+        bind = {'Type': 'bind', 'Source': str(fixture), 'Destination': destination, 'RW': True, 'Propagation': 'rprivate'}
+        profile = {'uid': os.getuid(), 'gid': os.getgid()}
+        identity = S.pg_directory(fixture, profile)
+        path, binding, actual_identity = S.pg_storage(observer, self.base, {'Mounts': [bind]}, destination, profile)
+        self.assertEqual(path, fixture)
+        self.assertEqual(binding, S.digest({'type': 'bind', 'source': str(fixture), 'destination': destination, 'propagation': 'rprivate'}))
+        self.assertEqual(actual_identity, identity)
+        with self.assertRaises(ValueError):
+            S.pg_storage(observer, self.base, {'Mounts': [bind]}, destination + '/pgdata', profile)
+        observer.object.assert_not_called()
+
+        volume = {'Name': 'retained-pg', 'Mountpoint': str(fixture), 'Driver': 'local', 'Scope': 'local', 'Options': None}
+        observer.object.return_value = volume
+        recorded = {**bind, 'Type': 'volume', 'Name': volume['Name']}
+        self.assertEqual(S.pg_storage(observer, self.base, {'Mounts': [recorded]}, destination, profile),
+                         (fixture, S.digest(volume), identity))
+        observer.object.assert_called_once_with(['volume', 'inspect', '--format', '{{json .}}', 'retained-pg'])
+        observer.object.return_value = {**volume, 'Options': {'type': 'nfs'}}
+        with self.assertRaises(ValueError):
+            S.pg_storage(observer, self.base, {'Mounts': [recorded]}, destination, profile)
+
+    def test_only_owner_only_installer_storage_accepts_the_original_root_group(self):
+        destination = '/var/lib/postgresql/data'
+        fixture = self.base / 'data' / 'postgres'
+        fixture.mkdir(parents=True, mode=0o700)
+        observer = mock.Mock()
+        bind = {'Type': 'bind', 'Source': str(fixture), 'Destination': destination, 'RW': True, 'Propagation': 'rprivate'}
+        volume = {'Name': 'retained-pg', 'Mountpoint': str(fixture), 'Driver': 'local', 'Scope': 'local', 'Options': None}
+        observer.object.return_value = volume
+        recorded = {**bind, 'Type': 'volume', 'Name': volume['Name']}
+        profile = {'uid': 70, 'gid': 70}
+
+        def observed_owner(uid, gid, mode):
+            fields = list(fixture.stat())
+            fields[0], fields[4], fields[5] = S.stat.S_IFDIR | mode, uid, gid
+            return mock.patch.object(S.os, 'fstat', return_value=S.os.stat_result(fields))
+
+        with observed_owner(70, 0, 0o700):
+            _, _, identity = S.pg_storage(observer, self.base, {'Mounts': [bind]}, destination, profile)
+            self.assertEqual(identity, S.pg_directory(fixture, profile, fresh_install_bind=True))
+            with self.assertRaises(ValueError):
+                S.pg_storage(observer, self.base, {'Mounts': [recorded]}, destination, profile)
+        for uid, gid, mode in ((70, 0, 0o750), (70, 99, 0o700), (99, 0, 0o700)):
+            with self.subTest(uid=uid, gid=gid, mode=mode), observed_owner(uid, gid, mode), self.assertRaises(ValueError):
+                S.pg_storage(observer, self.base, {'Mounts': [bind]}, destination, profile)
+
+    def test_postgres_refuses_read_only_aliased_and_overlapping_fresh_storage(self):
+        destination = '/var/lib/postgresql/data'
+        fixture = self.base / 'data' / 'postgres'
+        fixture.mkdir(parents=True, mode=0o700)
+        alias = self.base / 'alias'
+        alias.symlink_to(fixture)
+        observer = mock.Mock()
+        bind = {'Type': 'bind', 'Source': str(fixture), 'Destination': destination, 'RW': True, 'Propagation': 'rprivate'}
+        for mounts in ([{**bind, 'RW': False}], [{**bind, 'Propagation': 'rshared'}], [{**bind, 'Source': str(alias)}],
+                       [{**bind, 'Source': str(self.base)}],
+                       [bind, {**bind, 'Destination': destination + '/wal'}],
+                       [bind, {**bind, 'Destination': '/var/lib/postgresql'}]):
+            with self.subTest(mounts=mounts), self.assertRaises(ValueError):
+                S.pg_storage(observer, self.base, {'Mounts': mounts}, destination, {'uid': os.getuid(), 'gid': os.getgid()})
+        observer.object.assert_not_called()
+
     def test_root_issued_request_codec_never_accepts_claim_booleans_or_paths(self):
         value={'operationId':'a'*64,'planSha256':'b'*64,'phase':'proposal','collectionNonce':base64.urlsafe_b64encode(b'x'*32).decode().rstrip('='),'origin':'https://recovery.example'}
         self.assertEqual(S.issued(value),value)
