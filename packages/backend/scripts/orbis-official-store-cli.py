@@ -3,6 +3,7 @@
 from base64 import b64encode
 from contextlib import closing, contextmanager
 import errno
+from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
 import os
@@ -24,6 +25,11 @@ STORE = 'orbis-qa'
 URN = f'{APP}:{STORE}'
 GIT_SERVER = 'orbis-qa-git'
 STORE_URL = f'http://{GIT_SERVER}:9418/{STORE}.git'
+# Reviewed 1×1 PNG already used by the theme media qualification fixture.
+FIXTURE_ICON = bytes.fromhex(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
+    '0000000d49444154789c63b04e0cfa0f0003b701ee70bff6530000000049454e44ae426082'
+)
 TASK_PHASES = {'preparing', 'pulling_images', 'stopping', 'backing_up', 'copying', 'archiving', 'saving',
                'migrating', 'publishing', 'starting', 'verifying', 'committing', 'recovering'}
 TASK_STATUSES = {'queued', 'running', 'cancelling', 'cancelled', 'succeeded', 'failed', 'interrupted', 'unconfirmed'}
@@ -433,6 +439,43 @@ def write_package(worktree, app, version, image, token):
         (package / name).write_text(json.dumps(value, sort_keys=True) + '\n', encoding='utf-8')
 
 
+def write_package_with_icon(worktree, app, version, image, token):
+    write_package(worktree, app, version, image, token)
+    metadata = worktree / 'apps' / app / 'metadata'
+    metadata.mkdir(exist_ok=True)
+    (metadata / 'icon.png').write_bytes(FIXTURE_ICON)
+
+
+def verify_installed_catalogue_icon(runtime, cookie):
+    route = '/api/marketplace/apps/' + quote(URN, safe='') + '/image'
+    headers = {'Accept': 'image/png', 'Accept-Encoding': 'identity',
+               'Origin': f'http://127.0.0.1:{runtime.PORT}', **runtime.dashboard_session_headers(cookie)}
+    digest = sha256(FIXTURE_ICON).hexdigest()
+    try:
+        with closing(HTTPConnection('127.0.0.1', runtime.PORT, timeout=8)) as connection:
+            connection.request('GET', route, headers=headers)
+            response = connection.getresponse()
+            status = response.status
+            mime = (response.getheader('Content-Type') or '').split(';', 1)[0].strip().lower()
+            etag = response.getheader('ETag')
+            cache = {item.strip().lower() for item in (response.getheader('Cache-Control') or '').split(',')}
+            ages = [item.removeprefix('max-age=') for item in cache if item.startswith('max-age=')]
+            body = response.read(len(FIXTURE_ICON) + 1)
+        if status != 200 or body != FIXTURE_ICON or mime != 'image/png':
+            raise runtime.Refused('paired-store-icon-body-refused', pairedStoreIconColdStatus=status)
+        runtime.require(etag == f'"{digest}"' and 'public' in cache and not cache & {'private', 'no-store', 'no-cache'}
+                        and ages == ['3600'], 'paired-store-icon-cache-refused')
+        with closing(HTTPConnection('127.0.0.1', runtime.PORT, timeout=8)) as connection:
+            connection.request('GET', route, headers={**headers, 'If-None-Match': etag})
+            conditional = connection.getresponse()
+            if conditional.status != 304 or conditional.getheader('ETag') != etag or conditional.read(1):
+                raise runtime.Refused('paired-store-icon-revalidation-refused', pairedStoreIconConditionalStatus=conditional.status)
+    except (HTTPException, OSError) as exc:
+        raise runtime.Refused('paired-store-icon-transport-refused') from exc
+    return {'coldStatus': 200, 'warmConditionalStatus': 304, 'mime': mime, 'bytes': len(body),
+            'sha256': digest, 'publicMaxAgeSeconds': int(ages[0])}
+
+
 def git_commit(run, worktree, app, version, image, token, package_writer):
     package_writer(worktree, app, version, image, token)
     git = ['/usr/bin/git', '-C', str(worktree), '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false']
@@ -771,7 +814,7 @@ def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
     # revision, replacement, stored data and backup still change independently.
     image = f'{runtime.IMAGE}@{target[2]}'
     token = secrets.token_hex(12)
-    with catalogue_fixture(runtime, APP, image, image, token) as (worktree, bare, revisions):
+    with catalogue_fixture(runtime, APP, image, image, token, package_writer=write_package_with_icon) as (worktree, bare, revisions):
         seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token, retained=retained)
     observed = paired_origin_snapshot(runtime, origin)
     if observed != retained:
@@ -782,6 +825,9 @@ def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
         }
         raise runtime.Refused('paired-store-origin-retention-changed', pairedStoreOriginChangedFields=changed)
     runtime.build(cookie, target)
+    # Store/update verification has already passed independently of the extra readback.
+    result.update(phase='paired-store-catalogue-icon', localRecoveryPairedCatalogueUpdateVerified=True)
+    result['localRecoveryPairedCatalogueIcon'] = verify_installed_catalogue_icon(runtime, cookie)
 
 
 @contextmanager

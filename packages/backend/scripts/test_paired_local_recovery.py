@@ -74,28 +74,43 @@ class PairedStoreTests(unittest.TestCase):
         return '\n'.join(map(json.dumps, (self.current if current is None else current,
                                           self.prior if prior is None else prior)))
 
-    def exercise(self, prior=None, current=None):
+    def exercise(self, prior=None, current=None, icon_error=None):
         @contextmanager
-        def fixture(*args):
+        def fixture(*args, **kwargs):
             yield 'worktree', 'bare', (1, 2)
 
         self.runtime.run.side_effect = [self.snapshot(), self.snapshot(prior, current)]
         with (patch.dict(os.environ, self.environment, clear=True),
               patch.object(store, 'catalogue_fixture', side_effect=fixture) as catalogue,
-              patch.object(store, 'seed_and_update') as seed):
+              patch.object(store, 'seed_and_update') as seed,
+              patch.object(store, 'verify_installed_catalogue_icon',
+                           return_value={'coldStatus': 200, 'warmConditionalStatus': 304}, side_effect=icon_error) as icon):
             store.exercise_paired_catalogue_update(self.runtime, 'operator', self.target, self.origin, self.result)
-        return catalogue.call_args.args, seed.call_args
+        return catalogue.call_args, seed.call_args, icon.call_args
 
     def test_uses_normal_two_revision_fixture_and_preserves_exact_origin_ids(self):
-        catalogue, seed_call = self.exercise()
+        catalogue, seed_call, icon = self.exercise()
         seed = seed_call.args
         image = self.runtime.IMAGE + '@' + self.target[2]
-        self.assertEqual(catalogue, (self.runtime, store.APP, image, image, seed[-1]))
+        self.assertEqual(catalogue.args, (self.runtime, store.APP, image, image, seed[-1]))
+        self.assertEqual(catalogue.kwargs, {'package_writer': store.write_package_with_icon})
+        self.assertEqual(icon.args, (self.runtime, 'operator'))
+        self.assertEqual(self.result['localRecoveryPairedCatalogueIcon'], {'coldStatus': 200, 'warmConditionalStatus': 304})
         self.assertEqual(seed, (self.runtime, 'operator', 'worktree', 'bare', (1, 2), image, image, seed[-1]))
         self.assertEqual(seed_call.kwargs, {'retained': (self.current, self.prior)})
         self.assertEqual([call.args for call in self.runtime.build.call_args_list], [('operator', self.target)] * 2)
         self.assertEqual([call.args[0][-2:] for call in self.runtime.run.call_args_list],
                          [[self.origin['mainId'], self.origin['priorId']]] * 2)
+
+    def test_icon_failure_preserves_independent_store_verdict(self):
+        failure = Refused('paired-store-icon-revalidation-refused', pairedStoreIconConditionalStatus=200)
+        with self.assertRaisesRegex(Refused, '^paired-store-icon-revalidation-refused$') as caught:
+            self.exercise(icon_error=failure)
+        self.assertEqual(caught.exception.evidence, {'pairedStoreIconConditionalStatus': 200})
+        self.assertTrue(self.result['localRecoveryPairedCatalogueUpdateVerified'])
+        self.assertEqual(self.result['phase'], 'paired-store-catalogue-icon')
+        self.assertNotIn('localRecoveryPairedCatalogueIcon', self.result)
+        self.assertEqual(self.runtime.build.call_count, 2)
 
     def test_refuses_changed_or_automatically_restarted_predecessor(self):
         with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-changed$') as changed:
@@ -124,6 +139,7 @@ class PairedStoreTests(unittest.TestCase):
 
     def test_refuses_unstaged_or_wrong_publisher_before_store(self):
         for environment, result in (({**self.environment, 'DRAFT_STAGED_TARGET': 'false'}, self.result),
+                                    ({**self.environment, 'DRAFT_VERIFY_CATALOGUE_UPDATE': 'false'}, self.result),
                                     (self.environment, {**self.result, 'draftPublisherRuns': ['123/1']})):
             with (patch.dict(os.environ, environment, clear=True), patch.object(store, 'catalogue_fixture') as fixture,
                   self.assertRaisesRegex(Refused, '^paired-store-rehearsal-scope-refused$')):
