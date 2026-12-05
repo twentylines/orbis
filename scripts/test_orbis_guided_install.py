@@ -1200,7 +1200,7 @@ class NewInstallationTests(unittest.TestCase):
             ownership = {"fixture": "root-protected-proxy-ownership"}
             record["proxyHostIdentitySha256"] = hashlib.sha256(NEW.PROXY.P.canonical(ownership)).hexdigest()
             observed = {"mutableIdentity": {"ownershipSha256": record["proxyHostIdentitySha256"]}}
-            with mock.patch.object(NEW.APPS, "digest_daemon", return_value="selected"), mock.patch.object(NEW.HOST.PLAN, "plan", return_value={}), mock.patch.object(NEW.HOST, "current_core", return_value=HEALTHY), mock.patch.object(NEW.HOST, "docker", return_value=subprocess.CompletedProcess([], 0)), mock.patch.object(NEW.PROXY, "owned", return_value=ownership), mock.patch.object(NEW.PROXY, "observe_current", return_value=observed) as observe:
+            with mock.patch.object(NEW.APPS, "digest_daemon", return_value="selected"), mock.patch.object(NEW.HOST.PLAN, "plan", return_value={}), mock.patch.object(NEW.HOST, "current_core", return_value=HEALTHY), mock.patch.object(NEW.HOST, "docker", return_value=subprocess.CompletedProcess([], 0, '')), mock.patch.object(NEW.PROXY, "owned", return_value=ownership), mock.patch.object(NEW.PROXY, "observe_current", return_value=observed) as observe:
                 self.assertEqual(NEW.finish(record, SimpleNamespace(context="test"), journal)["result"], "orbis-installed")
                 observe.assert_called_once_with(root, "test")
             self.assertEqual((root / ".env").read_bytes(), b"server-generated environment retained")
@@ -1240,6 +1240,8 @@ class HostEnableTests(unittest.TestCase):
         return self.status
 
     def docker(self, context, arguments, root):
+        if arguments[:2] == ['container', 'ls']:
+            return subprocess.CompletedProcess([], 0, stdout='')
         if arguments[0] == "inspect":
             self.assertIn(ENABLE.READ_ONLY_CONFIG + "=true", arguments[-2])
             return subprocess.CompletedProcess([], 0, stdout="")
@@ -1266,6 +1268,8 @@ class HostEnableTests(unittest.TestCase):
 
     def interrupt_recreation(self, *, read_only_config=False):
         def inspect_then_interrupt(context, arguments, root):
+            if arguments[:2] == ['container', 'ls']:
+                return self.docker(context, arguments, root)
             if arguments[0] == "inspect":
                 self.assertIn(ENABLE.READ_ONLY_CONFIG + "=true", arguments[-2])
                 return subprocess.CompletedProcess([], 0, stdout="yes\n" if read_only_config else "")
@@ -1274,6 +1278,23 @@ class HostEnableTests(unittest.TestCase):
         with mock.patch.object(ENABLE.HOST, "docker", side_effect=inspect_then_interrupt), self.assertRaises(Interrupted):
             self.run_enable()
         self.assertEqual(self.record()["stage"], "restarting-controller")
+
+    def test_host_attach_refuses_retained_compose_member_before_setup_effects(self):
+        retained = 'a' * 64
+        def docker(context, arguments, root):
+            if arguments[:2] == ['container', 'ls']:
+                return subprocess.CompletedProcess([], 0, retained)
+            if arguments[:2] == ['container', 'inspect']:
+                row = {'Id': retained, 'Name': '/runtipi-origin-prior-' + 'b' * 32,
+                       'Config': {'Labels': {'com.docker.compose.project': 'runtipi',
+                                             'com.docker.compose.service': 'runtipi',
+                                             'com.docker.compose.config-hash': 'fixture'}}}
+                return subprocess.CompletedProcess([], 0, json.dumps(row))
+            self.fail(f'unexpected Host Docker effect: {arguments}')
+        with mock.patch.object(ENABLE.HOST, 'docker', side_effect=docker), self.assertRaisesRegex(ValueError, 'membership is ambiguous'):
+            self.run_enable()
+        self.assertEqual(self.events, [])
+        self.assertFalse(ENABLE.journal_path(self.root, 'test').exists())
 
     def test_listener_is_authenticated_before_override_and_controller_recreation(self):
         original = self.authenticated

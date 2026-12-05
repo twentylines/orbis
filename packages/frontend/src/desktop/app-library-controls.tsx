@@ -109,7 +109,7 @@ export function AppLibraryControls({
         <ControlLabel>Find an app</ControlLabel>
       </button>
       <Select value={filters.category || '__all__'} onValueChange={(value) => change('category', value === '__all__' ? '' : value)}>
-        <SelectTrigger fitContent className="app-library-select" aria-label="Category" value={filters.category || '__all__'}>
+        <SelectTrigger fitContent className="app-library-select app-library-category" aria-label="Category" value={filters.category || '__all__'}>
           <SelectValue>
             <span className="d-flex align-items-center gap-2">
               {CategoryIcon ? <CategoryIcon size={20} aria-hidden="true" /> : null}

@@ -20,6 +20,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from types import SimpleNamespace
 
 
 def load_script(name: str, module_name: str):
@@ -42,6 +43,8 @@ CORE_LIVE_TRANSACTION = ContextVar("orbis_host_core_live_restore_transaction", d
 CAPTURE_READ_DEADLINE = ContextVar("orbis_host_capture_read_deadline", default=None)
 CONTROLLER_HANDOFF_OWNER = ContextVar("orbis_controller_handoff_owner", default=None)
 CORE_CAPTURE_OWNER = ContextVar("orbis_core_capture_owner", default=None)
+CORE_SERVICES = ("runtipi-db", "runtipi-queue", "runtipi", "runtipi-reverse-proxy")
+CONTAINER_ID = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def capture_fence_path(root: Path) -> Path:
@@ -399,6 +402,149 @@ def require_confirmation(root: Path, supplied: str | None) -> None:
         raise ValueError(f"mutating commands require --confirm-root {root}")
 
 
+def _lifecycle_read(root, context, arguments):
+    result = docker(context, arguments, root)
+    if result.returncode or type(result.stdout) is not str or len(result.stdout) > 2 * 1024 * 1024:
+        raise ValueError("could not verify Orbis service membership")
+    return result.stdout
+
+
+def _core_service_members(root, context):
+    identifiers = _lifecycle_read(root, context, ['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+        '--filter', 'label=com.docker.compose.project=runtipi']).splitlines()
+    if len(identifiers) > 64 or len(set(identifiers)) != len(identifiers) or any(not CONTAINER_ID.fullmatch(item) for item in identifiers):
+        raise ValueError("could not verify Orbis service membership")
+    members = {name: [] for name in CORE_SERVICES}
+    if not identifiers:
+        return members
+    rows = [json.loads(line) for line in _lifecycle_read(root, context,
+            ['container', 'inspect', '--format', '{{json .}}', *identifiers]).splitlines()]
+    if [row.get('Id') for row in rows] != identifiers:
+        raise ValueError("Orbis service membership changed")
+    for row in rows:
+        labels = row['Config']['Labels']
+        name = labels.get('com.docker.compose.service')
+        if name not in members or str(labels.get('com.docker.compose.oneoff')).lower() == 'true':
+            continue
+        if (labels.get('com.docker.compose.project') != 'runtipi' or not labels.get('com.docker.compose.config-hash')
+                or not isinstance(row.get('Name'), str) or not row['Name'].startswith('/')):
+            raise ValueError("could not verify Orbis service membership")
+        members[name].append(row)
+    return members
+
+
+def _ambiguous_core_compose(members, services=CORE_SERVICES):
+    return any(len(members[name]) > 1 or any(raw['Name'] != '/' + name for raw in members[name]) for name in services)
+
+
+def require_unambiguous_core_compose(root, context, services=CORE_SERVICES):
+    """Refuse generic Compose convergence before it can select retained identities."""
+    if _ambiguous_core_compose(_core_service_members(root, context), services):
+        raise ValueError("Orbis Compose service membership is ambiguous; existing containers were preserved")
+
+
+def _protected_lifecycle(root, manifest, context, image, action, members):
+    """Start or stop the existing canonical containers without Compose reconciliation."""
+    def refuse():
+        raise ValueError("could not verify exact Orbis service lifecycle; retained containers were preserved")
+
+    if LOCK_DESCRIPTOR.get() is None:
+        refuse()
+    origin = load_script('orbis-host-recovery-admission.py', 'orbis_origin_for_host_lifecycle')
+    service = SimpleNamespace(root=root, context=context, HOST=_host_module())
+    settings = json.loads(_lifecycle_read(root, context, compose_args(root) + ['config', '--format', 'json']))['services']
+    db, queue, main, proxy = CORE_SERVICES
+    supported = {db: set(), queue: set(), main: {db, queue}, proxy: {main}}
+    healthy_services = {main}
+    for name, allowed in supported.items():
+        config = settings.get(name, {})
+        dependencies = config.get('depends_on', {})
+        if (config.get('container_name') != name or not isinstance(config.get('image'), str)
+                or any(config.get(field) for field in ('provider', 'pre_stop', 'post_start'))
+                or not isinstance(dependencies, dict) or not set(dependencies) <= allowed
+                or any(item.get('condition') not in ('service_started', 'service_healthy')
+                       or item.get('required', True) is not True or item.get('restart', False) is not False
+                       for item in dependencies.values())):
+            refuse()
+        healthy_services.update(dependency for dependency, item in dependencies.items() if item['condition'] == 'service_healthy')
+    if settings[main]['image'] != image:
+        refuse()
+
+    def select(rows):
+        canonical, prior = {}, []
+        for name, containers in rows.items():
+            matching = [row for row in containers if row['Name'] == '/' + name]
+            if len(matching) != 1 or name != main and len(containers) != 1:
+                refuse()
+            raw = matching[0]
+            if (raw['Config']['Image'] != settings[name]['image']
+                    or raw['Config']['Labels'].get('com.docker.compose.project.working_dir') != str(root)
+                    or not re.fullmatch(r'sha256:[a-f0-9]{64}', raw['Image'])):
+                refuse()
+            state = raw['State']
+            running = state['Status'] == 'running'
+            if (state['Status'] not in ('running', 'exited', 'created') or state['Running'] is not running
+                    or type(state['Pid']) is not int or not (state['Pid'] > 0 if running else state['Pid'] == 0)
+                    or any(state.get(key) is not False for key in ('Paused', 'Restarting', 'Dead'))):
+                refuse()
+            canonical[name] = raw
+            if name == main:
+                prior = sorted(row['Id'] for row in containers if row['Id'] != raw['Id'])
+        return canonical, prior
+
+    canonical, prior = select(members)
+    for name, raw in canonical.items():
+        image_id = json.loads(_lifecycle_read(root, context, ['image', 'inspect', '--format', '{{json .Id}}', settings[name]['image']]))
+        if image_id != raw['Image']:
+            refuse()
+    daemon = json.loads(_lifecycle_read(root, context, ['info', '--format', '{{json .ID}}']))
+    if not prior or not isinstance(daemon, str) or not re.fullmatch(r'[!-~]{1,256}', daemon):
+        refuse()
+    reader = origin.OriginAppStorageRetention(service, {'raw': canonical[main], 'controller': {'id': canonical[main]['Id']},
+                                                       'daemonSha256': hashlib.sha256(daemon.encode()).hexdigest()})
+    retained = reader.snapshot()
+    if [row['id'] for row in retained] != prior:
+        refuse()
+    identities = {name: (raw['Id'], raw['Image'], origin._origin_definition(raw)) for name, raw in canonical.items()}
+
+    def current(name):
+        rows, old = select(_core_service_members(root, context))
+        if (old != prior or reader.snapshot() != retained
+                or {service_name: (raw['Id'], raw['Image'], origin._origin_definition(raw))
+                    for service_name, raw in rows.items()} != identities):
+            refuse()
+        require_current_state(root, installation_fingerprint(root, manifest, context))
+        return rows[name]['State']
+
+    def wait_running(name, *, healthy):
+        deadline = time.monotonic() + 210
+        while time.monotonic() < deadline:
+            # Poll only the exact ID during startup, then requalify the global witness.
+            state = json.loads(_lifecycle_read(root, context, ['container', 'inspect', '--format', '{{json .State}}', identities[name][0]]))
+            health = (state.get('Health') or {}).get('Status')
+            if state.get('Status') == 'running' and (health == 'healthy' or health is None and not healthy):
+                settled = current(name)
+                settled_health = (settled.get('Health') or {}).get('Status')
+                if settled.get('Status') == 'running' and (settled_health == 'healthy' or settled_health is None and not healthy):
+                    return
+            if state.get('Status') in ('dead', 'exited', 'removing') or health == 'unhealthy':
+                break
+            time.sleep(1)
+        raise RuntimeError(f"Orbis service {name} did not reach its expected state")
+
+    if action == 'start':
+        for name in CORE_SERVICES:
+            if current(name)['Status'] != 'running' and docker(context, ['start', identities[name][0]], root).returncode:
+                raise RuntimeError(f"could not start the reviewed Orbis service {name}")
+            wait_running(name, healthy=name in healthy_services)
+    else:
+        for name in (proxy, main):
+            if current(name)['Status'] == 'running' and docker(context, ['stop', identities[name][0]], root).returncode:
+                raise RuntimeError(f"could not stop the reviewed Orbis service {name}")
+            if current(name)['Status'] not in ('created', 'exited'):
+                refuse()
+
+
 def execute(root: Path, manifest: dict[str, str], context: str, action: str, confirmation: str | None) -> dict[str, object]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", context):
         raise ValueError("Docker context name is invalid")
@@ -430,25 +576,31 @@ def execute(root: Path, manifest: dict[str, str], context: str, action: str, con
         return {"result": "enrolled", "root": str(root), "releaseTag": manifest["tag"]}
 
     require_current_state(root, expected)
+    members = _core_service_members(root, context) if action in ('start', 'stop') else None
+    protected = members is not None and _ambiguous_core_compose(members)
     if action == "stop":
         if retained_state(root):
             resolve_current_identity(root, context, manifest)
         if core.get("image") != image:
             raise ValueError("refusing to stop a core container with an unexpected image")
-        command = compose_args(root) + ["stop", "runtipi-reverse-proxy", "runtipi"]
-        result = docker(context, command, root)
-        if result.returncode:
-            raise RuntimeError("Docker Compose could not stop the Orbis core; inspect it locally")
+        if protected:
+            _protected_lifecycle(root, manifest, context, image, action, members)
+        else:
+            command = compose_args(root) + ["stop", "runtipi-reverse-proxy", "runtipi"]
+            if docker(context, command, root).returncode:
+                raise RuntimeError("Docker Compose could not stop the Orbis core; inspect it locally")
         controller_reference(root, manifest, context)
         after = current_core(root, context)
         if after.get("state") not in {"exited", "created"}:
             raise RuntimeError("Orbis core did not stop; inspect it locally")
         return {"result": "stopped", "root": str(root)}
     if action == "start":
-        command = compose_args(root) + ["up", "--detach", "--no-build", "--wait", "--pull", "never", "runtipi", "runtipi-reverse-proxy"]
-        result = docker(context, command, root)
-        if result.returncode:
-            raise RuntimeError("Docker Compose could not start the Orbis core; inspect it locally")
+        if protected:
+            _protected_lifecycle(root, manifest, context, image, action, members)
+        else:
+            command = compose_args(root) + ["up", "--detach", "--no-build", "--wait", "--pull", "never", "runtipi", "runtipi-reverse-proxy"]
+            if docker(context, command, root).returncode:
+                raise RuntimeError("Docker Compose could not start the Orbis core; inspect it locally")
         controller_reference(root, manifest, context)
         after = current_core(root, context)
         if retained_state(root):
@@ -481,6 +633,9 @@ def main() -> int:
         return 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         print(f"Orbis host command failed: {error}", file=sys.stderr)
+        return 2
+    except (AttributeError, KeyError, TypeError):
+        print("Orbis host command failed: service metadata could not be verified", file=sys.stderr)
         return 2
 
 

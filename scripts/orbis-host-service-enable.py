@@ -223,6 +223,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
                     or record.get("stage") not in STAGES):
                 raise ValueError("Resume host setup using its original verified installer sources; incompatible journals require independent review")
         _require_no_operation(root)
+        new_setup = record is None
         if record is None:
             manifest = SETUP.SERVICE.installed_manifest(root, context)
             require_scoped_cleanup(root, context, f"{manifest['image']}@{manifest['digest']}")
@@ -233,6 +234,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
                 raise ValueError("Review the existing host service override before enabling it")
             if any(target.exists() or target.is_symlink() for target in (SETUP.INSTALL_DIR, SETUP.ENV_FILE, SETUP.UNIT_FILE)):
                 raise ValueError("An existing host service must be repaired or upgraded separately")
+            HOST.require_unambiguous_core_compose(root, context, ("runtipi",))
             read_only_config = controller_read_only_config(root, context)
             body = content(read_only_config=read_only_config)
             after = {**before, "files": {**before["files"], "orbis-host-compose.yml": hashlib.sha256(body.encode()).hexdigest()}}
@@ -272,6 +274,10 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
         elif ((not attached and record["stage"] != "attaching") or saved not in (before, after)
                 or (saved == after and not attached) or (saved == before and record["stage"] != "attaching")):
             raise ValueError("The journal-bound host setup enrollment changed")
+        _require_controller(root, context, manifest, recovering=recovering)
+        verify_only = record["stage"] == "verifying" and HOST.current_core(root, context).get("health") == "healthy"
+        if not new_setup and not verify_only:
+            HOST.require_unambiguous_core_compose(root, context, ("runtipi",))
         if record["stage"] not in {"prepared", "service-starting"}:
             if not attached:
                 _write_override(root, override, body)
@@ -279,14 +285,12 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
                 raise ValueError("The generated host setup fingerprint changed")
             if saved == before:
                 HOST.write_state(root, after)
-        _require_controller(root, context, manifest, recovering=recovering)
         socket_dir = SETUP.SOCKET_FILE.parent
         socket_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         details = socket_dir.lstat()
         if not stat.S_ISDIR(details.st_mode) or details.st_uid != 0 or stat.S_IMODE(details.st_mode) != 0o700:
             raise ValueError("Host socket directory must be private and root-owned")
         original = record["stage"] in {"prepared", "service-starting"}
-        verify_only = record["stage"] == "verifying" and HOST.current_core(root, context).get("health") == "healthy"
         if original:
             record["stage"] = "service-starting"
             APPS.write_journal(path, record)
@@ -322,6 +326,7 @@ def enable(root, context, source, *, source_custody=None, credentials_only=False
         HOST.require_current_state(root, after)
         if HOST.installation_fingerprint(root, manifest, context) != after or source_hashes(source) != hashes:
             raise ValueError("Host setup sources or configuration changed before restart")
+        HOST.require_unambiguous_core_compose(root, context, ("runtipi",))
         record["stage"] = "restarting-controller"
         APPS.write_journal(path, record)
         arguments = HOST.compose_args(root) + ["up", "--detach", "--no-deps", "--force-recreate", "--pull", "never", "--no-build", "--wait", "--wait-timeout", "180", "runtipi"]

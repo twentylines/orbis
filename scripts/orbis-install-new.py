@@ -220,6 +220,9 @@ def finish(record, reader, journal):
         OWNERSHIP.verify_installer_storage(HOST, root, marker.get('installerStorage'), reader.context)
     elif marker.get('schema') == 'orbis.installer-pointer.v2':
         raise ValueError('A protected installation marker cannot use legacy storage')
+    if record['stage'] not in {'prepared', 'starting', 'enrolled'}:
+        raise ValueError("This installation transaction cannot be replayed")
+    HOST.require_unambiguous_core_compose(root, reader.context)
     planned = journal.parent / "files" / "docker-compose.yml" if record["stage"] == "prepared" else root / "docker-compose.yml"
     if hashlib.sha256(planned.read_bytes()).hexdigest() != record["files"]["docker-compose.yml"]:
         raise ValueError("The private installation compose source changed")
@@ -268,8 +271,6 @@ def finish(record, reader, journal):
                     os.close(descriptor)
         record["stage"] = "starting"
         APPS.write_journal(journal, record)
-    if record["stage"] not in {"starting", "enrolled"}:
-        raise ValueError("This installation transaction cannot be replayed")
     ownership = PROXY.owned(root)
     if hashlib.sha256(PROXY.P.canonical(ownership)).hexdigest() != record.get("proxyHostIdentitySha256"):
         raise ValueError("The protected proxy host identity ownership changed; preserve this installation transaction")
@@ -283,6 +284,7 @@ def finish(record, reader, journal):
         RESET.require_compose(root, json.loads((root / "docker-compose.yml").read_bytes()), record["resetAuthority"])
         verify_reset(root, record, reader)
     OWNERSHIP.verify_installer_storage(HOST, root, storage, reader.context)
+    HOST.require_unambiguous_core_compose(root, reader.context)
     try:
         result = HOST.docker(reader.context, HOST.compose_args(root) + ["up", "--detach", "--pull", "never", "--no-build", "--wait", "--wait-timeout", "240"], root)
     except subprocess.TimeoutExpired as error:

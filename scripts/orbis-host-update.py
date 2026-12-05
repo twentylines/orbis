@@ -632,6 +632,7 @@ def update_plan(root: Path, current: dict[str, str], target: dict[str, str], con
         checkpoint = tools.review(root, reader, snapshot, checkpoint_path(snapshot), scope=CONTROLLER.SCOPE, backup=cross_base)
         snapshot_bytes = checkpoint["storage"]["estimatedBytes"]
     else:
+        HOST.require_unambiguous_core_compose(root, context)
         require_quiet_apps(root, context)
         snapshot_bytes = SNAPSHOT.preflight(root, snapshot)["bytes"]
     result = {
@@ -682,6 +683,7 @@ def stop_core(root: Path, context: str, allow_absent: bool = False) -> None:
 
 
 def start_core(root: Path, context: str, force_recreate: bool = False) -> None:
+    HOST.require_unambiguous_core_compose(root, context)
     command = HOST.compose_args(root) + ["up", "--detach", "--no-build", "--wait", "--pull", "never"]
     if force_recreate:
         command.append("--force-recreate")
@@ -693,6 +695,10 @@ def rollback(root: Path, current: dict[str, str], context: str, snapshot: Path, 
     if unbacked_job(record):
         require_local_recovery(snapshot, record)
     retained_source(root, context, record, current)
+    scope = record.get('backupScope')
+    original = record.get('rollbackStartedFrom', record['stage'])
+    if scope != CONTROLLER.SCOPE and (scope != 'controller' or original not in {'stopping', 'stopped', 'snapshotting', 'snapshot-ready'}):
+        HOST.require_unambiguous_core_compose(root, context)
     origin = record.setdefault("rollbackStartedFrom", record["stage"])
     record["stage"] = "rolling-back"
     write_journal(snapshot, record)

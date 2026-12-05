@@ -209,6 +209,7 @@ _CACHE_READER_MODULES = {
     'core_trust_bootstrap.py': 'a3758b8f9337db8bda04cf59a1098500c9ed36addfc16877acd98383641ed08b',
 }
 _CACHE_READER_INITIALIZERS = {
+    '0.1.0-dev.45': '2f741f9a2f740576d804e6dbae7f2cb075f56bc39a22aefd51b6eb38ad388075',
     '0.1.0-dev.43': '39dc6f4bcc9ef210e090049bb3bd9c55fb4b4afceb9ae877a863c825e42307b4',
     '0.1.0-dev.40': '3de8b5911d2a2aad1d347d09333989cad49a17edf16347022c1fbcef986fd1c3',
     '0.1.0-dev.39': '987298062dd4fca666446b07689f622e7e87ddec588a19a1f6a559f2e0358df9',
@@ -823,8 +824,10 @@ def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, rev
                     and terminal['operationId'] == operation and terminal['installationId'] == review['installationId']
                     and terminal['planSha256'] == staged['planSha256']
                     and terminal['v1AuthorizationSha256'] == authorization, 'paired-root-origin-commit-refused')
-    runtime.require(_hex(terminal['main']['id']), 'paired-root-origin-commit-refused')
-    return {'operationId': operation, 'receiptSha256': committed['receiptSha256'], 'mainId': terminal['main']['id']}
+    prior_id = review['priorMain']['id']
+    runtime.require(_hex(terminal['main']['id']) and _hex(prior_id), 'paired-root-origin-commit-refused')
+    return {'operationId': operation, 'receiptSha256': committed['receiptSha256'],
+            'mainId': terminal['main']['id'], 'priorId': prior_id}
 
 
 def _component_review(runtime, command, result, *, handler, modules, state_key, failure,
@@ -1412,6 +1415,7 @@ def run(runtime, local_recovery, release, target, *, attempt, bundle, operator_s
         finally:
             if result.get('localRecoveryIndependentTransportVerified') is True:
                 result['localRecoveryFixtureKeyRemoved'] = _remove_key(runtime, key_file, saved_identity)
+        return prepared['origin']
     except runtime.Refused:
         raise
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):

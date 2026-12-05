@@ -632,6 +632,64 @@ class ProtectedOriginTests(unittest.TestCase):
         self.assertEqual(len(self.effects), 3)
         self.assertEqual(named['NetworkSettings']['Networks']['tipi_main_network']['NetworkID'], '')
 
+    def retained_app_storage(self, current=None):
+        current = self.named('runtipi') if current is None else current
+        observations = SimpleNamespace(named=self.named, network=self.network, local_daemon=self.observations.local_daemon,
+                                       retained_names=lambda: {raw['Name'][1:]: raw['Id'] for raw in self.objects.values()
+                                                               if raw['Name'].startswith('/runtipi-origin-')})
+        with (self.host.host_lock(self.root), mock.patch.object(P, 'OriginObservations', return_value=observations)):
+            reader = P.OriginAppStorageRetention(self.service, {'raw': current, 'controller': {'id': current['Id']},
+                                                               'daemonSha256': P.digest(b'fixture-daemon')})
+            return reader.snapshot()
+
+    def test_terminal_prior_is_attested_without_retiring_its_exact_container(self):
+        self.staged()
+        with self.assertRaises(ValueError):
+            self.retained_app_storage()
+        self.run_phase('commit', self.authorization_sha)
+        started, finished = '2026-12-05T09:00:00.123456789Z', '2026-12-05T09:01:00Z'
+        self.main['State'].update(StartedAt=started, FinishedAt=finished)
+        expected = [{'id': self.main['Id'], 'imageId': self.main['Image'], 'startedAt': started, 'finishedAt': finished}]
+        self.assertEqual(self.retained_app_storage(), expected)
+        latest = {**self.named('runtipi'), 'Id': '5' * 64}
+        self.assertEqual(self.retained_app_storage(latest), expected)
+        self.assertEqual([item[0] for item in self.effects], ['create', 'rename', 'rename'])
+        with self.assertRaises(ValueError):
+            self.retained_app_storage(self.main)
+        for section, changes in [('State', {'Pid': 5}), ('HostConfig', {'RestartPolicy': {'Name':'always', 'MaximumRetryCount':0}}),
+                                 ('Config', {'Image': 'changed'})]:
+            previous = self.main[section].copy()
+            self.main[section].update(changes)
+            with self.subTest(section=section), self.assertRaises(ValueError):
+                self.retained_app_storage()
+            self.main[section] = previous
+        foreign = self.container('8', 'runtipi-origin-prior-' + '8' * 32)
+        self.objects[foreign['Id']] = foreign
+        self.assertEqual(self.retained_app_storage(), expected)
+        (self.origin_dir.parent / ('8' * 64)).mkdir(mode=0o700)
+        self.assertEqual(self.retained_app_storage(), expected)
+
+    def test_terminal_aborted_candidate_requires_its_exact_durable_identity(self):
+        self.staged()
+        approval = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,
+                                'installationId': self.installation, 'reviewSha256': self.review_sha,
+                                'approvalSha256': self.approval_sha, 'approvalId': '5' * 64})
+        self.write(self.origin_dir / 'abort.json', approval)
+        self.run_phase('abort', P.digest(approval))
+        name = 'runtipi-origin-aborted-' + OPERATION[:32]
+        aborted = self.named(name)
+        expected = [{'id': aborted['Id'], 'imageId': aborted['Image'], 'startedAt': P.ORIGIN_ZERO_TIME,
+                     'finishedAt': P.ORIGIN_ZERO_TIME}]
+        self.assertEqual(self.retained_app_storage(), expected)
+        self.assertEqual(self.retained_app_storage({**self.named('runtipi'), 'Id': '5' * 64}), expected)
+        self.objects[aborted['Id']]['State']['StartedAt'] = '2026-12-05T09:00:00Z'
+        with self.assertRaises(ValueError):
+            self.retained_app_storage()
+        self.objects[aborted['Id']]['State']['StartedAt'] = P.ORIGIN_ZERO_TIME
+        (self.origin_dir / 'candidate.json').unlink()
+        with self.assertRaises(ValueError):
+            self.retained_app_storage()
+
     def test_unchanged_existing_origin_keeps_exact_stopped_main(self):
         old = self.manager.request('unmanaged', ORIGIN_URL, unmanaged_adoption=True)
         plan = self.manager.review(old)

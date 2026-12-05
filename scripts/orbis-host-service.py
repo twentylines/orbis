@@ -3709,9 +3709,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/v1/app-storage/observe':
             self.close_connection = True
             try:
+                retention = self.headers.get_all('X-Orbis-App-Storage-Retention', [])
                 if (not trusted_capture_peer(self.connection) or self.headers.get_all('Host', []) != ['orbis']
                         or self.headers.get('Transfer-Encoding') is not None or self.headers.get('Content-Encoding') is not None
-                        or self.headers.get_all('Content-Type', []) != ['application/json']):
+                        or self.headers.get_all('Content-Type', []) != ['application/json']
+                        or retention not in ([], ['origin-v1'])):
                     raise ValueError('Invalid storage observation framing')
                 lengths = self.headers.get_all('Content-Length', [])
                 if len(lengths) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', lengths[0]) or int(lengths[0]) > 1024:
@@ -3728,7 +3730,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     body.extend(block)
                 module = load_script('orbis-host-app-storage.py', 'orbis_app_storage_for_request')
                 request = module.PEER._json(bytes(body))
-                result = module.observe(self.server.service, self.connection, request)
+                if retention:
+                    result = module.observe(self.server.service, self.connection, request, origin_retention=True)
+                else:
+                    result = module.observe(self.server.service, self.connection, request)
                 self.send_json(200, result)
             except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
                 self.send_json(409, {'error': 'The app storage binding could not be verified.'})

@@ -54,6 +54,29 @@ export function appContainerMounts(value: Record<string, unknown>) {
     return { type: mount.Type, target: mount.Destination, source: mount.Source ?? null, name: mount.Name ?? null, writable: mount.RW };
   }).sort((a, b) => a.target.localeCompare(b.target));
 }
+function requireInactiveOriginController(
+  container: Record<string, unknown>,
+  proof: NonNullable<AppStorageObservation['retainedOriginControllers']>[number],
+) {
+  const { State: state, HostConfig: config } = container;
+  if (
+    container.Image !== proof.imageId ||
+    typeof container.Name !== 'string' ||
+    !/^\/runtipi-origin-(?:prior|aborted)-[a-f0-9]{32}$/.test(container.Name) ||
+    !record(state) ||
+    state.StartedAt !== proof.startedAt ||
+    state.FinishedAt !== proof.finishedAt ||
+    (state.Status !== 'created' && state.Status !== 'exited') ||
+    state.Pid !== 0 ||
+    [state.Running, state.Paused, state.Restarting, state.Dead].some((flag) => flag !== false) ||
+    !record(config) ||
+    !record(config.RestartPolicy) ||
+    (config.RestartPolicy.Name !== 'no' && config.RestartPolicy.Name !== '') ||
+    config.RestartPolicy.MaximumRetryCount !== 0
+  )
+    throw fail();
+}
+
 export async function requireAppStorageOwners(
   docker: Dockerode,
   observed: Readonly<AppStorageObservation>,
@@ -66,6 +89,7 @@ export async function requireAppStorageOwners(
       record(value.Config) && record(value.Config.Labels) && value.Config.Labels['com.docker.compose.project'] === observed.appUrn.replace(':', '_'),
   );
   if (owned.some((value) => typeof value.Id !== 'string' || !ownIds.has(value.Id)) || owned.length !== ownIds.size) throw fail();
+  const retained = new Map(observed.retainedOriginControllers?.map((entry) => [entry.id, entry]));
   for (const value of values) {
     if (typeof value.Id !== 'string') throw fail();
     if (value.Id === observed.controller.id) {
@@ -74,11 +98,19 @@ export async function requireAppStorageOwners(
       continue;
     }
     if (ownIds.has(value.Id)) continue;
+    const proof = retained.get(value.Id);
+    if (proof) {
+      requireInactiveOriginController(value, proof);
+      retained.delete(value.Id);
+    }
     for (const mount of appContainerMounts(value)) {
       if (!mount.writable) continue;
+      // The completed Origin receipt covers only this retired controller's ordinary app-data bind.
+      if (proof && mount.type === 'bind' && mount.target === '/app-data' && mount.source === observed.hostBasePath) continue;
       if (mount.type === 'bind' && (!absolute(mount.source) || overlaps(mount.source, observed.hostPath))) throw fail();
       if (mount.type === 'volume' && typeof mount.name === 'string' && ownVolumes.has(mount.name)) throw fail();
     }
   }
+  if (retained.size) throw fail();
   return owned;
 }

@@ -645,6 +645,54 @@ def exercise_catalogue_update(runtime, cookie, source, target):
         seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token)
 
 
+def paired_origin_snapshot(runtime, origin):
+    refuse = 'paired-store-origin-retention-refused'
+    runtime.require(type(origin) is dict and all(
+        type(origin.get(key)) is str and re.fullmatch(r'[a-f0-9]{64}', origin[key])
+        for key in ('operationId', 'mainId', 'priorId')) and origin['mainId'] != origin['priorId'], refuse)
+    fields = ('{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
+              '"running":{{json .State.Running}},"status":{{json .State.Status}},"pid":{{json .State.Pid}},'
+              '"startedAt":{{json .State.StartedAt}},"finishedAt":{{json .State.FinishedAt}},'
+              '"policy":{{json .HostConfig.RestartPolicy}},"mounts":{{json .Mounts}}}')
+    lines = runtime.run(runtime.DOCKER + ['inspect', '--type', 'container', '--format', fields,
+                                        origin['mainId'], origin['priorId']], code=refuse).splitlines()
+    runtime.require(len(lines) == 2, refuse)
+    current, prior = map(json.loads, lines)
+    prior_name = '/runtipi-origin-prior-' + origin['operationId'][:32]
+    runtime.require(current['id'] == origin['mainId'] and current['name'] == '/runtipi'
+                    and current['running'] is True and current['status'] == 'running' and current['pid'] > 0
+                    and re.fullmatch(r'sha256:[a-f0-9]{64}', current['image']) and current['image'] == prior['image']
+                    and prior['id'] == origin['priorId'] and prior['name'] == prior_name
+                    and prior['running'] is False and prior['status'] == 'exited' and prior['pid'] == 0
+                    and prior['policy'] in ({'Name': 'no', 'MaximumRetryCount': 0}, {'Name': '', 'MaximumRetryCount': 0}), refuse)
+    sources = [[mount['Source'] for mount in item['mounts'] if mount.get('Type') == 'bind'
+                and mount.get('Destination') == '/app-data' and mount.get('RW') is True] for item in (current, prior)]
+    runtime.require(len(sources[0]) == 1 and sources[0] == sources[1] and Path(sources[0][0]).is_absolute(), refuse)
+    return current, prior
+
+
+def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
+    case = 'local-recovery-paired-install'
+    runs = result.get('draftPublisherRuns')
+    runtime.require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+                    and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
+                    and os.environ.get('DRAFT_UPGRADE_CASE') == case and os.environ.get('DRAFT_STAGED_TARGET') == 'true'
+                    and os.environ.get('DRAFT_VERIFY_CATALOGUE_UPDATE') == 'true'
+                    and runtime.ROOT == runtime.WORK / 'server' and result.get('draftRehearsal') == case
+                    and result.get('draftStagedTarget') is True and result.get('draftTargetDigest') == target[2]
+                    and type(runs) is list and runs[-1:] == [target[4]], 'paired-store-rehearsal-scope-refused')
+    runtime.build(cookie, target)
+    retained = paired_origin_snapshot(runtime, origin)
+    # Both app revisions use the exact already-installed image. The Store
+    # revision, replacement, stored data and backup still change independently.
+    image = f'{runtime.IMAGE}@{target[2]}'
+    token = secrets.token_hex(12)
+    with catalogue_fixture(runtime, APP, image, image, token) as (worktree, bare, revisions):
+        seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token)
+    runtime.require(paired_origin_snapshot(runtime, origin) == retained, 'paired-store-origin-retention-changed')
+    runtime.build(cookie, target)
+
+
 @contextmanager
 def catalogue_fixture(runtime, app, source_image, target_image, token, *, package_writer=write_package):
     worktree, bare, revisions = fixture_catalogue(runtime.run, runtime.WORK / 'app-update-catalogue',

@@ -418,7 +418,7 @@ class PairedRootTests(unittest.TestCase):
         product = SimpleNamespace(ORIGIN_LOCAL_REVIEWS='local-recovery-reviews',
                                   ORIGIN_OPERATIONS='recovery-origin-operations', ORIGIN_COMPLETE='terminal schema fixture')
         operation, plan_sha, approval, receipt, installation = (str(value) * 64 for value in range(1, 6))
-        reviewed = {'installationId': installation}
+        reviewed = {'installationId': installation, 'priorMain': {'id': 'b' * 64}}
         plan = {'root': str(self.runtime.ROOT), 'context': 'default', 'dependencies': {
             'namespace': str(namespace), 'installationId': installation},
             'request': {'mode': 'unmanaged', 'origin': root.ORIGIN}}
@@ -430,7 +430,7 @@ class PairedRootTests(unittest.TestCase):
             self.assertEqual(root._origin(self.runtime, product, namespace, operation, '6' * 64, '7' * 64,
                                           reviewed, '8' * 64, '9' * 64, selection=self.selection,
                                           source_sha='a' * 64, result={}),
-                             {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64})
+                             {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64, 'priorId': 'b' * 64})
         self.assertEqual(stage.call_args.args[1][:7], (*root.HOST, 'origin', 'stage', operation))
         self.assertEqual(stage.call_args.args[2], 'a' * 64)
         for invocation in (stage.call_args.args[1], commit.call_args.args[1]):

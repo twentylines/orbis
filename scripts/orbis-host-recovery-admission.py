@@ -2328,6 +2328,22 @@ class OriginObservations:
             raise _origin_fail()
         return value
 
+    def retained_names(self):
+        rows = self.reader._read(['container', 'ls', '--all', '--no-trunc', '--filter',
+                                  'name=^/runtipi-origin-(prior|aborted)-[a-f0-9]{32}$',
+                                  '--format', '{{.Names}}\t{{.ID}}']).splitlines()
+        retained, identifiers = {}, set()
+        prefix = re.compile(r'runtipi-origin-(?:prior|aborted)-[a-f0-9]{32}\Z')
+        for row in rows:
+            name, identifier = row.split('\t')
+            if not prefix.fullmatch(name):
+                continue
+            if not valid_hash(identifier) or name in retained or identifier in identifiers:
+                raise _origin_fail()
+            retained[name] = identifier
+            identifiers.add(identifier)
+        return retained
+
     def _bridge(self, main, proxy):
         main_network = main['NetworkSettings']['Networks']
         proxy_network = proxy['NetworkSettings']['Networks']
@@ -3518,6 +3534,175 @@ class OriginTransition:
                     self._predecessor(namespace, state, request, runtime, modules)
                 return self._abort(directory, namespace, state, root_fd, guard, request, review, binding, phase_sha, verify)
             raise _origin_fail()
+
+
+class OriginAppStorageRetention:
+    """Read exact terminal retained controllers while the caller holds the Host lifecycle lock."""
+
+    def __init__(self, service, witness):
+        self.service, self.witness = service, witness
+        self.observed = OriginObservations(service)
+        self.authority = service.HOST.AUTHORITY
+        self.namespace = self.authority.LAYOUT.namespace(service.root)
+
+    def _required(self, directory, name):
+        body = _read(self.authority, directory, name)
+        if body is None:
+            raise _origin_fail()
+        return body
+
+    @staticmethod
+    def _identity(value, fields):
+        return type(value) is dict and set(value) == fields and all(valid_hash(value[key]) for key in fields)
+
+    def _completed(self, namespace, terminal, binding, request, review, candidate, read):
+        ready_body, plan_body = read('v1-ready.json'), read('v1-plan.json')
+        ready, plan = _origin_value(ready_body), _origin_value(plan_body)
+        main = plan['dependencies']['main']
+        if (plan['dependencies']['installationId'] != binding['installationId']
+                or (plan['root'], plan['context']) != (request['root'], request['context'])
+                or main['id'] != candidate['id'] or main['definitionSha256'] != candidate['definitionSha256']
+                or ready != {'schema': ORIGIN_READY, **binding, 'main': main, 'origin': request['origin'],
+                             'envSha256': review['newEnvironmentSha256'], 'planSha256': digest(plan_body)}):
+            raise _origin_fail()
+        authorization = terminal.get('v1AuthorizationSha256')
+        if not valid_hash(authorization):
+            raise _origin_fail()
+        operation = digest({'plan': ready['planSha256'], 'authorization': authorization})
+        archive = self._required(namespace, 'recovery-admission-' + operation + '.json')
+        archived = _metadata(archive)
+        if (archived['schema'] != 'orbis.recovery-admission-intent.v1' or archived['phase'] != 'complete'
+                or archived['operationId'] != operation or archived['planSha256'] != ready['planSha256']
+                or archived['authorization']['sha256'] != authorization or archived['plan'] != plan):
+            raise _origin_fail()
+        expected = {'schema': ORIGIN_COMPLETE, **binding, 'main': main, 'origin': request['origin'],
+                    'envSha256': ready['envSha256'], 'planSha256': ready['planSha256'],
+                    'historySha256': digest(_encoded(archived['history'])),
+                    'admissionSha256': digest(_encoded(archived['candidate'])),
+                    'v1ArchiveSha256': digest(archive), 'v1AuthorizationSha256': authorization}
+        if terminal != expected:
+            raise _origin_fail()
+
+    def _retained(self, namespace, operation, name, identifier, daemon):
+        path = _origin_operation_path(self.namespace, operation)
+        with _directory(path) as directory:
+            complete = _read(self.authority, directory, 'complete.json')
+            aborted = _read(self.authority, directory, 'aborted.json')
+            if complete is None and aborted is None:
+                return None
+            if complete is not None and aborted is not None:
+                raise _origin_fail()
+
+            def read(item):
+                return self._required(directory, item)
+
+            request_body, review_body, approval_body = (read(item) for item in ('request.json', 'review.json', 'approval.json'))
+            request = _origin_request(_origin_value(request_body), operation, self.service.root, self.service.context, daemon)
+            review, approval = _origin_value(review_body), _origin_value(approval_body)
+            binding = {'operationId': operation, 'installationId': request['installationId'], 'reviewSha256': digest(review_body)}
+            if (review['schema'] != ORIGIN_REVIEW or review['operationId'] != operation
+                    or review['installationId'] != binding['installationId'] or review['requestSha256'] != digest(request_body)
+                    or (review['root'], review['context'], review['origin']) != (request['root'], request['context'], request['origin'])
+                    or any(review['edge'].get(key) != item for key, item in request['edge'].items())
+                    or approval != {'schema': ORIGIN_APPROVAL, **binding, 'approvalId': approval.get('approvalId')}
+                    or not valid_hash(approval['approvalId'])):
+                raise _origin_fail()
+            binding['approvalSha256'] = digest(approval_body)
+            if _origin_value(read('intent.json')) != {'schema': ORIGIN_INTENT, **binding}:
+                raise _origin_fail()
+            # Both roles require the exact candidate ID recorded before rename.
+            # Lost-create aborts which never recorded candidate.json cannot be attested.
+            candidate = _origin_value(read('candidate.json'))
+            prior = review['priorMain']
+            if (not self._identity(candidate, {'id', 'definitionSha256', 'networksSha256'})
+                    or not self._identity({key: value for key, value in prior.items() if key != 'restartPolicy'},
+                                          {'id', 'definitionSha256', 'networksSha256'})
+                    or prior['id'] == candidate['id']):
+                raise _origin_fail()
+            creation = _origin_value(read('create-intent.json'))
+            expected = {'name': 'runtipi-origin-stage-' + operation[:32],
+                        'priorName': 'runtipi-origin-prior-' + operation[:32], 'priorId': prior['id'],
+                        'bodySha256': creation.get('bodySha256')}
+            if creation != expected or not valid_hash(creation['bodySha256']):
+                raise _origin_fail()
+            raw = self.observed.named(name)
+            if (raw is None or raw['Id'] != identifier or identifier == self.witness['controller']['id']
+                    or raw['Name'] != '/' + name or not re.fullmatch(r'sha256:[a-f0-9]{64}', raw['Image'])):
+                raise _origin_fail()
+            if complete is not None:
+                if (name != creation['priorName'] or identifier != prior['id']
+                        or _read(self.authority, directory, 'abort-intent.json') is not None
+                        or _origin_value(read('rename-intent.json')) != {**creation, 'candidate': candidate}):
+                    raise _origin_fail()
+                self._completed(namespace, _origin_value(complete), binding, request, review, candidate, read)
+                _origin_stopped(raw)
+                _origin_same_definition(raw, prior, self.observed.network)
+                if digest(_origin_creation(raw, review['oldOrigin'], request['origin'], self.observed.network)) != creation['bodySha256']:
+                    raise _origin_fail()
+            else:
+                abort_body = read('abort.json')
+                approval = _origin_value(abort_body)
+                terminal = {'schema': ORIGIN_ABORT, **binding, 'abortSha256': digest(abort_body),
+                            'restoredMainId': prior['id'], 'envSha256': review['oldEnvironmentSha256']}
+                if (name != 'runtipi-origin-aborted-' + operation[:32] or identifier != candidate['id']
+                        or approval != {'schema': ORIGIN_ABORT + '.approval', **binding, 'approvalId': approval.get('approvalId')}
+                        or not valid_hash(approval['approvalId']) or _origin_value(aborted) != terminal
+                        or aborted != read('abort-intent.json')):
+                    raise _origin_fail()
+                _origin_never_started(raw)
+                if (_origin_definition(raw) != candidate['definitionSha256']
+                        or digest(_origin_networks(raw, self.observed.network)) != candidate['networksSha256']):
+                    raise _origin_fail()
+                original = self.witness['raw']
+                if original['Id'] == prior['id']:
+                    _origin_same_definition(original, prior, self.observed.network)
+                    body = _origin_creation(original, review['oldOrigin'], request['origin'], self.observed.network)
+                    if (digest(body) != creation['bodySha256']
+                            or _origin_candidate(raw, original, body, name, self.observed.network) != candidate):
+                        raise _origin_fail()
+            state = raw['State']
+            stamp = r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z'
+            if any(not re.fullmatch(stamp, state[key]) for key in ('StartedAt', 'FinishedAt')):
+                raise _origin_fail()
+            return {'id': identifier, 'imageId': raw['Image'], 'startedAt': state['StartedAt'], 'finishedAt': state['FinishedAt']}
+
+    def snapshot(self):
+        names = self.observed.retained_names()
+        if not names or not os.path.lexists(self.namespace):
+            return []
+        daemon = self.observed.local_daemon()
+        if hashlib.sha256(daemon.encode()).hexdigest() != self.witness['daemonSha256']:
+            raise _origin_fail()
+        self.service.HOST.require_no_capture_fence(self.service.root)
+        with _directory(self.namespace) as namespace:
+            operations = {}
+            wanted = {name[-32:] for name in names}
+            for bucket in (ORIGIN_OPERATIONS, ORIGIN_LOCAL_REVIEWS):
+                parent = self.namespace / bucket
+                if not os.path.lexists(parent):
+                    continue
+                with _directory(parent) as records:
+                    items = os.listdir(records)
+                    if len(items) > 128:
+                        raise _origin_fail()
+                    for operation in items:
+                        prefix = operation[:32]
+                        if not valid_hash(operation) or prefix not in wanted:
+                            continue
+                        if prefix in operations:
+                            raise _origin_fail()
+                        operations[prefix] = operation
+            result = []
+            for name, identifier in names.items():
+                operation = operations.get(name[-32:])
+                if operation is not None:
+                    proof = self._retained(namespace, operation, name, identifier, daemon)
+                    if proof is not None:
+                        result.append(proof)
+                        if len(result) > 16:
+                            raise _origin_fail()
+        self.service.HOST.require_no_capture_fence(self.service.root)
+        return sorted(result, key=lambda row: row['id'])
 
 
 def _origin_main(arguments):

@@ -1,16 +1,20 @@
 import { createHash } from 'node:crypto';
+import type Dockerode from 'dockerode';
 import { describe, expect, it } from 'vitest';
+import { requireAppStorageOwners } from '../docker/app-storage-inventory';
 import { AppStorageWitness, decodeAppStorageObservation } from './app-storage-observation';
 
-const canonical = (value: unknown): string =>
-  value !== null && typeof value === 'object'
+const canonical = (value: unknown): string => {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  return value !== null && typeof value === 'object'
     ? '{' +
-      Object.entries(value)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item))
-        .join(',') +
-      '}'
+        Object.entries(value)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item))
+          .join(',') +
+        '}'
     : JSON.stringify(value);
+};
 const h = (letter: string) => letter.repeat(64);
 const fixture = () => ({
   schema: 'orbis.app-storage-observation.v1',
@@ -58,6 +62,20 @@ describe('private app storage metadata', () => {
     { dockerSocket: { device: '1', inode: '22', path: '/arbitrary' } },
   ])('rejects mismatched or unsupported metadata even with a newly computed digest %#', (change) => {
     expect(() => decode(signed({ ...fixture(), ...change }))).toThrow('could not be verified');
+  });
+  it('binds optional retained Origin identities without loosening the original observation shape', () => {
+    const prior = { id: h('1'), imageId: `sha256:${h('2')}`, startedAt: 'start', finishedAt: 'stop' };
+    const observed = decode(signed({ ...fixture(), retainedOriginControllers: [prior] }));
+    expect(observed.retainedOriginControllers).toEqual([prior]);
+    expect(Object.isFrozen(observed.retainedOriginControllers?.[0])).toBe(true);
+    expect(decode(signed(fixture())).retainedOriginControllers).toBeUndefined();
+    const changed = { ...prior };
+    const nowModified = signed({ ...fixture(), retainedOriginControllers: [changed] });
+    changed.finishedAt = 'changed';
+    expect(() => decode(nowModified)).toThrow();
+    expect(() => decode(signed({ ...fixture(), retainedOriginControllers: [prior, prior] }))).toThrow();
+    expect(() => decode(signed({ ...fixture(), retainedOriginControllers: [{ ...prior, id: fixture().controller.id }] }))).toThrow();
+    expect(() => decode(signed({ ...fixture(), retainedOriginControllers: [{ ...prior, path: '/arbitrary' }] }))).toThrow();
   });
   it('rejects altered bytes without treating the claimed digest as authority', () => {
     const value = signed(fixture());
@@ -110,5 +128,69 @@ describe('app storage identifier compatibility', () => {
     'demo:store\u2029',
   ])('rejects traversal, ambiguous or oversized identifiers %s', (appUrn) => {
     expect(() => decodeAppStorageObservation(forApp(appUrn), { appUrn, nonce: h('a') })).toThrow('could not be verified');
+  });
+});
+
+describe('retained Origin app-data custody', () => {
+  const prior = { id: h('1'), imageId: 'sha256:' + h('2'), startedAt: 'initial-start', finishedAt: 'initial-stop' };
+  const bind = { Type: 'bind', Source: '/fixture/app-data', Destination: '/app-data', RW: true };
+
+  function inventory(changes: Record<string, unknown> = {}) {
+    const current = fixture().controller;
+    const rows = [
+      { Id: current.id, Image: current.imageId, Config: {}, State: { StartedAt: current.startedAt }, Mounts: [bind] },
+      {
+        Id: prior.id,
+        Name: '/runtipi-origin-prior-' + 'a'.repeat(32),
+        Image: prior.imageId,
+        Config: {},
+        State: {
+          StartedAt: prior.startedAt,
+          FinishedAt: prior.finishedAt,
+          Status: 'exited',
+          Pid: 0,
+          Running: false,
+          Paused: false,
+          Restarting: false,
+          Dead: false,
+        },
+        HostConfig: { RestartPolicy: { Name: 'no', MaximumRetryCount: 0 } },
+        Mounts: [bind],
+        ...changes,
+      },
+    ];
+    return {
+      modem: {
+        dial: ({ path }: { path: string }, reply: (err: null, value: unknown) => void) => {
+          reply(null, path === '/containers/json?' ? rows.map(({ Id }) => ({ Id })) : rows.find(({ Id }) => path === '/containers/' + Id + '/json'));
+        },
+      },
+    } as unknown as Dockerode;
+  }
+
+  function verify(docker: Dockerode, proved = true) {
+    const raw = proved ? { ...fixture(), retainedOriginControllers: [prior] } : fixture();
+    return requireAppStorageOwners(docker, decode(signed(raw)), new Set(), new Set());
+  }
+
+  it('allows only the ordinary app-data bind of an authenticated dormant predecessor', async () => {
+    await expect(verify(inventory())).resolves.toEqual([]);
+    await expect(verify(inventory({ Name: '/runtipi-origin-aborted-' + 'b'.repeat(32) }))).resolves.toEqual([]);
+  });
+
+  it('continues to reject an unproved stopped controller with the same name and mounts', async () => {
+    await expect(verify(inventory(), false)).rejects.toThrow('App storage ownership');
+  });
+
+  it.each([
+    { Name: '/external-rollback' },
+    { Image: 'sha256:' + h('3') },
+    { State: { Status: 'running', Pid: 12, Running: true } },
+    { State: { Status: 'exited', Pid: 0, StartedAt: prior.startedAt, FinishedAt: 'changed' } },
+    { HostConfig: { RestartPolicy: { Name: 'always', MaximumRetryCount: 0 } } },
+    { Mounts: [bind, { ...bind, Destination: '/custom-bind' }] },
+    { Mounts: [{ ...bind, Source: '/fixture' }] },
+  ])('retains fail-closed checks for unauthorised mounts and changed Docker evidence %#', async (change) => {
+    await expect(verify(inventory(change))).rejects.toThrow('App storage ownership');
   });
 });

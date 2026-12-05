@@ -1955,7 +1955,7 @@ def fixture(environment, result, resources):
     catalogue_option = environment.get('DRAFT_VERIFY_CATALOGUE_UPDATE', 'false')
     require(catalogue_option in ('true', 'false')
             and (catalogue_option == 'false'
-                 or draft_case in (SAME_RUNTIME, 'stock-412-keep', 'stock-412-fresh')
+                 or draft_case in (SAME_RUNTIME, 'stock-412-keep', 'stock-412-fresh', LOCAL_RECOVERY_PAIRED)
                  and environment.get('DRAFT_STAGED_TARGET') == 'true'),
             'installed-catalogue-update-rehearsal-scope-refused')
     app_catalogue = catalogue_option == 'true'
@@ -2144,12 +2144,17 @@ def fixture(environment, result, resources):
         attempt, bundle = paired_proof
         recovery = load('orbis-official-local-recovery', Path(__file__).parent)
         enrollment = load('orbis-official-paired-root-enrollment', Path(__file__).parent)
-        enrollment.run(sys.modules[__name__], recovery, bootstrap, initial, attempt=attempt,
-                       bundle=bundle, operator_session=cookie, result=result)
+        origin = enrollment.run(sys.modules[__name__], recovery, bootstrap, initial, attempt=attempt,
+                                bundle=bundle, operator_session=cookie, result=result)
         require(result.get('localRecoveryPairedSignInVerified') is True
                 and result.get('localRecoveryIndependentTransportVerified') is True
                 and result.get('localRecoveryFixtureKeyRemoved') is True,
                 'paired-local-recovery-result-refused')
+        if app_catalogue:
+            result['phase'] = 'paired-store-catalogue-update'
+            store = load('orbis-official-store-cli', Path(__file__).parent)
+            store.exercise_paired_catalogue_update(sys.modules[__name__], cookie, target, origin, result)
+            result['localRecoveryPairedCatalogueUpdateVerified'] = True
         http('POST', '/api/auth/logout', cookie=cookie, expect=(204,))
         result.update(phase='complete', passed=True, target=target[0], targetCommit=target[1],
                       targetDigest=target[2], runtipi=target[3])

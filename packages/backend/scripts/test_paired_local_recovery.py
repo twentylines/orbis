@@ -1,4 +1,5 @@
 import base64
+from contextlib import contextmanager
 import importlib.util
 from io import BytesIO
 import json
@@ -17,6 +18,9 @@ spec.loader.exec_module(paired)
 guard_spec = importlib.util.spec_from_file_location('local_recovery_guard', HERE / 'orbis-official-local-recovery.py')
 guard = importlib.util.module_from_spec(guard_spec)
 guard_spec.loader.exec_module(guard)
+store_spec = importlib.util.spec_from_file_location('paired_store_fixture', HERE / 'orbis-official-store-cli.py')
+store = importlib.util.module_from_spec(store_spec)
+store_spec.loader.exec_module(store)
 
 
 class Refused(ValueError):
@@ -41,6 +45,70 @@ NEW_BINDING = token(6)
 LEAF = 'f' * 64
 VERSION = '0.1.0-dev.33'
 RUNTIME = SimpleNamespace(require=require, Refused=Refused)
+
+
+class PairedStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.origin = {'operationId': 'a' * 64, 'mainId': 'b' * 64, 'priorId': 'c' * 64}
+        self.target = ('v0.9.16-beta.1', 'd' * 40, 'sha256:' + 'e' * 64, 'v4.14.0', '234/1')
+        work = Path('/fixture')
+        self.runtime = SimpleNamespace(require=require, REPO='twentylines/orbis', IMAGE='ghcr.io/twentylines/orbis',
+                                       ROOT=work / 'server', WORK=work, DOCKER=['docker'], build=Mock(), run=Mock())
+        self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+                            'GITHUB_REPOSITORY': self.runtime.REPO, 'DRAFT_UPGRADE_CASE': paired.CASE,
+                            'DRAFT_STAGED_TARGET': 'true', 'DRAFT_VERIFY_CATALOGUE_UPDATE': 'true'}
+        self.result = {'draftRehearsal': paired.CASE, 'draftStagedTarget': True,
+                       'draftTargetDigest': self.target[2], 'draftPublisherRuns': ['123/1', self.target[4]]}
+        self.current = {'id': self.origin['mainId'], 'name': '/runtipi', 'image': self.target[2],
+                        'running': True, 'status': 'running', 'pid': 42, 'startedAt': 'start', 'finishedAt': 'never',
+                        'policy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0},
+                        'mounts': [{'Type': 'bind', 'Source': '/fixture/app-data', 'Destination': '/app-data', 'RW': True}]}
+        self.prior = {**self.current, 'id': self.origin['priorId'],
+                      'name': '/runtipi-origin-prior-' + self.origin['operationId'][:32],
+                      'running': False, 'status': 'exited', 'pid': 0, 'finishedAt': 'finish',
+                      'policy': {'Name': 'no', 'MaximumRetryCount': 0}}
+
+    def snapshot(self, prior=None):
+        return '\n'.join(map(json.dumps, (self.current, self.prior if prior is None else prior)))
+
+    def exercise(self, changed=None):
+        @contextmanager
+        def fixture(*args):
+            yield 'worktree', 'bare', (1, 2)
+
+        self.runtime.run.side_effect = [self.snapshot(), self.snapshot(changed)]
+        with (patch.dict(os.environ, self.environment, clear=True),
+              patch.object(store, 'catalogue_fixture', side_effect=fixture) as catalogue,
+              patch.object(store, 'seed_and_update') as seed):
+            store.exercise_paired_catalogue_update(self.runtime, 'operator', self.target, self.origin, self.result)
+        return catalogue.call_args.args, seed.call_args.args
+
+    def test_uses_normal_two_revision_fixture_and_preserves_exact_origin_ids(self):
+        catalogue, seed = self.exercise()
+        image = self.runtime.IMAGE + '@' + self.target[2]
+        self.assertEqual(catalogue, (self.runtime, store.APP, image, image, seed[-1]))
+        self.assertEqual(seed, (self.runtime, 'operator', 'worktree', 'bare', (1, 2), image, image, seed[-1]))
+        self.assertEqual([call.args for call in self.runtime.build.call_args_list], [('operator', self.target)] * 2)
+        self.assertEqual([call.args[0][-2:] for call in self.runtime.run.call_args_list],
+                         [[self.origin['mainId'], self.origin['priorId']]] * 2)
+
+    def test_refuses_changed_or_automatically_restarted_predecessor(self):
+        with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-changed$'):
+            self.exercise({**self.prior, 'finishedAt': 'later'})
+        self.runtime.run.side_effect = None
+        self.runtime.run.return_value = self.snapshot({**self.prior, 'policy': {'Name': 'always', 'MaximumRetryCount': 0}})
+        with self.assertRaisesRegex(Refused, '^paired-store-origin-retention-refused$'):
+            store.paired_origin_snapshot(self.runtime, self.origin)
+
+    def test_refuses_unstaged_or_wrong_publisher_before_store(self):
+        for environment, result in (({**self.environment, 'DRAFT_STAGED_TARGET': 'false'}, self.result),
+                                    (self.environment, {**self.result, 'draftPublisherRuns': ['123/1']})):
+            with (patch.dict(os.environ, environment, clear=True), patch.object(store, 'catalogue_fixture') as fixture,
+                  self.assertRaisesRegex(Refused, '^paired-store-rehearsal-scope-refused$')):
+                store.exercise_paired_catalogue_update(self.runtime, 'operator', self.target, self.origin, result)
+            fixture.assert_not_called()
+        self.runtime.build.assert_not_called()
+        self.runtime.run.assert_not_called()
 
 
 def cookie(name, value=''):

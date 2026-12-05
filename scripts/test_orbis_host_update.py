@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -36,11 +37,21 @@ class FakeDocker:
         self.fail_target_start = fail_target_start
         self.remove_on_failed_start = remove_on_failed_start
         self.calls = []
+        self.extra_members = {}
 
     def __call__(self, context, arguments, root):
         self.calls.append(arguments)
         if arguments[0] == "info":
             return subprocess.CompletedProcess(arguments, 0, "test-daemon\n", "")
+        members = {hashlib.sha256(name.encode()).hexdigest(): name for name in (*self.states, *self.extra_members)}
+        if arguments[:2] == ['container', 'ls']:
+            return subprocess.CompletedProcess(arguments, 0, '\n'.join(members), '')
+        if arguments[:2] == ['container', 'inspect']:
+            rows = [{'Id': identifier, 'Name': '/' + members[identifier], 'Config': {'Labels': {
+                'com.docker.compose.project': 'runtipi', 'com.docker.compose.config-hash': 'fixture',
+                'com.docker.compose.service': self.extra_members.get(members[identifier], members[identifier]),
+            }}} for identifier in arguments[4:]]
+            return subprocess.CompletedProcess(arguments, 0, '\n'.join(map(json.dumps, rows)), '')
         if arguments[0] == "ps":
             names = [name for name, state in self.states.items() if "--all" in arguments or state == "running"]
             return subprocess.CompletedProcess(arguments, 0, "\n".join(names), "")
@@ -552,6 +563,17 @@ class OrbisHostUpdateTests(unittest.TestCase):
         self.assertEqual(
             UPDATE.HOST.saved_state(self.root), UPDATE.HOST.installation_fingerprint(self.root, TARGET, "test-daemon")
         )
+
+    def test_legacy_update_and_force_recreate_refuse_retained_compose_member(self):
+        fake = FakeDocker(self.root)
+        fake.extra_members['runtipi-origin-prior-' + 'a' * 32] = 'runtipi'
+        with mock.patch.object(UPDATE.HOST, 'docker', side_effect=fake):
+            with self.assertRaisesRegex(ValueError, 'Compose service membership is ambiguous'):
+                UPDATE.apply_update(self.root, CURRENT, TARGET, 'test-daemon', self.snapshot)
+            with self.assertRaisesRegex(ValueError, 'Compose service membership is ambiguous'):
+                UPDATE.start_core(self.root, 'test-daemon', force_recreate=True)
+        self.assertFalse(UPDATE.journal_path(self.snapshot).exists())
+        self.assertFalse(any(command[0] in ('compose', 'pull', 'stop') for command in fake.calls))
 
     def test_failed_download_is_reported_and_never_stops_running_services(self):
         fake = FakeDocker(self.root)

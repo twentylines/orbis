@@ -36,7 +36,7 @@ on:
         type: boolean
         default: false
       verify_catalogue_update:
-        description: Verify a catalogue app update after staged OTA or stock Runtipi Keep/Fresh migration
+        description: Verify a catalogue install and update after staged OTA, stock Runtipi migration, or paired local recovery
         type: boolean
         default: false
       architecture:
@@ -174,11 +174,12 @@ jobs:
       - name: Retain verified paired local recovery evidence
         if: ${{ inputs.rehearsal == 'local-recovery-paired-install' }}
         run: |
-          jq -e '
+          jq -e --argjson verifyStore "$DRAFT_VERIFY_CATALOGUE_UPDATE" '
             select(.schema == "orbis.official-upgrade-runtime.v1" and .passed == true and .phase == "complete"
                    and .draftRehearsal == "local-recovery-paired-install" and .draftStagedTarget == true
                    and .localRecoveryIndependentTransportVerified == true and .localRecoveryPairedSignInVerified == true
-                   and .localRecoveryFixtureKeyRemoved == true)
+                   and .localRecoveryFixtureKeyRemoved == true
+                   and ($verifyStore == false or .localRecoveryPairedCatalogueUpdateVerified == true))
             | .schema = "orbis.local-recovery-paired-install.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 

@@ -158,6 +158,25 @@ class StorageTests(unittest.TestCase):
         self.assertEqual((target / 'preserved').read_bytes(), b'unchanged')
         self.assertEqual(self.lock_entries, 1)
         self.assertEqual(len(self.closed), 2)
+        self.assertNotIn('retainedOriginControllers', result)
+
+    def test_opt_in_observation_binds_and_rechecks_retained_identities(self):
+        retained = [{'id': 'f' * 64, 'imageId': IMAGE, 'startedAt': '2026-12-05T08:30:01Z',
+                     'finishedAt': '2026-12-05T09:30:01Z'}]
+        for repeats in ([retained, retained], [retained, []]):
+            reader = mock.Mock()
+            reader.return_value = reader
+            reader.snapshot.side_effect = repeats
+            with self.environment(), mock.patch.object(M, '_origin_retention_reader', return_value=reader):
+                if repeats[0] != repeats[1]:
+                    with self.assertRaises(ValueError):
+                        M.observe(self.service, self.connection, self.request, origin_retention=True)
+                else:
+                    result = M.observe(self.service, self.connection, self.request, origin_retention=True)
+                    self.assertEqual(result['retainedOriginControllers'], retained)
+                    digest = result.pop('bindingSha256')
+                    self.assertEqual(digest, hashlib.sha256((M.SCHEMA + '\n').encode() + M.canonical(result)).hexdigest())
+            self.assertEqual(reader.snapshot.call_count, 2)
 
     def test_peer_uid_namespace_remote_context_and_unknown_data_fail_closed(self):
         for kind in ('uid', 'namespace', 'remote', 'missing'):
@@ -387,6 +406,23 @@ class RouteTests(unittest.TestCase):
                 handler, module, loaded = self.dispatch(**case)
                 self.assertEqual(handler.send_json.call_args.args, (409, {'error': 'The app storage binding could not be verified.'}))
                 loaded.assert_not_called(); module.observe.assert_not_called()
+
+    def test_retention_is_only_enabled_by_one_exact_header_and_accepts_no_caller_identity(self):
+        header = ('X-Orbis-App-Storage-Retention', 'origin-v1')
+        handler, module, _ = self.dispatch(extra=[header])
+        self.assertEqual(handler.send_json.call_args.args[0], 200)
+        module.observe.assert_called_once_with(handler.server.service, handler.connection,
+                                               {'appUrn': 'demo:store', 'nonce': NONCE}, origin_retention=True)
+        for headers in ([header, header], [(header[0], 'Origin-v1')], [(header[0], 'origin-v1,origin-v1')]):
+            with self.subTest(headers=headers):
+                handler, module, loaded = self.dispatch(extra=headers)
+                self.assertEqual(handler.send_json.call_args.args[0], 409)
+                loaded.assert_not_called(); module.observe.assert_not_called()
+        with mock.patch.object(M, '_origin_retention_reader') as reader:
+            with self.assertRaises(ValueError):
+                M.observe(None, None, {'appUrn': 'demo:store', 'nonce': NONCE, 'retainedOriginControllers': []},
+                          origin_retention=True)
+            reader.assert_not_called()
 
     def test_truncated_and_duplicate_key_json_cannot_reach_the_observer(self):
         for payload, declared in ((b'{', '10'), (b'{"appUrn":"demo:store","appUrn":"other:store"}', None)):

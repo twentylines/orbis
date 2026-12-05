@@ -16,6 +16,12 @@ const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
 const decimal = type('string').narrow((value) => /^(?:0|[1-9][0-9]{0,19})$/.test(value));
 const absolute = type('string').narrow(canonicalPath);
 const objectId = type({ device: decimal, inode: decimal }).onUndeclaredKey('reject');
+const retainedOriginController = type({
+  id: hash,
+  imageId: type('string').narrow((value) => /^sha256:[a-f0-9]{64}$/.test(value)),
+  startedAt: 'string > 0 & string <= 128',
+  finishedAt: 'string > 0 & string <= 128',
+}).onUndeclaredKey('reject');
 const schema = type({
   schema: "'orbis.app-storage-observation.v1'",
   appUrn: type('string').narrow((value) => urnPattern.test(value)),
@@ -26,6 +32,7 @@ const schema = type({
     startedAt: 'string > 0 & string <= 128',
     definitionSha256: hash,
   }).onUndeclaredKey('reject'),
+  'retainedOriginControllers?': retainedOriginController.array().narrow((value) => value.length <= 32),
   daemonSha256: hash,
   dockerSocket: objectId,
   hostBasePath: absolute,
@@ -67,6 +74,8 @@ export function decodeAppStorageObservation(raw: unknown, expected: { appUrn: st
   const match = urnPattern.exec(expected.appUrn);
   if (!match || value.hostPath !== `${value.hostBasePath}/${match[2]}/${match[1]}` || value.containerPath !== `/app-data/${match[2]}/${match[1]}`)
     throw invalid();
+  const retained = value.retainedOriginControllers;
+  if (retained && new Set([value.controller.id, ...retained.map(({ id }) => id)]).size !== retained.length + 1) throw invalid();
   const { bindingSha256, ...metadata } = value;
   if (
     bindingSha256 !==
@@ -145,7 +154,13 @@ async function observe(socketPath: string, appUrn: string, signal?: AbortSignal)
         method: 'POST',
         signal: cancellation,
         agent: false,
-        headers: { Host: 'orbis', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Connection: 'close' },
+        headers: {
+          Host: 'orbis',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'X-Orbis-App-Storage-Retention': 'origin-v1',
+          Connection: 'close',
+        },
       },
       (response) => {
         const parts: Buffer[] = [];

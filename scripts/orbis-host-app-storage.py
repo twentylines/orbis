@@ -298,7 +298,15 @@ def _storage_observation_lock(service, deadline):
         yield
 
 
-def observe(service, connection, request):
+def _origin_retention_reader():
+    spec = importlib.util.spec_from_file_location('orbis_app_storage_origin',
+                                                Path(__file__).with_name('orbis-host-recovery-admission.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.OriginAppStorageRetention
+
+
+def observe(service, connection, request, *, origin_retention=False):
     """Read only. Caller supplies an app URN and nonce, never paths or identities."""
     token = None
     try:
@@ -314,6 +322,9 @@ def observe(service, connection, request):
             base, host_path, main_path = _storage_paths(witness.before['raw'], request['appUrn'])
             _data_scope(service, base)
             with Directory(host_path) as directory:
+                if origin_retention:
+                    retention = _origin_retention_reader()(service, witness.before)
+                    retained = retention.snapshot()
                 host_mounts, main_mounts = witness.mount_tables()
                 mount_digest = _boundaries(host_mounts, main_mounts, host_path, main_path)
                 metadata = directory.metadata()
@@ -333,6 +344,11 @@ def observe(service, connection, request):
                          'hostPath': host_path, 'containerPath': main_path, 'directory': metadata,
                          'mountTablesSha256': mount_digest,
                          'controllerNamespace': ':'.join(str(v) for v in witness.processes[1].identity[2][0])}
+                if origin_retention:
+                    if retention.snapshot() != retained:
+                        fail()
+                    witness.verify()
+                    value['retainedOriginControllers'] = retained
                 result = {**value, 'bindingSha256': hashlib.sha256((SCHEMA + '\n').encode() + canonical(value)).hexdigest()}
                 if len(canonical(result)) > 16384: fail()
                 return result
