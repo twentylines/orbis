@@ -23,6 +23,7 @@ DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 INSTALLED_STATUS_CASES = ('installed-source-selection-status', 'installed-target-custody-status')
 STATUS_SOURCE_SENTINEL_RUNS = {
+    ('v0.9.14-beta.1', '47497674246', '62abeaecffc3913df6358425b123d163acbd23b2'): '47496113134',
     ('v0.9.14-beta.1', '47451475378', '8cc206217c0747af9371c06cac0d08dbaf856873'): '47445835977',
     ('v0.9.14-beta.1', '47462157261', 'f4dd2d0d01c9c24b43bd10b4de21eef2a56d782a'): '47461134519',
     ('v0.9.14-beta.1', '47475317196', 'd0f2f17f28fc439f9a6f2ddf696b49975c82a17e'): '47462954071',
