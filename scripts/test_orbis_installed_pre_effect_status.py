@@ -27,14 +27,14 @@ TRANSPORT = load(OFFICIAL / 'orbis-official-draft-transport.py')
 PRE_EFFECT = load(OFFICIAL / 'orbis-official-pre-effect.py')
 IN_APP = load(OFFICIAL / 'orbis-official-in-app-ota.py')
 POLICY = load(ROOT / 'scripts/orbis-release-policy.py')
-SOURCE_TAG, SOURCE_RUN, SOURCE_COMMIT = DRAFT.STATUS_SOURCE
+SOURCE_TAG, SOURCE_RUN, SOURCE_COMMIT = ('v0.9.14-beta.1', '47451475378', '8cc206217c0747af9371c06cac0d08dbaf856873')
 TARGET_TAG, TARGET_RUN, TARGET_COMMIT = DRAFT.STATUS_TARGET
 CONTROLLER = 'a' * 40
 WANTED = {'GITHUB_SHA': 'f' * 40, 'DRAFT_RELEASE_COMMIT': SOURCE_COMMIT,
           'DRAFT_UPGRADE_CASE': 'installed-source-selection-status',
           'DRAFT_BRIDGE_TAG': SOURCE_TAG, 'DRAFT_BRIDGE_RUN': SOURCE_RUN,
           'DRAFT_TARGET_TAG': TARGET_TAG, 'DRAFT_TARGET_RUN': TARGET_RUN,
-          'DRAFT_SENTINEL_PACKAGE_RUN': DRAFT.STATUS_SENTINEL_RUN, 'DRAFT_STAGED_TARGET': 'false'}
+          'DRAFT_SENTINEL_PACKAGE_RUN': '47445835977', 'DRAFT_STAGED_TARGET': 'false'}
 
 
 def require(condition, code='test-refused'):
@@ -54,6 +54,20 @@ class InstalledStatusSelectionTests(unittest.TestCase):
                        {'DRAFT_SENTINEL_PACKAGE_RUN': '47369105432'}, {'DRAFT_STAGED_TARGET': 'true'}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'installed-status-publisher-scope-refused'):
                 DRAFT.selection({**WANTED, **change})
+
+    def test_admitted_publishers_require_matching_sentinel_runs(self):
+        for case in DRAFT.INSTALLED_STATUS_CASES:
+            for (tag, run, commit), expected in DRAFT.STATUS_SOURCE_SENTINEL_RUNS.items():
+                for sentinel_run in DRAFT.STATUS_SOURCE_SENTINEL_RUNS.values():
+                    with self.subTest(case=case, run=run, sentinel_run=sentinel_run):
+                        candidate = {**WANTED, 'DRAFT_UPGRADE_CASE': case, 'DRAFT_BRIDGE_TAG': tag,
+                                     'DRAFT_BRIDGE_RUN': run, 'DRAFT_RELEASE_COMMIT': commit,
+                                     'DRAFT_SENTINEL_PACKAGE_RUN': sentinel_run}
+                        if sentinel_run == expected:
+                            self.assertEqual(DRAFT.selection(candidate)[0], commit)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'installed-status-publisher-scope-refused'):
+                                DRAFT.selection(candidate)
 
     def test_superseded_same_tag_publishers_cannot_be_replayed_or_mixed_with_current_pins(self):
         previous = (
