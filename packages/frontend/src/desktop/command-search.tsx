@@ -593,6 +593,7 @@ export function CommandSearch() {
             aria-label="Search Orbis"
             data-search-open={open}
             data-search-closing={closing}
+            onClick={(event) => event.currentTarget.focus({ preventScroll: true })}
           >
             <IconSearch size={20} aria-hidden="true" />
             <span>Search</span>

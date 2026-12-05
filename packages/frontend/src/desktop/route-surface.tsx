@@ -44,13 +44,16 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         event.target.closest('input, textarea, select, [role=dialog], [role=menu], [role=listbox], [role=tablist], [data-dock-scroll-ignore]')
       )
         return;
-      if (pane.querySelector('.store-split-desktop, .desktop-route-placeholder')) return;
-      for (let node: HTMLElement | null = event.target; node && node !== pane && pane.contains(node); node = node.parentElement) {
+      if (pane.querySelector('.desktop-route-placeholder')) return;
+      const catalogue = pane.querySelector<HTMLElement>('.store-split-desktop .store-catalogue-pane:not([hidden])');
+      const scroller = catalogue ?? pane;
+      if (catalogue && event.target.closest('.store-app-preview')) return;
+      for (let node: HTMLElement | null = event.target; node && node !== scroller && scroller.contains(node); node = node.parentElement) {
         if (node.scrollHeight > node.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)) return;
       }
-      // Route arrows to the Apps pane even when focus is still on the dock or header.
+      // Route arrows to the Apps list even when focus is still on the dock or header.
       event.preventDefault();
-      pane.scrollBy({ top: event.key === 'ArrowDown' ? 48 : -48, behavior: 'instant' });
+      scroller.scrollBy({ top: event.key === 'ArrowDown' ? 48 : -48, behavior: 'instant' });
     };
     window.addEventListener('keydown', scrollAppList);
     return () => window.removeEventListener('keydown', scrollAppList);

@@ -93,6 +93,7 @@ export function useTabFocus() {
       hide();
     };
     const onKey = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return;
       if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) {
         clear();
         return;
