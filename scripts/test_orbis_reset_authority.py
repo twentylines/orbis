@@ -19,6 +19,15 @@ RESET = load('orbis-reset-authority')
 NEW = load('orbis-install-new')
 
 
+def docker_before_fresh_start(startup):
+    def command(context, args, root):
+        if args == ['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                    '--filter', 'label=com.docker.compose.project=runtipi']:
+            return SimpleNamespace(returncode=0, stdout='', stderr='')
+        return startup(context, args, root)
+    return command
+
+
 class AuthorityTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -213,7 +222,7 @@ class AuthorityTests(unittest.TestCase):
         NEW.APPS.write_journal(self.root / '.orbis-installation.json', {'journal': str(journal), 'dockerContext': 'test', 'root': str(self.root)})
         record = {'root': str(self.root), 'daemon': 'selected', 'stage': 'prepared', 'files': {'docker-compose.yml': NEW.hashlib.sha256(body).hexdigest()}}
         with mock.patch.object(NEW.APPS, 'digest_daemon', return_value='selected'), mock.patch.object(NEW.PROXY, 'initialize') as initialize, mock.patch.object(NEW.HOST, 'docker') as docker:
-            with self.assertRaises(ValueError):
+            with self.assertRaises(NEW.RESET.ResetAuthorityError):
                 NEW.finish(record, mock.Mock(context='test'), journal)
             initialize.assert_not_called()
             docker.assert_not_called()
@@ -247,7 +256,7 @@ class AuthorityTests(unittest.TestCase):
              mock.patch.object(NEW.PROXY, 'observe_current', return_value={'mutableIdentity': {'ownershipSha256': record['proxyHostIdentitySha256']}}), \
              mock.patch.object(NEW.RESET, 'verify', side_effect=lambda root, binding: verify(root, binding, self.mountinfo)), \
              mock.patch.object(NEW.RESET, 'require_docker_isolation', side_effect=isolation), \
-             mock.patch.object(NEW.HOST, 'docker', side_effect=docker), \
+             mock.patch.object(NEW.HOST, 'docker', side_effect=docker_before_fresh_start(docker)), \
              mock.patch.object(NEW.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy', 'image': NEW.REPLACE.target_image(record['manifest'])}), \
              mock.patch.object(NEW.HOST, 'installation_fingerprint', return_value={}), \
              mock.patch.object(NEW.HOST, 'write_state'):
@@ -609,7 +618,7 @@ class ExternalAuthorityTests(unittest.TestCase):
                  mock.patch.object(NEW.PROXY, 'observe_current', return_value={'mutableIdentity': {'ownershipSha256': ownership_hash}}), \
                  mock.patch.object(NEW.RESET, 'verify', side_effect=lambda root, binding, **kwargs: verify(root, binding, self.mountinfo, **kwargs)), \
                  mock.patch.object(NEW.RESET, 'require_docker_isolation'), \
-                 mock.patch.object(NEW.HOST, 'docker', docker), \
+                 mock.patch.object(NEW.HOST, 'docker', side_effect=docker_before_fresh_start(docker)), \
                  mock.patch.object(NEW.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy', 'image': NEW.REPLACE.target_image(record['manifest'])}), \
                  mock.patch.object(NEW.HOST, 'installation_fingerprint', return_value={}), \
                  mock.patch.object(NEW.HOST, 'write_state'):

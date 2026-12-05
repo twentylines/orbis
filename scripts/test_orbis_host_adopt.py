@@ -30,12 +30,23 @@ class FakeDocker:
         self.image = ADOPT.STOCK_IMAGE
         self.image_id = STOCK_ID
         self.states = {service: "running" for service in ADOPT.UPDATE.CORE_SERVICES}
+        self.compose_ids = {service: f"{index:064x}" for index, service in enumerate(ADOPT.UPDATE.CORE_SERVICES, 1)}
         self.fail_target_start = fail_target_start
         self.app_mount = app_mount
         self.app_running = app_running
         if app_mount is not None or app_running:
             self.states["app"] = "running" if app_running else "exited"
         self.calls = []
+
+    def labels(self, name):
+        if name == "app":
+            return {"runtipi.managed": "true", "com.docker.compose.project": "app"}
+        return {
+            "com.docker.compose.project": "runtipi",
+            "com.docker.compose.project.working_dir": str(self.root),
+            "com.docker.compose.service": name,
+            "com.docker.compose.config-hash": "e" * 64,
+        }
 
     def __call__(self, context, arguments, root):
         self.calls.append(arguments)
@@ -44,23 +55,24 @@ class FakeDocker:
         if arguments[0] == "ps":
             names = [name for name, state in self.states.items() if "--all" in arguments or state == "running"]
             return subprocess.CompletedProcess(arguments, 0, "\n".join(names), "")
+        if arguments == ["container", "ls", "--all", "--no-trunc", "--format", "{{.ID}}",
+                         "--filter", "label=com.docker.compose.project=runtipi"]:
+            ids = [identifier for name, identifier in self.compose_ids.items() if name in self.states]
+            return subprocess.CompletedProcess(arguments, 0, "\n".join(ids), "")
+        if arguments[:4] == ["container", "inspect", "--format", "{{json .}}"]:
+            selected = {identifier: name for name, identifier in self.compose_ids.items() if name in self.states}
+            rows = [{"Id": identifier, "Name": "/" + selected[identifier],
+                     "Config": {"Labels": self.labels(selected[identifier])},
+                     "State": {"Status": self.states[selected[identifier]]}} for identifier in arguments[4:]]
+            return subprocess.CompletedProcess(arguments, 0, "\n".join(map(json.dumps, rows)), "")
         if arguments[:2] == ["image", "inspect"]:
             return subprocess.CompletedProcess(arguments, 0, json.dumps(STOCK_ID) + "\n", "")
         if arguments[0] == "inspect":
             template, name = arguments[2], arguments[3]
-            labels = (
-                {"runtipi.managed": "true", "com.docker.compose.project": "app"}
-                if name == "app"
-                else {
-                    "com.docker.compose.project": "runtipi",
-                    "com.docker.compose.project.working_dir": str(self.root),
-                    "com.docker.compose.service": name,
-                }
-            )
             if template == "{{json .Config.Image}}":
                 value = json.dumps(self.image)
             elif template == "{{json .Config.Labels}}":
-                value = json.dumps(labels)
+                value = json.dumps(self.labels(name))
             elif template == "{{json .Mounts}}":
                 value = json.dumps([self.app_mount] if name == "app" and self.app_mount else [])
             elif template == "{{json .State}}":
@@ -188,6 +200,32 @@ class OrbisHostAdoptionTests(unittest.TestCase):
                 ADOPT.apply_adoption(self.root, TARGET, "test-daemon", self.snapshot)
         self.assertFalse(ADOPT.journal_path(self.snapshot).exists())
         self.assertFalse(any(call[0] == "pull" for call in fake.calls))
+
+    def test_ambiguous_stopped_compose_member_blocks_adoption_and_rollback_before_effects(self):
+        fake = FakeDocker(self.root)
+        prior = "runtipi-origin-prior-fixture"
+        fake.compose_ids[prior] = "e" * 64
+        fake.states[prior] = "exited"
+        original_labels = fake.labels
+
+        def labels(name):
+            result = original_labels(name)
+            if name == prior:
+                result["com.docker.compose.service"] = "runtipi"
+            return result
+
+        record = {"stage": "staged"}
+        with mock.patch.object(fake, "labels", side_effect=labels), mock.patch.object(ADOPT.HOST, "docker", side_effect=fake):
+            with self.assertRaisesRegex(ValueError, "Compose service membership is ambiguous"):
+                ADOPT.apply_adoption(self.root, TARGET, "test-daemon", self.snapshot)
+            with self.assertRaisesRegex(ValueError, "Compose service membership is ambiguous"):
+                ADOPT.rollback(self.root, "test-daemon", self.snapshot, record)
+        self.assertEqual(record, {"stage": "staged"})
+        self.assertEqual(fake.states[prior], "exited")
+        self.assertEqual(fake.states["runtipi"], "running")
+        self.assertFalse(ADOPT.journal_path(self.snapshot).exists())
+        self.assertFalse(self.snapshot.exists())
+        self.assertFalse(any(call[0] in {"pull", "stop", "compose"} for call in fake.calls))
 
     def test_recover_restores_stock_after_interrupted_stage(self):
         fake = FakeDocker(self.root)

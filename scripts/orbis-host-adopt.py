@@ -177,6 +177,7 @@ def adoption_plan(root: Path, target: dict[str, str], context: str, snapshot: Pa
         raise ValueError("the configured core is not stock Runtipi v4.10.1")
     UPDATE.docker_checked(context, ["info", "--format", "{{.ID}}"], root, "the selected Docker context is unavailable")
     previous = stock_core(root, context)
+    HOST.require_unambiguous_core_compose(root, context)
     UPDATE.require_quiet_apps(root, context)
     require_self_contained_apps(root, context)
     UPDATE.verify_release(target)
@@ -219,6 +220,7 @@ def restore_tree(root: Path, snapshot: Path, context: str, record: dict[str, obj
 
 
 def rollback(root: Path, context: str, snapshot: Path, record: dict[str, object]) -> None:
+    HOST.require_unambiguous_core_compose(root, context)
     origin = record.get("rollbackStartedFrom", record["stage"])
     record["rollbackStartedFrom"] = origin
     record["stage"] = "rolling-back"
@@ -265,6 +267,7 @@ def apply_adoption(root: Path, target: dict[str, str], context: str, snapshot: P
             )
             record["stage"] = "pulled"
             write_journal(snapshot, record)
+            HOST.require_unambiguous_core_compose(root, context)
             record["stage"] = "stopping"
             write_journal(snapshot, record)
             UPDATE.stop_core(root, context)

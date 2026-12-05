@@ -299,6 +299,7 @@ function LocalUpdates() {
     refetchOnWindowFocus: false,
   });
   const appTasks = useTasks(section === 'apps');
+  const appTasksUnresolved = section === 'apps' && !appTasks.data;
   const activeUpdates = useMemo(() => applicationUpdateActivity(appTasks.data?.tasks ?? []), [appTasks.data]);
   const submittedUrns = useMutationState({
     filters: { mutationKey: appUpdateMutationKey, status: 'pending' },
@@ -308,7 +309,7 @@ function LocalUpdates() {
   const appRows = (apps.data?.installed ?? []).flatMap((item) => {
     const urn = item.info.urn;
     const status = applicationUpdateStatus(item, activeUpdates.get(urn), submitting.has(urn));
-    return status || (!apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
+    return status || (!appTasksUnresolved && !apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
   });
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
   const latest = channels.isError || releases.isError ? undefined : releases.data?.[0];
@@ -559,7 +560,7 @@ function LocalUpdates() {
           {(
             [
               { key: 'system', label: 'System', Icon: IconServerCog, count: null },
-              { key: 'apps', label: 'Applications', Icon: IconPackage, count: apps.isError ? null : apps.data ? available.length : null },
+              { key: 'apps', label: 'Applications', Icon: IconPackage, count: appTasks.data && !apps.isError && apps.data ? available.length : null },
             ] as const
           ).map(({ key, label, Icon, count }, index, tabs) => (
             <button
@@ -629,7 +630,16 @@ function LocalUpdates() {
           ) : null}
           {apps.isPending ? <p>Checking installed applications…</p> : null}
           {apps.isError ? <p role="alert">Application updates could not be checked. Try again from Applications.</p> : null}
-          {!apps.isError && apps.data && appRows.length === 0 ? <p>No application updates found.</p> : null}
+          {appTasksUnresolved && appTasks.isError ? (
+            <div role="alert">
+              <p>Application update activity could not be checked.</p>
+              <button type="button" className="desktop-update-action secondary" onClick={() => void appTasks.refetch()}>
+                Retry
+              </button>
+            </div>
+          ) : null}
+          {appTasksUnresolved && !appTasks.isError && !apps.isPending ? <p>Checking application update activity…</p> : null}
+          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p>No application updates found.</p> : null}
           <ul className="desktop-updates-app-list">
             {appRows.map(({ item, status }) => (
               <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />

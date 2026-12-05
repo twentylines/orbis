@@ -222,7 +222,6 @@ def finish(record, reader, journal):
         raise ValueError('A protected installation marker cannot use legacy storage')
     if record['stage'] not in {'prepared', 'starting', 'enrolled'}:
         raise ValueError("This installation transaction cannot be replayed")
-    HOST.require_unambiguous_core_compose(root, reader.context)
     planned = journal.parent / "files" / "docker-compose.yml" if record["stage"] == "prepared" else root / "docker-compose.yml"
     if hashlib.sha256(planned.read_bytes()).hexdigest() != record["files"]["docker-compose.yml"]:
         raise ValueError("The private installation compose source changed")
@@ -237,6 +236,7 @@ def finish(record, reader, journal):
         if (hashlib.sha256(planned.read_bytes()).hexdigest() != record["files"]["docker-compose.yml"]
                 or json.loads(planned.read_bytes()).get("x-orbis-proxy-host-identity") != expected_proxy):
             raise ValueError("This installation transaction requires explicit proxy layout review; existing data was preserved")
+        HOST.require_unambiguous_core_compose(root, reader.context)
         ownership = (PROXY.initialize(root, installer_storage=storage, birth_reference=record['ownershipBootstrap'],
                                      context=reader.context, daemon_sha256=record['daemon'], installer_host=HOST)
                      if storage is not None else PROXY.initialize(root))

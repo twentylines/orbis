@@ -331,7 +331,14 @@ class ScopedRecoveryTests(unittest.TestCase):
             tools = SimpleNamespace(validate_review=mock.Mock(), STORAGE=restore.STORAGE, RESTORE=restore)
             record = {'stage': 'staged', 'backupScope': 'controller', 'checkpoint': checkpoint}
             healthy = {'image': CURRENT['image']+'@'+CURRENT['digest'], 'state': 'running', 'health': 'healthy'}
-            with mock.patch.object(UPDATE, 'write_journal'), mock.patch.object(UPDATE, 'controller_tools', return_value=(tools, SimpleNamespace())), mock.patch.object(UPDATE, 'core_ownership', return_value=set()), mock.patch.object(UPDATE, 'stop_core'), mock.patch.object(UPDATE, 'start_core', side_effect=[RuntimeError('temporary old-core startup failure'), None]) as start, mock.patch.object(UPDATE, 'restore_core_policies'), mock.patch.object(UPDATE.HOST, 'installation_fingerprint', return_value={}), mock.patch.object(UPDATE.HOST, 'require_current_state'), mock.patch.object(UPDATE.HOST, 'current_core', return_value=healthy), mock.patch.object(restore, 'runtime'), mock.patch.object(restore, 'validate_review'), mock.patch.object(restore, 'review', return_value=saved), mock.patch.object(restore, 'review_value', return_value=saved), mock.patch.object(restore.STORAGE, 'verified_manifest', return_value=manifest):
+            def inventory(context, args, selected):
+                self.assertEqual((context, selected), ('owned', root))
+                self.assertEqual(args, ['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                                        '--filter', 'label=com.docker.compose.project=runtipi'])
+                return SimpleNamespace(returncode=0, stdout='')
+
+            with mock.patch.object(UPDATE.HOST, 'docker', side_effect=inventory), \
+                 mock.patch.object(UPDATE, 'write_journal'), mock.patch.object(UPDATE, 'controller_tools', return_value=(tools, SimpleNamespace())), mock.patch.object(UPDATE, 'core_ownership', return_value=set()), mock.patch.object(UPDATE, 'stop_core'), mock.patch.object(UPDATE, 'start_core', side_effect=[RuntimeError('temporary old-core startup failure'), None]) as start, mock.patch.object(UPDATE, 'restore_core_policies'), mock.patch.object(UPDATE.HOST, 'installation_fingerprint', return_value={}), mock.patch.object(UPDATE.HOST, 'require_current_state'), mock.patch.object(UPDATE.HOST, 'current_core', return_value=healthy), mock.patch.object(restore, 'runtime'), mock.patch.object(restore, 'validate_review'), mock.patch.object(restore, 'review', return_value=saved), mock.patch.object(restore, 'review_value', return_value=saved), mock.patch.object(restore.STORAGE, 'verified_manifest', return_value=manifest):
                 with self.assertRaisesRegex(RuntimeError, 'old-core startup failure'):
                     UPDATE.rollback(root, CURRENT, 'owned', snapshot, record)
                 original = snapshot.with_name(snapshot.name + '.restore.json')

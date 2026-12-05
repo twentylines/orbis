@@ -58,6 +58,9 @@ class InstallerNamespaceTests(unittest.TestCase):
         self.host.installation_fingerprint = mock.Mock(return_value={'fixture': 'healthy-installed-state'})
         self.host.write_state = mock.Mock()
         self.host.docker = mock.Mock(side_effect=self.docker)
+        self.host.require_unambiguous_core_compose = original_host.require_unambiguous_core_compose
+        change = mock.patch.object(original_host, 'docker', self.host.docker)
+        change.start(); self.addCleanup(change.stop)
         self.host.current_core = mock.Mock(side_effect=lambda root, context: {
             'state': 'running', 'health': 'healthy', 'image': NEW.REPLACE.target_image(self.flow.f.f.manifest), 'id': 'a' * 64,
         })
@@ -95,6 +98,21 @@ class InstallerNamespaceTests(unittest.TestCase):
     def docker(self, context, arguments, root):
         self.assertEqual((context, root), ('local', self.root))
         self.docker_calls.append(arguments)
+        if arguments == ['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                         '--filter', 'label=com.docker.compose.project=runtipi']:
+            ids = [item['id'] for item in self.reader.containers()] if self.active else []
+            return subprocess.CompletedProcess(arguments, 0, '\n'.join(ids), '')
+        if arguments[:2] == ['container', 'inspect'] and arguments[-1] == 'runtipi-reverse-proxy':
+            return subprocess.CompletedProcess(arguments, 0, json.dumps(self.proxy_inspection()), '')
+        if arguments[:4] == ['container', 'inspect', '--format', '{{json .}}']:
+            names = {item['id']: item['name'] for item in self.reader.containers()}
+            rows = [{'Id': identifier, 'Name': '/' + names[identifier],
+                     'Config': {'Labels': {'com.docker.compose.project': 'runtipi',
+                                           'com.docker.compose.service': names[identifier],
+                                           'com.docker.compose.config-hash': 'c' * 64,
+                                           'com.docker.compose.project.working_dir': str(self.root)}}}
+                    for identifier in arguments[4:]]
+            return subprocess.CompletedProcess(arguments, 0, '\n'.join(map(json.dumps, rows)), '')
         if arguments[0] == 'compose':
             self.assertIn('--pull', arguments)
             if self.fail_start:
@@ -106,8 +124,6 @@ class InstallerNamespaceTests(unittest.TestCase):
             return subprocess.CompletedProcess(arguments, 0, '', '')
         if arguments[:2] == ['context', 'inspect']:
             return subprocess.CompletedProcess(arguments, 0, json.dumps({'host': 'unix:///run/docker.sock'}), '')
-        if arguments[:2] == ['container', 'inspect'] and arguments[-1] == 'runtipi-reverse-proxy':
-            return subprocess.CompletedProcess(arguments, 0, json.dumps(self.proxy_inspection()), '')
         if arguments[:1] == ['inspect'] and arguments[-1] == 'runtipi':
             return subprocess.CompletedProcess(arguments, 0, json.dumps(self.mounts('runtipi')), '')
         raise AssertionError('Unexpected fixture Docker operation')

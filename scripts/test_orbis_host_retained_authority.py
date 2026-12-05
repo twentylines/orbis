@@ -127,6 +127,15 @@ class RetainedAuthorityTests(unittest.TestCase):
         calls = []
         def docker(context, args, root):
             calls.append(args)
+            identifier = self.config['controller']['id']
+            if args == ['container', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                        '--filter', 'label=com.docker.compose.project=runtipi']:
+                return subprocess.CompletedProcess(args, 0, identifier)
+            if args == ['container', 'inspect', '--format', '{{json .}}', identifier]:
+                row = {'Id': identifier, 'Name': '/runtipi', 'Config': {'Labels': {
+                    'com.docker.compose.project': 'runtipi', 'com.docker.compose.service': 'runtipi',
+                    'com.docker.compose.config-hash': 'b' * 64, 'com.docker.compose.project.working_dir': str(self.root)}}}
+                return subprocess.CompletedProcess(args, 0, json.dumps(row))
             local = dict(Id=self.observed['imageId'], Os='linux', Architecture='arm64', RootFS=dict(Layers=self.observed['rootfsDiffIds']))
             return subprocess.CompletedProcess(args, 0, json.dumps(local if args[0] == 'image' else self.observed['creationReference']))
         core = dict(state='running', health='healthy', image=self.observed['creationReference'])
