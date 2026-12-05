@@ -22,9 +22,9 @@ LOCAL_RECOVERY_PAIRED = 'local-recovery-paired-install'
 DOCKER_ADOPTION_CASES = ('docker-adoption-single', 'docker-adoption-compose')
 STOCK_ADOPTION_CASES = ('stock-412-keep', 'stock-412-fresh', 'stock-412-fresh-rollback')
 INSTALLED_STATUS_CASES = ('installed-source-selection-status', 'installed-target-custody-status')
-STATUS_SOURCE = ('v0.9.14-beta.1', '47421350880', '311b8482c108c19ceb7efa982efc70703f6e0db3')
+STATUS_SOURCE = ('v0.9.14-beta.1', '47451475378', '8cc206217c0747af9371c06cac0d08dbaf856873')
 STATUS_TARGET = ('v0.9.13', '46532154243', 'ef584121caf955d8efc83e6053bf9579c2bcb269')
-STATUS_SENTINEL_RUN = '47400776479'
+STATUS_SENTINEL_RUN = '47445835977'
 STAGED_CASES = ('same-runtime-updates', LOCAL_RECOVERY_FRESH, LOCAL_RECOVERY_PAIRED, NIGHTLY_FRESH_RESTORE,
                 *DOCKER_ADOPTION_CASES, *STOCK_ADOPTION_CASES)
 SAME_RUNTIME_CASES = ('same-runtime-updates', 'public-same-runtime-updates', STABLE_FRESH,

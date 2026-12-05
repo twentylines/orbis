@@ -59,6 +59,7 @@ class InstalledStatusSelectionTests(unittest.TestCase):
         previous = (
             ('47402992308', 'aceff59aa71b314c9b0f8dd157bd42e1f67dec9c'),
             ('47410408022', '94e5a91ef0cad7f5f3a9d461fe992b39ac9ea95c'),
+            ('47421350880', '311b8482c108c19ceb7efa982efc70703f6e0db3'),
         )
         for case in DRAFT.INSTALLED_STATUS_CASES:
             for run, commit in previous:
