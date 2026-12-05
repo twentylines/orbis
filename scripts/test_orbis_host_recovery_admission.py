@@ -921,6 +921,29 @@ class QualificationTests(unittest.TestCase):
                 check()
 
     @unittest.skipUnless(os.environ.get('ORBIS_RECOVERY_TEST_RUNTIME'), 'Set the real Sentinel source fixture path')
+    def test_staged_publisher_uses_only_the_complete_held_release_closure(self):
+        source = Path(os.environ['ORBIS_RECOVERY_TEST_RUNTIME'])
+        staged = {'core_staged_publisher.py', 'core_trust_bootstrap.py', 'staged_host_source.py'}
+        if not all((source / name).is_file() for name in staged):
+            self.skipTest('Retained Sentinel fixture predates staged publisher verification')
+        extras = {'bootstrap_source.py', 'credential_storage.py', 'host_source_publication.py',
+                  'credential_floor.py', *staged}
+        for name in P.C.RUNTIME_FILES | extras:
+            shutil.copyfile(source / name, self.runtime / name)
+        self.receipt()
+        with self.supervisor._held_runtime(storage_floor=True) as (_, modules, check):
+            reader = modules['host_source_publication']
+            self.assertIs(modules['staged_host_source'].canonical, reader)
+            self.assertIs(modules['staged_host_source'].trust, modules['core_trust_bootstrap'])
+            self.assertIs(modules['core_trust_bootstrap'].ApprovedVerifier, modules['core_staged_publisher'].ApprovedVerifier)
+            self.assertTrue(reader.copy_bound_schema(modules['staged_host_source'].RECEIPT))
+            check()
+        (self.runtime / 'staged_host_source.py').unlink()
+        self.receipt()
+        with self.assertRaises(ValueError), self.supervisor._held_runtime(storage_floor=True):
+            self.fail('Accepted a partial staged publisher closure')
+
+    @unittest.skipUnless(os.environ.get('ORBIS_RECOVERY_TEST_RUNTIME'), 'Set the real Sentinel source fixture path')
     def test_published_floor_consumer_uses_the_pinned_minimal_module_closure(self):
         source = Path(os.environ['ORBIS_RECOVERY_TEST_RUNTIME'])
         extras = {'bootstrap_source.py', 'credential_storage.py', 'credential_floor.py',

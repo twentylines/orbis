@@ -584,6 +584,14 @@ class Supervisor:
             modules = C.CredentialService.load_runtime(package, pins)
             if storage_floor:
                 extra = ['bootstrap_source', 'credential_storage', 'host_source_publication', 'credential_floor']
+                # The publisher reader imports its staged verifier lazily.
+                # Use the complete held closure on newer signed releases.
+                staged = ('core_staged_publisher', 'core_trust_bootstrap', 'staged_host_source')
+                staged_members = {f'src/orbis_sentinel/{short}.py' for short in staged}
+                if staged_members.intersection(inventory):
+                    if not staged_members.issubset(inventory):
+                        raise fail()
+                    extra.extend(staged)
                 # Older retained releases have no paired-publication module.
                 # New consumers must execute its exact installed pinned bytes.
                 if 'src/orbis_sentinel/bootstrap_publication.py' in inventory:
