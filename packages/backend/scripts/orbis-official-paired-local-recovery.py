@@ -137,18 +137,22 @@ def verify_native_sign_in(runtime, ca_pem, recovery_key, *, sentinel_version, ex
         context.load_verify_locations(cadata=ca_pem)
         jar, leaf = {}, expected_leaf
 
-        def request(method, path, status, *, data=None, csrf=None, active=(), cleared=()):
+        def request(method, path, status, *, data=None, csrf=None, active=(), cleared=(), allow_omitted_clears=False):
             nonlocal leaf
             reply = _request(runtime, context, method, path, jar=jar, data=data, csrf=csrf, expected_leaf=leaf)
             runtime.require(reply.status == status and (leaf is None or reply.leaf == leaf),
                             'paired-local-recovery-response-refused')
             leaf = reply.leaf
+            if allow_omitted_clears and not jar and len(reply.values) == len(active):
+                # The public edge forwards the binding alone when this browser has no session.
+                cleared = ()
             jar.update(_response_cookies(runtime, reply.values, active=active, cleared=cleared))
             for name in cleared:
                 jar.pop(name, None)
             return reply.body if path == PAGE else _json(reply.body)
 
-        page = request('GET', PAGE, 200, active=('binding',), cleared=('session', 'csrf'))
+        page = request('GET', PAGE, 200, active=('binding',), cleared=('session', 'csrf'),
+                       allow_omitted_clears=True)
         runtime.require(b'/sentinel/recovery-assets/recovery.js' in page, 'paired-local-recovery-page-refused')
         request('GET', API + '/status', 401)
         options = request('GET', API + '/options', 200)

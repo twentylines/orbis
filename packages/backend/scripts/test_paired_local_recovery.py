@@ -111,6 +111,25 @@ class PairedSignInTests(unittest.TestCase):
         self.assertEqual(observed[8][2], {'binding': NEW_BINDING, 'session': SESSION})
         self.assertEqual(observed[9][2], {'binding': NEW_BINDING})
 
+    def test_public_edge_with_a_fresh_jar_may_omit_the_two_clear_headers(self):
+        replies = self.responses()
+        replies[0].values = [cookie('binding', BINDING)]
+        result, observed = self.invoke(replies)
+        self.assertEqual(result, LEAF)
+        self.assertEqual(observed[0][2], {})
+        self.assertEqual(observed[7][2:5], ({'binding': BINDING, 'session': SESSION, 'csrf': CSRF}, {}, CSRF))
+
+        replies = self.responses()
+        replies[0].values = [cookie('binding', BINDING), cookie('session')]
+        refusal, observed = self.invoke(replies)
+        self.assertIsInstance(refusal, Refused)
+        self.assertEqual(len(observed), 1)
+
+        replies = self.responses()
+        replies[7].values = [cookie('binding', NEW_BINDING)]
+        with self.assertRaisesRegex(Refused, '^paired-local-recovery-cookie-refused$'):
+            paired._response_cookies(RUNTIME, replies[7].values, active=('binding',), cleared=('session', 'csrf'))
+
     def test_wrong_leaf_or_unpaired_page_refused_before_credentials(self):
         for changed in (response(503, {'error': 'unavailable'}), response(200, b'not the recovery page')):
             replies = self.responses()
