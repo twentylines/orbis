@@ -104,6 +104,28 @@ it('retains the existing defaults when neither file nor process supplies a conne
   expect(dotenv.config).toHaveBeenCalledWith({ path: envFile, override: true, quiet: true });
 });
 
+it('preserves the reviewed Recovery origin environment through an ordinary restart', async () => {
+  const origin = 'https://localhost:9443';
+  await fixture({ ORBIS_SENTINEL_RECOVERY_ORIGIN: `'${origin}'` });
+  await generateSystemEnvFile();
+  const completed = await fs.promises.readFile(envFile, 'utf8');
+  const reviewed = `${completed}\n`;
+  await fs.promises.writeFile(envFile, reviewed);
+  const write = vi.spyOn(fs.promises, 'writeFile');
+
+  await generateSystemEnvFile();
+
+  expect(write.mock.calls.some(([file]) => file === envFile)).toBe(false);
+  expect((await fs.promises.readFile(envFile, 'utf8')) === reviewed).toBe(true);
+  expect((await written()).ORBIS_SENTINEL_RECOVERY_ORIGIN).toBe(origin);
+
+  await fs.promises.writeFile(settingsFile, JSON.stringify({ demoMode: true }));
+  await generateSystemEnvFile();
+
+  expect((await written()).DEMO_MODE).toBe('true');
+  expect((await written()).ORBIS_SENTINEL_RECOVERY_ORIGIN).toBe(origin);
+});
+
 it('preserves a prepared restore connection and reserved URI punctuation without constructing a URL', async () => {
   const custom = {
     POSTGRES_HOST: '/run/postgresql',

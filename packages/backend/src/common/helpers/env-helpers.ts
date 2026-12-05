@@ -148,17 +148,14 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
   envMap.set('DOMAIN', settings.domain || envMap.get('DOMAIN') || 'example.com');
   envMap.set('RUNTIPI_APP_DATA_PATH', appDataPath || rootFolderHost);
   envMap.set('RUNTIPI_FORWARD_AUTH_URL', settings.forwardAuthUrl || envMap.get('RUNTIPI_FORWARD_AUTH_URL') || 'http://runtipi:3000/api/auth/traefik');
-  const postgresFileValues = dotenv.parse(envFile);
-  envMap.set('POSTGRES_HOST', postgresConnectionValue('POSTGRES_HOST', envMap.get('POSTGRES_HOST'), 'runtipi-db', postgresFileValues.POSTGRES_HOST));
-  envMap.set(
-    'POSTGRES_DBNAME',
-    postgresConnectionValue('POSTGRES_DBNAME', envMap.get('POSTGRES_DBNAME'), 'tipi', postgresFileValues.POSTGRES_DBNAME),
-  );
+  const fileValues = dotenv.parse(envFile);
+  envMap.set('POSTGRES_HOST', postgresConnectionValue('POSTGRES_HOST', envMap.get('POSTGRES_HOST'), 'runtipi-db', fileValues.POSTGRES_HOST));
+  envMap.set('POSTGRES_DBNAME', postgresConnectionValue('POSTGRES_DBNAME', envMap.get('POSTGRES_DBNAME'), 'tipi', fileValues.POSTGRES_DBNAME));
   envMap.set(
     'POSTGRES_USERNAME',
-    postgresConnectionValue('POSTGRES_USERNAME', envMap.get('POSTGRES_USERNAME'), 'tipi', postgresFileValues.POSTGRES_USERNAME),
+    postgresConnectionValue('POSTGRES_USERNAME', envMap.get('POSTGRES_USERNAME'), 'tipi', fileValues.POSTGRES_USERNAME),
   );
-  envMap.set('POSTGRES_PORT', postgresConnectionValue('POSTGRES_PORT', envMap.get('POSTGRES_PORT'), String(5432), postgresFileValues.POSTGRES_PORT));
+  envMap.set('POSTGRES_PORT', postgresConnectionValue('POSTGRES_PORT', envMap.get('POSTGRES_PORT'), String(5432), fileValues.POSTGRES_PORT));
   envMap.set('DEMO_MODE', typeof settings.demoMode === 'boolean' ? String(settings.demoMode) : envMap.get('DEMO_MODE') || 'false');
   envMap.set(
     'GUEST_DASHBOARD',
@@ -193,9 +190,14 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
   envMap.set('THEME_COLOR', settings.themeColor || envMap.get('THEME_COLOR') || 'blue');
 
   const generated = envUtils.envMapToString(envMap);
-  if (options.readOnly) dotenv.populate(process.env as Record<string, string>, dotenv.parse(generated), { override: true });
+  const generatedValues = dotenv.parse(generated);
+  if (options.readOnly) dotenv.populate(process.env as Record<string, string>, generatedValues, { override: true });
   else {
-    await fs.promises.writeFile(envFilePath, generated);
+    // Host enrollment binds the exact bytes. Keep the reviewed file when startup settings have the same effect.
+    const previousKeys = Object.keys(fileValues);
+    if (previousKeys.length !== Object.keys(generatedValues).length || previousKeys.some((key) => fileValues[key] !== generatedValues[key])) {
+      await fs.promises.writeFile(envFilePath, generated);
+    }
     dotenv.config({ path: envFilePath, override: true, quiet: true });
   }
 

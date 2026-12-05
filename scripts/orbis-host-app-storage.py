@@ -14,7 +14,7 @@ import stat
 import struct
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 
 def _container_definition_module():
@@ -278,6 +278,26 @@ class Witness:
         self.resources.close()
 
 
+@contextmanager
+def _storage_observation_lock(service, deadline):
+    # Concurrent read-only observations contend for the same lifecycle lock.
+    # Retry only acquisition, with the ordinary fence and idleness checks.
+    limit = min(deadline, time.monotonic() + 1)
+    with ExitStack() as resources:
+        while True:
+            try:
+                resources.enter_context(service.HOST.host_lock(service.root))
+            except ValueError as error:
+                remaining = limit - time.monotonic()
+                if not isinstance(error.__cause__, BlockingIOError) or remaining <= 0:
+                    raise
+                service.require_controller_capture_idle()
+                time.sleep(min(0.025, remaining))
+            else:
+                break
+        yield
+
+
 def observe(service, connection, request):
     """Read only. Caller supplies an app URN and nonce, never paths or identities."""
     token = None
@@ -286,9 +306,11 @@ def observe(service, connection, request):
                 or not URN.fullmatch(request['appUrn']) or type(request['nonce']) is not str or not HASH.fullmatch(request['nonce'])): fail()
         outer = service.HOST.CAPTURE_READ_DEADLINE.get()
         deadline = time.monotonic() + 15
-        token = service.HOST.CAPTURE_READ_DEADLINE.set(min(deadline, outer) if outer is not None else deadline)
+        if outer is not None:
+            deadline = min(deadline, outer)
+        token = service.HOST.CAPTURE_READ_DEADLINE.set(deadline)
         # Ordinary lifecycle lock also observes existing recovery/capture holds.
-        with service.HOST.host_lock(service.root), Witness(service, connection) as witness:
+        with _storage_observation_lock(service, deadline), Witness(service, connection) as witness:
             base, host_path, main_path = _storage_paths(witness.before['raw'], request['appUrn'])
             _data_scope(service, base)
             with Directory(host_path) as directory:

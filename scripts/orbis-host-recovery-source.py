@@ -140,6 +140,38 @@ def pg_directory(path,profile,*,fresh_install_bind=False):
     finally:os.close(fd)
 
 
+def pg_network(docker, main, database):
+    controller_networks = main['NetworkSettings']['Networks']
+    database_networks = database['NetworkSettings']['Networks']
+    common = set(controller_networks) & set(database_networks)
+    if len(common) != 1:
+        raise fail()
+    name = next(iter(common))
+    endpoint = database_networks[name]
+    if not P.valid_hash(endpoint.get('NetworkID')):
+        raise fail()
+    command = ['network', 'inspect', '--format', '{{json .}}', '--']
+    network = docker.object([*command, endpoint['NetworkID']])
+    if (network.get('Id') != endpoint['NetworkID'] or network.get('Name') != name or network.get('Driver') != 'bridge'
+            or network.get('Scope') != 'local' or network.get('Ingress') not in (None, False)):
+        raise fail()
+    controller_endpoint = controller_networks[name]
+    controller_id = controller_endpoint.get('NetworkID')
+    if controller_id in (None, ''):
+        # The approved Origin transition creates Main without starting it.
+        # Docker fills in its network ID on start, after this capture runs.
+        P._origin_never_started(main)
+        members = network.get('Containers')
+        if (controller_endpoint.get('EndpointID') not in (None, '') or type(members) is not dict
+                or main['Id'] in members or database['Id'] not in members):
+            raise fail()
+        selection = {'State': main['State'], 'NetworkSettings': {'Networks': {name: controller_endpoint}}}
+        controller_id = P._origin_networks(selection, lambda selected: docker.object([*command, selected]))[name]['NetworkID']
+    if controller_id != network['Id']:
+        raise fail()
+    return network, endpoint
+
+
 class SourceFile:
     """Keep original file or exact ancestor/absence custody alive, without writes."""
     def __init__(self,authority,path,*,maximum,private=False):
@@ -348,13 +380,7 @@ class Collector:
             or any(dbstate.get(k) is not False for k in ('Paused','Restarting','Dead','OOMKilled'))
             or hc.get('Privileged') is not False or hc.get('AutoRemove') is not False or hc.get('UsernsMode') not in ('','host')):raise fail()
         image=self.docker.object(['image','inspect','--format','{{json .}}',database['Image']]);profile=PG.recovery_image_profile(image)
-        common=set(main.get('NetworkSettings',{}).get('Networks',{})) & set(database.get('NetworkSettings',{}).get('Networks',{}))
-        if len(common)!=1:raise fail()
-        network_name=next(iter(common));endpoint=database['NetworkSettings']['Networks'][network_name]
-        network=self.docker.object(['network','inspect','--format','{{json .}}',endpoint['NetworkID']])
-        if (network.get('Id')!=endpoint['NetworkID'] or network.get('Name')!=network_name or network.get('Driver')!='bridge'
-                or network.get('Scope')!='local' or network.get('Ingress') not in (None,False)
-                or main['NetworkSettings']['Networks'][network_name].get('NetworkID')!=network['Id']):raise fail()
+        network,endpoint=pg_network(self.docker,main,database)
         hosts=sorted(set([database['Id'],'runtipi-db',endpoint.get('IPAddress',''),*(endpoint.get('Aliases') or [])])-{''})
         env=dbcfg.get('Env')
         if type(env) is not list or any(type(v) is not str or '=' not in v for v in env):raise fail()

@@ -137,6 +137,49 @@ class SourceFileTests(unittest.TestCase):
                 S.pg_storage(observer, self.base, {'Mounts': mounts}, destination, {'uid': os.getuid(), 'gid': os.getgid()})
         observer.object.assert_not_called()
 
+    def test_database_bridge_is_bound_without_starting_the_reviewed_controller(self):
+        name, network_id, controller_id, database_id = 'tipi_core_network', 'a' * 64, 'b' * 64, 'c' * 64
+        endpoint = {'NetworkID': network_id, 'EndpointID': 'd' * 64}
+        database = {'Id': database_id, 'NetworkSettings': {'Networks': {name: endpoint}}}
+        pending = {'NetworkID': '', 'EndpointID': ''}
+        controller = {'Id': controller_id, 'NetworkSettings': {'Networks': {name: pending}}, 'RestartCount': 0,
+                      'State': {'Running': False, 'Paused': False, 'Restarting': False, 'Dead': False, 'Pid': 0,
+                                'Status': 'created', 'StartedAt': S.P.ORIGIN_ZERO_TIME, 'FinishedAt': S.P.ORIGIN_ZERO_TIME},
+                      'HostConfig': {'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0}}}
+        network = {'Id': network_id, 'Name': name, 'Driver': 'bridge', 'Scope': 'local', 'Ingress': False,
+                   'Containers': {database_id: {'Name': 'runtipi-db'}}}
+        docker = mock.Mock()
+        docker.object.side_effect = [network, network]
+        self.assertEqual(S.pg_network(docker, controller, database), (network, endpoint))
+        self.assertEqual([call.args[0][-1] for call in docker.object.call_args_list], [network_id, name])
+
+        for observation in (
+                {**network, 'Id': 'e' * 64},
+                {**network, 'Driver': 'overlay'}):
+            with self.subTest(named_observation=observation), self.assertRaises(ValueError):
+                docker.object.side_effect = [network, observation]
+                S.pg_network(docker, controller, database)
+        for members in ({}, {**network['Containers'], controller_id: {}}):
+            with self.subTest(members=members), self.assertRaises(ValueError):
+                docker.object.side_effect = [{**network, 'Containers': members}]
+                S.pg_network(docker, controller, database)
+        for changed in ({**pending, 'EndpointID': 'f' * 64}, {**pending, 'NetworkID': 'e' * 64}):
+            with self.subTest(controller_endpoint=changed), self.assertRaises(ValueError):
+                controller['NetworkSettings']['Networks'][name] = changed
+                docker.object.side_effect = [network]
+                S.pg_network(docker, controller, database)
+        controller['NetworkSettings']['Networks'][name] = pending
+        controller['State']['Status'] = 'exited'
+        docker.object.side_effect = [network]
+        with self.assertRaises(ValueError):
+            S.pg_network(docker, controller, database)
+
+        controller['NetworkSettings']['Networks'][name] = {**pending, 'NetworkID': network_id}
+        docker.reset_mock()
+        docker.object.side_effect = [network]
+        self.assertEqual(S.pg_network(docker, controller, database), (network, endpoint))
+        docker.object.assert_called_once()
+
     def test_root_issued_request_codec_never_accepts_claim_booleans_or_paths(self):
         value={'operationId':'a'*64,'planSha256':'b'*64,'phase':'proposal','collectionNonce':base64.urlsafe_b64encode(b'x'*32).decode().rstrip('='),'origin':'https://recovery.example'}
         self.assertEqual(S.issued(value),value)

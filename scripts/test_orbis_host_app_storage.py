@@ -225,6 +225,50 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(len(set(observed)), 1)
         self.assertIsNone(self.service.HOST.CAPTURE_READ_DEADLINE.get())
 
+    def test_read_retries_short_lifecycle_lock_contention_without_replaying_observation(self):
+        original = self.service.HOST.host_lock
+        attempts = []
+
+        @contextmanager
+        def briefly_busy(root):
+            attempts.append(root)
+            if len(attempts) == 1:
+                raise ValueError('another Orbis host operation is in progress') from BlockingIOError()
+            with original(root):
+                yield
+
+        self.service.HOST.host_lock = briefly_busy
+        with self.environment(), mock.patch.object(M.time, 'sleep') as wait:
+            result = M.observe(self.service, self.connection, self.request)
+        self.assertEqual(attempts, [self.root, self.root])
+        self.assertEqual(self.lock_entries, 1)
+        self.assertEqual(result['controller']['id'], CID)
+        wait.assert_called_once()
+
+    def test_busy_lock_does_not_wait_through_maintenance_or_an_expired_deadline(self):
+        @contextmanager
+        def busy(_root):
+            raise ValueError('another Orbis host operation is in progress') from BlockingIOError()
+            yield
+
+        self.service.HOST.host_lock = busy
+        with mock.patch.object(M.time, 'sleep') as wait, mock.patch.object(
+                self.service, 'require_controller_capture_idle', side_effect=ValueError('maintenance')) as idle:
+            with self.assertRaises(ValueError):
+                M.observe(self.service, self.connection, self.request)
+            idle.assert_called_once()
+            wait.assert_not_called()
+        with mock.patch.object(M.time, 'monotonic', return_value=100.0), mock.patch.object(M.time, 'sleep') as wait:
+            deadline = self.service.HOST.CAPTURE_READ_DEADLINE
+            token = deadline.set(99.0)
+            try:
+                with self.assertRaises(ValueError):
+                    M.observe(self.service, self.connection, self.request)
+            finally:
+                deadline.reset(token)
+            wait.assert_not_called()
+        self.assertEqual(self.requests, [])
+
     def test_unknown_selector_or_extra_fields_refuse_before_host_lock(self):
         for request in ({'appUrn': '../etc:store', 'nonce': NONCE}, {**self.request, 'path': '/etc'}, {**self.request, 'nonce': 'invalid'}):
             with self.assertRaises(ValueError): M.observe(self.service, self.connection, request)
