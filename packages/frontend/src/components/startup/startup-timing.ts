@@ -22,6 +22,38 @@ export function waitForStartupFormation(surface: HTMLElement | null, complete: (
     active = false;
   };
 }
+export function waitForSignInDot(surface: HTMLElement | null, complete: () => void) {
+  const dot = surface
+    ?.querySelector('.orbis-session-galaxy')
+    ?.getAnimations?.()
+    .find((animation) => 'animationName' in animation && animation.animationName === 'orbis-sign-in-dot');
+  if (!dot) return;
+  let active = true;
+  let frame = 0;
+  const finish = () => {
+    if (!active) return;
+    stop();
+    complete();
+  };
+  const fallback = window.setTimeout(finish, 400);
+  const stop = () => {
+    active = false;
+    window.clearTimeout(fallback);
+    window.cancelAnimationFrame(frame);
+  };
+  void dot.finished.then(
+    () => {
+      if (!active) return;
+      // Leave the completed dot visible for a frame before hiding the loader.
+      frame = window.requestAnimationFrame(() => {
+        if (active) frame = window.requestAnimationFrame(finish);
+      });
+    },
+    () => undefined,
+  );
+  return stop;
+}
+
 export function startupPhaseDelay(phase: 'circle' | 'finishing' | 'revealing', landing: boolean, reduced: boolean) {
   return reduced ? 0 : phase === 'circle' ? setupCircleDuration : phase === 'finishing' ? 200 : landing ? setupLandingDuration : 420;
 }

@@ -4,7 +4,7 @@ import { useOperationStartup } from './operation-startup';
 import { StartupSurface } from './startup-surface';
 import { waitForStartupWallpapers } from './wallpaper-ready';
 import { waitForWorkspaceReady } from './workspace-ready';
-import { startupPhaseDelay, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
+import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
 import { useThemeApplyStartup } from '@/modules/theme-packs/use-theme-apply-startup';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { ThemeApplyCover } from '@/modules/theme-packs/theme-apply-cover';
@@ -229,11 +229,15 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     if (phase !== 'circle' && phase !== 'finishing' && phase !== 'revealing') return;
     if (!ready) return;
     if (authExpansion) return;
+    const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
+    const advance = () => setPhase(phase === 'circle' ? 'finishing' : phase === 'finishing' ? 'revealing' : 'complete');
+    if (phase === 'finishing' && workspaceEntrance && !reduced) {
+      const stop = waitForSignInDot(surface.current, advance);
+      if (stop) return stop;
+    }
     const timer = window.setTimeout(
-      () => setPhase(phase === 'circle' ? 'finishing' : phase === 'finishing' ? 'revealing' : 'complete'),
-      phase === 'revealing' && workspaceEntrance
-        ? workspaceLandingDuration
-        : startupPhaseDelay(phase, homeLanding, prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low'),
+      advance,
+      phase === 'revealing' && workspaceEntrance ? workspaceLandingDuration : startupPhaseDelay(phase, homeLanding, reduced),
     );
     return () => window.clearTimeout(timer);
   }, [phase, ready, homeLanding, authExpansion, workspaceEntrance]);
