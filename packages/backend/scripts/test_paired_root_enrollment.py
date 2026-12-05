@@ -691,6 +691,19 @@ class ReviewDiagnosticTests(unittest.TestCase):
 
 
 class BootstrapSourceReadbackTests(unittest.TestCase):
+    def test_network_observation_reports_only_the_closed_boolean_schema(self):
+        runtime = SimpleNamespace(ROOT=root.WORK / 'server')
+        definition = {'collector': {'programSha256': 'a' * 64}}
+        safe = {'stage': 'source-observation', 'sites': ['orbis-host-recovery-source:357']}
+        fields = dict.fromkeys(root._BOOTSTRAP_NETWORK_FIELDS, True)
+        fields['controllerNetworkIdMatches'] = False
+        for network, expected in ((fields, dict(safe, network=fields)),
+                                  ({**fields, 'private': 'discard'}, safe),
+                                  ({**fields, 'localScope': 'discard'}, safe)):
+            with self.subTest(network=network):
+                with patch.object(root, '_review_process', return_value=(dict(safe, network=network), 'accepted')):
+                    self.assertEqual(root._bootstrap_observe_readback(runtime, 'a' * 64, 'b' * 64, definition), expected)
+
     def test_read_only_observer_uses_exact_signed_hashes_and_safe_result_fields(self):
         runtime = SimpleNamespace(ROOT=root.WORK / 'server')
         definition = {'collector': {'programSha256': 'a' * 64}}

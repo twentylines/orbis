@@ -1128,14 +1128,48 @@ try:
     print(json.dumps({'stage': 'observed', 'retainedHold': hold is not None}))
 except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError) as error:
     sites = []
+    network_evidence = None
     trace = error.__traceback__
     while trace:
-        code = Path(trace.tb_frame.f_code.co_filename)
+        frame = trace.tb_frame
+        code = Path(frame.f_code.co_filename)
         if code.parent == base and code.name in allowed and 0 < trace.tb_lineno <= 9999:
             sites.append(f'{code.stem}:{trace.tb_lineno}')
+        if stage == 'source-observation' and frame.f_code is collector.Collector._observe.__code__:
+            values = frame.f_locals
+            try:
+                network, endpoint = values['network'], values['endpoint']
+                main, database, name = (values[key] for key in ('main', 'database', 'network_name'))
+                controller = main['NetworkSettings']['Networks'][name]
+                members = network.get('Containers') or {}
+                network_evidence = {
+                    'databaseNetworkIdMatches': network.get('Id') == endpoint['NetworkID'],
+                    'networkNameMatches': network.get('Name') == name,
+                    'bridgeDriver': network.get('Driver') == 'bridge',
+                    'localScope': network.get('Scope') == 'local',
+                    'scopeEmpty': network.get('Scope') in (None, ''),
+                    'notIngress': network.get('Ingress') in (None, False),
+                    'controllerNetworkIdMatches': controller.get('NetworkID') == network['Id'],
+                    'controllerNetworkIdEmpty': controller.get('NetworkID') in (None, ''),
+                    'controllerEndpointEmpty': controller.get('EndpointID') in (None, ''),
+                    'controllerAbsentFromNetwork': main['Id'] not in members,
+                    'databaseAttached': database['Id'] in members,
+                }
+            except (TypeError, KeyError, AttributeError):
+                pass
         trace = trace.tb_next
-    print(json.dumps({'stage': stage, 'sites': sites[-4:]}))
+    result = {'stage': stage, 'sites': sites[-4:]}
+    if network_evidence is not None:
+        result['network'] = network_evidence
+    print(json.dumps(result))
 """
+
+
+_BOOTSTRAP_NETWORK_FIELDS = {
+    'databaseNetworkIdMatches', 'networkNameMatches', 'bridgeDriver', 'localScope', 'scopeEmpty', 'notIngress',
+    'controllerNetworkIdMatches', 'controllerNetworkIdEmpty', 'controllerEndpointEmpty', 'controllerAbsentFromNetwork',
+    'databaseAttached',
+}
 
 
 def _bootstrap_observe_readback(runtime, source_hash, service_hash, plan):
@@ -1154,7 +1188,12 @@ def _bootstrap_observe_readback(runtime, source_hash, service_hash, plan):
     if (stage in {'source-read', 'service-construction', 'existing-fence', 'host-idleness', 'source-observation'}
             and type(sites) is list and len(sites) <= 4 and all(type(site) is str and re.fullmatch(
                 r'orbis-host(?:-[a-z-]+)?:[1-9][0-9]{0,3}', site) is not None for site in sites)):
-        return {'stage': stage, 'sites': sites}
+        result = {'stage': stage, 'sites': sites}
+        network = record.get('network')
+        if (stage == 'source-observation' and type(network) is dict and set(network) == _BOOTSTRAP_NETWORK_FIELDS
+                and all(type(value) is bool for value in network.values())):
+            result['network'] = network
+        return result
     return {'stage': 'unavailable'}
 
 
