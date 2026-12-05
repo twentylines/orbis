@@ -1010,7 +1010,9 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
                                     {key: origin[key] for key in ('operationId', 'receiptSha256')}, result=result)
         result['localRecoveryRootReadback'] = 'listener-verified'
         return {'publisher': publisher, 'origin': origin, 'listener': listener, 'edgeGeneration': request['edge']['generation'],
-                'installationId': review['installationId']}
+                'installationId': review['installationId'],
+                'collectorSourceSha256': release[2]['scripts/orbis-host-recovery-source.py'][1],
+                'hostServiceSha256': release[2]['scripts/orbis-host-service.py'][1]}
     except runtime.Refused:
         raise
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
@@ -1070,6 +1072,90 @@ def _acknowledge(runtime, command, key_file, *, key_is_valid):
     finally:
         os.close(slave)
         os.close(master)
+
+
+_BOOTSTRAP_OBSERVE = r"""
+from hashlib import sha256
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+root, origin, collector_hash, service_hash = sys.argv[1:]
+base = Path('/opt/orbis/host-service')
+allowed = {'orbis-host-recovery-source.py', 'orbis-host-recovery-admission.py', 'orbis-host-service.py',
+           'orbis-host.py', 'orbis-host-layout.py', 'orbis-host-credential-fence.py', 'orbis-host-credential-service.py',
+           'orbis-host-core-pg-profiles.py', 'orbis-host-retained-authority.py', 'orbis-host-identity.py'}
+
+
+def load(name, sha):
+    file = base / name
+    if file.resolve(strict=True) != file:
+        raise ValueError()
+    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC), 'rb') as selected:
+        before = os.fstat(selected.fileno())
+        body = selected.read(2 * 1024 * 1024 + 1)
+        after = os.fstat(selected.fileno())
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_nlink != 1
+            or before.st_mode & 0o022 or not 0 < len(body) == before.st_size <= 2 * 1024 * 1024
+            or (before.st_ino, before.st_dev, before.st_mtime_ns) != (after.st_ino, after.st_dev, after.st_mtime_ns)
+            or sha256(body).hexdigest() != sha):
+        raise ValueError()
+    spec = importlib.util.spec_from_file_location('_readback_' + file.stem, file)
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(body, str(file), 'exec', dont_inherit=True), vars(module))
+    return module
+
+
+stage = 'source-read'
+try:
+    if root != '/opt/orbis-official-upgrade-fixture/server' or os.getuid() != os.geteuid() or os.geteuid() != 0:
+        raise ValueError()
+    module = load('orbis-host-service.py', service_hash)
+    collector = load('orbis-host-recovery-source.py', collector_hash)
+    stage = 'service-construction'
+    service = module.HostService(Path(root), 'default', Path('/var/lib/orbis/snapshots'), Path('/var/lib/orbis/state'),
+                                 recover_interrupted_job=False)
+    stage = 'existing-fence'
+    with service.HOST.credential_fence_lock(service.root, service.context) as guard:
+        hold = guard.read()
+        stage = 'host-idleness'
+        service.require_credential_idle(guard)
+        stage = 'source-observation'
+        collector.Collector(service)._observe(origin)
+    print(json.dumps({'stage': 'observed', 'retainedHold': hold is not None}))
+except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError) as error:
+    sites = []
+    trace = error.__traceback__
+    while trace:
+        code = Path(trace.tb_frame.f_code.co_filename)
+        if code.parent == base and code.name in allowed and 0 < trace.tb_lineno <= 9999:
+            sites.append(f'{code.stem}:{trace.tb_lineno}')
+        trace = trace.tb_next
+    print(json.dumps({'stage': stage, 'sites': sites[-4:]}))
+"""
+
+
+def _bootstrap_observe_readback(runtime, source_hash, service_hash, plan):
+    if (not _hex(source_hash) or not _hex(service_hash)
+            or source_hash != plan.get('collector', {}).get('programSha256')):
+        return {'stage': 'unavailable'}
+    command = ('/usr/bin/python3', '-I', '-B', '-c', _BOOTSTRAP_OBSERVE, str(runtime.ROOT), ORIGIN,
+               source_hash, service_hash)
+    record, _ = _review_process(runtime, command, timeout=45)
+    if not isinstance(record, dict):
+        return {'stage': 'unavailable'}
+    stage = record.get('stage')
+    if stage == 'observed' and type(record.get('retainedHold')) is bool:
+        return {'stage': stage, 'retainedHold': record['retainedHold']}
+    sites = record.get('sites')
+    if (stage in {'source-read', 'service-construction', 'existing-fence', 'host-idleness', 'source-observation'}
+            and type(sites) is list and len(sites) <= 4 and all(type(site) is str and re.fullmatch(
+                r'orbis-host(?:-[a-z-]+)?:[1-9][0-9]{0,3}', site) is not None for site in sites)):
+        return {'stage': stage, 'sites': sites}
+    return {'stage': 'unavailable'}
 
 
 def _bootstrap_source_readback(runtime, directory, plan):
@@ -1135,7 +1221,11 @@ def _bootstrap(runtime, prepared, paired, *, result=None):
                                     state_key='localRecoveryBootstrapPlan', failure='paired-root-bootstrap-plan-refused', timeout=180)
     except runtime.Refused:
         if result is not None:
-            result['localRecoveryBootstrapSource'] = _bootstrap_source_readback(runtime, directory, plan)
+            source = _bootstrap_source_readback(runtime, directory, plan)
+            result['localRecoveryBootstrapSource'] = source
+            if source['reviewIntent'] and not source['captureDirectory']:
+                result['localRecoveryBootstrapObservation'] = _bootstrap_observe_readback(
+                    runtime, prepared['collectorSourceSha256'], prepared['hostServiceSha256'], plan)
         raise
     plan_result = _phase(runtime, receipt, 'plan-awaits-approval', {'operationId', 'planSha256'})
     plan_sha = plan_result['planSha256']

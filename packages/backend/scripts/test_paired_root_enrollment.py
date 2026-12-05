@@ -691,6 +691,22 @@ class ReviewDiagnosticTests(unittest.TestCase):
 
 
 class BootstrapSourceReadbackTests(unittest.TestCase):
+    def test_read_only_observer_uses_exact_signed_hashes_and_safe_result_fields(self):
+        runtime = SimpleNamespace(ROOT=root.WORK / 'server')
+        definition = {'collector': {'programSha256': 'a' * 64}}
+        output = {'stage': 'source-observation', 'sites': ['orbis-host-recovery-source:328'], 'private': 'discard'}
+        with patch.object(root, '_review_process', return_value=(output, 'accepted')) as read:
+            self.assertEqual(root._bootstrap_observe_readback(runtime, 'c' * 64, 'b' * 64, definition),
+                             {'stage': 'unavailable'})
+            read.assert_not_called()
+            self.assertEqual(root._bootstrap_observe_readback(runtime, 'a' * 64, 'b' * 64, definition),
+                             {'stage': 'source-observation', 'sites': ['orbis-host-recovery-source:328']})
+            command = read.call_args.args[1]
+            self.assertEqual(command[-2:], ('a' * 64, 'b' * 64))
+            output['sites'].append('invalid protected content')
+            self.assertEqual(root._bootstrap_observe_readback(runtime, 'a' * 64, 'b' * 64, definition),
+                             {'stage': 'unavailable'})
+
     def test_readback_emits_only_fixed_phases_and_record_presence(self):
         runtime = SimpleNamespace(Refused=Refused, sha=digest)
         directory = root.STATE / 'recovery' / 'bootstrap' / ('a' * 64)
