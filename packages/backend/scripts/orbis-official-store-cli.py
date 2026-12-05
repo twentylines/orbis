@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 import errno
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -418,7 +419,7 @@ def package_info(app, version):
             'short_desc': 'Disposable app update fixture', 'categories': ['utilities'], 'form_fields': []}
 
 
-def write_package(worktree, app, version, image, token):
+def write_package(worktree, app, version, image, token, *, network_probe=False):
     package = worktree / 'apps' / app
     package.mkdir(parents=True, exist_ok=True)
     info = package_info(app, version)
@@ -429,18 +430,24 @@ def write_package(worktree, app, version, image, token):
     if version == 1:
         program += f"if(!f.existsSync('{marker}'))f.writeFileSync('{marker}','{token}',{{flag:'wx'}});"
     program += f"if(f.readFileSync('{marker}','utf8')!=='{token}')process.exit(1);setInterval(()=>{{}},1000);"
+    if network_probe:
+        program += ("require('node:http').createServer((request,response)=>{"
+                    f"if(request.url==='/fixture-marker')response.end(f.readFileSync('{marker}'));"
+                    "else {response.statusCode=404;response.end()}}).listen(3000,'0.0.0.0');")
     compose = {'x-runtipi': {'schema_version': 2}, 'services': {'web': {
         'image': image, 'entrypoint': ['node', '-e'], 'command': [program], 'network_mode': 'none',
         'restart': 'no', 'healthcheck': {'disable': True}, 'volumes': ['${APP_DATA_DIR}/data:/ota-data'],
         'labels': {'io.orbis.cli-update-revision': str(version)},
         'x-runtipi': {'is_main': True, 'internal_port': 3000},
     }}}
+    if network_probe:
+        del compose['services']['web']['network_mode']
     for name, value in (('config.json', info), ('docker-compose.yml', compose)):
         (package / name).write_text(json.dumps(value, sort_keys=True) + '\n', encoding='utf-8')
 
 
 def write_package_with_icon(worktree, app, version, image, token):
-    write_package(worktree, app, version, image, token)
+    write_package(worktree, app, version, image, token, network_probe=True)
     metadata = worktree / 'apps' / app / 'metadata'
     metadata.mkdir(exist_ok=True)
     (metadata / 'icon.png').write_bytes(FIXTURE_ICON)
@@ -718,7 +725,7 @@ def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, ta
                     runtime, installed['requestId'], URN, retained if diagnose else None)
             raise
     original = deployment(runtime, cookie, URN, 1, 1, source_image, token)
-    update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
+    return update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
 
 
 def refresh_catalogue(runtime, cookie):
@@ -734,12 +741,14 @@ def update_deployment(runtime, cookie, urn, worktree, bare, revision, source_ima
     backups_route = '/api/backups/' + quote(urn, safe='')
     before, _ = runtime.http('GET', backups_route, cookie=cookie)
     cli_update_job(runtime, cookie, urn)
-    runtime.require(deployment(runtime, cookie, urn, 2, 2, target_image, token) != original, 'cli-update-did-not-replace-container')
+    active = deployment(runtime, cookie, urn, 2, 2, target_image, token)
+    runtime.require(active != original, 'cli-update-did-not-replace-container')
     after, _ = runtime.http('GET', backups_route, cookie=cookie)
     old_ids = {item['id'] for item in before['data']}
     added = [item for item in after['data'] if item['id'] not in old_ids]
     runtime.require(after['total'] == before['total'] + 1 and len(added) == 1 and added[0]['size'] > 0,
                     'cli-update-default-backup-refused')
+    return active
 
 
 def git_server_image(runtime, target_image):
@@ -798,6 +807,70 @@ def paired_origin_snapshot(runtime, origin):
     return current, prior
 
 
+NETWORK_PROBE = r"""
+const net=require('node:net'), http=require('node:http');
+const {targets,url,marker}=JSON.parse(process.argv[1]);
+function connect([host,port]) {
+  return new Promise(resolve=>{
+    const socket=net.createConnection({host,port,timeout:1500});
+    const finish=outcome=>{socket.destroy();resolve(outcome)};
+    socket.once('connect',()=>finish('connected'));
+    socket.once('timeout',()=>finish('denied'));
+    socket.once('error',error=>finish(['ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','ETIMEDOUT'].includes(error.code)?'denied':'unknown'));
+  });
+}
+const request=new Promise(resolve=>{
+  if (!url) return resolve(null);
+  const req=http.get(url,{timeout:2500},res=>{
+    let body='';
+    res.setEncoding('utf8');
+    res.on('data',piece=>{body+=piece;if(body.length>1024){req.destroy();resolve(false)}});
+    res.on('end',()=>resolve(res.statusCode===200&&(marker===null||body===marker)));
+  });
+  req.once('timeout',()=>{req.destroy();resolve(false)});
+  req.once('error',()=>resolve(false));
+});
+Promise.all([Promise.all(targets.map(connect)),request]).then(([tcp,http])=>console.log(JSON.stringify({tcp,http})));
+"""
+
+
+def paired_app_isolation(runtime, controller, app, token):
+    refusal = 'paired-store-management-isolation-refused'
+    main, core = 'runtipi_tipi_main_network', 'runtipi_tipi_core_network'
+    fields = ('[{{json .Id}},{{json .State.Running}},{{json .NetworkSettings.Networks}},'
+              '{{json .HostConfig.PortBindings}},{{json (index .Config.Labels "runtipi.appurn")}},'
+              '{{json (index .Config.Labels "runtipi.managed")}}]')
+    rows = runtime.run(runtime.DOCKER + ['inspect', '--type', 'container', '--format', fields,
+                                        controller, app, 'runtipi-reverse-proxy', 'runtipi-db', 'runtipi-queue'], code=refusal)
+    current, fixture, proxy, postgres, queue = map(json.loads, rows.splitlines())
+    runtime.require(len({row[0] for row in (current, fixture, proxy, postgres, queue)}) == 5
+                    and all(row[1] is True for row in (current, fixture, proxy, postgres, queue))
+                    and current[0] == controller and fixture[0] == app and not fixture[3] and fixture[4:] == [URN, 'true']
+                    and set(current[2]) == {main, core} and set(fixture[2]) == set(proxy[2]) == {main}
+                    and all(set(row[2]) == {core} and not row[3] for row in (postgres, queue)), refusal)
+    runtime.require(all(row[2][main]['NetworkID'] == current[2][main]['NetworkID'] for row in (fixture, proxy))
+                    and all(row[2][core]['NetworkID'] == current[2][core]['NetworkID'] for row in (postgres, queue))
+                    and current[2][core]['NetworkID'] != current[2][main]['NetworkID']
+                    and runtime.run(runtime.DOCKER + ['network', 'inspect', '--format', '{{.Driver}} {{.Internal}}', core],
+                                    code=refusal) == 'bridge true', refusal)
+    app_ip, proxy_ip, db_ip, queue_ip = (str(IPv4Address(row[2][network]['IPAddress'])) for row, network in
+                                        ((fixture, main), (proxy, main), (postgres, core), (queue, core)))
+    targets = [(db_ip, 5432), (queue_ip, 5672)]
+
+    def probe(container, url=None, marker=None):
+        parameters = json.dumps({'targets': targets, 'url': url, 'marker': marker})
+        return json.loads(runtime.run(runtime.DOCKER + ['exec', container, 'node', '-e', NETWORK_PROBE, parameters],
+                                      timeout=8, code=refusal))
+
+    control = probe(controller, f'http://{app_ip}:3000/fixture-marker', token)
+    runtime.require(control == {'tcp': ['connected', 'connected'], 'http': True}, refusal)
+    from_app = probe(app, f'http://{proxy_ip}/api/health')
+    runtime.require(from_app == {'tcp': ['denied', 'denied'], 'http': True}
+                    and probe(controller) == {'tcp': ['connected', 'connected'], 'http': None}, refusal)
+    return {'managementBridgeControl': True, 'postgresDenied': True, 'rabbitMqDenied': True,
+            'appHttpMarkerFromCore': True, 'proxyHealthHttpFromApp': True}
+
+
 def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
     case = 'local-recovery-paired-install'
     runs = result.get('draftPublisherRuns')
@@ -815,7 +888,9 @@ def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
     image = f'{runtime.IMAGE}@{target[2]}'
     token = secrets.token_hex(12)
     with catalogue_fixture(runtime, APP, image, image, token, package_writer=write_package_with_icon) as (worktree, bare, revisions):
-        seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token, retained=retained)
+        active = seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token, retained=retained)
+        result['phase'] = 'paired-store-management-isolation'
+        result['localRecoveryPairedAppIsolation'] = paired_app_isolation(runtime, origin['mainId'], active, token)
     observed = paired_origin_snapshot(runtime, origin)
     if observed != retained:
         changed = {

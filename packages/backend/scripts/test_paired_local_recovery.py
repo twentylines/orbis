@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -50,6 +51,9 @@ RUNTIME = SimpleNamespace(require=require, Refused=Refused)
 
 
 class PairedStoreTests(unittest.TestCase):
+    isolation = {'managementBridgeControl': True, 'postgresDenied': True, 'rabbitMqDenied': True,
+                 'appHttpMarkerFromCore': True, 'proxyHealthHttpFromApp': True}
+
     def setUp(self):
         self.origin = {'operationId': 'a' * 64, 'mainId': 'b' * 64, 'priorId': 'c' * 64}
         self.target = ('v0.9.16-beta.1', 'd' * 40, 'sha256:' + 'e' * 64, 'v4.14.0', '234/1')
@@ -82,10 +86,12 @@ class PairedStoreTests(unittest.TestCase):
         self.runtime.run.side_effect = [self.snapshot(), self.snapshot(prior, current)]
         with (patch.dict(os.environ, self.environment, clear=True),
               patch.object(store, 'catalogue_fixture', side_effect=fixture) as catalogue,
-              patch.object(store, 'seed_and_update') as seed,
+              patch.object(store, 'seed_and_update', return_value='app-id') as seed,
+              patch.object(store, 'paired_app_isolation', return_value=self.isolation) as network,
               patch.object(store, 'verify_installed_catalogue_icon',
                            return_value={'coldStatus': 200, 'warmConditionalStatus': 304}, side_effect=icon_error) as icon):
             store.exercise_paired_catalogue_update(self.runtime, 'operator', self.target, self.origin, self.result)
+        network.assert_called_once_with(self.runtime, self.origin['mainId'], 'app-id', seed.call_args.args[-1])
         return catalogue.call_args, seed.call_args, icon.call_args
 
     def test_uses_normal_two_revision_fixture_and_preserves_exact_origin_ids(self):
@@ -96,11 +102,71 @@ class PairedStoreTests(unittest.TestCase):
         self.assertEqual(catalogue.kwargs, {'package_writer': store.write_package_with_icon})
         self.assertEqual(icon.args, (self.runtime, 'operator'))
         self.assertEqual(self.result['localRecoveryPairedCatalogueIcon'], {'coldStatus': 200, 'warmConditionalStatus': 304})
+        self.assertEqual(self.result['localRecoveryPairedAppIsolation'], self.isolation)
         self.assertEqual(seed, (self.runtime, 'operator', 'worktree', 'bare', (1, 2), image, image, seed[-1]))
         self.assertEqual(seed_call.kwargs, {'retained': (self.current, self.prior)})
         self.assertEqual([call.args for call in self.runtime.build.call_args_list], [('operator', self.target)] * 2)
         self.assertEqual([call.args[0][-2:] for call in self.runtime.run.call_args_list],
                          [[self.origin['mainId'], self.origin['priorId']]] * 2)
+
+    def test_only_paired_fixture_joins_the_normal_managed_network(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for writer, tag in ((store.write_package, 'plain'), (store.write_package_with_icon, 'paired')):
+                writer(folder / tag, store.APP, 2, 'approved-image', 'marker')
+                path = folder / tag / 'apps' / store.APP / 'docker-compose.yml'
+                app = json.loads(path.read_text())['services']['web']
+                if tag == 'plain':
+                    self.assertEqual(app['network_mode'], 'none')
+                    self.assertNotIn('fixture-marker', app['command'][0])
+                else:
+                    self.assertNotIn('network_mode', app)
+                    self.assertNotIn('ports', app)
+                    self.assertIn('/fixture-marker', app['command'][0])
+
+    def test_management_denial_needs_positive_controls_and_correct_app_namespace(self):
+        main, core = 'runtipi_tipi_main_network', 'runtipi_tipi_core_network'
+
+        def link(network, ip):
+            return {'NetworkID': network, 'IPAddress': ip}
+
+        rows = [
+            ['controller', True, {main: link('main', '172.18.0.2'), core: link('core', '172.19.0.2')}, None, '', 'true'],
+            ['app', True, {main: link('main', '172.18.0.3')}, {}, store.URN, 'true'],
+            ['proxy', True, {main: link('main', '172.18.0.4')}, {'80/tcp': [{}]}, None, None],
+            ['db', True, {core: link('core', '172.19.0.3')}, {}, None, None],
+            ['queue', True, {core: link('core', '172.19.0.4')}, {}, None, None],
+        ]
+        positive = {'tcp': ['connected', 'connected'], 'http': True}
+        denied = {'tcp': ['denied', 'denied'], 'http': True}
+        terminal = {'tcp': ['connected', 'connected'], 'http': None}
+
+        def setup(control=positive, app=denied, restored=terminal):
+            self.runtime.run.reset_mock()
+            self.runtime.run.side_effect = ['\n'.join(map(json.dumps, rows)), 'bridge true',
+                                            *(json.dumps(value) for value in (control, app, restored))]
+
+        setup()
+        self.assertEqual(store.paired_app_isolation(self.runtime, 'controller', 'app', 'marker'), self.isolation)
+        checks = [call.args[0] for call in self.runtime.run.call_args_list[-3:]]
+        self.assertEqual([command[2] for command in checks], ['controller', 'app', 'controller'])
+        controls = [json.loads(command[-1]) for command in checks]
+        self.assertEqual(controls[0]['url'], 'http://172.18.0.3:3000/fixture-marker')
+        self.assertEqual(controls[1]['url'], 'http://172.18.0.4/api/health')
+        self.assertTrue(all(item['targets'] == [['172.19.0.3', 5432], ['172.19.0.4', 5672]] for item in controls))
+        for control, app, restored in (({**positive, 'http': False}, denied, terminal),
+                                      (positive, {**denied, 'http': False}, terminal),
+                                      (positive, {**denied, 'tcp': ['connected', 'denied']}, terminal),
+                                      (positive, denied, {**terminal, 'tcp': ['unknown', 'connected']})):
+            setup(control, app, restored)
+            with self.assertRaisesRegex(Refused, 'paired-store-management-isolation-refused'):
+                store.paired_app_isolation(self.runtime, 'controller', 'app', 'marker')
+
+        rows[1][2][core] = link('core', '172.19.0.5')
+        setup()
+        with self.assertRaisesRegex(Refused, 'paired-store-management-isolation-refused'):
+            store.paired_app_isolation(self.runtime, 'controller', 'app', 'marker')
+        self.assertEqual(self.runtime.run.call_count, 1)
 
     def test_icon_failure_preserves_independent_store_verdict(self):
         failure = Refused('paired-store-icon-revalidation-refused', pairedStoreIconConditionalStatus=200)

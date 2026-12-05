@@ -179,7 +179,9 @@ jobs:
                    and .draftRehearsal == "local-recovery-paired-install" and .draftStagedTarget == true
                    and .localRecoveryIndependentTransportVerified == true and .localRecoveryPairedSignInVerified == true
                    and .localRecoveryFixtureKeyRemoved == true
-                   and ($verifyStore == false or .localRecoveryPairedCatalogueUpdateVerified == true))
+                   and ($verifyStore == false or (.localRecoveryPairedCatalogueUpdateVerified == true
+                        and .localRecoveryPairedAppIsolation == {managementBridgeControl:true,postgresDenied:true,rabbitMqDenied:true,
+                                                               appHttpMarkerFromCore:true,proxyHealthHttpFromApp:true})))
             | .schema = "orbis.local-recovery-paired-install.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 
