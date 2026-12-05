@@ -141,7 +141,7 @@ import stat
 import sys
 import types
 
-path, expected, csv_modules, *arguments = sys.argv[1:]
+path, expected, handler, csv_modules, *arguments = sys.argv[1:]
 approved = set(csv_modules.split(','))
 prefix = 'paired-worker-review-site '
 try:
@@ -181,7 +181,7 @@ def observe(frame, event, value):
 
 def trace(frame, event, value):
     if (event == 'call' and frame.f_globals.get('__name__') == 'orbis_sentinel.runtime'
-            and frame.f_code.co_name == '_run_worker_provision'):
+            and frame.f_code.co_name == handler):
         frame.f_trace_lines = False
         return observe
     return None
@@ -816,13 +816,11 @@ def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, rev
     return {'operationId': operation, 'receiptSha256': committed['receiptSha256'], 'mainId': terminal['main']['id']}
 
 
-def _worker_review(runtime, publication, result):
-    command = (*SENTINEL, '--review-recovery-worker', *publication)
-    failure = 'paired-root-worker-review-refused'
+def _component_review(runtime, command, result, *, handler, modules, state_key, failure):
     if result is None:
         return _call(runtime, command, failure, timeout=120)
-    diagnostic = (*command[:3], '-c', _WORKER_TRACE, command[3], _WORKER_ENTRY_SHA,
-                  ','.join(sorted(_WORKER_MODULES)), *command[4:])
+    diagnostic = (*command[:3], '-c', _WORKER_TRACE, command[3], _WORKER_ENTRY_SHA, handler,
+                  ','.join(sorted(modules)), *command[4:])
     observations = []
 
     def observe(line):
@@ -835,16 +833,22 @@ def _worker_review(runtime, publication, result):
         if kind == 'entry-refused' and not sites:
             observations.append({'kind': kind})
         elif kind in _ORIGIN_SITE_KINDS and 1 <= len(sites) <= 3 and all(
-                site.partition(':')[0] in _WORKER_MODULES
+                site.partition(':')[0] in modules
                 and re.fullmatch(r'[1-9][0-9]{0,3}', site.partition(':')[2]) for site in sites):
             observations.append({'kind': kind, 'sites': sites})
 
     reply, outcome = _review_process(runtime, diagnostic, timeout=120, observe_stderr=observe)
-    result['localRecoveryWorkerReview'] = {'outcome': outcome}
+    result[state_key] = {'outcome': outcome}
     if reply is None and len(observations) == 1:
-        result['localRecoveryWorkerReview'].update(observations[0])
+        result[state_key].update(observations[0])
     runtime.require(reply is not None, failure)
     return reply
+
+
+def _worker_review(runtime, publication, result):
+    return _component_review(runtime, (*SENTINEL, '--review-recovery-worker', *publication), result,
+        handler='_run_worker_provision', modules=_WORKER_MODULES, state_key='localRecoveryWorkerReview',
+        failure='paired-root-worker-review-refused')
 
 
 def _worker_listener(runtime, namespace, installation, publisher, origin, *, result=None):
@@ -879,18 +883,29 @@ def _worker_listener(runtime, namespace, installation, publisher, origin, *, res
     args = (*publication, '--listener-worker-receipt-sha256', applied['receiptSha256'],
             '--listener-loopback-port', '9444', '--listener-origin-operation', origin['operationId'],
             '--listener-origin-receipt-sha256', origin['receiptSha256'])
-    listener_review = _phase(runtime, _call(runtime, (*SENTINEL, '--review-recovery-listener', *args),
-                             'paired-root-listener-review-refused', timeout=120),
-                             'listener-awaits-approval', {'operationId', 'reviewSha256'})
+    listener_modules = _WORKER_MODULES | {'recovery_listener_install', 'recovery_backend_tls',
+        'recovery_https_install', 'recovery_backend', 'recovery_privilege', 'recovery_admission'}
+    listener_review = _phase(runtime, _component_review(runtime,
+        (*SENTINEL, '--review-recovery-listener', *args), result, handler='_run_listener_install',
+        modules=listener_modules, state_key='localRecoveryListenerReview',
+        failure='paired-root-listener-review-refused'), 'listener-awaits-approval', {'operationId', 'reviewSha256'})
     operation = listener_review['operationId']
     runtime.require(_hex(operation), 'paired-root-listener-review-refused')
     directory = namespace / 'recovery-listener-install-operations' / operation
     plan = _review(runtime, directory / 'review.json', listener_review['reviewSha256'])
     retained_origin = plan['transport']['origin']
-    runtime.require(plan['schema'] == 'orbis.sentinel-recovery-listener-review.v2' and plan['operationId'] == operation
-                    and {key: retained_origin[key] for key in origin} == origin
-                    and plan['scope'] == scope and plan['listenPort'] == 9444 and plan['publication'] == publisher
-                    and plan['workerReceiptSha256'] == applied['receiptSha256'], 'paired-root-listener-review-refused')
+    review_checks = {
+        'schema': plan['schema'] == 'orbis.sentinel-recovery-listener-review.v2',
+        'operation': plan['operationId'] == operation,
+        'origin': {key: retained_origin[key] for key in origin} == origin,
+        'scope': plan['scope'] == scope,
+        'port': plan['listenPort'] == 9444,
+        'publisher': plan['publication'] == publisher,
+        'workerReceipt': plan['workerReceiptSha256'] == applied['receiptSha256'],
+    }
+    if result is not None:
+        result['localRecoveryListenerReview']['checks'] = review_checks
+    runtime.require(all(review_checks.values()), 'paired-root-listener-review-refused')
     approved = _approve(runtime, directory / 'approval.json', {'schema': 'orbis.sentinel-recovery-listener-approval.v1',
                         'operationId': operation, 'installationId': installation,
                         'reviewSha256': listener_review['reviewSha256']})
