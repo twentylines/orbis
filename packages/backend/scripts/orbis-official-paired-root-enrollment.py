@@ -1072,6 +1072,42 @@ def _acknowledge(runtime, command, key_file, *, key_is_valid):
         os.close(master)
 
 
+def _bootstrap_source_readback(runtime, directory, plan):
+    """Read existing custody only. Never return a token, path or private content."""
+    evidence = {'reviewIntent': False, 'captureDirectory': False}
+    try:
+        capture_root = Path(plan['captureRoot'])
+        if (not capture_root.is_relative_to(Path('/var/lib/orbis')) or '..' in capture_root.parts
+                or capture_root.name != 'bootstrap-sources' or not _hex(plan['operationId'])):
+            return evidence
+        intent = json.loads(_read(runtime, directory / 'held-review-intent.json', 4096))
+        nonce = intent['collectionNonce']
+        if type(nonce) is not str or re.fullmatch(r'[A-Za-z0-9_-]{43}', nonce) is None:
+            return evidence
+        evidence['reviewIntent'] = True
+        source = capture_root / plan['operationId'] / ('proposal-' + runtime.sha(nonce.encode('ascii')))
+        os.close(_directory(runtime, source))
+        evidence['captureDirectory'] = True
+        for name, label, phases in (
+                ('worker.json', 'worker', {'intent', 'created', 'awaiting-root-ack', 'complete'}),
+                ('worker-capability.json', 'capability', {'intent', 'created', 'complete'})):
+            try:
+                record = json.loads(_read(runtime, source / name, 8192))
+                phase = record['phase']
+                evidence[label] = phase if isinstance(phase, str) and phase in phases else 'unverified'
+            except FileNotFoundError:
+                evidence[label] = 'absent'
+        for name, label, maximum in (('source.json', 'sourceRecord', 65536),
+                                     ('witness.json', 'witnessRecord', 32768)):
+            try:
+                evidence[label] = bool(_read(runtime, source / name, maximum))
+            except FileNotFoundError:
+                evidence[label] = False
+    except (OSError, ValueError, TypeError, KeyError, runtime.Refused):
+        pass
+    return evidence
+
+
 def _bootstrap(runtime, prepared, paired, *, result=None):
     publisher, origin, listener = (prepared[name] for name in ('publisher', 'origin', 'listener'))
     installation = prepared['installationId']
@@ -1092,10 +1128,15 @@ def _bootstrap(runtime, prepared, paired, *, result=None):
     _approve(runtime, directory / 'review-approval.json', {'schema': 'orbis.sentinel-bootstrap-review-approval.v2',
              'operationId': operation, 'installationId': installation, 'reviewSha256': review_sha})
     base = ('--bootstrap-operation', operation, '--review-sha256', review_sha)
-    receipt = _component_review(runtime, (*SENTINEL, '--bootstrap', 'prepare-plan', *base), result,
-                                handler_module='orbis_sentinel.bootstrap_supervisor', handler='run_published_bootstrap',
-                                modules=_WORKER_MODULES | {'bootstrap_client', 'recovery_listener_install'},
-                                state_key='localRecoveryBootstrapPlan', failure='paired-root-bootstrap-plan-refused', timeout=180)
+    try:
+        receipt = _component_review(runtime, (*SENTINEL, '--bootstrap', 'prepare-plan', *base), result,
+                                    handler_module='orbis_sentinel.bootstrap_supervisor', handler='run_published_bootstrap',
+                                    modules=_WORKER_MODULES | {'bootstrap_client', 'recovery_listener_install'},
+                                    state_key='localRecoveryBootstrapPlan', failure='paired-root-bootstrap-plan-refused', timeout=180)
+    except runtime.Refused:
+        if result is not None:
+            result['localRecoveryBootstrapSource'] = _bootstrap_source_readback(runtime, directory, plan)
+        raise
     plan_result = _phase(runtime, receipt, 'plan-awaits-approval', {'operationId', 'planSha256'})
     plan_sha = plan_result['planSha256']
     proposal = _review(runtime, directory / 'plan.json', plan_sha)

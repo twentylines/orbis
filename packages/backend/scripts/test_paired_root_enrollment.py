@@ -1,6 +1,7 @@
 import hashlib
 import fcntl
 import importlib.util
+import json
 import os
 from os import close as os_close
 import stat
@@ -687,6 +688,34 @@ class ReviewDiagnosticTests(unittest.TestCase):
         oversized = "import sys;sys.stdout.write('x'*10000)"
         self.assertEqual(root._review_process(runtime, (sys.executable, '-I', '-B', '-c', oversized)),
                          (None, 'output-bounds-refused'))
+
+
+class BootstrapSourceReadbackTests(unittest.TestCase):
+    def test_readback_emits_only_fixed_phases_and_record_presence(self):
+        runtime = SimpleNamespace(Refused=Refused, sha=digest)
+        directory = root.STATE / 'recovery' / 'bootstrap' / ('a' * 64)
+        capture_root = Path('/var/lib/orbis/state/fixture/bootstrap-sources')
+        plan = {'captureRoot': str(capture_root), 'operationId': 'a' * 64}
+        protected = {'held-review-intent.json': {'collectionNonce': 'b' * 43},
+                     'worker.json': {'phase': 'awaiting-root-ack', 'protected': 'do not retain'},
+                     'worker-capability.json': {'phase': 'invalid value do not retain'},
+                     'source.json': {'protected': 'do not retain'}}
+
+        def read(_runtime, path, _limit):
+            if path.name not in protected:
+                raise FileNotFoundError()
+            return json.dumps(protected[path.name]).encode()
+
+        with (patch.object(root, '_read', side_effect=read) as reads,
+              patch.object(root, '_directory', return_value=12), patch.object(root.os, 'close')):
+            evidence = root._bootstrap_source_readback(runtime, directory, plan)
+            self.assertEqual(evidence, {'reviewIntent': True, 'captureDirectory': True,
+                                        'worker': 'awaiting-root-ack', 'capability': 'unverified',
+                                        'sourceRecord': True, 'witnessRecord': False})
+            reads.reset_mock()
+            self.assertEqual(root._bootstrap_source_readback(runtime, directory, {**plan, 'captureRoot': '/other/bootstrap-sources'}),
+                             {'reviewIntent': False, 'captureDirectory': False})
+            reads.assert_not_called()
 
 
 class BootstrapSequenceTests(unittest.TestCase):
