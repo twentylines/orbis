@@ -194,7 +194,7 @@ export class DockerComposeBuilder {
     appUrn: AppUrn,
     subnet: string,
     architecture?: string,
-    appInfo?: Pick<AppInfo, 'port' | 'form_fields'> | null,
+    appInfo?: (Pick<AppInfo, 'port'> & Partial<Pick<AppInfo, 'form_fields'>>) | null,
   ) => {
     const umbrel = input['x-orbis-umbrel'] as { requires_auth?: boolean } | undefined;
     if (umbrel?.requires_auth && (form.enableAuth !== true || form.openPort === true || (!form.exposedLocal && !form.exposed))) {
@@ -244,7 +244,7 @@ export class DockerComposeBuilder {
     const services = Object.values(inputCopy.services).filter(Boolean);
     const hasMultipleServices = services.length > 1 || Boolean(umbrel);
     // A package field can supply a different APP_PORT during environment generation.
-    const defaultAppPort = appInfo?.form_fields.some((field) => field.env_variable === 'APP_PORT') ? undefined : appInfo?.port;
+    const defaultAppPort = appInfo?.form_fields?.some((field) => field.env_variable === 'APP_PORT') ? undefined : appInfo?.port;
     const publicationForm = { ...form, port: form.port ?? defaultAppPort };
 
     for (const serviceName in inputCopy.services) {

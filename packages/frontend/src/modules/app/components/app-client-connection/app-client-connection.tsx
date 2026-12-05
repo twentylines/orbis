@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
-import type { PrivateAppAccess, PrivateTransport, PrivateTransportEndpoint } from '@/desktop/platform-access';
+import { tailscaleSetupMessage, type PrivateAppAccess, type PrivateTransport, type PrivateTransportEndpoint } from '@/desktop/platform-access';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
 import { copyText } from '@/lib/clipboard';
 import './app-client-connection.css';
@@ -39,15 +39,17 @@ export function AppClientConnection({
   const message =
     pending || reason === 'checking'
       ? 'Checking private connections for this app.'
-      : failed
-        ? 'Refresh Tailscale status in Settings to check this app’s private connection again.'
-        : reason === 'offline'
-          ? 'Reconnect this server to Tailscale, then refresh its status in Settings.'
-          : reason === 'auth-required'
-            ? 'Open the app’s private web interface to sign in, or ask the host operator to review app access.'
-            : reason === 'app-stopped'
-              ? 'Start this app, then check its private connection again.'
-              : 'Ask the Orbis host operator to verify this app’s ports and host approval in Tailscale Admin.';
+      : access.status && !access.status.dashboardUrl
+        ? tailscaleSetupMessage(access.status)
+        : failed
+          ? 'Refresh Tailscale status in Settings to check this app’s private connection again.'
+          : reason === 'offline'
+            ? 'Reconnect this server to Tailscale, then refresh its status in Settings.'
+            : reason === 'auth-required'
+              ? 'Open the app’s private web interface to sign in, or ask the host operator to review app access.'
+              : reason === 'app-stopped'
+                ? 'Start this app, then check its private connection again.'
+                : 'Ask the Orbis host operator to verify this app’s ports and host approval in Tailscale Admin.';
 
   return (
     <Dialog>

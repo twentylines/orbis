@@ -125,7 +125,10 @@ function LocalApps() {
     const opensInTab = Boolean(
       url && (appOpeningMode(preferences.appLaunch, info.urn, url, window.location.origin, true) === 'tab' || blockedEmbeds[info.urn]?.url === url),
     );
-    const showPrivateConnection = access.restricted && app.status === 'running' && info.no_gui === true;
+    const showPrivateConnection =
+      access.restricted &&
+      app.status === 'running' &&
+      (info.no_gui === true || access.tcpEndpoints?.has(info.urn) || access.udpEndpoints?.has(info.urn));
     const cardClass = 'col-sm-6 col-lg-4 app-link p-2 pt-0 pb-0 mb-0';
 
     const card = (

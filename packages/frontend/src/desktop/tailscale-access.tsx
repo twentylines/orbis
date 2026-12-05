@@ -56,16 +56,21 @@ function useAccessChoices() {
 }
 
 export function TailscaleAccessControl() {
-  const { access, mode, status, waitingForStatus, choices } = useAccessChoices();
+  const { access, mode, status, waitingForStatus, privateDashboardOpen, choices } = useAccessChoices();
   if (!access.detected) return null;
   let indicator: 'checking' | 'connected' | 'attention' | undefined;
   if (mode === 'tailscale') {
     if (waitingForStatus || access.status?.state === 'connecting') indicator = 'checking';
-    else if (access.status?.state === 'connected' && access.status.dashboard === 'ready') indicator = 'connected';
+    else if (privateDashboardOpen) indicator = 'connected';
     else indicator = 'attention';
   }
   const method = indicator === 'connected' ? 'Using Tailscale' : mode ? accessModeLabel[mode] : 'Checking access';
-  const statusText = mode === 'tailscale' ? status : `Tailscale ${status.toLowerCase()}`;
+  const statusText =
+    mode === 'tailscale'
+      ? access.status?.dashboardUrl && !privateDashboardOpen
+        ? 'Open the verified private Dashboard'
+        : status
+      : `Tailscale ${status.toLowerCase()}`;
   const StatusIcon = indicator === 'checking' ? IconLoader2 : indicator === 'attention' ? IconExclamationMark : null;
   return (
     <DropdownMenu>

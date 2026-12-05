@@ -358,6 +358,8 @@ services:
       const defaults = composeBuilder.getDockerCompose(compose, form, urn, subnet, 'arm64', info);
       expect(yaml.parse(defaults).services.web.ports).toEqual([binding]);
       expect(form).toEqual({ openPort: true });
+      const olderPackage = composeBuilder.getDockerCompose(compose, form, urn, subnet, 'arm64', { port: 8080 });
+      expect(yaml.parse(olderPackage).services.web.ports).toEqual([binding]);
 
       const changed = composeBuilder.getDockerCompose(compose, { ...form, port: 8081 }, urn, subnet, 'arm64', info);
       expect(yaml.parse(changed).services.web.ports).toEqual([binding, mainPort]);

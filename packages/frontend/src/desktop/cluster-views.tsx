@@ -353,6 +353,8 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
           const privateServer = !server.local && (access.restricted || isTailscaleAddress(hostname));
           const appKey = server.local ? entry.info.urn : `${server.id}/${entry.info.urn}`;
           const privateApp = privateAccess.apps.get(appKey);
+          const tcpEndpoints = (server.local ? access.tcpEndpoints : privateAccess.tcpEndpoints)?.get(appKey);
+          const udpEndpoints = (server.local ? access.udpEndpoints : privateAccess.udpEndpoints)?.get(appKey);
           const launchUrl =
             stale || !entry.info.available || entry.app.status !== 'running' || entry.info.no_gui
               ? undefined
@@ -451,7 +453,11 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                 />
               ) : null}
               <div className="cluster-app-actions">
-                {access.restricted && !stale && entry.info.available && entry.app.status === 'running' && entry.info.no_gui ? (
+                {access.restricted &&
+                !stale &&
+                entry.info.available &&
+                entry.app.status === 'running' &&
+                (entry.info.no_gui || tcpEndpoints?.length || udpEndpoints?.length) ? (
                   <AppClientConnection
                     urn={entry.info.urn}
                     name={entry.info.name}
@@ -459,8 +465,8 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                       server.local
                         ? undefined
                         : {
-                            tcpEndpoints: privateAccess.tcpEndpoints.get(appKey),
-                            udpEndpoints: privateAccess.udpEndpoints.get(appKey),
+                            tcpEndpoints,
+                            udpEndpoints,
                             reason: privateApp?.reason,
                             pending: privateAccess.pending,
                             failed: privateAccess.failed,
