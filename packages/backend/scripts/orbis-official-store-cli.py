@@ -329,7 +329,10 @@ try {
     pulledImagesRecorded: Boolean(binding),
     ...freshBindReadback(journal, fresh),
   } : {};
-  const witness = fresh && fresh.phase === 'allocating' && !fresh.createAttempted ?
+  const beforeAllocation = !fresh && guard.phase === 'target-ready' &&
+    freshPlan.freshContextRecorded && freshPlan.pulledImagesRecorded;
+  const beforeCreation = fresh?.phase === 'allocating' && !fresh.createAttempted;
+  const witness = beforeAllocation || beforeCreation ?
     {storageWitnessReadback: await readStorageWitness(journal)} : {};
   if (!bytes.equals(readPrivate(guardFile, 64 * 1024))) throw new Error();
   process.stdout.write(JSON.stringify({readback: 'bound', stage: guard.phase,

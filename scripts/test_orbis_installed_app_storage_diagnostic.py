@@ -93,7 +93,7 @@ class InstalledStorageDiagnosticTests(unittest.TestCase):
         self.script = next(ast.literal_eval(node.value) for node in tree.body
                            if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', None) == 'STAGE_READBACK')
 
-    def readback(self, mode, *, seed='pending', create=False):
+    def readback(self, mode, *, seed='pending', create=False, allocated=True, has_context=True):
         generic = {'version': 2, 'id': STAGE, 'appUrn': APP, 'requestId': REQUEST, 'phase': 'target-ready', 'revision': 7}
         pull_configuration = {'services': {'web': {'volumes': [
             {'type': 'bind', 'source': HOST_SOURCE, 'target': '/ota-data', 'bind': {'create_host_path': False}}]}},
@@ -104,6 +104,10 @@ class InstalledStorageDiagnosticTests(unittest.TestCase):
                                      'storageSha256': self.digest},
                     'prepared': {'entries': [{'name': 'docker-compose.yml'}, {'name': 'data', 'directory': True}]},
                     'context': {'purpose': 'fresh-install'}, 'pulledImages': {'imageIds': {'web': 'sha256:' + 'd' * 64}}}
+        if not allocated:
+            del document['freshInstall']
+        if not has_context:
+            del document['context']
         journal = encode(document)
         private(self.staged, 'journal.json', journal)
         guard = private(self.directory, digest(APP.encode()) + '.update.json', encode({**generic, 'journalSha256': digest(journal)}))
@@ -125,6 +129,19 @@ class InstalledStorageDiagnosticTests(unittest.TestCase):
         self.assertEqual(actual['storageWitnessReadback'], {'checked': True, 'hostStatus': 200, 'metadataBound': True,
             'hostPathMatches': True, 'directoryMatches': True, 'engineSocketMatches': True, 'preparationStorageMatches': True,
             'allocationStorageMatches': True})
+
+    def test_pre_allocation_refusal_can_read_the_preparation_witness(self):
+        actual = self.readback('success', allocated=False)
+        self.assertEqual(actual['readback'], 'bound')
+        self.assertNotIn('freshPhase', actual)
+        self.assertEqual(actual['storageWitnessReadback'], {'checked': True, 'hostStatus': 200, 'metadataBound': True,
+            'hostPathMatches': True, 'directoryMatches': True, 'engineSocketMatches': True, 'preparationStorageMatches': True,
+            'allocationStorageMatches': False})
+
+    def test_pre_allocation_without_bound_context_does_not_probe(self):
+        actual = self.readback('no-probe', allocated=False, has_context=False)
+        self.assertEqual(actual['readback'], 'bound')
+        self.assertNotIn('storageWitnessReadback', actual)
 
     def test_host_refusal_and_seed_intent_are_reported_without_response_body(self):
         actual = self.readback('refused', seed='intent')
