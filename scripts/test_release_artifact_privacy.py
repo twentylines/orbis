@@ -911,7 +911,8 @@ class ArtifactTests(unittest.TestCase):
 
     def test_candidate_workflow_cannot_create_release_or_git_refs(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/candidate.yml').read_text()
-        self.assertIn('needs: [verify, integration]', workflow)
+        self.assertIn('needs: [verify, integration, source-security]', workflow)
+        self.assertIn('uses: ./.github/workflows/source-security.yml', workflow)
         self.assertIn("if: github.ref == 'refs/heads/main'", workflow)
         self.assertIn('ref: ${{ github.sha }}', workflow)
         self.assertIn('contents: read', workflow)
