@@ -424,13 +424,15 @@ class PairedRootTests(unittest.TestCase):
             'request': {'mode': 'unmanaged', 'origin': root.ORIGIN}}
         terminal = {'schema': product.ORIGIN_COMPLETE, 'origin': root.ORIGIN, 'operationId': operation,
                     'installationId': installation, 'planSha256': plan_sha, 'v1AuthorizationSha256': approval, 'main': {'id': 'a' * 64}}
+        timeline = Mock()
         with (patch.object(root, '_stage_origin', return_value={'phase': 'awaits-v1-approval', 'planSha256': plan_sha}) as stage,
               patch.object(root, '_call', return_value={'phase': 'complete', 'receiptSha256': receipt}) as commit,
               patch.object(root, '_review', side_effect=[plan, terminal]), patch.object(root, '_approve', return_value=approval) as approve):
             self.assertEqual(root._origin(self.runtime, product, namespace, operation, '6' * 64, '7' * 64,
                                           reviewed, '8' * 64, '9' * 64, selection=self.selection,
-                                          source_sha='a' * 64, result={}),
+                                          source_sha='a' * 64, result={}, timeline=timeline),
                              {'operationId': operation, 'receiptSha256': receipt, 'mainId': 'a' * 64, 'priorId': 'b' * 64})
+        timeline.record.assert_called_once_with('afterCommit', terminal)
         self.assertEqual(stage.call_args.args[1][:7], (*root.HOST, 'origin', 'stage', operation))
         self.assertEqual(stage.call_args.args[2], 'a' * 64)
         for invocation in (stage.call_args.args[1], commit.call_args.args[1]):
@@ -886,6 +888,87 @@ class OwnedKeyCleanupTests(unittest.TestCase):
                 sync.assert_called_once_with(55)
 
 
+class OriginTimelineTests(unittest.TestCase):
+    def test_exact_four_point_custody_and_redaction(self):
+        prior, active, operation = ('1' * 64, '2' * 64, '3' * 64)
+        image, withheld = 'sha256:' + '4' * 64, 'private-config-value'
+        holder = '/runtipi-origin-prior-' + operation[:32]
+        automatic, stopped = {'Name': 'unless-stopped'}, {'Name': 'no'}
+        runtime = SimpleNamespace(ROOT=root.WORK / 'server')
+
+        def container(identifier, name, policy, status, **host):
+            running = status == 'running'
+            return {'Id': identifier, 'Name': name, 'Image': image, 'Config': {
+                'Env': ['NOT_FOR_LOG=' + withheld], 'Labels': {'com.docker.compose.project': 'runtipi',
+                    'com.docker.compose.service': 'runtipi', 'com.docker.compose.project.working_dir': str(runtime.ROOT)}},
+                'HostConfig': {'RestartPolicy': policy, 'Dns': None, 'OomKillDisable': None, **host},
+                'Mounts': [{'Source': withheld}], 'Path': withheld, 'Args': [],
+                'State': {'Status': status, 'Running': running, 'Pid': 20 if running else 0}}
+
+        def stamp(value):
+            return digest(root._encode(value))
+
+        def definition(raw):
+            return stamp({key: raw[key] for key in ('Config', 'HostConfig', 'Mounts', 'Path', 'Args')})
+
+        networks = {'network': withheld}
+        before = container(prior, '/runtipi', automatic, 'running')
+        parked = container(prior, holder, stopped, 'exited')
+        created = container(active, '/runtipi', stopped, 'created')
+        started = container(active, '/runtipi', stopped, 'running', Dns=[])
+        restored = container(active, '/runtipi', stopped, 'running', Dns=[], OomKillDisable=False, OtherPrivate=withheld)
+        old_scalar, new_scalar = 'private-scalar-before', 'private-scalar-after'
+        created['Config']['User'] = started['Config']['User'] = old_scalar
+        restored['Config'].update(User=new_scalar, Healthcheck={}, StopTimeout=None, WorkingDir='', UnknownConfig=withheld)
+        review = {'id': prior, 'definitionSha256': definition(before), 'networksSha256': stamp(networks),
+                  'restartPolicy': automatic}
+        terminal = {'operationId': operation, 'main': {'id': active, 'definitionSha256': definition(created)}}
+        product = SimpleNamespace(digest=stamp, _origin_definition=definition, _origin_networks=lambda *_: networks,
+            _origin_prior_runtime=Mock(return_value=review), CONTAINER_DEFINITION=SimpleNamespace(mounts=lambda rows: rows),
+            _origin_creation=lambda raw, *_: {**raw['HostConfig'], 'RestartPolicy': stopped},
+            _origin_stopped=lambda raw: require(raw['State']['Running'] is False, 'fixture-stopped'),
+            _origin_never_started=lambda raw: require(raw['State']['Status'] == 'created', 'fixture-never-started'))
+        observed = Mock(inspect=Mock(side_effect=[before, parked, created, parked, started, parked, restored]),
+                        local_daemon=Mock(return_value=withheld))
+        evidence = {}
+        trace = root._OriginTimeline(runtime, product, observed, withheld, {'priorMain': review}, operation, evidence)
+        trace.record('afterCommit', {**terminal, 'operationId': '8' * 64})
+        self.assertEqual(evidence['afterCommit'], 'unavailable')
+        observed.inspect.assert_called_once_with(prior)
+        observed.local_daemon.return_value = 'other-daemon'
+        trace.record('afterCommit', terminal)
+        self.assertEqual(evidence['afterCommit'], 'unavailable')
+        observed.inspect.assert_called_once_with(prior)
+        observed.local_daemon.return_value = withheld
+        trace.record('afterCommit', terminal)
+        trace.record('beforeOutage')
+        trace.record('afterOutage')
+        self.assertEqual([call.args[0] for call in observed.inspect.call_args_list], [prior] + [prior, active] * 3)
+        self.assertEqual(evidence['afterCommit']['priorChangedFields'], ['restartPolicy'])
+        self.assertTrue(evidence['afterCommit']['activeDefinitionMatchesCommit'])
+        self.assertTrue(evidence['afterCommit']['priorDefinitionMatchesReview'])
+        self.assertEqual(evidence['beforeOutage']['activeChangedFields'], ['dns'])
+        self.assertEqual(evidence['beforeOutage']['activeChangedFieldBuckets'], {
+            'dns': {'before': 'null', 'after': 'empty-array'}})
+        self.assertEqual(evidence['afterOutage']['activeChangedFields'],
+            ['oomKillDisable', 'healthcheck', 'stopTimeout', 'user', 'workingDirectory', 'otherHostConfig', 'otherConfig'])
+        self.assertEqual(evidence['afterOutage']['activeChangedFieldBuckets'], {
+            'oomKillDisable': {'before': 'null', 'after': 'boolean'},
+            'healthcheck': {'before': 'absent', 'after': 'empty-object'},
+            'stopTimeout': {'before': 'absent', 'after': 'null'},
+            'workingDirectory': {'before': 'absent', 'after': 'empty-string'},
+            'otherHostConfig': {'before': 'empty-object', 'after': 'other'},
+            'otherConfig': {'before': 'empty-object', 'after': 'other'},
+        })
+        self.assertTrue(evidence['afterOutage']['priorCreationMatchesBeforeReview'])
+        self.assertTrue(evidence['afterOutage']['priorMatchesPrevious'])
+        self.assertFalse(evidence['afterOutage']['activeMatchesPrevious'])
+        exported = json.dumps(evidence)
+        for private in (withheld, image, prior, active, operation, terminal['main']['definitionSha256'], old_scalar, new_scalar,
+                        'OtherPrivate', 'UnknownConfig', 'NOT_FOR_LOG'):
+            self.assertNotIn(private, exported)
+
+
 class CaseEntryTests(unittest.TestCase):
     def test_case_starts_exact_released_workloads_and_only_calls_existing_outage_adapter(self):
         main, proxy, generation = 'a' * 64, 'b' * 64, 'c' * 64
@@ -894,12 +977,14 @@ class CaseEntryTests(unittest.TestCase):
         runtime = SimpleNamespace(require=require, Refused=Refused, DOCKER=['docker'],
                                   load=Mock(return_value=pair), run=Mock(side_effect=[
                                       main + ' false', proxy + ' false', '', '']))
-        prepared = {'origin': {'mainId': main}, 'listener': {'proxyId': proxy}, 'edgeGeneration': generation}
+        events = Mock()
+        prepared = {'origin': {'mainId': main}, 'listener': {'proxyId': proxy}, 'edgeGeneration': generation,
+                    'originTimeline': events.timeline}
         key_file = root.WORK / 'paired-saved-key' / 'emergency-key.txt'
         release = {'phase': 'paired-published', 'operationId': 'f' * 64, 'publicationSha256': 'e' * 64}
         result = {}
-        pair.verify_outage.side_effect = lambda *args, **kwargs: kwargs['result'].update(
-            localRecoveryIndependentTransportVerified=True)
+        pair.verify_outage.side_effect = lambda *args, **kwargs: (events.outage(),
+            kwargs['result'].update(localRecoveryIndependentTransportVerified=True))
         with (patch.object(root, 'prepare', return_value=prepared),
               patch.object(root, '_bootstrap', return_value=(key_file, ('fixture custody',), release)),
               patch.object(root, '_remove_key', return_value=True)):
@@ -911,6 +996,8 @@ class CaseEntryTests(unittest.TestCase):
         pair.verify_outage.assert_called_once_with(runtime, recovery, ('target fixture',), generation,
                                                      key_file=key_file, operator_session='session fixture',
                                                      paired_release=release, result=result)
+        self.assertEqual([tuple(call)[:2] for call in events.mock_calls],
+            [('timeline.record', ('beforeOutage',)), ('outage', ()), ('timeline.record', ('afterOutage',))])
         self.assertEqual(result, {'localRecoveryRootReadback': 'paired-published',
                                   'localRecoveryIndependentTransportVerified': True,
                                   'localRecoveryFixtureKeyRemoved': True})

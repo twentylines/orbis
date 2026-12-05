@@ -757,6 +757,143 @@ def _quiesce(runtime, origin_review):
                     == set(ids[1:3]), 'paired-root-workloads-refused')
 
 
+class _OriginTimeline:
+    """Compare fixed categories in memory under the paired fixture's existing custody."""
+
+    CONFIG_FIELDS = {
+        'ArgsEscaped': 'argsEscaped', 'AttachStderr': 'attachStderr', 'AttachStdin': 'attachStdin',
+        'AttachStdout': 'attachStdout', 'Cmd': 'command', 'Domainname': 'domainName', 'Entrypoint': 'entrypoint',
+        'Env': 'environment', 'ExposedPorts': 'exposedPorts', 'Healthcheck': 'healthcheck',
+        'Hostname': 'hostname', 'Image': 'imageReference', 'Labels': 'labels', 'MacAddress': 'macAddress',
+        'NetworkDisabled': 'networkDisabled', 'OnBuild': 'onBuild', 'OpenStdin': 'openStdin', 'Shell': 'shell',
+        'StdinOnce': 'stdinOnce', 'StopSignal': 'stopSignal', 'StopTimeout': 'stopTimeout', 'Tty': 'tty',
+        'User': 'user', 'Volumes': 'configuredVolumes', 'WorkingDir': 'workingDirectory',
+    }
+    HOST_FIELDS = {
+        'Binds': 'binds', 'CapAdd': 'capabilitiesAdded', 'CapDrop': 'capabilitiesDropped',
+        'CgroupnsMode': 'cgroupNamespace', 'DeviceRequests': 'deviceRequests', 'Dns': 'dns',
+        'DnsOptions': 'dnsOptions', 'DnsSearch': 'dnsSearch', 'ExtraHosts': 'extraHosts', 'GroupAdd': 'groups',
+        'Init': 'init', 'Isolation': 'isolation', 'LogConfig': 'logging', 'MaskedPaths': 'maskedPaths',
+        'Mounts': 'configuredMounts', 'NetworkMode': 'networkMode', 'OomKillDisable': 'oomKillDisable',
+        'PidsLimit': 'pidsLimit', 'PortBindings': 'portBindings', 'Privileged': 'privileged',
+        'ReadonlyPaths': 'readonlyPaths', 'RestartPolicy': 'restartPolicy', 'Runtime': 'runtime',
+        'SecurityOpt': 'securityOptions', 'Ulimits': 'ulimits',
+    }
+
+    def __init__(self, runtime, product, observed, daemon, review, operation, evidence):
+        self.runtime, self.product, self.observed, self.daemon = runtime, product, observed, daemon
+        self.reviewed = review['priorMain']
+        self.operation, self.evidence = operation, evidence
+        self.prior_name = '/runtipi-origin-prior-' + operation[:32]
+        self.image = None
+        self.active = None
+        self.previous = {}
+        self.previous_phase = None
+        self.initial_creation = None
+        self.record('beforeReview')
+
+    def _select(self, identifier, name):
+        raw = self.observed.inspect(identifier)
+        labels = raw['Config']['Labels']
+        if (raw['Id'] != identifier or raw['Name'] != name
+                or not re.fullmatch(r'sha256:[a-f0-9]{64}', raw['Image'])
+                or self.image is not None and raw['Image'] != self.image
+                or labels.get('com.docker.compose.project') != 'runtipi'
+                or labels.get('com.docker.compose.service') != 'runtipi'
+                or labels.get('com.docker.compose.project.working_dir') != str(self.runtime.ROOT)):
+            raise ValueError()
+        return raw
+
+    @staticmethod
+    def _field_bucket(present, value):
+        if not present:
+            return 'absent'
+        if value is None:
+            return 'null'
+        if type(value) is bool:
+            return 'boolean'
+        if not value:
+            return {list: 'empty-array', dict: 'empty-object', str: 'empty-string'}.get(type(value), 'other')
+        return 'other'
+
+    def _measure(self, raw, networks):
+        host, config = raw['HostConfig'], raw['Config']
+        fields = {label: (key in data, data.get(key)) for data, known in
+                  ((host, self.HOST_FIELDS), (config, self.CONFIG_FIELDS)) for key, label in known.items()}
+        fields.update(otherHostConfig=(True, {key: value for key, value in host.items() if key not in self.HOST_FIELDS}),
+                      otherConfig=(True, {key: value for key, value in config.items() if key not in self.CONFIG_FIELDS}),
+                      mounts=(True, self.product.CONTAINER_DEFINITION.mounts(raw['Mounts'])),
+                      executable=(True, raw['Path']), arguments=(True, raw['Args']), networks=(True, networks))
+        return {key: (self.product.digest([present, value]), self._field_bucket(present, value))
+                for key, (present, value) in fields.items()}
+
+    def _observation(self, prior, active=None):
+        network = self.observed.network
+        prior_networks = self.product._origin_networks(prior, network)
+        normalized = {**prior, 'HostConfig': {**prior['HostConfig'], 'RestartPolicy': self.reviewed['restartPolicy']}}
+        creation = self.product.digest(self.product._origin_creation(prior, None, ORIGIN, network))
+        evidence = {
+            'priorDefinitionMatchesReview': self.product._origin_definition(normalized) == self.reviewed['definitionSha256'],
+            'priorNetworksMatchReview': self.product.digest(prior_networks) == self.reviewed['networksSha256'],
+            'priorCreationMatchesBeforeReview': self.initial_creation is None or creation == self.initial_creation,
+        }
+        measures = {'prior': self._measure(prior, prior_networks)}
+        if active is not None:
+            active_networks = self.product._origin_networks(active, network)
+            evidence.update(activeDefinitionMatchesCommit=self.product._origin_definition(active) == self.active['definitionSha256'],
+                            activeNetworksMatchReview=self.product.digest(active_networks) == self.reviewed['networksSha256'])
+            measures['active'] = self._measure(active, active_networks)
+        if self.previous_phase is not None:
+            evidence['comparedWith'] = self.previous_phase
+        for role, current in measures.items():
+            if role in self.previous:
+                previous = self.previous[role]
+                changed = [key for key in current if current[key][0] != previous[key][0]]
+                evidence[role + 'MatchesPrevious'] = not changed
+                evidence[role + 'ChangedFields'] = changed
+                buckets = {key: {'before': previous[key][1], 'after': current[key][1]}
+                           for key in changed if current[key][1] != previous[key][1]}
+                if buckets:
+                    evidence[role + 'ChangedFieldBuckets'] = buckets
+        return creation, measures, evidence
+
+    def record(self, phase, terminal=None):
+        try:
+            if self.observed.local_daemon() != self.daemon or not _hex(self.reviewed['id']) or not _hex(self.operation):
+                raise ValueError()
+            if phase == 'beforeReview':
+                prior = self._select(self.reviewed['id'], '/runtipi')
+                if prior['State']['Running'] is not True or self.product._origin_prior_runtime(prior) != self.reviewed:
+                    raise ValueError()
+                active = None
+            else:
+                if terminal is not None:
+                    if (terminal['operationId'] != self.operation or not _hex(terminal['main']['id'])
+                            or terminal['main']['id'] == self.reviewed['id'] or not _hex(terminal['main']['definitionSha256'])):
+                        raise ValueError()
+                    self.active = terminal['main']
+                if self.image is None or self.initial_creation is None or self.active is None:
+                    raise ValueError()
+                prior = self._select(self.reviewed['id'], self.prior_name)
+                active = self._select(self.active['id'], '/runtipi')
+                self.product._origin_stopped(prior)
+                if phase == 'afterCommit':
+                    self.product._origin_never_started(active)
+                elif active['State']['Running'] is not True or active['State']['Status'] != 'running' or active['State']['Pid'] <= 0:
+                    raise ValueError()
+            creation, measures, result = self._observation(prior, active)
+            if self.observed.local_daemon() != self.daemon:
+                raise ValueError()
+            if phase == 'beforeReview':
+                self.image = prior['Image']
+                self.initial_creation = creation
+            self.previous = measures
+            self.evidence[phase] = result
+            self.previous_phase = phase
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError, subprocess.SubprocessError):
+            self.evidence[phase] = 'unavailable'
+
+
 def _origin_stage_site(line):
     if not line.startswith(_ORIGIN_SITE_PREFIX):
         return None
@@ -799,7 +936,7 @@ def _stage_origin(runtime, command, source_sha, result):
 
 
 def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
-            *, selection, source_sha, result):
+            *, selection, source_sha, result, timeline=None):
     options = ('--root', str(runtime.ROOT), '--confirm-root', str(runtime.ROOT), '--docker-context', 'default',
                '--snapshots', '/var/lib/orbis/snapshots', '--installer-selection', str(selection),
                '--selection-sha256', selection_sha,
@@ -828,6 +965,8 @@ def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, rev
                     and terminal['v1AuthorizationSha256'] == authorization, 'paired-root-origin-commit-refused')
     prior_id = review['priorMain']['id']
     runtime.require(_hex(terminal['main']['id']) and _hex(prior_id), 'paired-root-origin-commit-refused')
+    if timeline is not None:
+        timeline.record('afterCommit', terminal)
     return {'operationId': operation, 'receiptSha256': committed['receiptSha256'],
             'mainId': terminal['main']['id'], 'priorId': prior_id}
 
@@ -1009,16 +1148,21 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         result['localRecoveryRootReadback'] = 'verifier-cache-ready'
         publisher = _source(runtime, target, attempt, bundle, selection, copy_sha, assets, result)
         result['localRecoveryRootReadback'] = 'publisher-verified'
+        timeline = None
+        if os.environ.get('DRAFT_VERIFY_CATALOGUE_UPDATE') == 'true':
+            evidence = result.setdefault('pairedOriginDefinitionReadback', {})
+            timeline = _OriginTimeline(runtime, product, observed, daemon, review, operation, evidence)
         _quiesce(runtime, review)
         result['localRecoveryRootReadback'] = 'workloads-quiesced'
         origin = _origin(runtime, product, namespace, operation, selection_sha, copy_sha, review, review_sha, approval_sha,
-                         selection=selection, source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1], result=result)
+                         selection=selection, source_sha=release[2]['scripts/orbis-host-recovery-admission.py'][1],
+                         result=result, timeline=timeline)
         result['localRecoveryRootReadback'] = 'origin-committed'
         listener = _worker_listener(runtime, namespace, review['installationId'], publisher,
                                     {key: origin[key] for key in ('operationId', 'receiptSha256')}, result=result)
         result['localRecoveryRootReadback'] = 'listener-verified'
         return {'publisher': publisher, 'origin': origin, 'listener': listener, 'edgeGeneration': request['edge']['generation'],
-                'installationId': review['installationId'],
+                'installationId': review['installationId'], 'originTimeline': timeline,
                 'collectorSourceSha256': release[2]['scripts/orbis-host-recovery-source.py'][1],
                 'hostServiceSha256': release[2]['scripts/orbis-host-service.py'][1]}
     except runtime.Refused:
@@ -1411,12 +1555,17 @@ def run(runtime, local_recovery, release, target, *, attempt, bundle, operator_s
                     timeout=90, code='paired-root-dashboard-return-refused')
         local_recovery.wait_for_restored_controller(runtime, result)
         runtime.require(not result.get('localRecoveryIndependentTransportVerified'), 'paired-root-outage-result-reused')
+        timeline = prepared.get('originTimeline')
+        if timeline is not None:
+            timeline.record('beforeOutage')
         try:
             paired.verify_outage(runtime, local_recovery, target, prepared['edgeGeneration'], key_file=key_file,
                                  operator_session=operator_session, paired_release=activation, result=result)
         finally:
             if result.get('localRecoveryIndependentTransportVerified') is True:
                 result['localRecoveryFixtureKeyRemoved'] = _remove_key(runtime, key_file, saved_identity)
+        if timeline is not None and result.get('localRecoveryIndependentTransportVerified') is True:
+            timeline.record('afterOutage')
         return prepared['origin']
     except runtime.Refused:
         raise

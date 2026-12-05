@@ -150,7 +150,7 @@ const fs = require('node:fs');
 const { createHash, randomBytes } = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
-const [request, directory, appUrn, hostSource] = process.argv.slice(1);
+const [request, directory, appUrn, hostSource, pairedIdentity] = process.argv.slice(1);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const phases = new Set(['staged', 'target-ready', 'switching', 'prepared', 'activation-attempted',
@@ -244,18 +244,35 @@ const canonical = value => {
   }
   return JSON.stringify(value);
 };
-async function readStorageWitness(journal) {
+function hostSocketIdentity() {
+  const directory = '/run/orbis';
+  const parent = fs.lstatSync(directory, {bigint: true});
+  const socket = fs.lstatSync(directory + '/host.sock', {bigint: true});
+  const uid = BigInt(process.getuid());
+  if (fs.realpathSync(directory) !== directory || !parent.isDirectory() || parent.uid !== uid || parent.mode & 0o022n ||
+      !socket.isSocket() || socket.uid !== uid || socket.nlink !== 1n || socket.mode & 0o077n) return null;
+  return [parent, socket].map(stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.ctimeNs].join(':')).join('/');
+}
+async function readStorageWitness(journal, expected, originRetention = false) {
   const result = {checked: false};
   const local = '/app-data/' + appUrn.split(':').reverse().join('/');
   const nonce = randomBytes(32).toString('hex');
   const payload = JSON.stringify({appUrn, nonce});
   try {
+    if (expected) result.configuredHostSocketMatches = process.env.ORBIS_HOST_SOCKET === '/run/orbis/host.sock';
     if (process.env.ORBIS_HOST_SOCKET !== '/run/orbis/host.sock') return result;
+    const socketIdentity = expected && hostSocketIdentity();
+    if (expected) {
+      result.hostSocketPolicyMatches = Boolean(socketIdentity);
+      if (!socketIdentity) return result;
+    }
     result.checked = true;
     const body = await new Promise((resolve, reject) => {
+      const headers = {Host: 'orbis', 'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload), Connection: 'close'};
+      if (originRetention) headers['X-Orbis-App-Storage-Retention'] = 'origin-v1';
       const req = http.request({socketPath: '/run/orbis/host.sock', path: '/v1/app-storage/observe', method: 'POST',
-        signal: AbortSignal.timeout(6_000), agent: false,
-        headers: {Host: 'orbis', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Connection: 'close'}}, res => {
+        signal: AbortSignal.timeout(expected ? 20_000 : 6_000), agent: false, headers}, res => {
         if (Number.isInteger(res.statusCode) && res.statusCode >= 100 && res.statusCode <= 599) result.hostStatus = res.statusCode;
         const length = res.headers['content-length'];
         if (res.statusCode !== 200 || res.headers['content-type'] !== 'application/json' ||
@@ -280,11 +297,27 @@ async function readStorageWitness(journal) {
       req.once('error', reject);
       req.end(payload);
     });
+    if (expected) {
+      result.hostSocketUnchanged = socketIdentity === hostSocketIdentity();
+      if (!result.hostSocketUnchanged) return result;
+    }
     const {bindingSha256, ...observed} = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(body));
     const schema = 'orbis.app-storage-observation.v1';
     result.metadataBound = observed.schema === schema && observed.appUrn === appUrn && observed.nonce === nonce &&
       hash(schema + '\n' + canonical(observed)) === bindingSha256;
     if (!result.metadataBound) return result;
+    if (expected) {
+      const current = observed.controller;
+      result.activeControllerMatches = current?.id === expected.active.id && current?.imageId === expected.active.imageId &&
+        current?.startedAt === expected.active.startedAt;
+      result.hostBasePathMatches = observed.hostBasePath === path.dirname(path.dirname(path.dirname(hostSource)));
+      result.retentionFieldPresent = Object.hasOwn(observed, 'retainedOriginControllers');
+      const retained = observed.retainedOriginControllers;
+      if (Array.isArray(retained) && retained.length <= 32) {
+        result.retainedCount = retained.length;
+        result.exactRetainedPriorMatches = canonical(retained) === canonical([expected.prior]);
+      }
+    }
     result.hostPathMatches = observed.hostPath === path.dirname(hostSource);
     const {device, inode, uid, gid, mode} = observed.directory;
     const directory = fs.lstatSync(local, {bigint: true});
@@ -293,6 +326,19 @@ async function readStorageWitness(journal) {
     const socket = fs.lstatSync('/var/run/docker.sock', {bigint: true});
     result.engineSocketMatches = socket.isSocket() && observed.dockerSocket.device === String(socket.dev) &&
       observed.dockerSocket.inode === String(socket.ino);
+    if (expected) {
+      const socketParent = fs.realpathSync('/var/run');
+      result.engineSocketPolicyMatches = socket.isSocket() && socket.uid === 0n && socket.nlink === 1n &&
+        !(socket.mode & 0o007n) && (socketParent === '/var/run' || socketParent === '/run');
+      result.directoryPathMatches = fs.realpathSync(local) === local;
+      const entries = fs.opendirSync(local);
+      try {
+        result.directoryEmpty = entries.readSync() === null;
+      } finally {
+        entries.closeSync();
+      }
+    }
+    if (!journal) return result;
     const retained = hash(JSON.stringify({appUrn: observed.appUrn, daemonSha256: observed.daemonSha256,
       dockerSocket: observed.dockerSocket, hostBasePath: observed.hostBasePath, hostPath: observed.hostPath,
       containerPath: observed.containerPath, directory: observed.directory, mountTablesSha256: observed.mountTablesSha256}));
@@ -304,10 +350,17 @@ async function readStorageWitness(journal) {
   return result;
 }
 async function readStage() {
+let guardMissing = false;
 try {
   if (!uuid.test(request) || !urn.test(appUrn) || !path.isAbsolute(directory) || path.normalize(directory) !== directory) throw new Error();
   const guardFile = path.join(directory, hash(appUrn) + '.update.json');
-  const bytes = readPrivate(guardFile, 64 * 1024);
+  let bytes;
+  try {
+    bytes = readPrivate(guardFile, 64 * 1024);
+  } catch (error) {
+    if (pairedIdentity && error.code === 'ENOENT') guardMissing = !fs.lstatSync(guardFile, {throwIfNoEntry: false});
+    throw error;
+  }
   const guard = JSON.parse(bytes);
   if (guard.version !== 2 || guard.appUrn !== appUrn || guard.requestId !== request ||
       !uuid.test(guard.id) || !phases.has(guard.phase)) throw new Error();
@@ -338,7 +391,15 @@ try {
   process.stdout.write(JSON.stringify({readback: 'bound', stage: guard.phase,
     ...freshDetails, ...freshPlan, ...witness, binding, ...publicationReadback(journal, staging)}));
 } catch (error) {
-  process.stdout.write(JSON.stringify({readback: error.code === 'ENOENT' ? 'absent' : 'unverified'}));
+  const result = {readback: error.code === 'ENOENT' ? 'absent' : 'unverified'};
+  if (guardMissing) {
+    const expected = JSON.parse(pairedIdentity);
+    result.preJournalStorageWitness = {
+      legacy: await readStorageWitness(null, expected),
+      originV1: await readStorageWitness(null, expected, true),
+    };
+  }
+  process.stdout.write(JSON.stringify(result));
 }
 }
 void readStage();
@@ -406,17 +467,34 @@ def task_evidence(runtime, row, action):
             'cliAppTaskPhase': phase if isinstance(phase, str) and phase in TASK_PHASES else None, **details}
 
 
-def app_stage_readback(runtime, request, urn):
+def app_stage_readback(runtime, request, urn, retained=None):
     app, store = urn.split(':', 1)
     source = runtime.ROOT / 'app-data' / store / app / 'data'
     try:
-        output = runtime.run(runtime.DOCKER + ['exec', 'runtipi', 'node', '-e', STAGE_READBACK, request,
-            '/data/state/time-machine/image-pins', urn, str(source)], timeout=12)
+        container, arguments = 'runtipi', []
+        if retained is not None:
+            current, prior = retained
+            container = current['id']
+
+            def identity(row):
+                return {'id': row['id'], 'imageId': row['image'], 'startedAt': row['startedAt']}
+
+            arguments.append(json.dumps({'active': identity(current),
+                'prior': {**identity(prior), 'finishedAt': prior['finishedAt']}}))
+        output = runtime.run(runtime.DOCKER + ['exec', container, 'node', '-e', STAGE_READBACK, request,
+            '/data/state/time-machine/image-pins', urn, str(source), *arguments], timeout=50 if retained else 12)
         evidence = json.loads(output)
     except (runtime.Refused, OSError, ValueError):
         evidence = {'readback': 'unavailable'}
     binding = evidence.pop('binding', None)
     try:
+        if retained and 'preJournalStorageWitness' in evidence:
+            app_path = source.parent
+            expected_bind = {'Type': 'bind', 'Source': str(app_path.parent.parent), 'Destination': '/app-data', 'RW': True}
+            other = [Path(mount['Source']) for mount in retained[1]['mounts'] if mount.get('Type') == 'bind'
+                     and mount.get('RW') is True and not all(mount.get(key) == value for key, value in expected_bind.items())]
+            evidence['preJournalStorageWitness']['priorOtherWritableBindOverlaps'] = any(
+                item == app_path or item in app_path.parents or app_path in item.parents for item in other)
         states = runtime.run(runtime.DOCKER + ['ps', '-a', '--filter', f'label=runtipi.appurn={urn}',
                              '--format', '{{.State}}'], timeout=10).splitlines()
         if len(states) <= 256 and all(row in ('created', 'running', 'exited', 'dead', 'paused', 'restarting', 'removing') for row in states):
@@ -564,7 +642,7 @@ def install_failure_event(stream, urn):
     return 'unobserved'
 
 
-def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token):
+def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, target_image, token, *, retained=None):
     store, _ = runtime.http('POST', '/api/marketplace/create', body={'name': STORE, 'url': STORE_URL}, cookie=cookie,
                             expect=(200, 201), timeout=60)
     runtime.require(store.get('slug') == STORE and store.get('url') == STORE_URL and store.get('enabled') is True,
@@ -587,11 +665,14 @@ def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, ta
             one_task(runtime, cookie, installed['requestId'], 'install', URN)
         except runtime.Refused as error:
             if error.evidence.get('cliAppAction') == 'install':
-                error.evidence['cliInstallStage'] = app_stage_readback(runtime, installed['requestId'], URN)
                 try:
                     error.evidence['cliInstallFailureClass'] = install_failure_event(stream, URN) if stream else 'unavailable'
                 except (OSError, HTTPException, ValueError):
                     error.evidence['cliInstallFailureClass'] = 'unavailable'
+                diagnose = (error.evidence.get('cliAppTaskPhase') == 'preparing'
+                            and error.evidence['cliInstallFailureClass'] == 'storage-witness')
+                error.evidence['cliInstallStage'] = app_stage_readback(
+                    runtime, installed['requestId'], URN, retained if diagnose else None)
             raise
     original = deployment(runtime, cookie, URN, 1, 1, source_image, token)
     update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
@@ -688,7 +769,7 @@ def exercise_paired_catalogue_update(runtime, cookie, target, origin, result):
     image = f'{runtime.IMAGE}@{target[2]}'
     token = secrets.token_hex(12)
     with catalogue_fixture(runtime, APP, image, image, token) as (worktree, bare, revisions):
-        seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token)
+        seed_and_update(runtime, cookie, worktree, bare, revisions, image, image, token, retained=retained)
     runtime.require(paired_origin_snapshot(runtime, origin) == retained, 'paired-store-origin-retention-changed')
     runtime.build(cookie, target)
 

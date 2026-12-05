@@ -24,7 +24,9 @@ store_spec.loader.exec_module(store)
 
 
 class Refused(ValueError):
-    pass
+    def __init__(self, reason, **evidence):
+        super().__init__(reason)
+        self.evidence = evidence
 
 
 def require(condition, reason):
@@ -81,13 +83,15 @@ class PairedStoreTests(unittest.TestCase):
               patch.object(store, 'catalogue_fixture', side_effect=fixture) as catalogue,
               patch.object(store, 'seed_and_update') as seed):
             store.exercise_paired_catalogue_update(self.runtime, 'operator', self.target, self.origin, self.result)
-        return catalogue.call_args.args, seed.call_args.args
+        return catalogue.call_args.args, seed.call_args
 
     def test_uses_normal_two_revision_fixture_and_preserves_exact_origin_ids(self):
-        catalogue, seed = self.exercise()
+        catalogue, seed_call = self.exercise()
+        seed = seed_call.args
         image = self.runtime.IMAGE + '@' + self.target[2]
         self.assertEqual(catalogue, (self.runtime, store.APP, image, image, seed[-1]))
         self.assertEqual(seed, (self.runtime, 'operator', 'worktree', 'bare', (1, 2), image, image, seed[-1]))
+        self.assertEqual(seed_call.kwargs, {'retained': (self.current, self.prior)})
         self.assertEqual([call.args for call in self.runtime.build.call_args_list], [('operator', self.target)] * 2)
         self.assertEqual([call.args[0][-2:] for call in self.runtime.run.call_args_list],
                          [[self.origin['mainId'], self.origin['priorId']]] * 2)
@@ -109,6 +113,33 @@ class PairedStoreTests(unittest.TestCase):
             fixture.assert_not_called()
         self.runtime.build.assert_not_called()
         self.runtime.run.assert_not_called()
+
+    def test_only_paired_storage_preparation_failure_requests_extended_diagnostics(self):
+        request = '21f8769a-677c-491c-898a-1a503dcd2b00'
+        self.runtime.Refused = Refused
+        self.runtime.PORT = 80
+        self.runtime.http = Mock(side_effect=[
+            ({'slug': store.STORE, 'url': store.STORE_URL, 'enabled': True}, {}),
+            ({'requestId': request}, {}),
+        ] * 3)
+        self.runtime.dashboard_session_headers = Mock(return_value={})
+        retained = (self.current, self.prior)
+        for phase, message, expected in (('preparing', 'storage-witness', retained),
+                                         ('pulling_images', 'storage-witness', None),
+                                         ('preparing', 'other', None)):
+            failure = Refused('original-install-refused', cliAppAction='install', cliAppTaskPhase=phase)
+            response = Mock(status=200)
+            response.getheader.return_value = 'text/event-stream'
+            with (patch.object(store, 'HTTPConnection') as connection,
+                  patch.object(store, 'one_task', side_effect=failure),
+                  patch.object(store, 'install_failure_event', return_value=message),
+                  patch.object(store, 'app_stage_readback', return_value={'readback': 'absent'}) as readback,
+                  self.assertRaises(Refused) as raised):
+                connection.return_value.getresponse.return_value = response
+                store.seed_and_update(self.runtime, 'operator', 'worktree', 'bare', (1, 2), 'image', 'image', 'token',
+                                      retained=retained)
+            readback.assert_called_once_with(self.runtime, request, store.URN, expected)
+            self.assertIs(raised.exception, failure)
 
 
 def cookie(name, value=''):
