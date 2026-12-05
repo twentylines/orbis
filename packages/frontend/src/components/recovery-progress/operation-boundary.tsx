@@ -137,8 +137,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         : null;
     })(),
   );
+  const [continuityMounted, setContinuityMounted] = useState(false);
   useLayoutEffect(() => {
     const marker = initialMarker.current;
+    if (marker) setContinuityMounted(true);
     const resumed = resumeCoreUpdate(marker);
     if (!resumed || !marker || (marker.operation !== 'update' && marker.operation !== 'downgrade')) return;
     // A same-tab receipt supplies presentation only. Fresh Host/build status
@@ -483,7 +485,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const server = snapshot ?? { state: 'checking' as const, supported: true };
   const resetCopy = resetLoadingPresentation(snapshot);
   const waiting = operationIsWaiting(server);
-  const useSpace = operationUsesSpace(snapshot, Boolean(operation.current ?? initialMarker.current?.operation));
+  // Match the shipped startup tree until the same-tab receipt has mounted on the client.
+  const useSpace = operationUsesSpace(snapshot, Boolean(operation.current ?? (continuityMounted && initialMarker.current?.operation)));
   const pendingPreparation = core ? null : (preparation ?? (resumedSubmission && { ...resumedSubmission, submitted: true }));
   const kind = pendingPreparation?.operation ?? (pendingPreparation ? 'update' : (operation.current ?? 'restore'));
   const restoration = kind === 'restore' && job && server.state === 'idle' && matchingTerminal ? restorePresentation(job, false) : undefined;

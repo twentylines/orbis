@@ -669,6 +669,30 @@ class ProtectedOriginTests(unittest.TestCase):
         (self.origin_dir.parent / ('8' * 64)).mkdir(mode=0o700)
         self.assertEqual(self.retained_app_storage(), expected)
 
+    def test_completed_prior_keeps_dns_receipts_across_docker_restart_defaults(self):
+        dns_fields = ('Dns', 'DnsOptions', 'DnsSearch')
+        self.main['HostConfig'].update(Dns=None, DnsOptions=[], DnsSearch=None)
+        self.staged()
+        self.run_phase('commit', self.authorization_sha)
+        self.main['State'].update(StartedAt='2026-12-05T09:00:00Z', FinishedAt='2026-12-05T09:01:00Z')
+        expected = self.retained_app_storage()
+        self.assertEqual(len(expected), 1)
+        receipt_names = ('review.json', 'create-intent.json', 'complete.json')
+        old_receipts = {name: (self.origin_dir / name).read_bytes() for name in receipt_names}
+
+        self.main['HostConfig'].update({field: [] for field in dns_fields})
+        self.assertEqual(self.retained_app_storage(), expected)
+        self.assertEqual({name: (self.origin_dir / name).read_bytes() for name in receipt_names}, old_receipts)
+        self.assertEqual([self.main['HostConfig'][field] for field in dns_fields], [[], [], []])
+
+        for field, configured in zip(dns_fields, (['192.0.2.53'], ['ndots:2'], ['test.example'])):
+            with self.subTest(field=field), mock.patch.dict(self.main['HostConfig'], {field: configured}):
+                with self.assertRaises(ValueError):
+                    self.retained_app_storage()
+        with mock.patch.dict(self.main['HostConfig'], {'DnsOptions': 'unexpected shape'}):
+            with self.assertRaises(ValueError):
+                self.retained_app_storage()
+
     def test_terminal_aborted_candidate_requires_its_exact_durable_identity(self):
         self.staged()
         approval = P.canonical({'schema': P.ORIGIN_ABORT + '.approval', 'operationId': OPERATION,

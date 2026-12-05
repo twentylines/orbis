@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack, contextmanager
+from itertools import product
 from types import ModuleType, SimpleNamespace
 from typing import NamedTuple
 from urllib.parse import quote, urlsplit
@@ -3555,6 +3556,24 @@ class OriginAppStorageRetention:
     def _identity(value, fields):
         return type(value) is dict and set(value) == fields and all(valid_hash(value[key]) for key in fields)
 
+    def _verify_retained_prior(self, raw, reviewed, creation_sha, before, origin):
+        network = self.observed.network
+        if raw['Id'] != reviewed['id'] or digest(_origin_networks(raw, network)) != reviewed['networksSha256']:
+            raise _origin_fail()
+        host = raw['HostConfig']
+        reviewed_host = {**host, 'RestartPolicy': reviewed['restartPolicy']}
+        creation = _origin_creation(raw, before, origin, network)
+        # Docker reloads unset DNS lists as empty lists. Match both existing receipts against the same view.
+        empty_dns = tuple(key for key in ('Dns', 'DnsOptions', 'DnsSearch') if host.get(key) == [])
+        for values in product(([], None), repeat=len(empty_dns)):
+            dns = dict(zip(empty_dns, values))
+            normalized = {**raw, 'HostConfig': {**reviewed_host, **dns}}
+            if _origin_definition(normalized) == reviewed['definitionSha256']:
+                if digest({**creation, 'HostConfig': {**creation['HostConfig'], **dns}}) == creation_sha:
+                    return
+                break
+        raise _origin_fail()
+
     def _completed(self, namespace, terminal, binding, request, review, candidate, read):
         ready_body, plan_body = read('v1-ready.json'), read('v1-plan.json')
         ready, plan = _origin_value(ready_body), _origin_value(plan_body)
@@ -3636,9 +3655,7 @@ class OriginAppStorageRetention:
                     raise _origin_fail()
                 self._completed(namespace, _origin_value(complete), binding, request, review, candidate, read)
                 _origin_stopped(raw)
-                _origin_same_definition(raw, prior, self.observed.network)
-                if digest(_origin_creation(raw, review['oldOrigin'], request['origin'], self.observed.network)) != creation['bodySha256']:
-                    raise _origin_fail()
+                self._verify_retained_prior(raw, prior, creation['bodySha256'], review['oldOrigin'], request['origin'])
             else:
                 abort_body = read('abort.json')
                 approval = _origin_value(abort_body)
