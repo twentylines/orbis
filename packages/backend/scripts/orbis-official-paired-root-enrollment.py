@@ -143,7 +143,7 @@ import stat
 import sys
 import types
 
-path, expected, handler, csv_modules, *arguments = sys.argv[1:]
+path, expected, handler_module, handler, csv_modules, *arguments = sys.argv[1:]
 approved = set(csv_modules.split(','))
 prefix = 'paired-worker-review-site '
 try:
@@ -186,7 +186,7 @@ def observe(frame, event, value):
     return observe
 
 def trace(frame, event, value):
-    if (event == 'call' and frame.f_globals.get('__name__') == 'orbis_sentinel.runtime'
+    if (event == 'call' and frame.f_globals.get('__name__') == handler_module
             and frame.f_code.co_name == handler):
         frame.f_trace_lines = False
         return observe
@@ -824,10 +824,11 @@ def _origin(runtime, product, namespace, operation, selection_sha, copy_sha, rev
     return {'operationId': operation, 'receiptSha256': committed['receiptSha256'], 'mainId': terminal['main']['id']}
 
 
-def _component_review(runtime, command, result, *, handler, modules, state_key, failure):
+def _component_review(runtime, command, result, *, handler, modules, state_key, failure,
+                      handler_module='orbis_sentinel.runtime', timeout=120):
     if result is None:
-        return _call(runtime, command, failure, timeout=120)
-    diagnostic = (*command[:3], '-c', _WORKER_TRACE, command[3], _WORKER_ENTRY_SHA, handler,
+        return _call(runtime, command, failure, timeout=timeout)
+    diagnostic = (*command[:3], '-c', _WORKER_TRACE, command[3], _WORKER_ENTRY_SHA, handler_module, handler,
                   ','.join(sorted(modules)), *command[4:])
     observations = []
 
@@ -849,7 +850,7 @@ def _component_review(runtime, command, result, *, handler, modules, state_key, 
                 and re.fullmatch(r'[1-9][0-9]{0,3}', site.partition(':')[2]) for site in sites):
             observations.append({'kind': kind, 'sites': sites, **resource_failure})
 
-    reply, outcome = _review_process(runtime, diagnostic, timeout=120, observe_stderr=observe)
+    reply, outcome = _review_process(runtime, diagnostic, timeout=timeout, observe_stderr=observe)
     result[state_key] = {'outcome': outcome}
     if reply is None and len(observations) == 1:
         result[state_key].update(observations[0])
@@ -1071,7 +1072,7 @@ def _acknowledge(runtime, command, key_file, *, key_is_valid):
         os.close(master)
 
 
-def _bootstrap(runtime, prepared, paired):
+def _bootstrap(runtime, prepared, paired, *, result=None):
     publisher, origin, listener = (prepared[name] for name in ('publisher', 'origin', 'listener'))
     installation = prepared['installationId']
     operation = runtime.sha(_encode([CASE, 'bootstrap', installation, publisher, listener]))
@@ -1091,9 +1092,11 @@ def _bootstrap(runtime, prepared, paired):
     _approve(runtime, directory / 'review-approval.json', {'schema': 'orbis.sentinel-bootstrap-review-approval.v2',
              'operationId': operation, 'installationId': installation, 'reviewSha256': review_sha})
     base = ('--bootstrap-operation', operation, '--review-sha256', review_sha)
-    plan_result = _phase(runtime, _call(runtime, (*SENTINEL, '--bootstrap', 'prepare-plan', *base),
-                         'paired-root-bootstrap-plan-refused', timeout=180),
-                         'plan-awaits-approval', {'operationId', 'planSha256'})
+    receipt = _component_review(runtime, (*SENTINEL, '--bootstrap', 'prepare-plan', *base), result,
+                                handler_module='orbis_sentinel.bootstrap_supervisor', handler='run_published_bootstrap',
+                                modules=_WORKER_MODULES | {'bootstrap_client', 'recovery_listener_install'},
+                                state_key='localRecoveryBootstrapPlan', failure='paired-root-bootstrap-plan-refused', timeout=180)
+    plan_result = _phase(runtime, receipt, 'plan-awaits-approval', {'operationId', 'planSha256'})
     plan_sha = plan_result['planSha256']
     proposal = _review(runtime, directory / 'plan.json', plan_sha)
     runtime.require(plan_result['operationId'] == proposal['operationId'] == operation
@@ -1216,7 +1219,7 @@ def run(runtime, local_recovery, release, target, *, attempt, bundle, operator_s
         prepared = prepare(runtime, local_recovery, release, target, attempt=attempt, bundle=bundle,
                            operator_session=operator_session, result=result)
         paired = runtime.load('orbis-official-paired-local-recovery', Path(__file__).parent)
-        key_file, saved_identity, activation = _bootstrap(runtime, prepared, paired)
+        key_file, saved_identity, activation = _bootstrap(runtime, prepared, paired, result=result)
         result['localRecoveryRootReadback'] = 'paired-published'
         # Resume exactly the published fresh fixture's stopped controller and
         # original proxy after the protected release has removed its hold.

@@ -642,6 +642,28 @@ class ReviewDiagnosticTests(unittest.TestCase):
                          'resourceError': 'EMFILE', 'descriptorSoftLimit': 1024,
                          'sites': ['recovery_listener_install:631', 'writer_journal:66']}})
 
+    def test_bootstrap_trace_selects_only_the_signed_entry_and_allowed_module_sites(self):
+        result = {}
+        command = (*root.SENTINEL, '--bootstrap', 'prepare-plan', '--bootstrap-operation', 'a' * 64)
+
+        def refused(runtime, traced, *, timeout, observe_stderr):
+            self.assertEqual(timeout, 180)
+            self.assertEqual(traced[5:9], (command[3], root._WORKER_ENTRY_SHA,
+                                           'orbis_sentinel.bootstrap_supervisor', 'run_published_bootstrap'))
+            self.assertEqual(traced[10:], command[4:])
+            observe_stderr(b'paired-worker-review-site value private_content:123')
+            observe_stderr(b'paired-worker-review-site value bootstrap_supervisor:542 collector_execution:221')
+            return None, 'unclassified-exit'
+
+        with (patch.object(root, '_review_process', side_effect=refused),
+              self.assertRaisesRegex(Refused, '^bootstrap-refused$')):
+            root._component_review(SimpleNamespace(require=require), command, result,
+                                   handler_module='orbis_sentinel.bootstrap_supervisor', handler='run_published_bootstrap',
+                                   modules={'bootstrap_supervisor', 'collector_execution'}, state_key='bootstrap',
+                                   failure='bootstrap-refused', timeout=180)
+        self.assertEqual(result, {'bootstrap': {'outcome': 'unclassified-exit', 'kind': 'value',
+                                                'sites': ['bootstrap_supervisor:542', 'collector_execution:221']}})
+
     def test_allowlisted_diagnostics_recognize_fixed_messages_only(self):
         output = root._ReviewOutput()
         output.stderr(b'orbis-sentinel: error: Invalid staged Host source')
