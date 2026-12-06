@@ -46,10 +46,13 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   display: block;
 }
 
-/* The image can download and decode underneath the tiles. Keep Safari's
- * extended-area background from exposing it ahead of the image layer. */
+/* Glass continues sampling the live palette while the detailed wallpaper
+ * decodes behind the tile entrance, including under Safari's toolbar. */
 html[data-orbis-workspace-entrance] .desktop.orbis-theme[data-desktop-wallpaper] {
-  background-image: none;
+  background-color: var(--desktop-chrome-opaque);
+  background-image:
+    radial-gradient(ellipse at 32% 15%, var(--desktop-wallpaper-base), transparent 72%),
+    linear-gradient(148deg, var(--desktop-chrome-opaque), var(--desktop-preset-tint));
 }
 html[data-orbis-workspace-entrance="finishing"] .desktop > .desktop-wallpaper-layer {
   opacity: 0;

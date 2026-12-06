@@ -39,8 +39,6 @@ const colours = [
 ];
 const registered = new Set<string>();
 let motion: Animation | null = null;
-let paletteRevision = 0;
-let snapshotTransition: ViewTransition | null = null;
 let paletteIdentity: string | undefined;
 
 export function readAppearanceColours(element: Element) {
@@ -61,45 +59,14 @@ export function transitionAppearance(apply: () => void, animate: boolean, identi
   if (identity !== undefined && identity === paletteIdentity) return;
   paletteIdentity = identity;
   const root = document.documentElement;
-  const revision = ++paletteRevision;
-  snapshotTransition?.skipTransition();
-  snapshotTransition = null;
-  if (!animate || prefersReducedMotion()) {
+  if (!animate || prefersReducedMotion() || typeof globalThis.CSS?.registerProperty !== 'function' || typeof root.animate !== 'function') {
     motion?.cancel();
     motion = null;
     delete root.dataset.orbisPaletteMotion;
     apply();
     return;
   }
-  // Crossfade two paints instead of recalculating every inherited palette colour each frame.
-  if (typeof document.startViewTransition === 'function') {
-    motion?.cancel();
-    motion = null;
-    root.dataset.orbisPaletteMotion = 'true';
-    let transition: ViewTransition;
-    try {
-      transition = document.startViewTransition(() => {
-        if (revision === paletteRevision) apply();
-      });
-    } catch {
-      delete root.dataset.orbisPaletteMotion;
-      apply();
-      return;
-    }
-    snapshotTransition = transition;
-    const settle = () => {
-      if (snapshotTransition !== transition) return;
-      snapshotTransition = null;
-      delete root.dataset.orbisPaletteMotion;
-    };
-    void transition.ready.catch(() => undefined);
-    void transition.finished.then(settle, settle);
-    return;
-  }
-  if (typeof CSS.registerProperty !== 'function' || typeof root.animate !== 'function') {
-    apply();
-    return;
-  }
+  // Animate live colours so glass can keep sampling the wallpaper behind it.
   for (const name of colours) {
     if (registered.has(name)) continue;
     const channels = name.endsWith('-rgb');

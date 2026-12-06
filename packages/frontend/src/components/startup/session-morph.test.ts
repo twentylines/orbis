@@ -411,6 +411,10 @@ test('viewport changes settle onto a visible orb without leaving a stale clip or
     const model = beginSessionMorph('signing-in');
     if (!model) throw new Error('missing model');
     contractSessionMorph(model, h.shell as unknown as HTMLElement, false);
+    const originalAnimations = [...model.animations];
+    settleSessionMorphViewport(model, h.shell as unknown as HTMLElement);
+    expect(model.animations).toEqual(originalAnimations);
+    expect(model.contracted).toBe(false);
     h.win.visualViewport = { width: 320, height: 300, offsetLeft: 0, offsetTop: 0 };
     settleSessionMorphViewport(model, h.shell as unknown as HTMLElement);
     await model.finished;
@@ -564,6 +568,7 @@ test('the original full-screen wallpaper remains until the retained backdrop is 
       });
       contractSessionMorph(model, h.shell as unknown as HTMLElement, false, backdrop);
       if (resize) {
+        h.win.visualViewport = { width: 640, height: 450, offsetLeft: 0, offsetTop: 0 };
         settleSessionMorphViewport(model, h.shell as unknown as HTMLElement);
         expect(h.card.style).toMatchObject({ width: '176px', height: '176px', borderRadius: '88px', transform: 'none' });
         expect(h.card.children.every((child) => child.style.opacity === '0')).toBe(true);

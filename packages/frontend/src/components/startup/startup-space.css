@@ -332,7 +332,7 @@ html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not(.orbis-start
   }
 }
 
-.orbis-startup-redesigned:not(.orbis-startup-session) .orbis-session-galaxy > .orbis-startup-mark {
+.orbis-startup-redesigned .orbis-session-galaxy > .orbis-startup-mark {
   width: 100%;
   height: 100%;
 }
@@ -355,12 +355,13 @@ html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not(.orbis-start
   opacity: 0;
   transition: opacity 150ms ease-out;
 }
-.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) > .desktop-wallpaper-layer {
-  opacity: 0;
-  transition: opacity 200ms ease-out;
-}
 @keyframes orbis-sign-in-dot {
+  from {
+    transform-origin: center;
+    transform: scale(1);
+  }
   to {
+    transform-origin: center;
     transform: scale(0.035);
   }
 }

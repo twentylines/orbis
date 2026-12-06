@@ -415,8 +415,10 @@ export function matchSessionBackdrop(shell: HTMLElement, target: HTMLElement, re
 
 export function settleSessionMorphViewport(model: SessionMorph, shell: HTMLElement) {
   if (!model.started || model.cancelled) return;
+  const orb = currentOrb();
+  if (Math.abs(orb.left - model.orb.left) < 1 && Math.abs(orb.top - model.orb.top) < 1 && Math.abs(orb.width - model.orb.width) < 1) return;
   for (const animation of model.animations.splice(0)) animation.cancel();
-  model.orb = currentOrb();
+  model.orb = orb;
   Object.assign(shell.style, frame(model.orb, model.orb.width / 2), { clipPath: 'none' });
   if (model.card && !model.contracted) {
     const bounds = model.card.getBoundingClientRect();

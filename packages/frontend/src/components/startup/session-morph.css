@@ -80,7 +80,13 @@
 }
 
 .orbis-startup-session .orbis-startup-mark {
+  position: absolute;
+  inset: 0;
   transition: none;
+}
+.orbis-startup-session .orbis-startup-mark .orbis-logo {
+  position: absolute;
+  inset: 11%;
 }
 
 :root[data-orbis-session-morph="contracting"] .orbis-startup.orbis-login-surface {

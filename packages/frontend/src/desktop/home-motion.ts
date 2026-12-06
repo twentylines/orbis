@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef } from 'react';
 import { prefersReducedMotion } from './motion-setting';
 import { dockMotionDuration, sectionMotionEasing } from './section-motion-geometry';
 
-const tileSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
+const surfaceSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
+const appTileSelector = '.workspace-app-entry';
+const startupSelector = '[data-initial-startup]';
 
 export function useHomeMotion(key: string, active: boolean, startupStyle: boolean, direction: number) {
   const entrance = useRef({ key, direction });
@@ -14,61 +16,72 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
     if (!root) return;
     const entered = new WeakSet<HTMLElement>();
     const animations = new Set<Animation>();
-    const opening = startupStyle || Boolean(document.querySelector('[data-initial-startup]'));
-    let openingStart: number | null = null;
+    const startup = Boolean(document.querySelector(startupSelector));
+    const opening = startupStyle || startup;
+    const observedSelector = startup ? `${surfaceSelector}, ${appTileSelector}` : surfaceSelector;
     let frame = 0;
     const animate = () => {
-      if (document.querySelector('[data-initial-startup]:not([data-revealing])')) return;
+      const cover = document.querySelector(startupSelector);
+      if (cover && !cover.hasAttribute('data-revealing')) return;
+      if (startup && !cover) {
+        observer.disconnect();
+        return;
+      }
       const view = root.querySelector<HTMLElement>('.desktop-view-home');
       if (!view) return;
       view.dataset.homeEntry = key;
-      const tiles = [...view.querySelectorAll<HTMLElement>(tileSelector)].filter((tile) => {
-        const parent = tile.parentElement?.closest(tileSelector);
+      const tiles = [...view.querySelectorAll<HTMLElement>(observedSelector)].filter((tile) => {
+        if (tile.matches(appTileSelector)) return !entered.has(tile);
+        const parent = tile.parentElement?.closest(surfaceSelector);
         return !entered.has(tile) && (!parent || !view.contains(parent));
       });
       if (!tiles.length) return;
       const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
-      const now = document.timeline?.currentTime;
-      if (opening && openingStart === null && typeof now === 'number') openingStart = now;
-      const start = opening ? openingStart : now;
+      const surfaceDuration = opening ? 920 : dockMotionDuration;
+      // Give each newly mounted batch a full entrance, even after the first tiles have settled.
+      const start = document.timeline?.currentTime;
       const viewBounds = opening ? view.getBoundingClientRect() : null;
-      const positions = tiles.map((tile) => {
+      const positions = tiles.flatMap((tile) => {
+        const appTile = tile.matches(appTileSelector);
         const bounds = viewBounds ? tile.getBoundingClientRect() : null;
-        return {
-          tile,
-          delay:
-            bounds && viewBounds
-              ? Math.min(
-                  140,
-                  Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
-                    Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
-                )
-              : 0,
-        };
+        if (
+          appTile &&
+          bounds &&
+          (bounds.width === 0 ||
+            bounds.height === 0 ||
+            bounds.bottom <= 0 ||
+            bounds.top >= innerHeight ||
+            bounds.right <= 0 ||
+            bounds.left >= innerWidth)
+        ) {
+          return [];
+        }
+        const delay =
+          bounds && viewBounds
+            ? Math.min(
+                140,
+                Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
+                  Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
+              )
+            : 0;
+        return [{ tile, appTile, delay }];
       });
-      for (const { tile, delay } of positions) {
+      for (const { tile, appTile, delay } of positions) {
         entered.add(tile);
         if (typeof tile.animate !== 'function') continue;
-        // Opacity on a widget ancestor clips its children's backdrop sampling
-        // until the animation ends. Keep the glass at full opacity while moving.
-        const fade = tile.classList.contains('workspace-heading');
-        const animation = tile.animate(
-          opening
-            ? [
-                {
-                  ...(fade ? { opacity: 0 } : {}),
-                  transform: `perspective(1100px) translate3d(${distance}px, 12px, -32px) rotateY(-6deg)`,
-                },
-                { ...(fade ? { opacity: 1 } : {}), transform: 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' },
-              ]
-            : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
-          {
-            duration: opening ? 920 : dockMotionDuration,
-            delay,
-            easing: opening ? 'cubic-bezier(.18, .72, .24, 1)' : sectionMotionEasing,
-            fill: 'backwards',
-          },
-        );
+        // Transforms leave the glass free to sample its backdrop throughout the entrance.
+        const from = opening
+          ? appTile
+            ? `translate3d(${distance * 0.45}px, 8px, 0)`
+            : `perspective(1100px) translate3d(${distance}px, 12px, -32px) rotateY(-6deg)`
+          : `translateX(${distance}px)`;
+        const to = opening && !appTile ? 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' : 'none';
+        const animation = tile.animate([{ transform: from }, { transform: to }], {
+          duration: appTile ? 760 : surfaceDuration,
+          delay,
+          easing: opening ? 'cubic-bezier(.18, .72, .24, 1)' : sectionMotionEasing,
+          fill: 'backwards',
+        });
         animation.id = 'orbis-home-tile';
         if (typeof start === 'number') animation.startTime = start;
         animations.add(animation);
@@ -84,7 +97,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
     const observer = new MutationObserver((records) => {
       if (
         !records.some((record) =>
-          [...record.addedNodes].some((node) => node instanceof Element && (node.matches(tileSelector) || node.querySelector(tileSelector))),
+          [...record.addedNodes].some((node) => node instanceof Element && (node.matches(observedSelector) || node.querySelector(observedSelector))),
         )
       )
         return;
