@@ -80,8 +80,9 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
       if (focusedApp && removed.has(focusedApp)) {
         section.current?.focus({ preventScroll: true });
       }
-      if (failures.length) {
-        if (plans.length === 1) toast.error(failures[0].message);
+      const [firstFailure] = failures;
+      if (firstFailure) {
+        if (plans.length === 1) toast.error(firstFailure.message);
         else {
           const names = failures
             .slice(0, 2)
