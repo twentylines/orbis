@@ -16,6 +16,7 @@ import { DockerService } from '../../docker/docker.service';
 import { DockerComposeBuilder } from '../../docker/builders/compose.builder';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { AppUpdateStage } from '../../docker/app-update-stage';
+import { AppStorageWitnessError } from '../../host-updates/app-storage-observation';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { SubnetManagerService } from '../../network/subnet-manager.service';
 import { verifyInstallRequestOwnership, type InstallRequestOwnership } from '../install-request-receipt';
@@ -65,7 +66,9 @@ export async function installFreshApp(input: {
 }): Promise<typeof appEventResultSchema.infer | undefined> {
   const files = input.moduleRef.get(AppFilesManager, { strict: false });
   const paths = files.getAppPaths(input.appUrn);
-  if (!paths || !(await freshInstallCandidate([paths.appInstalledDir, paths.appDataDir]))) return undefined;
+  if (!paths) return undefined;
+  const freshPaths = [paths.appInstalledDir, paths.appDataDir];
+  if (!(await freshInstallCandidate(freshPaths))) return undefined;
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
   const docker = input.moduleRef.get(DockerService, { strict: false });
   const config = input.moduleRef.get(ConfigurationService, { strict: false });
@@ -91,27 +94,47 @@ export async function installFreshApp(input: {
       throw fail();
     return app;
   };
-  try {
+  const freshOwner = async () => {
     const app = await owned();
     const ledger = await repository.getMigrationLedger(app.id);
     if (ledger.baselined || ledger.migrationIds.length || app.migrationsBaselined) throw fail();
+    return { app, ledger };
+  };
+  try {
+    const { app, ledger } = await freshOwner();
     await input.report('preparing');
     changed = true;
     await directory(paths.appInstalledDir, 0o750);
     await directory(paths.appDataDir, 0o777);
-    // The Host co-references the actual controller mount, namespace, daemon and physical empty app root.
-    storage = await FreshAppStorage.open({
+    const storageInput = {
       appUrn: input.appUrn,
       localDirectory: paths.appDataDir,
       socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
       docker: input.docker,
+    };
+    const readStoragePreparation = async () => {
+      const current = await FreshAppStorage.open(storageInput);
+      try {
+        return { storage: current, preparation: await current.capturePreparation() };
+      } catch (error) {
+        await current.close();
+        throw error;
+      }
+    };
+    // Reprove the read-only witness once while the install is fresh and no journal exists.
+    const prepared = await readStoragePreparation().catch(async (error: unknown) => {
+      if (!(error instanceof AppStorageWitnessError) || !error.retryable) throw error;
+      await freshOwner();
+      if (!(await freshInstallCandidate(freshPaths))) throw fail();
+      return readStoragePreparation();
     });
+    storage = prepared.storage;
     const selected = await docker.beginStagedAppUpdate(input.appUrn, input.requestId, {
       appId: app.id,
       appCreatedAt: app.createdAt,
       version: app.version,
       requestInputSha256: requestInputHash(input.form),
-      ...(await storage.capturePreparation()),
+      ...prepared.preparation,
     });
     if (selected.retained || !(selected.transaction instanceof AppUpdateStage)) throw fail();
     stage = selected.transaction;

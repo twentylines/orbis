@@ -8,7 +8,12 @@ import { type } from 'arktype';
 import { controllerCaptureSocketIdentity } from './host-controller-config';
 
 const schemaName = 'orbis.app-storage-observation.v1';
-const invalid = () => new Error('The app storage binding could not be verified.');
+export class AppStorageWitnessError extends Error {
+  constructor(readonly retryable = true) {
+    super('The app storage binding could not be verified.');
+  }
+}
+const invalid = (cause?: unknown) => (cause instanceof AppStorageWitnessError ? cause : new AppStorageWitnessError());
 const urnPattern = /^([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}):([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127})(?![\s\S])/;
 const canonicalPath = (value: string) =>
   value.startsWith('/') && value !== '/' && path.posix.normalize(value) === value && Buffer.byteLength(value) <= 4096 && !/[\0\r\n\\]/.test(value);
@@ -105,15 +110,17 @@ class DirectoryPin {
           if (!stat.isDirectory()) throw invalid();
           pin.handles.push({ name, handle, identity: directoryIdentity(stat) });
         } catch (error) {
-          await handle.close();
+          await handle.close().catch(() => {
+            throw new AppStorageWitnessError(false);
+          });
           throw error;
         }
       }
       await pin.verify();
       return pin;
-    } catch {
+    } catch (error) {
       await pin.close();
-      throw invalid();
+      throw invalid(error);
     }
   }
   async verify() {
@@ -137,7 +144,7 @@ class DirectoryPin {
   }
   async close() {
     const closed = await Promise.allSettled(this.handles.splice(0).map(({ handle }) => handle.close()));
-    if (closed.some((item) => item.status === 'rejected')) throw invalid();
+    if (closed.some((item) => item.status === 'rejected')) throw new AppStorageWitnessError(false);
   }
 }
 
@@ -246,9 +253,9 @@ export class AppStorageWitness {
       await witness.#verify();
       Object.freeze(witness);
       return witness;
-    } catch {
+    } catch (error) {
       await pin?.close();
-      throw invalid();
+      throw invalid(error);
     }
   }
 
@@ -277,15 +284,15 @@ export class AppStorageWitness {
       const result = await effect(this.options.docker, this.initial.value);
       await this.#verify();
       return result;
-    } catch {
-      throw invalid();
+    } catch (error) {
+      throw invalid(error);
     } finally {
       this.#busy = false;
     }
   }
 
   async close() {
-    if (this.#busy) throw invalid();
+    if (this.#busy) throw new AppStorageWitnessError(false);
     if (this.#closed) return;
     this.#closed = true;
     await this.pin.close();

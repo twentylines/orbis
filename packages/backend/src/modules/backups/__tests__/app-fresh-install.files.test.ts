@@ -26,7 +26,7 @@ import { AppsRepository } from '@/modules/apps/apps.repository';
 import { DockerService } from '@/modules/docker/docker.service';
 import { AppUpdateStage } from '@/modules/docker/app-update-stage';
 import { appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
-import { AppStorageWitness, type AppStorageObservation } from '@/modules/host-updates/app-storage-observation';
+import { AppStorageWitness, AppStorageWitnessError, type AppStorageObservation } from '@/modules/host-updates/app-storage-observation';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { SubnetManagerService } from '@/modules/network/subnet-manager.service';
@@ -430,6 +430,45 @@ async function fixture(
     claim,
   };
 }
+it('closes a failed preparation witness and reproves fresh storage before staging once', async () => {
+  const f = await fixture();
+  const open = vi.mocked(AppStorageWitness.open);
+  const openFixtureWitness = open.getMockImplementation();
+  if (!openFixtureWitness) throw new Error('Missing storage fixture');
+  const firstClose = vi.fn(async () => {});
+  const stageCreation = vi.spyOn(AppUpdateStage, 'create');
+  open.mockImplementationOnce(async (input) => {
+    const first = await openFixtureWitness(input);
+    return Object.assign(first, { close: firstClose });
+  });
+  open.mockImplementationOnce(async (input) => {
+    expect(firstClose).toHaveBeenCalledExactlyOnceWith();
+    expect(f.repository.getMigrationLedger).toHaveBeenCalledTimes(2);
+    expect(stageCreation).not.toHaveBeenCalled();
+    return openFixtureWitness(input);
+  });
+  const capture = vi.spyOn(FreshAppStorage.prototype, 'capturePreparation').mockRejectedValueOnce(new AppStorageWitnessError());
+
+  expect(await f.execute()).toMatchObject({ success: true, updateStatus: 'running' });
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(capture).toHaveBeenCalledTimes(2);
+  expect(stageCreation).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('keeps fresh storage refusal before journal creation (retryable=%s)', async (retryable) => {
+  const f = await fixture();
+  const witnessError = new AppStorageWitnessError(retryable);
+  const open = vi.mocked(AppStorageWitness.open).mockRejectedValue(witnessError);
+  const stageCreation = vi.spyOn(AppUpdateStage, 'create');
+
+  expect(await f.execute()).toMatchObject({ success: false, message: witnessError.message, statePreserved: false });
+  expect(open).toHaveBeenCalledTimes(retryable ? 2 : 1);
+  expect(stageCreation).not.toHaveBeenCalled();
+  expect(f.creates()).toBe(0);
+  expect(f.starts()).toBe(0);
+  expect(f.sql.row().migrations_baselined).toBe(false);
+});
+
 it.each([false, true])('prepares an unseeded Compose bind source before activation, skipRun=%s', async (skipRun) => {
   const f = await fixture({ skipRun, unseededBind: { createHostPath: true } });
   await expect(fs.lstat(path.join(f.data, 'data'))).rejects.toMatchObject({ code: 'ENOENT' });
