@@ -1163,6 +1163,29 @@ def app_https_result(response, name, path, login_origin):
     return False, urlunsplit(("", "", target.path or "/", target.query, ""))
 
 
+def tcp_service_port_bounds(endpoint, *, allow_legacy_unspecified=False):
+    # Tailscale LocalAPI serializes ProtoPortRange as text.
+    if isinstance(endpoint, str):
+        parsed = re.fullmatch(r"tcp:([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?", endpoint)
+        if parsed is None:
+            return None
+        first = int(parsed[1])
+        last = int(parsed[2]) if parsed[2] else first
+    elif isinstance(endpoint, dict):
+        protocol = endpoint.get("Proto", 0)
+        if type(protocol) is not int or (protocol != 6 and not (allow_legacy_unspecified and protocol == 0)):
+            return None
+        bounds = endpoint.get("Ports")
+        if not isinstance(bounds, dict) or set(bounds) != {"First", "Last"}:
+            return None
+        first, last = bounds.get("First"), bounds.get("Last")
+    else:
+        return None
+    if type(first) is int and type(last) is int and 1 <= first <= last <= 65535:
+        return first, last
+    return None
+
+
 def service_website(details, service, *, only_https=False):
     if not isinstance(details, dict) or details.get("Name") != service:
         return None
@@ -1170,8 +1193,7 @@ def service_website(details, service, *, only_https=False):
     if not isinstance(ports, list) or (only_https and len(ports) != 1):
         return None
     for endpoint in ports:
-        if (isinstance(endpoint, dict) and endpoint.get("Proto", 0) in (0, 6)
-                and endpoint.get("Ports") == {"First": 443, "Last": 443}):
+        if tcp_service_port_bounds(endpoint, allow_legacy_unspecified=True) == (443, 443):
             return tailnet_address(details.get("Addrs"))
     return None
 
@@ -1326,13 +1348,41 @@ def private_tcp_forward(config, service_config, service, host, details, approval
 
 
 def approved_tcp_port(item, port):
-    if not isinstance(item, dict) or item.get("Proto") != 6:
-        return False
-    bounds = item.get("Ports")
-    if not isinstance(bounds, dict):
-        return False
-    first, last = bounds.get("First"), bounds.get("Last")
-    return type(first) is int and type(last) is int and 1 <= first <= port <= last <= 65535
+    bounds = tcp_service_port_bounds(item)
+    return bounds is not None and bounds[0] <= port <= bounds[1]
+
+
+def portless_udp_service_addresses(config, service, host, details, approvals, node_ips):
+    # A TUN Service can omit Ports. This observation establishes only its VIPs.
+    if (not isinstance(details, dict) or details.get("Name") != service or "Ports" in details
+            or not isinstance(details.get("Addrs"), list) or native_tcp_service_conflict(config, host, service)):
+        return set()
+    listed, approved = details["Addrs"], approvals.get(service)
+    addresses = tailnet_addresses(listed)
+    if (not addresses or not isinstance(approved, list) or len(addresses) != len(listed)
+            or len(addresses) != len(approved) or addresses != tailnet_addresses(approved)
+            or addresses & tailnet_addresses(node_ips)):
+        return set()
+    if any(addresses & tailnet_addresses(vips) for name, vips in approvals.items() if name != service):
+        return set()
+    return {str(address) for address in addresses}
+
+
+def udp_publisher_ports(publishers):
+    ports = defaultdict(set)
+    for (urn, port), publisher in publishers.items():
+        if isinstance(publisher, NamespaceAppPublisher) and type(port) is int and metadata_port(port) is not None:
+            ports[urn].add(port)
+    return ports
+
+
+def udp_endpoint_pairs(addresses, ports):
+    return {(address, port) for address in addresses for port in ports} if 0 < len(ports) <= 32 else set()
+
+
+def exact_udp_guard_ports(guarded, endpoints):
+    addresses = {address for address, _ in endpoints}
+    return bool(endpoints) and {(address, port) for address, port in guarded if address in addresses} == endpoints
 
 
 def private_udp_binding(config, service, host, details, approvals, node_ips):
@@ -1395,6 +1445,7 @@ def native_service_routes(request, *, tcp=None, udp=None, configured_web=None):
         authorized = approved and isinstance(identifier, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier)
         tcp_aliases = {}
         udp_aliases = {}
+        portless_udp = {}
         aliases = {}
         for service, service_config in configs.items():
             label = SERVICE_NAME.fullmatch(service)
@@ -1410,6 +1461,9 @@ def native_service_routes(request, *, tcp=None, udp=None, configured_web=None):
                     private = private_udp_binding(config, service, host, services.get(service), approved, node_ips)
                     if private:
                         udp_aliases[host] = private
+                    elif (addresses := portless_udp_service_addresses(config, service, host, services.get(service),
+                                                                     approved, node_ips)):
+                        portless_udp[host] = addresses
                 continue
             if service_config.get("Tun"):
                 continue
@@ -1430,8 +1484,10 @@ def native_service_routes(request, *, tcp=None, udp=None, configured_web=None):
                     continue
         if tcp is not None and tcp_aliases:
             tcp.update({"identity": (name, identifier, True), "aliases": tcp_aliases})
-        if udp is not None and udp_aliases:
+        if udp is not None and (udp_aliases or portless_udp):
             udp.update({"identity": (name, identifier, True), "aliases": udp_aliases})
+            if portless_udp:
+                udp["portless"] = portless_udp
         return dashboard, aliases
     except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException, subprocess.SubprocessError):
         return None, {}
@@ -4018,13 +4074,39 @@ def restore_udp_routes(endpoints):
     return addresses == udp_exact_routes(addresses)
 
 
+def udp_guard_dropin(path):
+    return ("[Unit]\nAfter=nftables.service\nRequiresMountsFor=" + str(path) +
+            "\n[Service]\nExecStartPre=" + UDP_NFT + " -f " + str(path) + "\n").encode("ascii")
+
+
+def udp_guard_boot_ready(path):
+    raw = udp_command("/usr/bin/systemctl", "show", "tailscaled.service", "-p", "DropInPaths", "-p", "ExecStartPre",
+                      "-p", "NeedDaemonReload", "-p", "ActiveState", timeout=2).decode("utf-8")
+    props = dict(line.split("=", 1) for line in raw.splitlines())
+    return (props.get("NeedDaemonReload") == "no" and props.get("ActiveState") == "active"
+            and str(UDP_GUARD_DROPIN) in props.get("DropInPaths", "").split()
+            and any(f"path={UDP_NFT} ; argv[]={UDP_NFT} -f {path} ;" in command
+                    and "ignore_errors=no" in command for command in props.get("ExecStartPre", "").split("}")))
+
+
+def boot_protected_udp_ports():
+    try:
+        path = UDP_GUARD_STATE / UDP_GUARD_RULES
+        with ExitStack() as opened:
+            directory = udp_root_directory(UDP_GUARD_DROPIN.parent, opened)
+            if ingress_verify_config_file(directory, UDP_GUARD_DROPIN.name, 4096) != udp_guard_dropin(path):
+                return set()
+        return managed_udp_guard() if udp_guard_boot_ready(path) else set()
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        return set()
+
+
 def prepare_udp_guard(endpoints):
     """Persist and verify the narrow kernel fence before enabling native TUN."""
     if not endpoints or not os.access(UDP_NFT, os.X_OK):
         return False
     path = UDP_GUARD_STATE / UDP_GUARD_RULES
-    dropin = ("[Unit]\nAfter=nftables.service\nRequiresMountsFor=" + str(path) +
-              "\n[Service]\nExecStartPre=" + UDP_NFT + " -f " + str(path) + "\n").encode("ascii")
+    dropin = udp_guard_dropin(path)
     try:
         with ExitStack() as opened:
             directory = udp_root_directory(UDP_GUARD_STATE, opened, create=True)
@@ -4053,15 +4135,8 @@ def prepare_udp_guard(endpoints):
 
             if install_dropin:
                 write_udp_guard_file(unit_dir, UDP_GUARD_DROPIN.name, dropin)
-            unit = "/usr/bin/systemctl"
-            udp_command(unit, "daemon-reload", timeout=5)
-            raw = udp_command(unit, "show", "tailscaled.service", "-p", "DropInPaths", "-p", "ExecStartPre",
-                              "-p", "NeedDaemonReload", "-p", "ActiveState", timeout=2).decode("utf-8")
-            props = dict(line.split("=", 1) for line in raw.splitlines())
-            return (props.get("NeedDaemonReload") == "no" and props.get("ActiveState") == "active"
-                    and str(UDP_GUARD_DROPIN) in props.get("DropInPaths", "").split()
-                    and any(f"path={UDP_NFT} ; argv[]={UDP_NFT} -f {path} ;" in command
-                            and "ignore_errors=no" in command for command in props.get("ExecStartPre", "").split("}")))
+            udp_command("/usr/bin/systemctl", "daemon-reload", timeout=5)
+            return udp_guard_boot_ready(path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return False
 
@@ -4102,6 +4177,27 @@ class NativeAppUDPRelay:
     def enabled(self):
         return bool(self.policy())
 
+    def protected_aliases(self, native, policy, publishers, *, restore=False):
+        identity = native["identity"]
+        portless = native.get("portless", {})
+        guarded_portless = {}
+        if portless and (boot := boot_protected_udp_ports()):
+            for urn, ports in udp_publisher_ports(publishers).items():
+                host = native_udp_alias(identity, urn)
+                if host not in portless or "svc:" + host.partition(".")[0] not in policy["seen"]:
+                    continue
+                endpoints = udp_endpoint_pairs(portless[host], ports)
+                if exact_udp_guard_ports(boot, endpoints):
+                    guarded_portless[host] = endpoints
+        active = set().union(*native["aliases"].values(), *guarded_portless.values())
+        if restore and self.guard is installed_udp_guard:
+            protected = self.guard(restore=active)
+        else:
+            protected = self.guard()
+        return ({host: endpoints for host, endpoints in native["aliases"].items() if endpoints and endpoints <= protected}
+                | {host: endpoints for host, endpoints in guarded_portless.items()
+                   if exact_udp_guard_ports(protected, endpoints)})
+
     def desired(self, native):
         if not native:
             return {}
@@ -4109,13 +4205,9 @@ class NativeAppUDPRelay:
         identity = native["identity"]
         if not identity[2] or policy.get("tailnet") != identity[0].partition(".")[2] or policy.get("node") != identity[1]:
             return {}
-        active = set().union(*native["aliases"].values())
-        protected = self.guard(restore=active) if self.guard is installed_udp_guard else self.guard()
-        aliases = {host: endpoints for host, endpoints in native["aliases"].items() if endpoints and endpoints <= protected}
-        if not aliases:
-            return {}
-        result = {}
         publishers = self.inventory(self.root, self.context, transport="udp")
+        aliases = self.protected_aliases(native, policy, publishers, restore=True)
+        result = {}
         for (urn, port), upstream in publishers.items():
             if not (host := native_udp_alias(identity, urn)):
                 continue
@@ -4164,13 +4256,15 @@ class NativeAppUDPRelay:
         identity = native["identity"]
         if policy.get("tailnet") != identity[0].partition(".")[2] or policy.get("node") != identity[1]:
             return {}
-        guarded = self.guard()
+        publishers = self.inventory(self.root, self.context, transport="udp") if native.get("portless") else {}
+        aliases = self.protected_aliases(native, policy, publishers)
         with self.lock:
             for urn, host, port in sorted({(urn, host, port) for urn, host, _, port in self.listeners}):
-                allowed = native["aliases"].get(host, set())
+                allowed = aliases.get(host, set())
                 addresses = {address for address, published in allowed if published == port}
-                if (not addresses or not allowed <= guarded
+                if (not addresses
                         or not all((active := self.listeners.get((urn, host, address, port))) and active[1].listening()
+                                   and (host not in native.get("portless", {}) or active[0] == publishers.get((urn, port)))
                                    for address in addresses)):
                     continue
                 ready[urn].append({"protocol": "udp", "host": host, "port": port})
@@ -4256,8 +4350,8 @@ def native_tcp_service_plan(observation, publishers):
         defined = definitions.get(service)
         definition_ports = defined.get("Ports") if isinstance(defined, dict) else None
         approval = (isinstance(definition_ports, list) and all(
-            isinstance(item, dict) and item.get("Proto") == 6 and isinstance(bounds := item.get("Ports"), dict)
-            and bounds.get("First") == bounds.get("Last") for item in definition_ports)
+            (bounds := tcp_service_port_bounds(item)) is not None and bounds[0] == bounds[1]
+            for item in definition_ports)
                     and len(definition_ports) == len(ports)
                     and {listen for _, listen in private_tcp_forward(config, desired, service, host, defined,
                                                                     approved, node_ips, unix=namespace)}
@@ -4368,6 +4462,7 @@ def native_udp_service_plan(observation, publishers, excluded):
     apps = defaultdict(set)
     for urn, port in publishers:
         apps[urn].add(port)
+    verified_ports = udp_publisher_ports(publishers)
     plan, additions = {}, {}
     local = settings_map(observation.config, "Services")
     for urn, ports in sorted(apps.items()):
@@ -4378,6 +4473,10 @@ def native_udp_service_plan(observation, publishers, excluded):
         definition = observation.definitions.get(service)
         endpoints = private_udp_binding(observation.config, service, host, definition,
                                         observation.approved, observation.node_ips)
+        if not endpoints and verified_ports.get(urn) == ports:
+            addresses = portless_udp_service_addresses(observation.config, service, host, definition,
+                                                       observation.approved, observation.node_ips)
+            endpoints = udp_endpoint_pairs(addresses, ports)
         exact = {port for _, port in endpoints} == ports
         if (native_tcp_service_conflict(observation.config, host, service)
                 or service in local and (local[service] != {"Tun": True} or local[service]["Tun"] is not True)):
@@ -4412,7 +4511,11 @@ def prepare_native_udp_services(root, context, dashboard_url, *, request=local_r
         if not routes:
             return list(plan.values())
         endpoints = set().union(*routes.values())
-        if (not guard(endpoints) or inventory(root, context, transport="udp") != publishers
+        portless = {service for service in routes if "Ports" not in snapshot.definitions[service]}
+        portless_endpoints = set().union(*(routes[service] for service in portless))
+        if (not guard(endpoints)
+                or portless and not exact_udp_guard_ports(runtime_guard(), portless_endpoints)
+                or inventory(root, context, transport="udp") != publishers
                 or native_tcp_setup_observation(request, dashboard_url) != snapshot):
             return list(plan.values())
         additions = {service: {"Tun": True} for service in routes}
@@ -4426,7 +4529,10 @@ def prepare_native_udp_services(root, context, dashboard_url, *, request=local_r
             current = native_tcp_setup_observation(request, dashboard_url)
             if (current is None or current != snapshot._replace(config=expected_config, etag=current.etag,
                                                                advertised=expected_advertised)
-                    or not endpoints <= runtime_guard() or inventory(root, context, transport="udp") != publishers):
+                    or inventory(root, context, transport="udp") != publishers):
+                break
+            guarded = runtime_guard()
+            if not endpoints <= guarded or service in portless and not exact_udp_guard_ports(guarded, endpoints):
                 break
             try:
                 attempted.add(service)
@@ -4736,12 +4842,13 @@ def tailscale_setup_guidance(status):
         elif waiting_for_apps:
             output.append(waiting_message)
         apps = status.get("protectedApps")
+        pending_web = apps.get("pendingServices", []) if isinstance(apps, dict) else []
         if isinstance(apps, dict):
             state, count = apps.get("state"), apps.get("count")
             if state in {"updated", "current", "awaiting-approved-services"}:
                 if count:
                     output.append(f"Private local gateway configured for {count} managed web apps.")
-                pending = apps.get("pendingServices", [])
+                pending = pending_web
                 if pending:
                     output.append("Open Tailscale Admin → Services and define each listed HTTPS service on TCP 443. "
                                   "Grant access only to the intended tailnet members and approve this host for each service.")
@@ -4784,7 +4891,7 @@ def tailscale_setup_guidance(status):
         if pending_udp:
             output.append("Review these private UDP services in Tailscale Admin → Services.")
             guidance = {
-                "define": "UDP requires a Linux TUN Service host. In your tailnet policy, pre-approve this tagged host and limit access to the intended peers.",
+                "define": "After defining a Linux TUN Service in Do not validate mode, pre-approve this tagged host and limit access to the intended peers on the listed UDP ports.",
                 "review-approval": "Verify the exact UDP ports, the service IPs and the host's service auto-approval in your tailnet policy.",
                 "prepare-guard": "Check that nftables is installed and tailscaled is active. Review the host firewall and rerun Orbis setup.",
                 "review-existing": "Review the existing service and its host advertisement before changing it.",
@@ -4795,6 +4902,8 @@ def tailscale_setup_guidance(status):
                 output.append("    " + guidance[item["action"]])
             output.append("UDP routes stay unavailable until Orbis verifies the listed ports and the host firewall.")
             output.append("See https://tailscale.com/docs/features/tailscale-services#layer-3-endpoints-network-layer")
+        if pending_web or pending_tcp or pending_udp:
+            output.append("Grant the tagged host client access to each listed Service on its exact ports so Orbis can verify the private routes.")
         return "\n".join(output)
     message = {
         "not-installed": f"Install the native Linux Tailscale package, then join your tailnet on this host: {INSTALL_HELP}",

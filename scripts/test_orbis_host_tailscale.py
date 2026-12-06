@@ -784,6 +784,23 @@ class AppRouteTests(unittest.TestCase):
             self.app: {"state": "ready", "url": "https://" + self.alias, "reason": None}}})
         self.probe.assert_called_once_with(self.alias, self.vip)
 
+    def test_native_string_https_routes_and_registers_only_the_exact_private_service(self):
+        details = self.services[self.svc]
+        details["Ports"] = ["tcp:443"]
+        identity = TAILSCALE.native_node_identity(self.request)
+        self.assertEqual(TAILSCALE.registerable_web_services(self.request, identity, [self.svc]),
+                         {self.svc: details})
+        self.assertEqual(self.observed()["apps"][self.app]["url"], "https://" + self.alias)
+        self.probe.assert_called_once_with(self.alias, self.vip)
+
+        self.probe.reset_mock()
+        for entry in ("tcp:442-444", "udp:443", "443", "tcp:*", "tcp:0443", "tcp:443\n"):
+            with self.subTest(entry=entry):
+                details["Ports"] = [entry]
+                self.assertEqual(TAILSCALE.registerable_web_services(self.request, identity, [self.svc]), {})
+                self.assertEqual(self.observed()["apps"], {})
+        self.probe.assert_not_called()
+
     def test_missing_approval_visibility_or_ambiguous_port_never_emits_link(self):
         self.advertised = []
         self.assertEqual(self.observed()["apps"], {})
@@ -1658,6 +1675,27 @@ class NativeTCPTests(unittest.TestCase):
             inventory=publishers if callable(publishers) else Mock(return_value=publishers),
             advertise=advertise or advertise_selected)
 
+    def test_native_string_tcp_requires_exact_setup_and_bounded_live_ports(self):
+        observation = lambda: TAILSCALE.native_tcp_setup_observation(self.request, "https://" + HOST)
+        plan = lambda: TAILSCALE.native_tcp_service_plan(observation(), {(self.urn, self.public): self.owned_id})[0]
+        self.fixture.config["Services"][self.service] = {
+            "TCP": {str(self.public): {"TCPForward": f"127.0.0.1:{self.public}"}}}
+        ready = {(self.host, self.public): (self.address, self.public)}
+        for entry in ("tcp:1883", "tcp:1880-1885"):
+            with self.subTest(entry=entry):
+                self.details["Ports"] = [entry]
+                self.assertEqual(self.native().get("aliases"), ready)
+                action = "current" if entry == "tcp:1883" else "approve-host"
+                self.assertEqual(plan()[self.service]["action"], action)
+        for entry in ("tcp:1884", "tcp:1885-1880", "tcp:0-1883", "tcp:1883-65536", "tcp:*", "udp:1883"):
+            with self.subTest(entry=entry):
+                self.details["Ports"] = [entry]
+                self.assertEqual(self.native(), {})
+                self.assertEqual(plan()[self.service]["action"], "approve-host")
+        self.details["Ports"] = ["tcp:1883"]
+        self.fixture.data["Self"]["CapMap"] = {}
+        self.assertEqual(self.native(), {})
+
     def test_durable_opt_in_enrolls_later_apps_and_honors_operator_withdrawal(self):
         self.fixture.config.update(Services={"svc:unrelated": {"Tun": True}},
                                    AllowFunnel={"unrelated.fixture.ts.net:443": True})
@@ -2258,6 +2296,108 @@ services:
         caps.pop("svc:competing")
         self.advertise.clear()
         self.assertEqual(read(), {"version": 1, "apps": {}})
+
+    def test_portless_tun_requires_matched_vips_published_ports_and_boot_and_live_fences(self):
+        host = TAILSCALE.native_udp_alias(self.node, self.urn)
+        service = "svc:" + host.partition(".")[0]
+        ipv6 = "fd7a:115c:a1e0::4719"
+        addresses = [self.address, ipv6]
+        endpoints = {(address, self.public) for address in addresses}
+        details = {"Name": service, "Addrs": addresses}
+        self.fixture.services[service] = details
+        self.fixture.config["Services"] = {service: {"Tun": True}}
+        self.fixture.data["Version"] = "1.106.4"
+        approvals = {service: list(addresses)}
+        self.fixture.data["Self"]["CapMap"] = {"service-host": [approvals]}
+        self.advertise[:] = [service]
+        publisher = TAILSCALE.NamespaceAppPublisher(self.owned_id, 42, "/run/docker/netns/example",
+                                                    "172.18.0.4", self.container_port, Path("/run/example.sock"))
+        inventory = Mock(return_value={(self.urn, self.public): publisher})
+        guard = Mock(return_value=endpoints)
+        root = Path(__file__).parent
+        relay = TAILSCALE.NativeAppUDPRelay(root, "default", root, guard=guard, inventory=inventory)
+        policy = dict(version=1, installation=relay.installation, node=self.node[1], tailnet="fixture.ts.net", seen=[service])
+        def native():
+            udp = {}
+            TAILSCALE.native_service_routes(self.request_portless_udp, udp=udp)
+            return udp
+
+        self.assertEqual(native().get("portless"), {host: set(addresses)})
+        with (patch.object(relay, "policy", return_value=policy),
+              patch.object(TAILSCALE, "boot_protected_udp_ports", return_value=endpoints) as boot):
+            wanted = {(self.urn, host, address, self.public): publisher for address in addresses}
+            self.assertEqual(relay.desired(native()), wanted)
+            listeners = {key: (publisher, Mock(listening=Mock(return_value=True))) for key in wanted}
+            relay.listeners = listeners
+            ready = {self.urn: [{"protocol": "udp", "host": host, "port": self.public}]}
+            self.assertEqual(relay.routes(native()), ready)
+            listeners.pop((self.urn, host, ipv6, self.public))
+            self.assertEqual(relay.routes(native()), {})
+            for invalid in ([], None, ["udp:1883"], [{"Proto": 17, "Ports": {}}]):
+                details["Ports"] = invalid
+                self.assertEqual(relay.desired(native()), {})
+            details.pop("Ports")
+            approvals[service] = [self.address]
+            self.assertEqual(relay.desired(native()), {})
+            approvals[service] = addresses
+            approvals["svc:competing"] = [ipv6]
+            self.assertEqual(relay.desired(native()), {})
+            approvals.pop("svc:competing")
+            policy["seen"] = []
+            self.assertEqual(relay.desired(native()), {})
+            policy["seen"] = [service]
+            boot.return_value = set()
+            self.assertEqual(relay.desired(native()), {})
+            boot.return_value = endpoints
+            guard.return_value = endpoints | {(self.address, self.public + 1)}
+            self.assertEqual(relay.desired(native()), {})
+            guard.return_value = endpoints
+            inventory.return_value = {(self.urn, self.public + 1): publisher}
+            self.assertEqual(relay.desired(native()), {})
+            self.fixture.services.clear()
+            self.assertEqual(native(), {})
+
+    def request_portless_udp(self, path, **changes):
+        if path == "/prefs":
+            return {"AdvertiseServices": list(self.advertise)}, None
+        return self.fixture.request(path, **changes)
+
+    def test_portless_tun_prepares_exact_boot_fence_before_advertising(self):
+        host = TAILSCALE.native_udp_alias(self.node, self.urn)
+        service = "svc:" + host.partition(".")[0]
+        self.fixture.services[service] = {"Name": service, "Addrs": [self.address]}
+        self.fixture.data["Version"] = "1.106.4"
+        self.fixture.data["Self"]["CapMap"] = {"service-host": [{service: [self.address]}]}
+        publisher = TAILSCALE.NamespaceAppPublisher(self.owned_id, 42, "/run/docker/netns/example",
+                                                    "172.18.0.4", self.container_port, Path("/run/example.sock"))
+        endpoints = {(self.address, self.public)}
+        before = copy.deepcopy(self.fixture.config)
+
+        def guard(allowed):
+            self.assertEqual(allowed, endpoints)
+            self.assertEqual(self.fixture.config, before)
+            return True
+
+        def advertises(candidate):
+            self.assertEqual(candidate, service)
+            self.assertEqual(self.fixture.config["Services"][candidate], {"Tun": True})
+            self.advertise.append(candidate)
+
+        runtime_guard = Mock(return_value=endpoints | {(self.address, self.public + 1)})
+        advertise = Mock(side_effect=advertises)
+
+        def prepare():
+            return TAILSCALE.prepare_native_udp_services(
+                ROOT, "default", "https://" + HOST, request=self.request_portless_udp,
+                inventory=lambda *args, **kwargs: {(self.urn, self.public): publisher}, guard=guard,
+                runtime_guard=runtime_guard, advertise=advertise)
+
+        self.assertEqual(prepare()[0]["action"], "prepare-guard")
+        self.assertEqual(self.fixture.config, before)
+        advertise.assert_not_called()
+        runtime_guard.return_value = endpoints
+        self.assertEqual(prepare(), [])
+        advertise.assert_called_once_with(service)
 
     def test_udp_port_declarations_leave_tcp_default_intact(self):
         text = """x-runtipi:
