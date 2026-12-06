@@ -15,6 +15,7 @@ export function placeAnchoredConfirmation(
   content: { width: number; height: number },
   boundary: AnchorRect,
   pointer?: ConfirmationPoint,
+  preferMoreSpace = false,
 ) {
   const inset = 8;
   const left = boundary.left + inset;
@@ -28,7 +29,7 @@ export function placeAnchoredConfirmation(
   const anchorTop = pointerY ?? anchor.top;
   const below = Math.max(0, bottom - anchorBottom - inset);
   const above = Math.max(0, anchorTop - inset - top);
-  const side = below >= content.height || below >= above ? 'bottom' : 'top';
+  const side = (!preferMoreSpace && below >= content.height) || below >= above ? 'bottom' : 'top';
   const space = side === 'bottom' ? below : above;
   const maxHeight = space >= Math.min(140, bottom - top) ? space : bottom - top;
   const height = Math.min(content.height, maxHeight);

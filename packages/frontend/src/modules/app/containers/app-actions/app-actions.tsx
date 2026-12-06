@@ -91,6 +91,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const moreAnchor = useRef<HTMLButtonElement>(null);
   const stopReviewAnchor = useRef<HTMLButtonElement | null>(null);
   const [confirmationPoint, setConfirmationPoint] = useState<ConfirmationPoint>();
+  const confirmationMenuItem = useRef<HTMLElement | null>(null);
+  const confirmingMenuAction = restartDisclosure.isOpen || (stopDisclosure.isOpen && stopReviewAnchor.current === moreAnchor.current);
   const afterMenuClose = useRef<(() => void) | null>(null);
 
   const { t } = useTranslation();
@@ -183,8 +185,12 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const RestartListItem = (
     <DropdownMenuItem
       onClick={(event) => {
+        confirmationMenuItem.current = event.currentTarget;
         setConfirmationPoint(confirmationPointer(event, moreAnchor.current));
-        afterMenuClose.current = restartDisclosure.open;
+      }}
+      onSelect={(event) => {
+        event.preventDefault();
+        restartDisclosure.open();
       }}
       key="restart"
       className="configChanged"
@@ -201,8 +207,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   );
   const UpdateListItem = (
     <DropdownMenuItem
-      onClick={(event) => {
-        setConfirmationPoint(confirmationPointer(event, moreAnchor.current));
+      onClick={() => {
         afterMenuClose.current = updateReview.open;
       }}
       key="update"
@@ -239,8 +244,12 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     <DropdownMenuItem
       onClick={(event) => {
         stopReviewAnchor.current = moreAnchor.current;
+        confirmationMenuItem.current = event.currentTarget;
         setConfirmationPoint(confirmationPointer(event, stopReviewAnchor.current));
-        afterMenuClose.current = stopDisclosure.open;
+      }}
+      onSelect={(event) => {
+        event.preventDefault();
+        stopDisclosure.open();
       }}
       key="cancel"
     >
@@ -249,7 +258,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     </DropdownMenuItem>
   );
   const ResetListItem = (
-    <DropdownMenuItem onClick={resetAppDisclosure.open} key="reset" className="text-danger">
+    <DropdownMenuItem
+      onClick={() => {
+        afterMenuClose.current = resetAppDisclosure.open;
+      }}
+      key="reset"
+      className="text-danger"
+    >
       <IconEraser className="me-2" size={16} />
       {t('APP_INSTALL_FORM_RESET')}
     </DropdownMenuItem>
@@ -282,6 +297,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       aria-expanded={stopDisclosure.isOpen}
       onClick={(event) => {
         stopReviewAnchor.current = stopAnchor.current;
+        confirmationMenuItem.current = null;
         setConfirmationPoint(confirmationPointer(event, stopReviewAnchor.current));
         stopDisclosure.open();
       }}
@@ -411,12 +427,25 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   return (
     <>
       <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
-      <StopDialog anchor={stopReviewAnchor} point={confirmationPoint} isOpen={stopDisclosure.isOpen} onClose={stopDisclosure.close} info={info} />
-      <RestartDialog anchor={moreAnchor} point={confirmationPoint} isOpen={restartDisclosure.isOpen} onClose={restartDisclosure.close} info={info} />
+      <StopDialog
+        anchor={stopReviewAnchor}
+        point={confirmationPoint}
+        menuItem={confirmationMenuItem}
+        isOpen={stopDisclosure.isOpen}
+        onClose={stopDisclosure.close}
+        info={info}
+      />
+      <RestartDialog
+        anchor={moreAnchor}
+        point={confirmationPoint}
+        menuItem={confirmationMenuItem}
+        isOpen={restartDisclosure.isOpen}
+        onClose={restartDisclosure.close}
+        info={info}
+      />
       <AppUpdateReview
         key={info.urn}
         anchor={moreAnchor}
-        point={confirmationPoint}
         open={updateReview.isOpen}
         onClose={updateReview.close}
         urn={info.urn}
@@ -428,7 +457,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         busy={app?.status !== 'running' && app?.status !== 'stopped'}
       />
       <UninstallDialog anchor={moreAnchor} isOpen={uninstallDisclosure.isOpen} onClose={uninstallDisclosure.close} info={info} />
-      <ResetDialog isOpen={resetAppDisclosure.isOpen} onClose={resetAppDisclosure.close} info={info} />
+      <ResetDialog anchor={moreAnchor} isOpen={resetAppDisclosure.isOpen} onClose={resetAppDisclosure.close} info={info} />
       <UpdateSettingsDialog
         isOpen={updateSettingsDisclosure.isOpen}
         onClose={updateSettingsDisclosure.close}
@@ -455,6 +484,10 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
+              inert={confirmingMenuAction}
+              onInteractOutside={(event) => {
+                if (confirmingMenuAction) event.preventDefault();
+              }}
               onCloseAutoFocus={(event) => {
                 const openConfirmation = afterMenuClose.current;
                 if (openConfirmation) {

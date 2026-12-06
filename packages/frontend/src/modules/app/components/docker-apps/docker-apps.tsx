@@ -1,13 +1,14 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DockerAdoptionDialog } from './docker-adoption-dialog';
 import { useAppContext } from '@/context/app-context';
-import { useRef, useState } from 'react';
+import { type ComponentProps, useRef, useState } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconBrandDocker, IconRefresh, IconTrash } from '@tabler/icons-react';
 import type { DockerApp, DockerAppRemoval, DockerApps } from '@runtipi/common/schemas';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { containerTelemetryKey } from '@/desktop/containers';
 import './docker-apps.css';
@@ -41,6 +42,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   const queryClient = useQueryClient();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [reviewTargets, setReviewTargets] = useState<DockerApp[]>([]);
+  const [anchoredReview, setAnchoredReview] = useState(false);
   const section = useRef<HTMLElement>(null);
   const reviewOpener = useRef<HTMLButtonElement>(null);
   const completedAppIds = useRef(new Set<string>());
@@ -109,11 +111,25 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   const pendingUninstalls = new Set(pendingBatches.flat());
   const checkedApps = new Set(selectedIds);
   const selectedApps = (inventory.data?.apps ?? []).filter((app) => checkedApps.has(app.id) && app.removable && !pendingUninstalls.has(app.id));
-  const openReview = (apps: DockerApp[], opener: HTMLButtonElement) => {
+  const openReview = (apps: DockerApp[], opener: HTMLButtonElement, anchored = false) => {
     reviewOpener.current = opener;
     completedAppIds.current = new Set();
+    setAnchoredReview(anchored);
     setReviewTargets(apps);
   };
+  const closeReview = () => setReviewTargets([]);
+  const reviewContentProps = {
+    type: 'danger',
+    size: 'md',
+    className: 'docker-app-removal',
+    onCloseAutoFocus: (event) => {
+      const appId = reviewOpener.current?.dataset.dockerAppId;
+      if (!reviewOpener.current?.isConnected || reviewOpener.current.disabled || (appId && completedAppIds.current.has(appId))) {
+        event.preventDefault();
+        section.current?.focus({ preventScroll: true });
+      }
+    },
+  } satisfies ComponentProps<typeof DialogContent>;
   const multiple = reviewTargets.length > 1;
   const ReviewHeading = multiple ? 'h4' : 'h3';
   const count = inventory.data?.apps.reduce((sum, app) => sum + app.containers.length, 0) ?? 0;
@@ -121,6 +137,96 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     (inventory.data?.apps ?? []).map((entry) => ({ key: entry.id, name: entry.name, entry })),
     filters,
     {},
+  );
+
+  const reviewContent = (
+    <>
+      <DialogHeader>
+        <DialogTitle>
+          {multiple ? (
+            `Uninstall ${reviewTargets.length} Docker apps?`
+          ) : (
+            <>
+              Uninstall <span className="docker-app-identifier">{reviewTargets[0]?.name}</span>?
+            </>
+          )}
+        </DialogTitle>
+      </DialogHeader>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The details scroll independently and need native keyboard access. */}
+      <section className="docker-app-removal-scroll" aria-label="Uninstall details" tabIndex={0}>
+        <DialogDescription className="docker-app-removal-summary">
+          Removes containers and any data stored only inside them while keeping mounted folders and Docker volumes.
+        </DialogDescription>
+        <div className="docker-app-review-body">
+          {review.isPending ? <output>Checking containers and storage…</output> : null}
+          {review.isError ? (
+            <p className="workspace-message is-error" role="alert">
+              An app could not be inspected. Refresh the review before uninstalling.
+            </p>
+          ) : null}
+          {review.data?.map(({ app, storage }) => (
+            <section key={app.id} className="docker-app-reviewed" aria-label={multiple ? app.name : undefined}>
+              {multiple ? <h3 className="docker-app-identifier">{app.name}</h3> : null}
+              <ReviewHeading>Containers to remove</ReviewHeading>
+              <ul className="docker-app-review-list">
+                {app.containers.map((container) => (
+                  <li key={container.id}>
+                    <span className="docker-app-identifier">{container.name}</span>
+                    <span>{container.state}</span>
+                  </li>
+                ))}
+              </ul>
+              <ReviewHeading>Storage retained</ReviewHeading>
+              {storage.length ? (
+                <ul className="docker-app-storage-list">
+                  {storage.map((mount) => (
+                    <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
+                      <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
+                      <code className="docker-app-identifier">{mount.name}</code>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>No persistent storage mounts were detected.</p>
+              )}
+              {app.unavailableReason ? (
+                <p role="alert" className="workspace-message">
+                  {app.unavailableReason}
+                </p>
+              ) : null}
+            </section>
+          ))}
+        </div>
+      </section>
+      <DialogFooter>
+        <Button type="button" variant="outline" data-confirmation-cancel onClick={closeReview}>
+          Cancel
+        </Button>
+        {review.isError ? (
+          <Button onClick={() => review.refetch()} disabled={review.isFetching}>
+            Refresh review
+          </Button>
+        ) : null}
+        <Button
+          intent="danger"
+          disabled={
+            !review.data?.length ||
+            review.isError ||
+            review.isFetching ||
+            review.data.some(({ app }) => !app.removable || pendingUninstalls.has(app.id))
+          }
+          onClick={() => {
+            if (!review.data) return;
+            uninstall.mutate(review.data);
+            const submitted = new Set(review.data.map(({ app }) => app.id));
+            setSelectedIds((ids) => ids.filter((id) => !submitted.has(id)));
+            closeReview();
+          }}
+        >
+          {multiple ? `Uninstall ${reviewTargets.length} apps` : 'Uninstall app'}
+        </Button>
+      </DialogFooter>
+    </>
   );
 
   return (
@@ -190,9 +296,11 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                         </Button>
                       ) : null}
                       <Button
-                        onClick={(event) => openReview([app], event.currentTarget)}
+                        onClick={(event) => openReview([app], event.currentTarget, true)}
                         disabled={pendingUninstalls.has(app.id)}
                         aria-label={`Uninstall ${app.name}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={anchoredReview && reviewTargets[0]?.id === app.id}
                         data-docker-app-id={app.id}
                       >
                         <IconTrash size={18} aria-hidden="true" /> Uninstall
@@ -209,106 +317,18 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
       <Dialog
         open={reviewTargets.length > 0}
         onOpenChange={(open) => {
-          if (!open) setReviewTargets([]);
+          if (!open) closeReview();
         }}
       >
-        <DialogContent
-          type="danger"
-          size="md"
-          className="docker-app-removal"
-          restoreFocusTo={reviewOpener}
-          onCloseAutoFocus={(event) => {
-            const appId = reviewOpener.current?.dataset.dockerAppId;
-            if (reviewOpener.current?.disabled || (appId && completedAppIds.current.has(appId))) {
-              event.preventDefault();
-              section.current?.focus({ preventScroll: true });
-            }
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {multiple ? (
-                `Uninstall ${reviewTargets.length} Docker apps?`
-              ) : (
-                <>
-                  Uninstall <span className="docker-app-identifier">{reviewTargets[0]?.name}</span>?
-                </>
-              )}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="docker-app-removal-scroll">
-            <DialogDescription className="docker-app-removal-summary">
-              {multiple ? 'Stop and remove the selected apps’ containers.' : 'Stop and remove this app’s containers.'} Bind-mounted files and Docker
-              volumes are kept. Changes stored only inside the containers will be removed.
-            </DialogDescription>
-            <div className="docker-app-review-body">
-              {review.isPending ? <output>Checking containers and storage…</output> : null}
-              {review.isError ? (
-                <p className="workspace-message is-error" role="alert">
-                  An app could not be inspected. Refresh the review before uninstalling.
-                </p>
-              ) : null}
-              {review.data?.map(({ app, storage }) => (
-                <section key={app.id} className="docker-app-reviewed" aria-label={multiple ? app.name : undefined}>
-                  {multiple ? <h3 className="docker-app-identifier">{app.name}</h3> : null}
-                  <ReviewHeading>Containers to remove</ReviewHeading>
-                  <ul className="docker-app-review-list">
-                    {app.containers.map((container) => (
-                      <li key={container.id}>
-                        <span className="docker-app-identifier">{container.name}</span>
-                        <span>{container.state}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <ReviewHeading>Storage retained</ReviewHeading>
-                  {storage.length ? (
-                    <ul className="docker-app-storage-list">
-                      {storage.map((mount) => (
-                        <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
-                          <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
-                          <code className="docker-app-identifier">{mount.name}</code>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p>No persistent storage mounts were detected.</p>
-                  )}
-                  {app.unavailableReason ? (
-                    <p role="alert" className="workspace-message">
-                      {app.unavailableReason}
-                    </p>
-                  ) : null}
-                </section>
-              ))}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button onClick={() => setReviewTargets([])}>Cancel</Button>
-            {review.isError ? (
-              <Button onClick={() => review.refetch()} disabled={review.isFetching}>
-                Refresh review
-              </Button>
-            ) : null}
-            <Button
-              intent="danger"
-              disabled={
-                !review.data?.length ||
-                review.isError ||
-                review.isFetching ||
-                review.data.some(({ app }) => !app.removable || pendingUninstalls.has(app.id))
-              }
-              onClick={() => {
-                if (!review.data) return;
-                uninstall.mutate(review.data);
-                const submitted = new Set(review.data.map(({ app }) => app.id));
-                setSelectedIds((ids) => ids.filter((id) => !submitted.has(id)));
-                setReviewTargets([]);
-              }}
-            >
-              {multiple ? `Uninstall ${reviewTargets.length} apps` : 'Uninstall app'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {anchoredReview ? (
+          <AnchoredDialogContent {...reviewContentProps} expand anchor={reviewOpener} hideClose>
+            {reviewContent}
+          </AnchoredDialogContent>
+        ) : (
+          <DialogContent {...reviewContentProps} restoreFocusTo={reviewOpener}>
+            {reviewContent}
+          </DialogContent>
+        )}
       </Dialog>
     </section>
   );

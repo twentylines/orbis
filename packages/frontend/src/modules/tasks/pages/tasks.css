@@ -54,10 +54,11 @@
     content: "";
     position: absolute;
     z-index: -1;
-    inset: 0;
+    inset: 0 0 calc(-1 * var(--desktop-header-fade));
     pointer-events: none;
     -webkit-backdrop-filter: var(--desktop-header-blur);
     backdrop-filter: var(--desktop-header-blur);
+    -webkit-mask-image: var(--desktop-header-mask);
     mask-image: var(--desktop-header-mask);
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="tasks"] .task-centre-page [data-surface="page"] .task-centre-scroll {

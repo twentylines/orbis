@@ -11,11 +11,12 @@ import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
 interface IProps {
+  anchor: React.RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
 }
-export const ResetDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
+export const ResetDialog: React.FC<IProps> = ({ anchor, info, isOpen, onClose }) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
@@ -32,7 +33,7 @@ export const ResetDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent type="danger" size="sm" presentation="confirmation">
+      <DialogContent type="danger" size="sm" presentation="confirmation" restoreFocusTo={anchor}>
         <DialogHeader>
           <DialogTitle>{t('APP_RESET_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
@@ -42,6 +43,9 @@ export const ResetDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
           <div className="text-muted">{t('APP_RESET_FORM_SUBTITLE')}</div>
         </DialogDescription>
         <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t('CANCEL')}
+          </Button>
           <Button loading={resetMutation.isPending} onClick={() => resetMutation.mutate({ path: { urn: info.urn } })} intent="danger">
             {t('APP_RESET_FORM_SUBMIT')}
           </Button>

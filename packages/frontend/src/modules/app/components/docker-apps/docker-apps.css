@@ -120,11 +120,25 @@
   align-items: baseline;
 }
 .docker-app-removal .modal-title {
-  padding-right: 24px;
+  overflow-wrap: anywhere;
 }
 .docker-app-removal {
   max-height: calc(100dvh - 32px);
   overflow: hidden;
+}
+.docker-app-card-actions [data-docker-app-id][aria-expanded="true"] {
+  opacity: 0;
+}
+.modal-content.orbis-dialog-content.docker-app-removal[data-presentation="anchored"] {
+  --orbis-dialog-gutter: clamp(16px, 4vw, 24px);
+  border-radius: 24px;
+  overflow: hidden;
+}
+.orbis-dialog-content.docker-app-removal[data-presentation="anchored"] .orbis-dialog-header,
+body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentation="anchored"] .orbis-dialog-header {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  padding: 18px var(--orbis-dialog-gutter) 10px;
 }
 .docker-app-removal :is(.modal-header, .modal-footer) {
   flex-shrink: 0;
@@ -132,10 +146,14 @@
 .docker-app-removal-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 24px;
+  padding: 12px var(--orbis-dialog-gutter) 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 16px;
+}
+.docker-app-removal-scroll:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -3px;
 }
 .docker-app-removal .docker-app-removal-summary {
   padding: 0;
@@ -195,6 +213,10 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+.orbis-dialog-content.docker-app-removal[data-presentation="anchored"] > .modal-footer {
+  padding: 12px var(--orbis-dialog-gutter) 18px;
+  gap: 12px;
+}
 .docker-app-removal .modal-footer > .btn {
   margin: 0;
   min-height: 44px;
@@ -208,8 +230,16 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr auto;
   }
+  .orbis-dialog-content.docker-app-removal[data-presentation="anchored"] > .modal-footer {
+    padding: 12px var(--orbis-dialog-gutter) 18px;
+    gap: 12px;
+  }
   .docker-app-removal .modal-footer > .btn {
     flex: 1 1 100%;
+  }
+  .docker-app-removal[data-presentation="anchored"] .modal-footer > .btn {
+    flex: 1 1 calc((100% - 12px) / 2);
+    padding-inline: 8px;
   }
 }
 .orbis-app-library {

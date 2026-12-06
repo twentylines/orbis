@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { placeAnchoredConfirmation } from './anchor-position';
 import { Dialog, DialogOpenContext, observeDialogSize, retainDialogChildren, updateDialogOpen } from './Dialog';
 function OpenProbe() {
   return <output data-open={useContext(DialogOpenContext)} />;
@@ -177,5 +178,19 @@ test('live dialog text does not interrupt resizing and later size changes still 
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
+  }
+});
+
+test('an expanded review keeps its side as the inspection details arrive', () => {
+  const button = { left: 220, top: 500, right: 340, bottom: 544 };
+  const viewport = { left: 0, top: 64, right: 1440, bottom: 800 };
+  const checking = { width: 448, height: 180 };
+  const ready = { ...checking, height: 440 };
+
+  expect(placeAnchoredConfirmation(button, checking, viewport).side).toBe('bottom');
+  for (const content of [checking, ready]) {
+    const placed = placeAnchoredConfirmation(button, content, viewport, undefined, true);
+    expect(placed.side).toBe('top');
+    expect(placed.top + Math.min(content.height, placed.maxHeight)).toBe(button.top - 8);
   }
 });

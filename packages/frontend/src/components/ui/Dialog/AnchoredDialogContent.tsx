@@ -6,12 +6,16 @@ export function AnchoredDialogContent({
   anchor,
   point,
   action = false,
+  expand = action,
   closeDisabled = false,
+  menuItem,
   ...props
 }: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & {
   anchor: RefObject<HTMLElement | null>;
   point?: ConfirmationPoint;
   action?: boolean;
+  expand?: boolean;
+  menuItem?: RefObject<HTMLElement | null>;
 }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
@@ -55,7 +59,7 @@ export function AnchoredDialogContent({
       if (dock?.height) bounds.bottom = Math.min(bounds.bottom, dock.top);
 
       const rect = opener.getBoundingClientRect();
-      const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * 22;
+      const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * (props.size === 'md' ? 32 : 22);
       const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16));
       if (width <= 0 || bounds.bottom - bounds.top < 32 || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
         panel.removeAttribute('data-placement');
@@ -67,12 +71,13 @@ export function AnchoredDialogContent({
       }
 
       panel.style.width = `${width}px`;
-      const origin = action ? (point ?? { x: rect.width / 2, y: rect.height }) : undefined;
+      const origin = expand ? (point ?? { x: rect.width / 2, y: rect.height }) : undefined;
       const position = placeAnchoredConfirmation(
         rect,
         { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
         bounds,
-        origin,
+        action ? origin : undefined,
+        expand && !action,
       );
       panel.style.left = `${position.left}px`;
       panel.style.top = `${position.top}px`;
@@ -93,10 +98,6 @@ export function AnchoredDialogContent({
       panel.style.setProperty('--orbis-confirm-origin', `${pivotX}px`);
       panel.style.setProperty('--orbis-confirm-start', `translate3d(${x}px, ${y}px, 0) scale(${scaleX}, ${scaleY})`);
       panel.style.setProperty('--orbis-confirm-start-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
-      if (buttonStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && buttonStyle.backgroundColor !== 'transparent') {
-        panel.style.setProperty('--orbis-confirm-start-fill', buttonStyle.backgroundColor);
-      }
-      if (fromButton) opener.setAttribute('data-orbis-confirm-opener', '');
       originMeasured = true;
     }
 
@@ -118,7 +119,6 @@ export function AnchoredDialogContent({
     window.visualViewport?.addEventListener('resize', schedulePosition);
     window.visualViewport?.addEventListener('scroll', schedulePosition);
     return () => {
-      if (originMeasured) opener?.removeAttribute('data-orbis-confirm-opener');
       observer?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedulePosition);
@@ -126,7 +126,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [action, anchor, panel, point]);
+  }, [action, anchor, expand, panel, point, props.size]);
 
   return (
     <DialogContent
@@ -134,6 +134,7 @@ export function AnchoredDialogContent({
       ref={setPanel}
       presentation="anchored"
       data-action-pill={action || undefined}
+      data-confirmation-morph={expand || undefined}
       hideClose={action || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}
@@ -148,7 +149,16 @@ export function AnchoredDialogContent({
       }}
       onCloseAutoFocus={(event) => {
         props.onCloseAutoFocus?.(event);
-        if (!event.defaultPrevented && outside.current?.isConnected && outside.current === document.activeElement) event.preventDefault();
+        if (event.defaultPrevented) return;
+        if (outside.current?.isConnected && outside.current === document.activeElement) {
+          event.preventDefault();
+          return;
+        }
+        const item = menuItem?.current;
+        if (item?.isConnected && item.getClientRects().length && !item.matches('[aria-disabled="true"]')) {
+          event.preventDefault();
+          item.focus({ preventScroll: true });
+        }
       }}
       onEscapeKeyDown={(event) => {
         if (closeDisabled) event.preventDefault();

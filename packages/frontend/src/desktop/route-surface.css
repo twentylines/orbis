@@ -33,11 +33,16 @@
   height: 100%;
   z-index: -1;
   border-radius: inherit;
-  clip-path: border-box;
+  overflow: hidden;
+  pointer-events: none;
+}
+.desktop-route-surface::before {
+  content: "";
+  position: absolute;
+  inset: -2rem -2rem 0;
   background: var(--desktop-pane-surface);
   backdrop-filter: var(--desktop-pane-filter);
   -webkit-backdrop-filter: var(--desktop-pane-filter);
-  pointer-events: none;
 }
 .desktop-route-page .desktop-page-heading {
   display: flex;
@@ -220,7 +225,16 @@
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
   --desktop-header-blur: blur(10px);
-  --desktop-header-mask: linear-gradient(to bottom, black 0% 44%, rgb(0 0 0 / 86%) 64%, rgb(0 0 0 / 36%) 86%, transparent);
+  --desktop-header-fade: 1.75rem;
+  --desktop-header-sides: linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
+  --desktop-header-mask: linear-gradient(
+    to bottom,
+    transparent,
+    black 1rem 40%,
+    rgb(0 0 0 / 76%) 61%,
+    rgb(0 0 0 / 29%) 80%,
+    transparent calc(100% - 0.375rem)
+  );
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
   position: relative;
@@ -238,39 +252,33 @@
   background: transparent;
   border-color: transparent;
 }
-/* Clip the decorative glass to the heading's rounded border without clipping its controls. */
+/* Keep the scroll blur clear of the frame corners and feather it past the heading. */
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 2rem var(--desktop-window-gutter) calc(-1 * var(--desktop-header-fade));
   z-index: -1;
   pointer-events: none;
-  border-radius: inherit;
-  clip-path: border-box;
   -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
-  mask-image: var(--desktop-header-mask);
-}
-@supports (mask-composite: intersect) {
-  :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
-    /* The rounded pane exposes the wallpaper at its two upper corners. */
-    mask-image:
-      var(--desktop-header-mask), radial-gradient(circle at top left, transparent 22px, black 40px),
-      radial-gradient(circle at top right, transparent 22px, black 40px);
-    mask-composite: intersect;
-  }
+  -webkit-mask-image: var(--desktop-header-mask), var(--desktop-header-sides);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--desktop-header-mask), var(--desktop-header-sides);
+  mask-composite: intersect;
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
     --desktop-header-blur: blur(14px);
-    --desktop-header-mask: linear-gradient(to bottom, black 0% 80%, transparent);
+    --desktop-header-mask: linear-gradient(to bottom, black 0% 47%, rgb(0 0 0 / 76%) 65%, rgb(0 0 0 / 29%) 82%, transparent calc(100% - 0.375rem));
     position: sticky;
     top: var(--orbis-bar-bottom, 76px);
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
+    inset-block-start: 0;
+    inset-inline: 0;
+    border-radius: inherit;
     background-color: var(--desktop-pane-surface);
-    mask-image: var(--desktop-header-mask);
-    mask-composite: add;
+    --desktop-header-sides: linear-gradient(black, black);
   }
 }
 

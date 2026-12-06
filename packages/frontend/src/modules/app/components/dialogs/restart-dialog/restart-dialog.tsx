@@ -14,11 +14,12 @@ import { useTranslation } from 'react-i18next';
 interface IProps {
   anchor: React.RefObject<HTMLElement | null>;
   point?: ConfirmationPoint;
+  menuItem?: React.RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
 }
-export const RestartDialog: React.FC<IProps> = ({ anchor, point, info, isOpen, onClose }) => {
+export const RestartDialog: React.FC<IProps> = ({ anchor, point, menuItem, info, isOpen, onClose }) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
@@ -35,7 +36,15 @@ export const RestartDialog: React.FC<IProps> = ({ anchor, point, info, isOpen, o
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent action anchor={anchor} point={point} data-action-tint="warning" size="sm" aria-describedby={undefined}>
+      <AnchoredDialogContent
+        action
+        anchor={anchor}
+        point={point}
+        menuItem={menuItem}
+        data-action-tint="warning"
+        size="sm"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>{t('APP_RESTART_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

@@ -1,8 +1,5 @@
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Switch } from '@/components/ui/Switch';
 import { useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,13 +15,12 @@ type Props = {
   reviewPath: string;
   returnPath: string;
   anchor: RefObject<HTMLElement | null>;
-  point?: ConfirmationPoint;
   open: boolean;
   busy?: boolean;
   onClose: () => void;
 };
 
-export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, reviewPath, returnPath, anchor, point, open, busy, onClose }: Props) {
+export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, reviewPath, returnPath, anchor, open, busy, onClose }: Props) {
   const { t } = useTranslation();
   const [performBackup, setPerformBackup] = useState(true);
   const review = useAppUpdateReview(urn, open);
@@ -39,20 +35,19 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
   };
   return (
     <Dialog
-      modal={false}
       open={open}
       onOpenChange={(next) => {
         if (!next) close();
       }}
     >
-      <AnchoredDialogContent action anchor={anchor} point={point} closeDisabled={update.isPending} className="app-update-action-review">
+      <DialogContent size="sm" presentation="confirmation" restoreFocusTo={anchor} closeDisabled={update.isPending}>
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_FORM_TITLE', { name: appName })}</DialogTitle>
         </DialogHeader>
-        <div className="modal-body app-update-action-body">
-          <DialogDescription>
-            {currentVersion} to {nextVersion}
-          </DialogDescription>
+        <DialogDescription>
+          {currentVersion} to {nextVersion}
+        </DialogDescription>
+        <div className="orbis-dialog-section app-update-action-body">
           <Switch
             checked={performBackup}
             onCheckedChange={setPerformBackup}
@@ -75,18 +70,23 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
             </Link>
           ) : null}
         </div>
-        <ActionConfirmationChoices
-          cancelLabel={t('APP_ACTION_CANCEL')}
-          confirmLabel={t('APP_UPDATE_FORM_SUBMIT')}
-          onCancel={close}
-          onConfirm={() => {
-            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: { performBackup } });
-          }}
-          pending={update.isPending}
-          disabled={!review.ready || busy}
-          cancelDisabled={update.isPending}
-        />
-      </AnchoredDialogContent>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={update.isPending} onClick={close}>
+            {t('APP_ACTION_CANCEL')}
+          </Button>
+          <Button
+            type="button"
+            intent="primary"
+            loading={update.isPending}
+            disabled={!review.ready || busy}
+            onClick={() => {
+              if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: { performBackup } });
+            }}
+          >
+            {t('APP_UPDATE_FORM_SUBMIT')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
   );
 }

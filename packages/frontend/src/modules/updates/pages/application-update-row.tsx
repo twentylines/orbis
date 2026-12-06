@@ -1,6 +1,5 @@
 import type { GetInstalledAppsResponse } from '@/api-client/types.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { taskProgressLabel } from '@/desktop/task-progress';
 import { taskIsActive } from '@/desktop/tasks';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
@@ -35,9 +34,8 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
   const [appId, storeId] = info.urn.split(':');
   const appPath = `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`;
   const anchor = useRef<HTMLButtonElement>(null);
-  const [review, setReview] = useState<{ open: boolean; point?: ConfirmationPoint } | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const busy = Boolean(status) || (app.status !== 'running' && app.status !== 'stopped');
-  const close = () => setReview((previous) => previous && { ...previous, open: false });
 
   return (
     <li className="desktop-update-app">
@@ -60,28 +58,25 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
           aria-label={status ? `${info.name}: ${status}` : `Update ${info.name}`}
           aria-disabled={busy || undefined}
           aria-haspopup="dialog"
-          onClick={(event) => {
-            if (!busy) setReview({ open: true, point: confirmationPointer(event, anchor.current) });
+          onClick={() => {
+            if (!busy) setReviewOpen(true);
           }}
         >
           {status ? (status === 'Queued for update' ? 'Queued' : 'Updating') : 'Update'}
         </button>
       ) : null}
-      {review ? (
-        <AppUpdateReview
-          anchor={anchor}
-          point={review.point}
-          open={review.open}
-          onClose={close}
-          urn={info.urn}
-          appName={info.name}
-          currentVersion={info.version}
-          nextVersion={metadata.latestDockerVersion || String(metadata.latestVersion)}
-          busy={busy}
-          reviewPath={`${appPath}/update`}
-          returnPath="/updates?section=apps"
-        />
-      ) : null}
+      <AppUpdateReview
+        anchor={anchor}
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        urn={info.urn}
+        appName={info.name}
+        currentVersion={info.version}
+        nextVersion={metadata.latestDockerVersion || String(metadata.latestVersion)}
+        busy={busy}
+        reviewPath={`${appPath}/update`}
+        returnPath="/updates?section=apps"
+      />
     </li>
   );
 }

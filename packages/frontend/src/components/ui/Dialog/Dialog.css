@@ -188,7 +188,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
   color: var(--desktop-ink);
   box-shadow: none;
 }
-.modal-content.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"]) {
+.modal-content.orbis-dialog-content[data-presentation="scene"] {
   position: fixed;
   inset: 0;
   display: flex;
@@ -210,14 +210,14 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
   -webkit-backdrop-filter: none;
 }
 @supports (height: 100dvh) {
-  .modal-content.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"]) {
+  .modal-content.orbis-dialog-content[data-presentation="scene"] {
     height: 100dvh;
   }
 }
-.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"])[data-state="open"] {
+.orbis-dialog-content[data-presentation="scene"][data-state="open"] {
   animation-name: orbis-scene-enter;
 }
-.orbis-dialog-content:is([data-presentation="scene"], [data-presentation="confirmation"])[data-state="closed"] {
+.orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
   animation-name: orbis-scene-exit;
 }
 @keyframes orbis-scene-enter {
@@ -299,7 +299,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
 :root[data-orbis-header-glass="true"] .orbis-dialog-overlay {
   backdrop-filter: var(--orbis-glass-filter, blur(12px));
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content:is([data-action-tint], :has(> .modal-status:not(.d-none))) {
+body:has(.orbis-theme) .modal-content.orbis-dialog-content:not([data-confirmation-morph]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
   --orbis-dialog-action-color: var(--desktop-accent);
   background: color-mix(in srgb, var(--orbis-dialog-action-color) 12%, var(--desktop-pane-surface));
 }
@@ -336,39 +336,17 @@ body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-fo
   }
 }
 
-.modal-content.orbis-dialog-content[data-presentation="confirmation"],
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-presentation="confirmation"] {
-  justify-content: start;
-  padding-block: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-bottom));
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-presentation="confirmation"][data-state] {
-  --orbis-confirmation-fill: color-mix(in srgb, var(--orbis-dialog-action-color, var(--desktop-preset-tint)) 12%, var(--desktop-pane-surface));
-  background-color: Canvas;
-  background-image: linear-gradient(var(--orbis-confirmation-fill), var(--orbis-confirmation-fill));
-}
-
-.orbis-dialog-content[data-presentation="confirmation"] > :not(.modal-status) {
-  width: min(100%, 44rem);
-  margin-inline: auto;
-  flex: none;
-}
-
-.orbis-dialog-content[data-presentation="confirmation"][data-size="sm"] > :not(.modal-status) {
-  width: min(100%, 36rem);
-}
-
 .modal-content.orbis-dialog-content[data-presentation="anchored"] {
+  --orbis-dialog-gutter: 18px;
   right: auto;
   bottom: auto;
   max-width: min(calc(100% - 32px), 22em);
   padding: 0;
   scroll-padding-block: 12px;
+}
+
+.modal-content.orbis-dialog-content[data-presentation="anchored"][data-size="md"] {
+  max-width: min(calc(100% - 32px), 32em);
 }
 
 .orbis-dialog-content[data-presentation="anchored"][data-placement] {
@@ -389,7 +367,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-presentation="co
 }
 .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header,
 body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
-  --orbis-dialog-gutter: 18px;
   min-height: auto;
   gap: 12px;
   padding: 14px var(--orbis-dialog-gutter);
@@ -410,49 +387,46 @@ body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbi
   min-width: min-content;
 }
 
+.modal-content.orbis-dialog-content[data-confirmation-morph],
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-confirmation-morph] {
+  background: var(--desktop-menu-surface, var(--tblr-bg-surface));
+  border-color: var(--desktop-line, var(--tblr-border-color));
+  -webkit-backdrop-filter: var(--desktop-menu-filter, none);
+  backdrop-filter: var(--desktop-menu-filter, none);
+}
+
 .modal-content.orbis-dialog-content[data-action-pill],
 body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   --orbis-dialog-gutter: 0px;
-  --orbis-confirm-fill: var(--desktop-pane-surface, var(--tblr-bg-surface));
-  --orbis-confirm-blur: 0px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto;
   gap: 4px 12px;
   align-content: start;
   align-items: center;
   padding: 12px 12px 12px 18px;
   border-radius: 28px;
-  background-color: var(--orbis-confirm-fill);
-  background-image: none;
-  -webkit-backdrop-filter: blur(var(--orbis-confirm-blur));
-  backdrop-filter: blur(var(--orbis-confirm-blur));
+}
+
+.orbis-dialog-content[data-confirmation-morph][data-placement="bottom"] {
   transform-origin: var(--orbis-confirm-origin, 50%) top;
 }
-
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html:not([data-orbis-effects="low"]) body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
-    --orbis-confirm-fill: color-mix(in srgb, var(--desktop-pane-surface) 88%, transparent);
-    --orbis-confirm-blur: 14px;
-  }
-}
-
-[data-orbis-confirm-opener]:not(:focus-visible) {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.orbis-dialog-content[data-action-pill][data-placement="top"] {
+.orbis-dialog-content[data-confirmation-morph][data-placement="top"] {
   transform-origin: var(--orbis-confirm-origin, 50%) bottom;
 }
 
-.orbis-dialog-content[data-action-pill][data-placement][data-state="open"] {
+.orbis-dialog-content[data-confirmation-morph][data-placement][data-state="open"] {
   animation-name: orbis-action-pill-enter;
   animation-duration: 320ms;
   animation-timing-function: cubic-bezier(0.32, 0.55, 0.4, 1);
 }
 
-.orbis-dialog-content[data-action-pill][data-placement][data-state="closed"] {
+.orbis-dialog-content[data-confirmation-morph][data-placement][data-state="closed"] {
   animation-name: orbis-action-pill-exit;
+}
+
+.orbis-dialog-content[data-action-pill]:has(> .modal-body) {
+  grid-template-rows: auto auto;
 }
 
 .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body),
@@ -462,6 +436,10 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dial
   min-height: 0;
   padding: 0;
   overflow-wrap: anywhere;
+}
+
+.orbis-dialog-content[data-action-pill] > .orbis-dialog-header {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .orbis-dialog-content[data-action-pill][data-placement][data-state="open"] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
@@ -476,7 +454,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dial
 .orbis-dialog-content[data-action-pill] > .orbis-action-choices,
 body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / -1;
   display: flex;
   flex-flow: row nowrap;
   gap: 6px;
@@ -492,6 +470,18 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
   min-height: 44px;
   padding: 0;
   border-radius: 50%;
+}
+
+body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices > .btn-primary {
+  --tblr-btn-bg: color-mix(in srgb, var(--desktop-accent) 18%, transparent);
+  --tblr-btn-border-color: color-mix(in srgb, var(--desktop-accent) 48%, var(--desktop-line));
+  --tblr-btn-color: var(--desktop-ink);
+  --tblr-btn-hover-bg: color-mix(in srgb, var(--desktop-accent) 29%, transparent);
+  --tblr-btn-hover-color: var(--desktop-ink);
+  --tblr-btn-active-bg: color-mix(in srgb, var(--desktop-accent) 38%, transparent);
+  --tblr-btn-active-color: var(--desktop-ink);
+  --tblr-btn-disabled-bg: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
+  --tblr-btn-disabled-color: var(--desktop-muted);
 }
 
 .orbis-action-pending {
@@ -516,9 +506,6 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
 
 @keyframes orbis-action-pill-enter {
   0% {
-    background-color: var(--orbis-confirm-start-fill, var(--desktop-action, var(--orbis-confirm-fill)));
-    -webkit-backdrop-filter: blur(0px);
-    backdrop-filter: blur(0px);
     border-radius: var(--orbis-confirm-start-radius, 28px);
     transform: var(--orbis-confirm-start, scale(0.82));
   }
@@ -554,7 +541,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
   }
 }
 
-.orbis-dialog-content[data-action-pill][data-reduced="true"][data-state] {
+.orbis-dialog-content[data-confirmation-morph][data-reduced="true"][data-state] {
   animation-duration: 0.01ms;
 }
 .orbis-dialog-content[data-action-pill][data-reduced="true"][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
@@ -565,7 +552,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .orbis-dialog-content[data-action-pill][data-placement][data-state] {
+  .orbis-dialog-content[data-confirmation-morph][data-placement][data-state] {
     animation-duration: 0.01ms;
   }
   .orbis-dialog-content[data-action-pill][data-placement][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices),

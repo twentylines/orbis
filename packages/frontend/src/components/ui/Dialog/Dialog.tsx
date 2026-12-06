@@ -229,7 +229,7 @@ const DialogContent = ({
             ].find(available);
           if (target?.isConnected) {
             event.preventDefault();
-            target.focus();
+            target.focus({ preventScroll: presentation === 'anchored' });
           }
         }}
       >
