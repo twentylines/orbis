@@ -1448,37 +1448,59 @@ services:
             self.assertEqual(conflict["pendingServices"][0]["action"], "review-existing")
             self.assertTrue(fixture.config["AllowFunnel"][host + ":443"])
 
-    def test_enrollment_merges_only_new_native_gateway_services_and_preserves_drained_services(self):
+    def test_enrollment_stages_only_the_owned_mapping_before_a_service_is_defined(self):
         fixture, identity, gateway, host, service, plan = self.app_enrollment_fixture()
         original = copy.deepcopy(fixture.config)
         advertise = Mock()
+        released = Mock()
+
+        def request(path, **options):
+            return ({"AdvertiseServices": []}, None) if path == "/prefs" else fixture.request(path, **options)
+
         with patch.object(TAILSCALE, "protected_gateway", return_value=gateway):
-            self.stage_app_services(fixture, identity, gateway, plan, advertise)
+            TAILSCALE.stage_native_app_services(ROOT, "default", gateway, identity, original, fixture.etag, plan,
+                                                request=request, runtime=Mock(), daemon=Mock(),
+                                                advertise=advertise, released=released)
             expected = TAILSCALE.service_endpoint(host, gateway[0].port)
             self.assertEqual(fixture.config, {**original, "Services": {**original["Services"], service: expected}})
             self.assertEqual(len([1 for path, payload, _ in fixture.calls if path == "/serve-config" and payload]), 1)
-            advertise.assert_called_once_with(service)
+            advertise.assert_not_called()
+            released.assert_not_called()
 
             existing = [{**item, "action": "approve-host"} for item in plan]
             unchanged = copy.deepcopy(fixture.config)
             self.stage_app_services(fixture, identity, gateway, existing, advertise)
             self.assertEqual(fixture.config, unchanged)
-            advertise.assert_called_once_with(service)
-
-            def request(path, **options):
-                return ({"AdvertiseServices": []}, None) if path == "/prefs" else fixture.request(path, **options)
+            advertise.assert_not_called()
 
             action, = TAILSCALE.reported_service_actions(request, identity, existing, gateway[0].port)
             self.assertEqual(action["action"], "advertise-host")
+            guidance = TAILSCALE.tailscale_setup_guidance({
+                "dashboardUrl": "https://" + HOST,
+                "protectedApps": {"state": "current", "nativeNodeTagged": True, "pendingServices": [action]},
+            })
+            self.assertIn("After defining this service in Tailscale Admin", guidance)
+            self.assertIn(f"sudo tailscale serve advertise {service}, then approve this host", guidance)
+            self.assertNotIn("serve drain", guidance)
+
+            fixture.services[service] = {"Name": service, "Addrs": ["100.100.101.30"], "Ports": ["tcp:443"]}
             request = lambda path: ({"AdvertiseServices": [service]}, None) if path == "/prefs" else fixture.request(path)
             action, = TAILSCALE.reported_service_actions(request, identity, existing, gateway[0].port)
             self.assertEqual(action["action"], "approve-host")
+            guidance = TAILSCALE.tailscale_setup_guidance({
+                "dashboardUrl": "https://" + HOST,
+                "protectedApps": {"state": "current", "nativeNodeTagged": True, "pendingServices": [action]},
+            })
+            self.assertIn("absent from both the pending and approved lists", guidance)
+            self.assertIn(f"tailscale serve drain {service}, then sudo tailscale serve advertise {service}", guidance)
+            self.assertEqual(fixture.config, unchanged)
+            advertise.assert_not_called()
 
     def test_enrollment_releases_only_mappings_that_never_started_advertising(self):
         for cause, keep in ((TAILSCALE.NativeAdvertisementNotStarted(), False),
                             (subprocess.TimeoutExpired("tailscale", 2), True)):
             with self.subTest(cause=type(cause).__name__):
-                fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture()
+                fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture(preapproved=True)
                 original = copy.deepcopy(fixture.config)
                 released = Mock()
 
@@ -1499,7 +1521,7 @@ services:
     def test_enrollment_reconciles_lost_reply_and_leaves_concurrent_foreign_config_untouched(self):
         for committed in (True, False):
             with self.subTest(committed=committed):
-                fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture()
+                fixture, identity, gateway, _host, service, plan = self.app_enrollment_fixture(preapproved=True)
                 advertise = Mock()
                 original = copy.deepcopy(fixture.config)
 
@@ -1609,7 +1631,7 @@ services:
         self.assertIs(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
         self.assertIs(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
 
-    def app_enrollment_fixture(self):
+    def app_enrollment_fixture(self, *, preapproved=False):
         fixture = Fixture(private_serve())
         fixture.data["Self"]["Tags"] = ["tag:orbis"]
         fixture.config["AllowFunnel"] = {"foreign.fixture.ts.net:443": True}
@@ -1619,6 +1641,10 @@ services:
         web = {self.router: [(self.urn, self.server)]}
         host = TAILSCALE.native_app_alias(identity, self.urn)
         service = "svc:" + host.partition(".")[0]
+        if preapproved:
+            vip = "100.100.101.30"
+            fixture.services[service] = {"Name": service, "Addrs": [vip], "Ports": ["tcp:443"]}
+            fixture.data["Self"]["CapMap"] = {"service-host": [{service: [vip]}]}
         http = TAILSCALE.desired_tailnet_file(web, self.core_ip, {}, proxy.port, identity=identity)["http"]
         raw = {key: {name + "@file": {**entry, "status": "enabled"} for name, entry in value.items()}
                for key, value in http.items()}

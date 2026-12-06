@@ -3215,8 +3215,12 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
     if not publish(request, identity, config, etag, additions):
         return
     deadline = time.monotonic() + 8
-    attempted = set()
+    # The provider needs a definition before it can register an advertisement.
+    # Keep verified local mappings for the operator to advertise after defining them.
+    retained = {service for service, definition in expected.items() if definition is None}
     for service in additions:
+        if expected[service] is None:
+            continue
         if time.monotonic() >= deadline:
             break
         if registerable_web_services(request, identity, (service,)) != {service: expected[service]}:
@@ -3227,13 +3231,13 @@ def stage_native_app_services(root, context, gateway, identity, config, etag, pl
                 or pending_service_action(current, host, service, proxy.port) != "approve-host"):
             continue
         try:
-            attempted.add(service)
+            retained.add(service)
             advertise(service)
         except NativeAdvertisementNotStarted:
-            attempted.remove(service)
+            retained.remove(service)
         except (OSError, subprocess.SubprocessError):
             continue
-    discard_unstarted_services(request, identity, config, additions, attempted, released)
+    discard_unstarted_services(request, identity, config, additions, retained, released)
 
 
 def reported_service_actions(request, identity, plan, port):
@@ -4861,9 +4865,13 @@ def tailscale_setup_guidance(status):
                             output.append(f"    After defining the service, run sudo tailscale serve --service={service} "
                                           f"--https=443 http://127.0.0.1:{apps['loopbackPort']}")
                         elif action == "approve-host":
-                            output.append("    The host is advertising this mapping. Define the service if needed, then approve this host.")
+                            output.append("    Check for this host in Tailscale Admin and approve it if pending.")
+                            output.append("    If the service was defined after advertising began and this host is absent from both the "
+                                          "pending and approved lists, verify the existing mapping and re-advertise it. "
+                                          f"Run sudo tailscale serve drain {service}, then sudo tailscale serve advertise {service}.")
                         elif action == "advertise-host":
-                            output.append(f"    The local mapping exists. To advertise it, run sudo tailscale serve advertise {service}.")
+                            output.append("    After defining this service in Tailscale Admin, run "
+                                          f"sudo tailscale serve advertise {service}, then approve this host.")
                         else:
                             output.append("    Review the existing service definition or custom Serve configuration before changing it.")
                     output.append("See https://tailscale.com/docs/features/tailscale-services")
