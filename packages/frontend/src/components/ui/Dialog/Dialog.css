@@ -429,6 +429,50 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   grid-template-rows: auto auto;
 }
 
+.orbis-dialog-content[data-painted-confirmation][data-placement][data-state="open"] {
+  animation: none;
+}
+
+.orbis-dialog-content[data-action-pill][data-confirmation-painting][data-placement][data-state="open"]
+  > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
+  animation: none;
+}
+
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting],
+.modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-confirmation-source] {
+  opacity: 0;
+}
+
+.orbis-confirmation-paint {
+  position: fixed;
+  z-index: -1;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-style: solid;
+  pointer-events: none;
+}
+
+.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting][data-state="closed"] {
+  /* Radix keeps the portal mounted while the painted surface returns to the opener. */
+  transform: none;
+  animation: orbis-confirmation-retain var(--orbis-confirmation-return-time, 360ms) linear both;
+}
+
+@keyframes orbis-confirmation-retain {
+  from,
+  to {
+    outline-offset: 0;
+  }
+}
+
 .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body),
 body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body) {
   grid-column: 1;

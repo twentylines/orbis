@@ -37,7 +37,7 @@ export function useAppUpdateReview(urn: string, enabled = true) {
   };
 }
 
-export function useAppUpdateRequest(urn: string, onAccepted: (urn: string) => void) {
+export function useAppUpdateRequest(urn: string, onAccepted: (urn: string) => void | Promise<void>) {
   const client = useQueryClient();
   const { t } = useTranslation();
   return useMutation({
@@ -45,9 +45,9 @@ export function useAppUpdateRequest(urn: string, onAccepted: (urn: string) => vo
     mutationKey: [...appUpdateMutationKey, urn],
     meta: { invalidates: false },
     onError: (error: TranslatableError) => toast.error(t(error.message, error.intlParams)),
-    onSuccess: (_receipt, variables) => {
+    onSuccess: async (_receipt, variables) => {
       const affectsApp = appMutationInvalidation(variables.path.urn, true);
-      onAccepted(variables.path.urn);
+      await onAccepted(variables.path.urn);
       return client.invalidateQueries({ predicate: ({ queryKey }) => affectsApp(queryKey) });
     },
   });

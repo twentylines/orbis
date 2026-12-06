@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { DialogContent } from './Dialog';
 import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
+import { animateConfirmationSurface } from './confirmation-morph';
 
 export function AnchoredDialogContent({
   anchor,
@@ -23,7 +24,8 @@ export function AnchoredDialogContent({
   useLayoutEffect(() => {
     if (!panel) return;
 
-    const opener = anchor.current;
+    const item = menuItem?.current;
+    const opener = expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
     // Radix coordinates dismissal and focus with the existing dialog stack.
     // Manual Popover enhances stacking without introducing a second dismissal path.
     if (typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
@@ -37,6 +39,7 @@ export function AnchoredDialogContent({
 
     let frame: number | undefined;
     let originMeasured = false;
+    let paint: ReturnType<typeof animateConfirmationSurface>;
     function updatePosition() {
       if (!panel || !opener?.isConnected || !opener.getClientRects().length) return;
       const viewport = window.visualViewport;
@@ -49,18 +52,18 @@ export function AnchoredDialogContent({
       const windowBounds = opener.closest('.desktop-window-content')?.getBoundingClientRect();
       if (windowBounds) {
         bounds.left = Math.max(bounds.left, windowBounds.left);
-        bounds.top = Math.max(bounds.top, windowBounds.top);
+        if (!expand) bounds.top = Math.max(bounds.top, windowBounds.top);
         bounds.right = Math.min(bounds.right, windowBounds.right);
         bounds.bottom = Math.min(bounds.bottom, windowBounds.bottom);
       }
       const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
       const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
-      if (bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
+      if (!expand && bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
       if (dock?.height) bounds.bottom = Math.min(bounds.bottom, dock.top);
 
       const rect = opener.getBoundingClientRect();
       const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * (props.size === 'md' ? 32 : 22);
-      const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16));
+      const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16), Math.max(0, (viewport?.width ?? window.innerWidth) - 32));
       if (width <= 0 || bounds.bottom - bounds.top < 32 || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
         panel.removeAttribute('data-placement');
         panel.style.removeProperty('left');
@@ -71,34 +74,35 @@ export function AnchoredDialogContent({
       }
 
       panel.style.width = `${width}px`;
-      const origin = expand ? (point ?? { x: rect.width / 2, y: rect.height }) : undefined;
+      const origin = expand ? { x: rect.width / 2, y: rect.height } : undefined;
       const position = placeAnchoredConfirmation(
         rect,
         { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
         bounds,
-        action ? origin : undefined,
-        expand && !action,
+        point,
+        expand,
       );
       panel.style.left = `${position.left}px`;
       panel.style.top = `${position.top}px`;
       panel.style.maxHeight = `${position.maxHeight}px`;
       panel.dataset.placement = position.side;
+      paint?.sync();
       if (!origin || originMeasured || !rect.width || !rect.height) return;
       const pivotX = Math.min(width, Math.max(0, rect.left + origin.x - position.left));
       const pivotY = position.side === 'top' ? panel.offsetHeight : 0;
       const scaleX = rect.width / width;
       const scaleY = rect.height / Math.max(1, panel.offsetHeight);
-      const fromButton = !point || (point.x >= 0 && point.x <= rect.width && point.y >= 0 && point.y <= rect.height);
-      const startX = rect.left + (fromButton ? 0 : origin.x - rect.width / 2);
-      const startY = rect.top + (fromButton ? 0 : origin.y - rect.height / 2);
-      const x = startX - position.left - pivotX * (1 - scaleX);
-      const y = startY - position.top - pivotY * (1 - scaleY);
+      const x = rect.left - position.left - pivotX * (1 - scaleX);
+      const y = rect.top - position.top - pivotY * (1 - scaleY);
       const buttonStyle = getComputedStyle(opener);
       const radius = Math.min(Number.parseFloat(buttonStyle.borderTopLeftRadius) || 0, rect.height / 2, rect.width / 2);
       panel.style.setProperty('--orbis-confirm-origin', `${pivotX}px`);
       panel.style.setProperty('--orbis-confirm-start', `translate3d(${x}px, ${y}px, 0) scale(${scaleX}, ${scaleY})`);
       panel.style.setProperty('--orbis-confirm-start-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
       originMeasured = true;
+      if (!panel.matches('[data-reduced="true"]') && document.documentElement.dataset.orbisEffects !== 'low') {
+        paint = animateConfirmationSurface(panel, opener);
+      }
     }
 
     function schedulePosition() {
@@ -119,6 +123,7 @@ export function AnchoredDialogContent({
     window.visualViewport?.addEventListener('resize', schedulePosition);
     window.visualViewport?.addEventListener('scroll', schedulePosition);
     return () => {
+      paint?.dispose();
       observer?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedulePosition);
@@ -126,7 +131,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [action, anchor, expand, panel, point, props.size]);
+  }, [anchor, expand, menuItem, panel, point, props.size]);
 
   return (
     <DialogContent
@@ -135,6 +140,7 @@ export function AnchoredDialogContent({
       presentation="anchored"
       data-action-pill={action || undefined}
       data-confirmation-morph={expand || undefined}
+      data-painted-confirmation={expand || undefined}
       hideClose={action || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}

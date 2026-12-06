@@ -1,19 +1,8 @@
-import { LayoutGroup, motion } from 'framer-motion';
-import { useReducedMotion } from '@/desktop/motion-preferences';
-import { sectionMotionTiming } from '@/desktop/section-motion-geometry';
-import { useWindowVisible } from '@/desktop/window-visibility';
+import { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import type { AppInfoSimple } from '@/types/app.types';
 import { StoreTile } from '../components/store-tile/store-tile';
 
-export function storeCataloguePositionMotion(reduced: boolean, visible: boolean) {
-  return {
-    layout: 'position' as const,
-    transition: {
-      duration: reduced || !visible ? 0 : sectionMotionTiming.content / 1000,
-      ease: [0.32, 0.08, 0.24, 1] as const,
-    },
-  };
-}
+const CatalogueTile = memo(StoreTile);
 
 export function StoreCatalogue({
   apps,
@@ -34,12 +23,17 @@ export function StoreCatalogue({
   onInstall?: (app: AppInfoSimple) => void;
   lastElementRef: (node: HTMLDivElement) => void;
 }) {
-  const reduced = Boolean(useReducedMotion());
-  const visible = useWindowVisible();
-  const layoutMotion = { ...storeCataloguePositionMotion(reduced || inactive, visible), ...(inactive ? { layout: false as const } : {}) };
+  const install = useRef(onInstall);
+  useLayoutEffect(() => {
+    install.current = onInstall;
+  }, [onInstall]);
+  const requestInstall = useCallback((app: AppInfoSimple) => install.current?.(app), []);
+
+  // Appending pages doesn't move the existing rows. Let native grid place them
+  // without measuring every card during the user's scroll gesture.
   const tiles = apps.map((app, index) => (
-    <motion.div key={app.urn} {...layoutMotion} ref={index === apps.length - 1 ? lastElementRef : null} className="orbis-store-grid-item">
-      <StoreTile
+    <div key={app.urn} ref={index === apps.length - 1 ? lastElementRef : null} className="orbis-store-grid-item">
+      <CatalogueTile
         app={app}
         isLoading={false}
         catalogueRow
@@ -48,16 +42,14 @@ export function StoreCatalogue({
         quickInstall={canInstall && !installedApps?.has(app.urn) && !pendingApps?.has(app.urn)}
         installLoading={installLoadingUrn === app.urn}
         installDisabled={Boolean(installLoadingUrn)}
-        onInstall={onInstall}
+        onInstall={onInstall ? requestInstall : undefined}
       />
-    </motion.div>
+    </div>
   ));
 
   return (
-    <LayoutGroup id="store-catalogue">
-      <div className="orbis-store-grid" inert={inactive || undefined}>
-        {tiles}
-      </div>
-    </LayoutGroup>
+    <div className="orbis-store-grid" inert={inactive || undefined}>
+      {tiles}
+    </div>
   );
 }

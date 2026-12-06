@@ -1,5 +1,6 @@
 import type { GetInstalledAppsResponse } from '@/api-client/types.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
+import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { taskProgressLabel } from '@/desktop/task-progress';
 import { taskIsActive } from '@/desktop/tasks';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
@@ -58,8 +59,11 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
           aria-label={status ? `${info.name}: ${status}` : `Update ${info.name}`}
           aria-disabled={busy || undefined}
           aria-haspopup="dialog"
-          onClick={() => {
-            if (!busy) setReviewOpen(true);
+          aria-expanded={reviewOpen}
+          onClick={(event) => {
+            if (busy) return;
+            captureConfirmationOpener(event.currentTarget);
+            setReviewOpen(true);
           }}
         >
           {status ? (status === 'Queued for update' ? 'Queued' : 'Updating') : 'Update'}

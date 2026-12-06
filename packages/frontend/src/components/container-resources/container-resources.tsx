@@ -121,7 +121,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
             {compact ? 'Usage' : 'Container health and usage'}
           </h2>
         </div>
-        <SelectionGroup as="fieldset" className="container-resources-sort">
+        <fieldset className="container-resources-sort">
           <legend className="visually-hidden">Sort containers by</legend>
           <span className="container-resources-sort-label" aria-hidden="true">
             Sort by
@@ -132,7 +132,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
           <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => setSort('memoryBytes')}>
             Memory
           </button>
-        </SelectionGroup>
+        </fieldset>
       </div>
       {compact ? null : (
         <SelectionGroup as="fieldset" className="container-health-overview">

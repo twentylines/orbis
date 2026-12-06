@@ -1108,7 +1108,7 @@ class ProtectedAppRouteTests(unittest.TestCase):
         login = "https://" + HOST + ":8443"
         for location, status, expected in (
                 (None, 200, "application"),
-                ("http://192.168.0.10:8080/login", 302, "redirect-outside-private-origin"),
+                ("http://10.23.4.56:8080/login", 302, "redirect-outside-private-origin"),
                 ("//app.example.com/auth", 307, "redirect-outside-private-origin"),
                 (f"http://{self.alias}/auth", 308, "redirect-outside-private-origin"),
                 ("/ui/", 302, False)):
@@ -1495,6 +1495,31 @@ services:
             self.assertIn(f"tailscale serve drain {service}, then sudo tailscale serve advertise {service}", guidance)
             self.assertEqual(fixture.config, unchanged)
             advertise.assert_not_called()
+
+    def test_held_web_mapping_requires_review_for_an_incompatible_service_definition(self):
+        fixture, identity, gateway, host, service, plan = self.app_enrollment_fixture()
+        port = gateway[0].port
+        fixture.config["Services"][service] = TAILSCALE.service_endpoint(host, port)
+        original = copy.deepcopy(fixture.config)
+
+        for ports in (["tcp:444"], ["tcp:443", "tcp:444"]):
+            fixture.services[service] = {"Name": service, "Addrs": ["100.100.101.30"], "Ports": ports}
+            for advertised in ([], [service]):
+                with self.subTest(ports=ports, advertised=bool(advertised)):
+                    def request(path):
+                        return ({"AdvertiseServices": advertised}, None) if path == "/prefs" else fixture.request(path)
+
+                    action, = TAILSCALE.reported_service_actions(request, identity, plan, port)
+                    self.assertEqual(action["action"], "review-existing")
+                    guidance = TAILSCALE.tailscale_setup_guidance({
+                        "dashboardUrl": "https://" + HOST,
+                        "protectedApps": {"state": "current", "nativeNodeTagged": True, "pendingServices": [action]},
+                    })
+                    self.assertIn("Review the existing service definition", guidance)
+                    self.assertNotIn("approve this host", guidance)
+                    self.assertNotIn("tailscale serve", guidance)
+                    self.assertEqual(fixture.config, original)
+                    self.assertTrue(all(payload is None for _, payload, _ in fixture.calls))
 
     def test_enrollment_releases_only_mappings_that_never_started_advertising(self):
         for cause, keep in ((TAILSCALE.NativeAdvertisementNotStarted(), False),

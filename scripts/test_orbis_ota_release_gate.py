@@ -1096,6 +1096,75 @@ class UpgradeReleaseGateTest(unittest.TestCase):
                     self.assertEqual(gh.call_args.args,
                         ("release", "edit", "v0.9.3", "--repo", gate.REPO, "--draft=false", "--prerelease=false", "--latest=true"))
 
+    def test_legacy_stable_finalization_uses_only_the_exact_already_public_installer(self):
+        publication = gate.LEGACY_STABLE_INSTALLER_SOURCE
+        discovery = gate.LEGACY_STABLE_INSTALLER_DISCOVERY_RUN
+        target = gate.LEGACY_STABLE_INSTALLER_TARGET
+        qualified = seal(gate.SAME_RUNTIME, env=dict(ENV, DRAFT_TARGET_TAG=target["tag"]))
+        runs = dict.fromkeys(gate.STABLE_STOCK_REQUIRED, 700)
+        reader = Mock()
+        reader.PLAN.POLICY = gate.load_script("orbis-release-check").PLAN.POLICY
+        for name, commit, identity, public_run in (
+            ("exact", publication, target, discovery),
+            ("other-source", SOURCE, target, discovery),
+            ("other-version", publication, {**target, "tag": "v0.9.12"}, discovery),
+            ("nightly", publication, {**target, "tag": "v0.9.14-beta.1"}, discovery),
+            ("other-image", publication, {**target, "digest": "sha256:" + "1" * 64}, discovery),
+            ("other-publisher", publication, {**target, "publisher": 1}, discovery),
+            ("other-asset", publication, {**target, "assets": {**target["assets"], "install-orbis.py":
+                                                               "sha256:" + "2" * 64}}, discovery),
+            ("other-discovery", publication, target, discovery + 1),
+            ("first-phase", publication, target, None),
+        ):
+            pair = {**qualified, "commit": commit, "target": identity,
+                    "bridge": {**qualified["bridge"], "tag": "v0.9.11"}}
+            with (
+                self.subTest(name=name),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict(gate.os.environ, {"GITHUB_SHA": SOURCE, "GITHUB_REPOSITORY": gate.REPO,
+                                             "GITHUB_REF": "refs/heads/main"}),
+                patch.object(gate, "run", return_value=SOURCE.encode()),
+                patch.object(gate, "gh", side_effect=[json.dumps({"object": {"sha": SOURCE}}),
+                                                      json.dumps({"tag_name": identity["tag"]})]) as gh,
+                patch.object(gate, "load_script", return_value=reader),
+                patch.object(gate, "chosen_pair", return_value=pair) as choose,
+                patch.object(gate, "release", side_effect=(False, False)) as release,
+            ):
+                directory = Path(tmp)
+                approval = directory / "approval.json"
+                gate.promote(runs, public_run, directory / "output", directory, approval)
+                choose.assert_called_once_with(runs, public_run, directory)
+                self.assertEqual(release.call_args.args[:4], (
+                    identity, commit, "4.12.0", None if public_run is None else False,
+                ))
+                self.assertEqual(release.call_args.kwargs, {"require_attestation": name != "exact"})
+                self.assertTrue(all(call.args[0] == "api" for call in gh.call_args_list))
+                if name == "exact":
+                    self.assertEqual(json.loads(approval.read_bytes()), {
+                        "schema": "orbis.installer-qualified-approval.v1", "tag": target["tag"],
+                        "commit": publication, "digest": target["digest"],
+                    })
+
+    def test_legacy_stable_discovery_requires_the_exact_case_source_and_attempt(self):
+        public_run = gate.LEGACY_STABLE_INSTALLER_DISCOVERY_RUN
+        commit = gate.LEGACY_STABLE_INSTALLER_SOURCE
+        receipt = seal(gate.SAME_RUNTIME_PUBLIC, env=dict(ENV, DRAFT_TARGET_TAG="v0.9.13"))
+        for case, source, attempt in ((gate.SAME_RUNTIME, commit, 1), (gate.SAME_RUNTIME_PUBLIC, SOURCE, 1),
+                                      (gate.SAME_RUNTIME_PUBLIC, commit, 2), (gate.SAME_RUNTIME_PUBLIC, commit, 1)):
+            with (
+                self.subTest(case=case, source=source, attempt=attempt),
+                patch.object(gate, "workflow", return_value={"head_sha": source, "run_attempt": attempt}) as workflow,
+                patch.object(gate, "receipt_artifact", return_value=receipt) as fetch,
+            ):
+                if (case, source, attempt) == (gate.SAME_RUNTIME_PUBLIC, commit, 1):
+                    self.assertEqual(gate.download_receipt(public_run, case, Path(".")), receipt)
+                    fetch.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(gate.Refused, "original public Stable installer discovery"):
+                        gate.download_receipt(public_run, case, Path("."))
+                    fetch.assert_not_called()
+                workflow.assert_called_once_with(public_run, gate.REHEARSAL_WORKFLOW)
+
     def test_existing_internal_drafts_cannot_advance_public_beta_promotion(self):
         releases = [[
             {"tag_name": "v0.9.14-beta.4", "draft": True, "prerelease": True},

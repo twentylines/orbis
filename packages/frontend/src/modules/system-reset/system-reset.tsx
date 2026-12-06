@@ -1,7 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { StartupSurface } from '@/components/startup/startup-surface';
 import { beginResetStartup } from '@/components/startup/reset-startup';
@@ -31,7 +33,17 @@ export function ResetAccountChoices({ value, onChange }: { value: ResetAccounts 
     </fieldset>
   );
 }
-export function SystemResetWizard({ open, onClose, recovery = false }: { open: boolean; onClose: () => void; recovery?: boolean }) {
+export function SystemResetWizard({
+  open,
+  onClose,
+  recovery = false,
+  anchor,
+}: {
+  open: boolean;
+  onClose: () => void;
+  recovery?: boolean;
+  anchor?: RefObject<HTMLButtonElement | null>;
+}) {
   const [step, setStep] = useState(0);
   const [accounts, setAccounts] = useState<ResetAccounts | null>(null);
   const [confirmation, setConfirmation] = useState('');
@@ -43,6 +55,8 @@ export function SystemResetWizard({ open, onClose, recovery = false }: { open: b
   const formId = useId();
   const wasOpen = useRef(false);
   const form = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousStep = useRef(0);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     if (open && !wasOpen.current) {
@@ -54,6 +68,18 @@ export function SystemResetWizard({ open, onClose, recovery = false }: { open: b
     }
     wasOpen.current = open;
   }, [open]);
+  useLayoutEffect(() => {
+    if (!open) {
+      previousStep.current = 0;
+      return;
+    }
+    if (step === previousStep.current) return;
+    previousStep.current = step;
+    if (!anchor || !heading.current) return;
+    const panel = heading.current.closest<HTMLElement>('[role="dialog"]');
+    if (panel) panel.scrollTop = 0;
+    heading.current.focus({ preventScroll: true });
+  }, [anchor, open, step]);
   useEffect(() => {
     if (!open || step !== 2) return;
     let active = true;
@@ -161,156 +187,182 @@ export function SystemResetWizard({ open, onClose, recovery = false }: { open: b
         }}
       />
     );
+  const content = (
+    <>
+      <DialogHeader>
+        <DialogTitle ref={heading} tabIndex={-1}>
+          {step === 2 ? (recovery ? 'Recover reset' : 'Reset Orbis?') : 'Reset Orbis'}
+        </DialogTitle>
+      </DialogHeader>
+      <DialogDescription className="system-reset-intro">
+        {step === 0
+          ? 'Return Orbis to setup. Installed applications and their data are always kept.'
+          : step === 1
+            ? 'Choose what happens to your Orbis sign-in accounts.'
+            : 'This permanently erases Orbis preferences and saved links.'}
+      </DialogDescription>
+      <div className="system-reset-body">
+        {step === 0 ? (
+          <>
+            <p>Appearance, workspace, setup progress, update preferences and settings-sync consent will be cleared.</p>
+            <p>App settings, storage, network access, installed software and server pairing trust stay in place so your applications keep working.</p>
+            {recovery ? (
+              <InlineFeedback variant="warning">
+                An interrupted reset needs confirmation. Choose the same account option as the original reset.
+              </InlineFeedback>
+            ) : null}
+          </>
+        ) : step === 1 ? (
+          <ResetAccountChoices value={accounts} onChange={setAccounts} />
+        ) : (
+          <>
+            <InlineFeedback variant="danger">
+              {accounts === 'remove'
+                ? 'Remove all Orbis accounts, passwords, passkeys and two-factor settings.'
+                : 'Accounts and sign-in security are kept.'}{' '}
+              Apps and their data are kept.
+            </InlineFeedback>
+            <form
+              id={formId}
+              ref={form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void reset();
+              }}
+              className="system-reset-form"
+            >
+              <Input
+                name="reset-confirmation"
+                label="Type RESET ORBIS to confirm"
+                autoComplete="off"
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+                error={confirmation && !validResetConfirmation(confirmation) ? 'Enter RESET ORBIS to enable Reset.' : undefined}
+                disabled={busy}
+              />
+              {proofMethod === 'checking' ? <output>Checking sign-in options…</output> : null}
+              {proofMethod === 'password' ? (
+                <Input
+                  name="password"
+                  label="Current account password"
+                  type="password"
+                  autoComplete="current-password"
+                  maxLength={1024}
+                  disabled={busy}
+                />
+              ) : null}
+              <Input
+                name="totpCode"
+                label="Authentication code if enabled"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                disabled={busy}
+              />
+            </form>
+          </>
+        )}
+        {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+      </div>
+      <DialogFooter className="system-reset-actions">
+        <Button
+          type="button"
+          variant="outline"
+          data-confirmation-cancel
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            if (step) {
+              setStep(step - 1);
+              setConfirmation('');
+            } else onClose();
+          }}
+        >
+          {step ? 'Back' : 'Cancel'}
+        </Button>
+        {step < 2 ? (
+          <Button
+            type="button"
+            disabled={step === 1 && !accounts}
+            onClick={() => {
+              if (step === 1) setProofMethod('checking');
+              setStep(step + 1);
+              setError(null);
+            }}
+          >
+            Next
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            form={formId}
+            intent="danger"
+            disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation)}
+            aria-busy={busy}
+          >
+            Reset
+          </Button>
+        )}
+      </DialogFooter>
+    </>
+  );
+  const contentProps = { className: 'system-reset-dialog', closeDisabled: busy } as const;
   return (
     <Dialog
+      modal={!anchor}
       open={open}
       onOpenChange={(next) => {
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent
-        size="sm"
-        className="system-reset-dialog"
-        presentation="confirmation"
-        closeDisabled={busy}
-        onEscapeKeyDown={(event) => {
-          if (busy) event.preventDefault();
-        }}
-        onInteractOutside={(event) => {
-          if (busy) event.preventDefault();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{step === 2 ? (recovery ? 'Recover reset' : 'Reset Orbis?') : 'Reset Orbis'}</DialogTitle>
-        </DialogHeader>
-        <DialogDescription className="system-reset-intro">
-          {step === 0
-            ? 'Return Orbis to setup. Installed applications and their data are always kept.'
-            : step === 1
-              ? 'Choose what happens to your Orbis sign-in accounts.'
-              : 'This permanently erases Orbis preferences and saved links.'}
-        </DialogDescription>
-        <div className="system-reset-body">
-          {step === 0 ? (
-            <>
-              <p>Appearance, workspace, setup progress, update preferences and settings-sync consent will be cleared.</p>
-              <p>
-                App settings, storage, network access, installed software and server pairing trust stay in place so your applications keep working.
-              </p>
-              {recovery ? (
-                <InlineFeedback variant="warning">
-                  An interrupted reset needs confirmation. Choose the same account option as the original reset.
-                </InlineFeedback>
-              ) : null}
-            </>
-          ) : step === 1 ? (
-            <ResetAccountChoices value={accounts} onChange={setAccounts} />
-          ) : (
-            <>
-              <InlineFeedback variant="danger">
-                {accounts === 'remove'
-                  ? 'Remove all Orbis accounts, passwords, passkeys and two-factor settings.'
-                  : 'Accounts and sign-in security are kept.'}{' '}
-                Apps and their data are kept.
-              </InlineFeedback>
-              <form
-                id={formId}
-                ref={form}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void reset();
-                }}
-                className="system-reset-form"
-              >
-                <Input
-                  name="reset-confirmation"
-                  label="Type RESET ORBIS to confirm"
-                  autoComplete="off"
-                  value={confirmation}
-                  onChange={(event) => setConfirmation(event.target.value)}
-                  error={confirmation && !validResetConfirmation(confirmation) ? 'Enter RESET ORBIS to enable Reset.' : undefined}
-                  disabled={busy}
-                />
-                {proofMethod === 'checking' ? <output>Checking sign-in options…</output> : null}
-                {proofMethod === 'password' ? (
-                  <Input
-                    name="password"
-                    label="Current account password"
-                    type="password"
-                    autoComplete="current-password"
-                    maxLength={1024}
-                    disabled={busy}
-                  />
-                ) : null}
-                <Input
-                  name="totpCode"
-                  label="Authentication code if enabled"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  disabled={busy}
-                />
-              </form>
-            </>
-          )}
-          {error ? <InlineFeedback>{error}</InlineFeedback> : null}
-        </div>
-        <DialogFooter className="system-reset-actions">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setError(null);
-              if (step) {
-                setStep(step - 1);
-                setConfirmation('');
-              } else onClose();
-            }}
-          >
-            {step ? 'Back' : 'Cancel'}
-          </Button>
-          {step < 2 ? (
-            <Button
-              type="button"
-              disabled={step === 1 && !accounts}
-              onClick={() => {
-                if (step === 1) setProofMethod('checking');
-                setStep(step + 1);
-                setError(null);
-              }}
-            >
-              Next
-            </Button>
-          ) : (
-            <Button
-              type="submit"
-              form={formId}
-              intent="danger"
-              disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation)}
-              aria-busy={busy}
-            >
-              Reset
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
+      {anchor ? (
+        <AnchoredDialogContent anchor={anchor} size="md" type="danger" expand {...contentProps}>
+          {content}
+        </AnchoredDialogContent>
+      ) : (
+        <DialogContent
+          size="sm"
+          presentation="confirmation"
+          {...contentProps}
+          onEscapeKeyDown={(event) => {
+            if (busy) event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            if (busy) event.preventDefault();
+          }}
+        >
+          {content}
+        </DialogContent>
+      )}
     </Dialog>
   );
 }
 export function SystemResetPanel() {
   const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   return (
     <section id="setting-system-reset" className="system-reset-panel settings-group">
       <div>
         <h3>Reset Orbis</h3>
         <p>Return to setup while keeping installed applications and their data.</p>
       </div>
-      <Button type="button" intent="danger" data-setting-review="reset-orbis" onClick={() => setOpen(true)}>
+      <Button
+        ref={anchor}
+        type="button"
+        intent="danger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        tabIndex={open ? -1 : undefined}
+        data-setting-review="reset-orbis"
+        onClick={(event) => {
+          captureConfirmationOpener(event.currentTarget);
+          setOpen(true);
+        }}
+      >
         Reset
       </Button>
-      <SystemResetWizard open={open} onClose={() => setOpen(false)} />
+      <SystemResetWizard anchor={anchor} open={open} onClose={() => setOpen(false)} />
     </section>
   );
 }

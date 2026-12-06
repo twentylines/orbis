@@ -3258,10 +3258,12 @@ def reported_service_actions(request, identity, plan, port):
         service = item["service"]
         host = service.removeprefix("svc:") + "." + suffix
         action = pending_service_action(config, host, service, port)
-        if action == "approve-host" and service not in (advertised or []):
-            action = "advertise-host"
-        elif action == "define-and-register" and isinstance(defined, dict) and service in defined:
+        definition_visible = isinstance(defined, dict) and service in defined
+        if definition_visible and (action == "define-and-register" or (
+                action == "approve-host" and not service_website(defined[service], service, only_https=True))):
             action = "review-existing"
+        elif action == "approve-host" and service not in (advertised or []):
+            action = "advertise-host"
         updated.append({**item, "action": action})
     return updated
 
@@ -4854,10 +4856,11 @@ def tailscale_setup_guidance(status):
                     output.append(f"Private local gateway configured for {count} managed web apps.")
                 pending = pending_web
                 if pending:
-                    output.append("Open Tailscale Admin → Services and define each listed HTTPS service on TCP 443. "
-                                  "Grant access only to the intended tailnet members and approve this host for each service.")
-                    if apps.get("nativeNodeTagged") is not True:
-                        output.append("Assign this Tailscale device a service-hosting tag allowed by your tailnet policy first.")
+                    if any(item["action"] != "review-existing" for item in pending):
+                        output.append("For services below that need setup, use Tailscale Admin → Services to check or define HTTPS on TCP 443. "
+                                      "Grant access only to the intended tailnet members and approve this host when it appears as pending.")
+                        if apps.get("nativeNodeTagged") is not True:
+                            output.append("Assign this Tailscale device a service-hosting tag allowed by your tailnet policy first.")
                     for item in pending:
                         app, service, action = item["app"], item["service"], item["action"]
                         output.append(f"  {app} ({service})")

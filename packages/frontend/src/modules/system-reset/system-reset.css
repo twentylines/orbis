@@ -23,13 +23,25 @@
   flex: 0 0 auto;
   min-width: 7rem;
 }
+.system-reset-panel > button[aria-expanded="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-painting]) {
+  background-color: Canvas;
+}
+@supports (color: rgb(from black r g b / 1)) {
+  body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-painting]) {
+    background-color: rgb(from var(--desktop-menu-surface, Canvas) r g b / 1);
+  }
+}
 .system-reset-intro {
   margin: 0;
-  padding: 20px 24px 0;
+  padding: 20px var(--orbis-dialog-gutter, 24px) 0;
   line-height: 1.6;
 }
 .system-reset-body {
-  padding: 20px 24px;
+  padding: 20px var(--orbis-dialog-gutter, 24px);
   display: grid;
   gap: 20px;
   min-width: 0;
@@ -88,7 +100,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  padding: 0 24px 24px;
+  padding: 0 var(--orbis-dialog-gutter, 24px) var(--orbis-dialog-gutter, 24px);
+}
+.system-reset-dialog[data-presentation="anchored"] .system-reset-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
 }
 .system-reset-actions:has(> :nth-child(3)) {
   grid-template-columns: repeat(3, minmax(0, 1fr));

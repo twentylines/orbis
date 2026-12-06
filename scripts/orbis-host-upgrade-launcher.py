@@ -802,7 +802,7 @@ def observe_worker_exit(service, job):
         return
     bootstrap = ReconciliationBootstrap(service.state_dir, operation, reference, allow_unclaimed=True)
     if bootstrap.original_claim is not None and bootstrap.verify_files() == interrupted:
-        abort_before_execution(service, interrupted, bootstrap)
+        abort_before_execution(service, interrupted, bootstrap, retry_lock_contention=True)
 
 
 
@@ -1124,7 +1124,7 @@ def before_component_stage(directory_path):
         return not os.listdir(descriptor)
 
 
-def abort_before_execution(service, job, bootstrap):
+def abort_before_execution(service, job, bootstrap, *, retry_lock_contention=False):
     """Settle an accepted operation that lost dispatch before any component effect."""
     operator()
     require(not service.credentials_only and job['state'] == 'interrupted')
@@ -1165,11 +1165,29 @@ def abort_before_execution(service, job, bootstrap):
             snapshot, service.state_dir / 'helper-maintenance.json')))
         return quiescence['bootId']
 
+    deadline = time.monotonic() + 5 if retry_lock_contention else None
     with ExitStack() as resources:
-        if bootstrap:
-            resources.enter_context(worker_lock(bootstrap))
-        resources.enter_context(service.lock)
-        resources.enter_context(service.HOST.host_lock(service.root))
+        while True:
+            try:
+                with ExitStack() as locks:
+                    if bootstrap:
+                        locks.enter_context(worker_lock(bootstrap))
+                    locks.enter_context(service.lock)
+                    locks.enter_context(service.HOST.host_lock(service.root))
+                    resources.enter_context(locks.pop_all())
+            except (BlockingIOError, ValueError) as error:
+                # The single Status observer already recorded interruption.
+                # Release partial locks before retrying contention, then run
+                # every authority check against the same job under fresh locks.
+                if deadline is None or not (isinstance(error, BlockingIOError) or
+                                            isinstance(error.__cause__, BlockingIOError)):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.1, remaining))
+            else:
+                break
         current_boot = verify()
         overlay = service.core_overlays()
         record = overlay.read(operation)

@@ -1,11 +1,11 @@
 import { uninstallAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { Switch } from '@/components/ui/Switch';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
-import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import { useState, type RefObject } from 'react';
 import toast from 'react-hot-toast';
@@ -13,12 +13,13 @@ import { useTranslation } from 'react-i18next';
 
 interface IProps {
   anchor: RefObject<HTMLElement | null>;
+  menuItem: RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
+export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IProps) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
@@ -41,20 +42,21 @@ export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
 
   return (
     <Dialog
+      modal={false}
       open={isOpen}
       onOpenChange={(open) => {
         if (!open) closeDialog();
       }}
     >
-      <DialogContent presentation="confirmation" restoreFocusTo={anchor} type="danger" size="sm">
+      <AnchoredDialogContent expand anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
-        <DialogDescription className="text-center py-4">
-          <IconAlertTriangle className="icon mb-2 text-danger icon-lg" />
-          <h3>{t('APP_UNINSTALL_FORM_WARNING')}</h3>
-          <span className="text-muted">{t('APP_UNINSTALL_FORM_SUBTITLE')}</span>
-          <div className="justify-content-center d-flex pt-3">
+        <DialogDescription>
+          <p className="mb-3">
+            {t('APP_UNINSTALL_FORM_SUBTITLE')} {t('APP_UNINSTALL_FORM_WARNING')}
+          </p>
+          <div>
             <Switch
               className="text-start"
               checked={shouldRemoveBackups}
@@ -71,7 +73,7 @@ export const UninstallDialog = ({ anchor, info, isOpen, onClose }: IProps) => {
             {t('APP_UNINSTALL_FORM_SUBMIT')}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </AnchoredDialogContent>
     </Dialog>
   );
 };

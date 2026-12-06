@@ -9,6 +9,7 @@ import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { containerTelemetryKey } from '@/desktop/containers';
 import './docker-apps.css';
@@ -113,6 +114,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   const selectedApps = (inventory.data?.apps ?? []).filter((app) => checkedApps.has(app.id) && app.removable && !pendingUninstalls.has(app.id));
   const openReview = (apps: DockerApp[], opener: HTMLButtonElement, anchored = false) => {
     reviewOpener.current = opener;
+    if (anchored) captureConfirmationOpener(opener);
     completedAppIds.current = new Set();
     setAnchoredReview(anchored);
     setReviewTargets(apps);

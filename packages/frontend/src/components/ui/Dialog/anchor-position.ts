@@ -15,7 +15,7 @@ export function placeAnchoredConfirmation(
   content: { width: number; height: number },
   boundary: AnchorRect,
   pointer?: ConfirmationPoint,
-  preferMoreSpace = false,
+  expandFromButton = false,
 ) {
   const inset = 8;
   const left = boundary.left + inset;
@@ -23,13 +23,25 @@ export function placeAnchoredConfirmation(
   const right = Math.max(left, boundary.right - inset);
   const bottom = Math.max(top, boundary.bottom - inset);
   const width = Math.min(Math.max(0, content.width), right - left);
+  if (expandFromButton) {
+    const buttonBottom = Math.min(boundary.bottom, anchor.bottom);
+    const maxHeight = Math.max(0, buttonBottom - top);
+    const centered = (anchor.left + anchor.right - width) / 2;
+    return {
+      left: Math.max(left, Math.min(centered, right - width)),
+      top: buttonBottom - Math.min(content.height, maxHeight),
+      width,
+      maxHeight,
+      side: 'top' as const,
+    };
+  }
   const pointerX = pointer && Math.min(right, Math.max(left, anchor.left + pointer.x));
   const pointerY = pointer && Math.min(bottom, Math.max(top, anchor.top + pointer.y));
   const anchorBottom = pointerY ?? anchor.bottom;
   const anchorTop = pointerY ?? anchor.top;
   const below = Math.max(0, bottom - anchorBottom - inset);
   const above = Math.max(0, anchorTop - inset - top);
-  const side = (!preferMoreSpace && below >= content.height) || below >= above ? 'bottom' : 'top';
+  const side = below >= content.height || below >= above ? 'bottom' : 'top';
   const space = side === 'bottom' ? below : above;
   const maxHeight = space >= Math.min(140, bottom - top) ? space : bottom - top;
   const height = Math.min(content.height, maxHeight);

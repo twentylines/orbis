@@ -13,3 +13,23 @@
   gap: 0.4rem;
   justify-items: start;
 }
+
+.orbis-dialog-content.app-update-action-review .orbis-dialog-header {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.orbis-dialog-content.app-update-action-review .modal-title {
+  overflow-wrap: anywhere;
+}
+
+.orbis-dialog-content.app-update-action-review > .app-update-action-versions {
+  padding-bottom: 12px;
+}
+
+.orbis-dialog-content.app-update-action-review > .modal-footer {
+  gap: 8px;
+}
+
+.orbis-dialog-content.app-update-action-review > .modal-footer > .btn {
+  flex: 1 1 0;
+}

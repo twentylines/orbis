@@ -181,7 +181,7 @@ test('live dialog text does not interrupt resizing and later size changes still 
   }
 });
 
-test('an expanded review keeps its side as the inspection details arrive', () => {
+test('an expanded review grows upward from the button bottom as inspection details arrive', () => {
   const button = { left: 220, top: 500, right: 340, bottom: 544 };
   const viewport = { left: 0, top: 64, right: 1440, bottom: 800 };
   const checking = { width: 448, height: 180 };
@@ -191,6 +191,12 @@ test('an expanded review keeps its side as the inspection details arrive', () =>
   for (const content of [checking, ready]) {
     const placed = placeAnchoredConfirmation(button, content, viewport, undefined, true);
     expect(placed.side).toBe('top');
-    expect(placed.top + Math.min(content.height, placed.maxHeight)).toBe(button.top - 8);
+    expect(placed.top + Math.min(content.height, placed.maxHeight)).toBe(button.bottom);
+    expect(placed.left + placed.width / 2).toBe((button.left + button.right) / 2);
   }
+  const nearTop = { left: 6, top: 70, right: 112, bottom: 114 };
+  const cramped = placeAnchoredConfirmation(nearTop, ready, viewport, undefined, true);
+  expect(cramped.top).toBe(viewport.top + 8);
+  expect(cramped.top + cramped.maxHeight).toBe(nearTop.bottom);
+  expect(cramped.left).toBe(viewport.left + 8);
 });

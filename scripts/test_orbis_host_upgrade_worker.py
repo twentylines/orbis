@@ -555,7 +555,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'interrupted')
         self.assertEqual(self.effects, [])
 
-    def test_status_settles_a_claimed_pre_install_failure_using_original_publication(self):
+    def claimed_pre_install_failure(self):
         L.launch_worker(self.service, self.job)
         frame = {'requestSha256': self.job['worker']['requestSha256'], **self.frame,
                  'unitSha256': L.sha(S.unit_body(self.state, self.operation))}
@@ -565,6 +565,9 @@ class WorkerTests(unittest.TestCase):
             'schema': 'orbis.host-upgrade-execution.v1', **frame}))
         (self.operation_dir / 'component-journal').mkdir(mode=0o700)
         self.observer.side_effect = ValueError('unit no longer has a live process')
+
+    def test_status_settles_a_claimed_pre_install_failure_using_original_publication(self):
+        self.claimed_pre_install_failure()
         L.observe_worker_exit(self.service, self.job)
         settled = SERVICE.read_private(self.service.job_file)
         self.assertEqual(settled['state'], 'failed')
@@ -572,6 +575,60 @@ class WorkerTests(unittest.TestCase):
         self.assertIn('The original release is intact.', settled['message'])
         self.overlay.verify_pre_effect_source.assert_called_once()
         self.service.core_operation_maintenance.assert_called_once()
+        self.assertEqual(self.effects, [])
+
+    def test_single_status_resumes_interrupted_abort_after_transient_host_lock_contention(self):
+        self.claimed_pre_install_failure()
+        intent = self.operation_dir / 'execution-intent.json'
+        original_intent = intent.read_bytes()
+        untouched = []
+
+        def host_lock(_root):
+            untouched.append(SERVICE.read_private(self.service.job_file))
+            if len(untouched) == 1:
+                raise ValueError('another Orbis host operation is in progress') from BlockingIOError()
+            return nullcontext()
+
+        with mock.patch.object(self.service.HOST, 'host_lock', side_effect=host_lock):
+            L.observe_worker_exit(self.service, self.job)
+
+        self.assertEqual(len(untouched), 2)
+        self.assertEqual(untouched[0], untouched[1])
+        self.assertEqual(untouched[0]['state'], 'interrupted')
+        settled = SERVICE.read_private(self.service.job_file)
+        self.assertEqual(settled['state'], 'failed')
+        self.assertTrue(settled['preEffectAborted'])
+        for key in ('id', 'worker', 'current', 'target', 'snapshot'):
+            self.assertEqual(settled[key], self.job[key])
+        self.assertEqual(intent.read_bytes(), original_intent)
+        self.overlay.verify_pre_effect_source.assert_called_once()
+        self.service.core_operation_maintenance.assert_called_once()
+        self.assertEqual(self.command.call_count, 2)
+        self.assertEqual(self.effects, [])
+
+    def test_interrupted_abort_rechecks_component_effects_after_transient_lock_contention(self):
+        self.claimed_pre_install_failure()
+        stage = self.operation_dir / 'component-journal' / '00-staged.json'
+        attempts = []
+
+        def host_lock(_root):
+            attempts.append(SERVICE.read_private(self.service.job_file))
+            if len(attempts) == 1:
+                L.write_exclusive(stage, b'{}')
+                raise ValueError('another Orbis host operation is in progress') from BlockingIOError()
+            return nullcontext()
+
+        with mock.patch.object(self.service.HOST, 'host_lock', side_effect=host_lock):
+            with self.assertRaises(L.UpgradeSourceError):
+                L.observe_worker_exit(self.service, self.job)
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(SERVICE.read_private(self.service.job_file), attempts[0])
+        self.assertEqual(attempts[0]['state'], 'interrupted')
+        self.assertEqual(stage.read_bytes(), b'{}')
+        self.overlay.verify_pre_effect_source.assert_not_called()
+        self.service.core_operation_maintenance.assert_not_called()
+        self.assertEqual(self.command.call_count, 2)
         self.assertEqual(self.effects, [])
 
     def test_status_preserves_claimed_worker_with_recorded_component_stage(self):

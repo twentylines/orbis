@@ -126,9 +126,6 @@
   max-height: calc(100dvh - 32px);
   overflow: hidden;
 }
-.docker-app-card-actions [data-docker-app-id][aria-expanded="true"] {
-  opacity: 0;
-}
 .modal-content.orbis-dialog-content.docker-app-removal[data-presentation="anchored"] {
   --orbis-dialog-gutter: clamp(16px, 4vw, 24px);
   border-radius: 24px;

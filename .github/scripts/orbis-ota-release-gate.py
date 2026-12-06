@@ -39,6 +39,21 @@ STOCK_MODES = {
 STOCK_REQUIRED = set(STOCK_MODES) | {case + "-arm64" for case in STOCK_MODES}
 STABLE_STOCK_REQUIRED = STABLE_REQUIRED | STOCK_REQUIRED
 STABLE_CASE_SETS = (STABLE_REQUIRED, STABLE_STOCK_REQUIRED)
+# Stable 0.9.13 and its public discovery were verified before Core publisher
+# attestations. This is a one-release installer catch-up for a public target.
+LEGACY_STABLE_INSTALLER_SOURCE = "ef584121caf955d8efc83e6053bf9579c2bcb269"
+LEGACY_STABLE_INSTALLER_DISCOVERY_RUN = 46539117952
+LEGACY_STABLE_INSTALLER_TARGET = {
+    "tag": "v0.9.13",
+    "publisher": 46532154243,
+    "digest": "sha256:b811b7084ae99626f7fd540526de72e4c0329fd03245e65e4022bce1216c64d0",
+    "assets": {
+        "qualified-release-manifest.json": "sha256:7d7c3b7295b39b7f69033137cf17296a801e3dfa4279bec4d6f402b67590a76b",
+        "install-orbis.py": "sha256:f5f5adc31eab5d4999685171897b82ecb0c62330098c25f1a99735244f8702f9",
+        "orbis-installer-manifest.json": "sha256:91c38d3efee1027c3c5c2d6b7044a3a459fc41ba751da7bc2c9feeb75525bc42",
+        "orbis-installer.tar.gz": "sha256:f8a9c01f3d88aa5c38faa2bbf1ce59dfacc70686dc60f1ec95cdb58ffe822eda",
+    },
+}
 # Stock migration was introduced after 0.9.4. Later Stable releases
 # must keep proving that path without maintaining an allowlist of tags.
 STOCK_MIGRATION_MINIMUM = (0, 9, 5)
@@ -361,7 +376,11 @@ def receipt_artifact(run_id, state, work, *, allow_staged=False):
 
 def download_receipt(run_id, case, work):
     state = workflow(run_id, REHEARSAL_WORKFLOW)
-    # Promotion still verifies the Git tag, hosted release assets and their attestation.
+    if run_id == LEGACY_STABLE_INSTALLER_DISCOVERY_RUN:
+        need(case == SAME_RUNTIME_PUBLIC and state["head_sha"] == LEGACY_STABLE_INSTALLER_SOURCE
+             and state["run_attempt"] == 1,
+             "The original public Stable installer discovery could not be verified.")
+    # Promotion still verifies the Git tag and hosted release assets.
     return validate_receipt(receipt_artifact(run_id, state, work, allow_staged=case in SAME_RUNTIME_REQUIRED), case)
 
 
@@ -579,8 +598,14 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     else:
         bridge_draft = release(bridge, commit, "4.10.1", True if first_phase else None, directory / "bridge",
                                reader, require_attestation=True)
+    policy = reader.PLAN.POLICY
+    legacy_installer_finalization = (
+        installer_approval is not None and public_run == LEGACY_STABLE_INSTALLER_DISCOVERY_RUN
+        and case_runs.keys() == STABLE_STOCK_REQUIRED and commit == LEGACY_STABLE_INSTALLER_SOURCE
+        and target == LEGACY_STABLE_INSTALLER_TARGET and not policy.require_signature(target["tag"], policy.version_order)
+    )
     target_draft = release(target, commit, "4.12.0", None if first_phase else False, directory / "target",
-                           reader, require_attestation=True)
+                           reader, require_attestation=not legacy_installer_finalization)
     need(reader.PLAN.POLICY.version_order(bridge["tag"], target["tag"]) == -1, "The bridge must precede the target.")
     need(json.loads(gh("api", f"repos/{REPO}/git/ref/heads/main"))["object"]["sha"] == current,
          "Main changed while the OTA qualifications were being checked.")
