@@ -593,19 +593,6 @@
   outline-offset: -3px;
   border-radius: 6px;
 }
-.app-window-keyboard-help {
-  position: absolute;
-  bottom: 16px;
-  left: 16px;
-  right: 16px;
-  width: fit-content;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--desktop-chrome);
-  color: var(--desktop-chrome-ink);
-  font-size: 0.8125rem;
-  pointer-events: none;
-}
 .orbis-app-launcher[data-gesturing] .app-window-frame {
   pointer-events: none;
 }

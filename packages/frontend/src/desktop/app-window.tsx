@@ -423,7 +423,8 @@ export function AppWindow({
         }}
       >
         <span id={helpId} className="visually-hidden">
-          Drag the title bar to move or snap. Resize from any edge or corner. Apps that block embedding need a new tab.
+          Drag the title bar to move or snap. Resize from any edge or corner. In keyboard move or resize mode, use the arrow keys, Enter to save, and
+          Escape to cancel. Apps that block embedding need a new tab.
         </span>
         <div
           role="toolbar"
@@ -647,7 +648,6 @@ export function AppWindow({
             </section>
           ) : null}
         </div>
-        {geometry.gestureKind ? <output className="app-window-keyboard-help">Arrow keys adjust · Enter saves · Escape cancels</output> : null}
         {mode === 'floating'
           ? edges.map((edge) => (
               <button

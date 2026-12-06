@@ -373,13 +373,15 @@ export function DockGlass({ collapsed = false, reduced = false }: { collapsed?: 
       }
       if (activity?.getClientRects().length) {
         const rail = read(activity);
-        const covered = Math.max(0, rail.right - main.left);
+        const visibleRight = Math.min(rail.right, main.left);
+        const covered = rail.right - visibleRight;
         activity.style.clipPath = covered > 0.01 ? `inset(0 ${covered}px 0 0)` : '';
         const shapes: Box[] = [];
         for (const trigger of activity.querySelectorAll('.desktop-activity-trigger')) {
           const box = read(trigger);
           box.left = Math.max(box.left, rail.left);
-          box.right = Math.min(box.right, rail.right);
+          // The retained rail can travel behind the navigation during collapse.
+          box.right = Math.min(box.right, visibleRight);
           box.top = Math.max(box.top, rail.top);
           box.bottom = Math.min(box.bottom, rail.bottom);
           box.width = Math.max(0, box.right - box.left);
