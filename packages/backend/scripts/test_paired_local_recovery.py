@@ -214,19 +214,21 @@ class PairedStoreTests(unittest.TestCase):
         self.runtime.build.assert_not_called()
         self.runtime.run.assert_not_called()
 
-    def test_only_paired_storage_preparation_failure_requests_extended_diagnostics(self):
+    def test_only_storage_preparation_failure_requests_extended_diagnostics(self):
         request = '21f8769a-677c-491c-898a-1a503dcd2b00'
         self.runtime.Refused = Refused
         self.runtime.PORT = 80
         self.runtime.http = Mock(side_effect=[
             ({'slug': store.STORE, 'url': store.STORE_URL, 'enabled': True}, {}),
             ({'requestId': request}, {}),
-        ] * 3)
+        ] * 4)
         self.runtime.dashboard_session_headers = Mock(return_value={})
         retained = (self.current, self.prior)
-        for phase, message, expected in (('preparing', 'storage-witness', retained),
-                                         ('pulling_images', 'storage-witness', None),
-                                         ('preparing', 'other', None)):
+        for supplied, phase, message, expected, direct in (
+                (retained, 'preparing', 'storage-witness', retained, False),
+                (None, 'preparing', 'storage-witness', None, True),
+                (None, 'pulling_images', 'storage-witness', None, False),
+                (None, 'preparing', 'other', None, False)):
             failure = Refused('original-install-refused', cliAppAction='install', cliAppTaskPhase=phase)
             response = Mock(status=200)
             response.getheader.return_value = 'text/event-stream'
@@ -237,9 +239,29 @@ class PairedStoreTests(unittest.TestCase):
                   self.assertRaises(Refused) as raised):
                 connection.return_value.getresponse.return_value = response
                 store.seed_and_update(self.runtime, 'operator', 'worktree', 'bare', (1, 2), 'image', 'image', 'token',
-                                      retained=retained)
-            readback.assert_called_once_with(self.runtime, request, store.URN, expected)
+                                      retained=supplied)
+            readback.assert_called_once_with(self.runtime, request, store.URN, expected, direct_witness=direct)
             self.assertIs(raised.exception, failure)
+
+
+    def test_direct_engine_snapshot_distinguishes_list_inspect_race_without_ids(self):
+        controller = 'a' * 64
+        transient = 'b' * 64
+        active = {'id': controller, 'mounts': [], 'project': 'runtipi'}
+        runtime = SimpleNamespace(require=require, Refused=Refused, DOCKER=['docker'])
+        runtime.run = Mock(side_effect=['\n'.join((controller, transient)), json.dumps(active), controller])
+        proof = store.direct_storage_inventory(runtime, controller, store.URN, Path('/fixture/app-data/owned'))
+        self.assertEqual(proof, {'listedCount': 2, 'listedContainerMissingAtInspect': True,
+                                 'containerSetUnchanged': False, 'activeControllerPresent': True,
+                                 'unownedProjectContainer': False})
+        foreign = {'id': transient, 'mounts': [{'Type': 'bind', 'RW': True, 'Source': '/fixture/app-data'}],
+                   'project': store.URN.replace(':', '_')}
+        listed = '\n'.join((controller, transient))
+        runtime.run = Mock(side_effect=[listed, '\n'.join(map(json.dumps, (active, foreign))), listed])
+        proof = store.direct_storage_inventory(runtime, controller, store.URN, Path('/fixture/app-data/owned'))
+        self.assertEqual(proof, {'listedCount': 2, 'listedContainerMissingAtInspect': False,
+                                 'containerSetUnchanged': True, 'activeControllerPresent': True,
+                                 'unownedProjectContainer': True, 'otherWritableBindOverlapsExpectedAppPath': True})
 
 
 def cookie(name, value=''):

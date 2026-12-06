@@ -157,7 +157,7 @@ const fs = require('node:fs');
 const { createHash, randomBytes } = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
-const [request, directory, appUrn, hostSource, pairedIdentity] = process.argv.slice(1);
+const [request, directory, appUrn, hostSource, preJournalIdentity] = process.argv.slice(1);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const phases = new Set(['staged', 'target-ready', 'switching', 'prepared', 'activation-attempted',
@@ -260,7 +260,7 @@ function hostSocketIdentity() {
       !socket.isSocket() || socket.uid !== uid || socket.nlink !== 1n || socket.mode & 0o077n) return null;
   return [parent, socket].map(stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.ctimeNs].join(':')).join('/');
 }
-async function readStorageWitness(journal, expected, originRetention = false) {
+async function readStorageWitness(journal, expected, originRetention = false, comparison) {
   const result = {checked: false};
   const local = '/app-data/' + appUrn.split(':').reverse().join('/');
   const nonce = randomBytes(32).toString('hex');
@@ -313,6 +313,8 @@ async function readStorageWitness(journal, expected, originRetention = false) {
     result.metadataBound = observed.schema === schema && observed.appUrn === appUrn && observed.nonce === nonce &&
       hash(schema + '\n' + canonical(observed)) === bindingSha256;
     if (!result.metadataBound) return result;
+    const {nonce: _nonce, ...stable} = observed;
+    comparison?.push(canonical(stable));
     if (expected) {
       const current = observed.controller;
       result.activeControllerMatches = current?.id === expected.active.id && current?.imageId === expected.active.imageId &&
@@ -322,7 +324,7 @@ async function readStorageWitness(journal, expected, originRetention = false) {
       const retained = observed.retainedOriginControllers;
       if (Array.isArray(retained) && retained.length <= 32) {
         result.retainedCount = retained.length;
-        result.exactRetainedPriorMatches = canonical(retained) === canonical([expected.prior]);
+        if (expected.prior) result.exactRetainedPriorMatches = canonical(retained) === canonical([expected.prior]);
       }
     }
     result.hostPathMatches = observed.hostPath === path.dirname(hostSource);
@@ -365,7 +367,7 @@ try {
   try {
     bytes = readPrivate(guardFile, 64 * 1024);
   } catch (error) {
-    if (pairedIdentity && error.code === 'ENOENT') guardMissing = !fs.lstatSync(guardFile, {throwIfNoEntry: false});
+    if (preJournalIdentity && error.code === 'ENOENT') guardMissing = !fs.lstatSync(guardFile, {throwIfNoEntry: false});
     throw error;
   }
   const guard = JSON.parse(bytes);
@@ -400,11 +402,16 @@ try {
 } catch (error) {
   const result = {readback: error.code === 'ENOENT' ? 'absent' : 'unverified'};
   if (guardMissing) {
-    const expected = JSON.parse(pairedIdentity);
+    const expected = JSON.parse(preJournalIdentity);
+    const comparison = [];
     result.preJournalStorageWitness = {
       legacy: await readStorageWitness(null, expected),
-      originV1: await readStorageWitness(null, expected, true),
+      originV1: await readStorageWitness(null, expected, true, comparison),
     };
+    if (!expected.prior) {
+      result.preJournalStorageWitness.repeatedOriginV1 = await readStorageWitness(null, expected, true, comparison);
+      if (comparison.length === 2) result.preJournalStorageWitness.originV1BindingUnchanged = comparison[0] === comparison[1];
+    }
   }
   process.stdout.write(JSON.stringify(result));
 }
@@ -517,7 +524,41 @@ def task_evidence(runtime, row, action):
             'cliAppTaskPhase': phase if isinstance(phase, str) and phase in TASK_PHASES else None, **details}
 
 
-def app_stage_readback(runtime, request, urn, retained=None):
+def direct_storage_inventory(runtime, controller, urn, app_path):
+    # This is a bounded snapshot after the failure, never a storage admission decision.
+    result = {}
+
+    def listed():
+        values = runtime.run(runtime.DOCKER + ['ps', '-aq', '--no-trunc'], timeout=5).splitlines()
+        runtime.require(0 < len(values) <= 32 and len(set(values)) == len(values)
+                        and all(re.fullmatch(r'[a-f0-9]{64}', item) for item in values), 'diagnostic-engine-list-refused')
+        return set(values)
+
+    try:
+        initial = listed()
+        fields = ('{"id":{{json .Id}},"mounts":{{json .Mounts}},'
+                  '"project":{{json (index .Config.Labels "com.docker.compose.project")}}}')
+        lines = runtime.run(runtime.DOCKER + ['inspect', '--type=container', '--format', fields, *sorted(initial)],
+                            allowed=(0, 1), timeout=8).splitlines()
+        observed = {row['id']: row for row in map(json.loads, lines)}
+        runtime.require(len(observed) == len(lines) and observed.keys() <= initial, 'diagnostic-engine-inspect-refused')
+        result.update(listedCount=len(initial), listedContainerMissingAtInspect=observed.keys() != initial,
+                      containerSetUnchanged=listed() == initial, activeControllerPresent=controller in observed,
+                      unownedProjectContainer=any(row['project'] == urn.replace(':', '_') for row in observed.values()))
+        if observed.keys() == initial:
+            runtime.require(all(type(row['mounts']) is list and len(row['mounts']) <= 256 for row in observed.values()),
+                            'diagnostic-engine-mounts-refused')
+            other_mounts = [Path(mount['Source']) for identifier, row in observed.items() if identifier != controller
+                            for mount in row['mounts'] if mount.get('Type') == 'bind' and mount.get('RW') is True]
+            result['otherWritableBindOverlapsExpectedAppPath'] = any(
+                not mount.is_absolute() or mount == app_path or mount in app_path.parents or app_path in mount.parents
+                for mount in other_mounts)
+    except (runtime.Refused, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        result['readbackUnavailable'] = True
+    return result
+
+
+def app_stage_readback(runtime, request, urn, retained=None, *, direct_witness=False):
     app, store = urn.split(':', 1)
     source = runtime.ROOT / 'app-data' / store / app / 'data'
     try:
@@ -531,13 +572,25 @@ def app_stage_readback(runtime, request, urn, retained=None):
 
             arguments.append(json.dumps({'active': identity(current),
                 'prior': {**identity(prior), 'finishedAt': prior['finishedAt']}}))
+        elif direct_witness:
+            fields = ('{"id":{{json .Id}},"imageId":{{json .Image}},"startedAt":{{json .State.StartedAt}},'
+                      '"running":{{json .State.Running}}}')
+            active = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--type=container', '--format', fields, container], timeout=5))
+            runtime.require(type(active) is dict and active.pop('running', None) is True and re.fullmatch(r'[a-f0-9]{64}', active['id'])
+                            and re.fullmatch(r'sha256:[a-f0-9]{64}', active['imageId'])
+                            and 0 < len(active['startedAt']) <= 128, 'diagnostic-active-controller-refused')
+            container = active['id']
+            arguments.append(json.dumps({'active': active}))
         output = runtime.run(runtime.DOCKER + ['exec', container, 'node', '-e', STAGE_READBACK, request,
-            '/data/state/time-machine/image-pins', urn, str(source), *arguments], timeout=50 if retained else 12)
+            '/data/state/time-machine/image-pins', urn, str(source), *arguments],
+            timeout=65 if direct_witness else 50 if retained else 12)
         evidence = json.loads(output)
-    except (runtime.Refused, OSError, ValueError):
+    except (runtime.Refused, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         evidence = {'readback': 'unavailable'}
     binding = evidence.pop('binding', None)
     try:
+        if direct_witness and 'preJournalStorageWitness' in evidence:
+            evidence['postFailureEngineInventory'] = direct_storage_inventory(runtime, container, urn, source.parent)
         if retained and 'preJournalStorageWitness' in evidence:
             app_path = source.parent
             expected_bind = {'Type': 'bind', 'Source': str(app_path.parent.parent), 'Destination': '/app-data', 'RW': True}
@@ -722,7 +775,8 @@ def seed_and_update(runtime, cookie, worktree, bare, revisions, source_image, ta
                 diagnose = (error.evidence.get('cliAppTaskPhase') == 'preparing'
                             and error.evidence['cliInstallFailureClass'] == 'storage-witness')
                 error.evidence['cliInstallStage'] = app_stage_readback(
-                    runtime, installed['requestId'], URN, retained if diagnose else None)
+                    runtime, installed['requestId'], URN, retained if diagnose else None,
+                    direct_witness=diagnose and retained is None)
             raise
     original = deployment(runtime, cookie, URN, 1, 1, source_image, token)
     return update_deployment(runtime, cookie, URN, worktree, bare, revisions[1], source_image, target_image, token, original)
