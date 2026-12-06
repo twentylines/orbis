@@ -191,12 +191,20 @@ def parse_simulation(text,installed,requested,allow_replacement=False,recovery=F
             name,old,new=found.groups()
             if old and (name not in ENGINE_PACKAGES|DEPENDENCIES|(LEGACY_PACKAGES if recovery else set()) or installed.get(name)!=old):raise PrerequisiteError('Docker setup would upgrade unrelated host packages.')
             if not old and name in installed:raise PrerequisiteError('Installed package state changed during Docker review.')
-            if name in requested and requested[name]!=new:raise PrerequisiteError('Docker package versions changed during review.')
+            expected = requested.get(name)
+            if expected is not None and expected != new:
+                raise PrerequisiteError('Docker package versions changed during review.')
             selected[name]={'old':old,'version':new}
         if line.startswith('Conf '):
             found=re.fullmatch(r'Conf ([a-z0-9][a-z0-9+.-]*)(?::(?:arm64|amd64))? \(([^\s()]+) [^\n]+\)',line)
             if not found or selected.get(found[1],{}).get('version')!=found[2]:raise PrerequisiteError('Docker setup would configure an unrelated package.')
-    if not selected or len(selected)>64 or any(name not in selected and installed.get(name)!=version for name,version in requested.items()):raise PrerequisiteError('Required Docker packages were not confirmed by APT.')
+    missing = any(
+        name not in selected and (name in removed or name not in installed
+                                  or (version is not None and installed[name] != version))
+        for name, version in requested.items()
+    )
+    if not selected or len(selected) > 64 or missing:
+        raise PrerequisiteError('Required Docker packages were not confirmed by APT.')
     return {'selected':selected,'removed':removed}
 
 
@@ -432,7 +440,7 @@ def simulate(directory,installed,requested,allow_replacement):
     targets=[name+('='+version if version else '') for name,version in sorted(requested.items())]
     flags=['--no-install-recommends']+([] if allow_replacement else ['--no-remove'])
     output=run([*apt_command(directory),'--simulate','install',*flags,*targets])
-    return parse_simulation(output,installed,{key:value for key,value in requested.items() if value},allow_replacement)
+    return parse_simulation(output, installed, requested, allow_replacement)
 
 
 def acquire_archives(directory,review):

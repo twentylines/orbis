@@ -1,10 +1,6 @@
 # Install Orbis
 
-Run this in your server's terminal:
-
-```sh
-curl -fsSL https://twentylines.github.io/orbis/install | sudo python3
-```
+Use the [one-command installer](README.md#install) on a fresh supported Linux host. It prepares missing curl, CA certificates and Python from your distribution’s package sources, then opens the guided installer. The signed Orbis setup handles Docker Engine, containerd, Compose and required host tools. Images are selected as linux/arm64 on a 64-bit Raspberry Pi and linux/amd64 on x86-64.
 
 After successful setup, the installer prints the address to open in your browser. Standard HTTP port 80 is omitted; a custom dashboard port is included. The initial LAN address is for setup and password sign-in. Passkeys require a configured, trusted HTTPS hostname.
 
@@ -60,7 +56,7 @@ Temporarily map the recovery hostname to `127.0.0.1` on the browser device. The 
 
 ## Raspberry Pi and Linux prerequisites
 
-Use **64-bit Raspberry Pi OS or Ubuntu** on ARM64 hardware. A 64-bit kernel with a 32-bit userland is unsupported, as are older 32-bit Pi models. Python 3.10 or newer and a running systemd host are required; Debian Bookworm provides Python 3.11.
+Use **64-bit Raspberry Pi OS or Ubuntu** on ARM64 hardware. A 64-bit kernel with a 32-bit userland is unsupported, as are older 32-bit Pi models. The installer requires a running systemd host. The one-command bootstrap installs Python 3.10 or newer when needed.
 
 On **64-bit Raspberry Pi OS based on Debian 12/13, Debian 12/13, and Ubuntu 22.04/24.04**, the installer prepares missing required Docker Engine, Compose, iproute2 and rsync tools through signed official repositories. A compatible healthy Docker Engine (API 1.44 or newer) and Compose plugin are retained. Other Docker contexts and unsupported systems need their own reviewed setup; see Docker’s official [Debian and Raspberry Pi OS instructions](https://docs.docker.com/engine/install/debian/) or [Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/).
 

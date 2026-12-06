@@ -8,13 +8,62 @@ Orbis is currently in beta.
 
 ## Install
 
-Run on your Linux Docker host with Python 3.10 or newer:
+Paste this command into a supported 64-bit Linux host, including Raspberry Pi OS.
 
 ```sh
-curl -fsSL https://twentylines.github.io/orbis/install | sudo python3
+(
+  if [ "$(id -u)" -eq 0 ]; then
+    set -- sh
+  elif command -v sudo >/dev/null 2>&1; then
+    set -- sudo sh
+  else
+    printf '%s\n' 'Run the Orbis installer from a root shell.' >&2
+    exit 1
+  fi
+  "$@" <<'ORBIS_INSTALL'
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+if [ "$(uname -s)" != Linux ] || ! command -v dpkg >/dev/null || ! command -v apt-get >/dev/null; then
+  printf '%s\n' 'Use the bare-host installer on a supported Debian or Ubuntu system.' >&2
+  exit 1
+fi
+case "$(uname -m):$(dpkg --print-architecture)" in
+  x86_64:amd64|amd64:amd64|aarch64:arm64|arm64:arm64) ;;
+  *) printf '%s\n' 'Orbis requires 64-bit AMD64 or ARM64 Linux. On a Raspberry Pi, use a 64-bit OS.' >&2; exit 1 ;;
+esac
+. /etc/os-release
+case "$(printf '%s:%s:%s' "${ID-}" "${VERSION_ID-}" "${VERSION_CODENAME-}")" in
+  debian:12:bookworm|debian:13:trixie|ubuntu:22.04:jammy|ubuntu:24.04:noble) ;;
+  *) printf '%s\n' 'Use Debian 12/13, Ubuntu 22.04/24.04 or 64-bit Raspberry Pi OS based on Debian 12/13.' >&2; exit 1 ;;
+esac
+if [ ! -d /run/systemd/system ]; then
+  printf '%s\n' 'Start this installation on a Linux host running systemd.' >&2
+  exit 1
+fi
+
+set --
+command -v curl >/dev/null 2>&1 || set -- "$@" curl
+[ -s /etc/ssl/certs/ca-certificates.crt ] || set -- "$@" ca-certificates
+python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 10))' 2>/dev/null || set -- "$@" python3
+if [ "$#" -gt 0 ]; then
+  apt-get update
+  apt-get install -y --no-remove --no-install-recommends "$@"
+fi
+
+installer=$(mktemp)
+trap 'rm -f "$installer"' 0
+trap 'exit 1' HUP INT TERM
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$installer" \
+  https://twentylines.github.io/orbis/install
+unset DOCKER_DEFAULT_PLATFORM
+python3 "$installer"
+ORBIS_INSTALL
+)
 ```
 
-This fetches the newest published release, including betas. See [installation requirements and replacement choices](INSTALLATION.md).
+The command installs missing download tools and Python, then opens the guided installer. Orbis sets up Docker from signed packages when required and uses the image for the host architecture. See [installation requirements and replacement choices](INSTALLATION.md).
 
 ## Documentation
 

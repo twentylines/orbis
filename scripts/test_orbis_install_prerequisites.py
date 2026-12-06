@@ -292,6 +292,33 @@ class PolicyTests(unittest.TestCase):
     def test_simulation_accepts_only_reviewed_new_packages_and_exact_versions(self):
         review=P.parse_simulation('Inst docker-ce (5:29.9.2 Docker:stable [arm64])\nConf docker-ce (5:29.9.2 Docker:stable [arm64])',{}, {'docker-ce':'5:29.9.2'})
         self.assertEqual(review['selected']['docker-ce'],{'old':None,'version':'5:29.9.2'})
+    def test_simulation_records_selected_required_tool_versions_without_relaxing_docker_pin(self):
+        requested = {'docker-ce': '5:29.9.2', 'iproute2': None, 'rsync': None, 'ca-certificates': None}
+        output = ('Inst docker-ce (5:29.9.2 Docker:stable [arm64])\n'
+                  'Inst iproute2 (6.1.0 Ubuntu:noble [arm64])\n'
+                  'Inst rsync (3.2.7 Ubuntu:noble [arm64])\n'
+                  'Inst ca-certificates (20240203 Ubuntu:noble [all])')
+        with mock.patch.object(P, 'run', return_value=output) as apt:
+            review = P.simulate(Path('/protected/cache'), {}, requested, False)
+        self.assertEqual({name: item['version'] for name, item in review['selected'].items()},
+                         {'docker-ce': '5:29.9.2', 'iproute2': '6.1.0',
+                          'rsync': '3.2.7', 'ca-certificates': '20240203'})
+        self.assertEqual(apt.call_args.args[0][-4:],
+                         ['ca-certificates', 'docker-ce=5:29.9.2', 'iproute2', 'rsync'])
+        with mock.patch.object(P, 'run', return_value=output.replace('5:29.9.2', '5:29.9.3')), \
+                self.assertRaisesRegex(P.PrerequisiteError, 'versions changed'):
+            P.simulate(Path('/protected/cache'), {}, requested, False)
+
+    def test_simulation_rejects_unpinned_requirement_missing_from_plan_and_host(self):
+        output = 'Inst docker-ce (5:29.9.2 Docker:stable [arm64])'
+        for tool in ('iproute2', 'rsync', 'ca-certificates'):
+            requested = {'docker-ce': '5:29.9.2', tool: None}
+            with self.subTest(tool=tool), mock.patch.object(P, 'run', return_value=output):
+                with self.assertRaisesRegex(P.PrerequisiteError, 'not confirmed by APT'):
+                    P.simulate(Path('/protected/cache'), {}, requested, False)
+                review = P.simulate(Path('/protected/cache'), {tool: '1.2.3'}, requested, False)
+                self.assertEqual(set(review['selected']), {'docker-ce'})
+
     def test_solver_selected_library_upgrade_is_recorded_with_exact_previous_version(self):
         review=P.parse_simulation('Inst docker-ce (5:29.9.2 Docker:stable [arm64])\nInst libseccomp2 [2.5.0] (2.6.0 Ubuntu:noble [arm64])',{'libseccomp2':'2.5.0'},{'docker-ce':'5:29.9.2'})
         self.assertEqual(review['selected']['libseccomp2'],{'old':'2.5.0','version':'2.6.0'})
