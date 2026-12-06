@@ -21,5 +21,3 @@ export function createCloudMaskLoader(createImage: () => MaskImage, source: stri
 }
 
 export const loadCloudMask = createCloudMaskLoader(() => new Image(), '/assets/depth-cloud-mask-2f997bef.webp');
-
-if (typeof Image !== 'undefined') void loadCloudMask();
