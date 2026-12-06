@@ -139,6 +139,15 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       !operationBoot.operation &&
       sessionTransition !== 'logging-out' &&
       sessionTransition !== 'preparing-orbis';
+    const ordinaryLogin =
+      authTarget &&
+      !desktopTarget &&
+      window.location.pathname === '/login' &&
+      !sessionTransition &&
+      !firstSetup &&
+      !themeHandoff.active &&
+      !operationBoot.operation;
+    const wallpapersOptional = ordinaryHome || ordinaryLogin;
     const tileEntrance = ordinaryHome && !reduced;
     if (
       morph &&
@@ -186,12 +195,12 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       else reveal();
     };
     const targets = [surface.current, desktopTarget, authTarget].filter((target): target is HTMLElement => Boolean(target));
-    let wallpapersReady = ordinaryHome;
+    let wallpapersReady = wallpapersOptional;
     let workspaceReady = false;
     const finishWhenReady = () => {
       if (wallpapersReady && workspaceReady) finishLoading();
     };
-    const stopWaiting = ordinaryHome
+    const stopWaiting = wallpapersOptional
       ? undefined
       : waitForStartupWallpapers(targets, () => {
           wallpapersReady = true;
