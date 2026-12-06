@@ -38,6 +38,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify interrupted Docker network rollback
+        timeout-minutes: 4
+        run: python3 -I -B scripts/check_orbis_core_network_rollback.py
+
       - name: Install dependencies
         uses: "./.github/actions/install-dependencies"
 
