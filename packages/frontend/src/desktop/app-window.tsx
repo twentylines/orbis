@@ -412,7 +412,7 @@ export function AppWindow({
         onPointerDownCapture={onFocus}
         onFocusCapture={onFocus}
         onKeyDown={(event) => {
-          if (isComposingInput(event.nativeEvent)) return;
+          if (event.defaultPrevented || isComposingInput(event.nativeEvent)) return;
           geometry.keyboard(event);
           if (event.defaultPrevented || event.key !== 'Escape' || !active) return;
           if ((event.target as Element).closest('[role="menu"],[role="listbox"],.react-tooltip')) return;
