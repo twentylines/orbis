@@ -11,7 +11,12 @@ const source = new Bun.Transpiler({ loader: 'ts' }).transformSync(
 
 function fixture({ startup = true, reduced = false, lowEffects = false, startupStyle = false } = {}) {
   const events = new Map<string, () => void>();
-  const calls: { name: string; frames: Keyframe[]; options: KeyframeAnimationOptions; animation: { startTime: number | null } }[] = [];
+  const calls: {
+    name: string;
+    frames: Keyframe[];
+    options: KeyframeAnimationOptions;
+    animation: { startTime: number | null; cancelled: boolean };
+  }[] = [];
   const timeline = { currentTime: 100 };
   let observer: ((records: { addedNodes: Tile[] }[]) => void) | undefined;
   let connected = false;
@@ -19,6 +24,9 @@ function fixture({ startup = true, reduced = false, lowEffects = false, startupS
   let revealing = false;
   let frame: (() => void) | undefined;
   let cleanup: (() => void) | undefined;
+  const refs: { current: unknown }[] = [];
+  let refIndex = 0;
+  const startupCover = { hasAttribute: () => revealing };
 
   class Tile {
     constructor(
@@ -45,7 +53,14 @@ function fixture({ startup = true, reduced = false, lowEffects = false, startupS
     }
 
     animate(frames: Keyframe[], options: KeyframeAnimationOptions) {
-      const animation = { startTime: null, finished: new Promise<void>(() => {}), cancel() {} };
+      const animation = {
+        startTime: null,
+        finished: new Promise<void>(() => {}),
+        cancelled: false,
+        cancel() {
+          this.cancelled = true;
+        },
+      };
       calls.push({ name: this.name, frames, options, animation });
       return animation;
     }
@@ -65,7 +80,7 @@ function fixture({ startup = true, reduced = false, lowEffects = false, startupS
     document: {
       documentElement: { dataset: { orbisEffects: lowEffects ? 'low' : undefined } },
       timeline,
-      querySelector: (selector: string) => (selector === '#desktop-content' ? root : cover ? { hasAttribute: () => revealing } : null),
+      querySelector: (selector: string) => (selector === '#desktop-content' ? root : cover ? startupCover : null),
     },
     window: {
       addEventListener: (name: string, listener: () => void) => events.set(name, listener),
@@ -93,7 +108,12 @@ function fixture({ startup = true, reduced = false, lowEffects = false, startupS
     innerWidth: 1200,
     innerHeight: 720,
     prefersReducedMotion: () => reduced,
-    useRef: (value: unknown) => ({ current: value }),
+    useRef: (value: unknown) => {
+      const ref = refs[refIndex] ?? { current: value };
+      refs[refIndex] = ref;
+      refIndex++;
+      return ref;
+    },
     useLayoutEffect: (effect: () => (() => void) | undefined) => {
       cleanup = effect();
     },
@@ -106,6 +126,12 @@ function fixture({ startup = true, reduced = false, lowEffects = false, startupS
   mountHome('home', true, startupStyle, -1);
   return {
     calls,
+    render(key: string, active = true, opening = startupStyle) {
+      cleanup?.();
+      cleanup = undefined;
+      refIndex = 0;
+      mountHome(key, active, opening, -1);
+    },
     reveal() {
       revealing = true;
       events.get('orbis-startup-reveal')?.();
@@ -152,6 +178,36 @@ test('late startup mounts receive a fresh clock and settled app changes get no e
   home.addApp(400, 100, 2000);
   expect(home.calls).toHaveLength(3);
   home.cleanup();
+});
+
+test('re-entering the Home effect during one startup preserves running entrances and animates only new tiles', () => {
+  const home = fixture();
+  home.addApp(100, 100);
+  home.reveal();
+  home.render('home-replaced');
+  home.reveal();
+  home.render('home-replaced', false);
+  home.render('home-replaced', true, true);
+  expect(home.calls).toHaveLength(3);
+  expect(home.calls.every(({ animation }) => !animation.cancelled)).toBe(true);
+  home.addApp(200, 100, 550);
+  expect(home.calls).toHaveLength(4);
+  expect(home.calls[3]?.animation.startTime).toBe(550);
+  home.cleanup();
+});
+
+test('settling a startup does not replay Home, and leaving and returning can animate the same retained page', () => {
+  const home = fixture();
+  home.reveal();
+  home.settle();
+  home.render('home');
+  expect(home.calls).toHaveLength(2);
+  home.render('settings', false);
+  home.render('home', true, true);
+  expect(home.calls).toHaveLength(4);
+  expect(home.calls[2]?.options.duration).toBe(1000);
+  home.cleanup();
+  expect(home.calls[2]?.animation.cancelled).toBe(true);
 });
 
 test('normal and explicit Home navigation retain broad motion without replaying app changes', () => {

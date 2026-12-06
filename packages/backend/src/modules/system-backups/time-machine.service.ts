@@ -488,10 +488,10 @@ export class TimeMachineService implements OnModuleInit, OnModuleDestroy {
   async completeResetOwnership(journal: ResetJournal, verifyReceipt: () => Promise<boolean>) {
     await this.custody.complete(journal, verifyReceipt);
   }
-  async reconcileResetOwnership(ownerId: number, request: Request) {
+  async reconcileResetOwnership(ownerId: number, request: Request, enterMutation?: () => (() => void) | null) {
     await this.initialize();
     this.available();
-    await this.custody.reconcile(ownerId, request);
+    await this.custody.reconcile(ownerId, request, enterMutation);
   }
   async list(ownerId: number, request?: Request): Promise<TimeMachineList> {
     await this.initialize();

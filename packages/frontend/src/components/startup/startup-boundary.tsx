@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { useOperationStartup } from './operation-startup';
 import { StartupSurface } from './startup-surface';
-import { waitForStartupWallpapers } from './wallpaper-ready';
+import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-ready';
+import { transitionSessionAppearance } from './session-appearance';
 import { waitForWorkspaceReady } from './workspace-ready';
 import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
 import { useThemeApplyStartup } from '@/modules/theme-packs/use-theme-apply-startup';
@@ -59,6 +60,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   const [authDestination, setAuthDestination] = useState<HTMLElement | null>(null);
   const [homeLanding, setHomeLanding] = useState(false);
   const [workspaceEntrance, setWorkspaceEntrance] = useState(false);
+  const readinessResuming = useRef(false);
   const [authExpansion, setAuthExpansion] = useState(false);
   const expansionRun = useRef(0);
   const expansionController = useRef<AbortController | null>(null);
@@ -74,6 +76,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   phaseRef.current = phase;
   const finished = useRef<Array<() => void>>([]);
   const begin = useCallback((transition: SessionTransition = 'signing-in', firstSetup?: boolean, stage?: string) => {
+    readinessResuming.current = false;
     expansionController.current?.abort();
     expansionController.current = null;
     restoreAuth.current?.();
@@ -110,7 +113,10 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   const session = useMemo(() => ({ begin, finish, setFirstSetup: reportFirstSetup, setSetupStage }), [begin, finish, reportFirstSetup]);
 
   useLayoutEffect(() => {
-    if (!ready && phase === 'complete') setPhase('loading');
+    if (!ready && phase === 'complete') {
+      readinessResuming.current = true;
+      setPhase('loading');
+    }
   }, [ready, phase]);
   useLayoutEffect(() => {
     const changed = () => setAuthDestination(document.querySelector<HTMLElement>('.desktop-auth:not(.desktop-auth-setup)'));
@@ -147,7 +153,6 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       !firstSetup &&
       !themeHandoff.active &&
       !operationBoot.operation;
-    const wallpapersOptional = ordinaryHome || ordinaryLogin;
     const tileEntrance = ordinaryHome && !reduced;
     if (
       morph &&
@@ -191,21 +196,37 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       else timer = window.setTimeout(() => setPhase('finishing'), 0);
     };
     const finishLoading = () => {
-      if (!tileEntrance && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);
+      if (readinessResuming.current) {
+        setWorkspaceSlow(false);
+        setPhase('complete');
+      } else if (!tileEntrance && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);
       else reveal();
     };
-    const targets = [surface.current, desktopTarget, authTarget].filter((target): target is HTMLElement => Boolean(target));
-    let wallpapersReady = wallpapersOptional;
+    const appearanceTransition = new AbortController();
+    let wallpapersReady = Boolean(ordinaryLogin);
     let workspaceReady = false;
+    let finishing = false;
     const finishWhenReady = () => {
-      if (wallpapersReady && workspaceReady) finishLoading();
+      if (!wallpapersReady || !workspaceReady || finishing || appearanceTransition.signal.aborted) return;
+      finishing = true;
+      finishLoading();
     };
-    const stopWaiting = wallpapersOptional
+    const markWallpaperReady = () => {
+      wallpapersReady = true;
+      finishWhenReady();
+    };
+    const homeWallpaperReady = () => {
+      const shell = surface.current?.querySelector<HTMLElement>('.orbis-session-galaxy');
+      if (morph && !morph.cancelled && sessionTransition === 'signing-in' && shell && desktopTarget) {
+        void transitionSessionAppearance(shell, desktopTarget, reduced, appearanceTransition.signal).then(markWallpaperReady, markWallpaperReady);
+      } else markWallpaperReady();
+    };
+    const targets = [surface.current, desktopTarget, authTarget].filter((target): target is HTMLElement => Boolean(target));
+    const stopWaiting = ordinaryLogin
       ? undefined
-      : waitForStartupWallpapers(targets, () => {
-          wallpapersReady = true;
-          finishWhenReady();
-        });
+      : ordinaryHome && desktopTarget
+        ? waitForStartupWallpaper(desktopTarget, homeWallpaperReady)
+        : waitForStartupWallpapers(targets, markWallpaperReady);
     const stopWorkspace = waitForWorkspaceReady(
       desktopTarget,
       () => {
@@ -215,6 +236,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       () => setWorkspaceSlow(true),
     );
     return () => {
+      appearanceTransition.abort();
       stopWaiting?.();
       stopWorkspace();
       stopFormation?.();
@@ -253,10 +275,10 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     if (phase === 'revealing' && homeLanding && !prefersReducedMotion() && root.dataset.orbisEffects !== 'low')
       root.dataset.orbisStartupLanding = 'true';
     else delete root.dataset.orbisStartupLanding;
-    if (workspaceEntrance && (phase === 'finishing' || phase === 'revealing')) root.dataset.orbisWorkspaceEntrance = phase;
-    else delete root.dataset.orbisWorkspaceEntrance;
+  }, [phase, homeLanding]);
+  useLayoutEffect(() => {
     if (phase === 'revealing') window.dispatchEvent(new Event('orbis-startup-reveal'));
-  }, [phase, homeLanding, workspaceEntrance]);
+  }, [phase]);
   useLayoutEffect(() => {
     if (phase === 'revealing' && sessionTransition === 'signing-in') publishThemeSound('session.login');
   }, [phase, sessionTransition]);
@@ -280,7 +302,6 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   useLayoutEffect(
     () => () => {
       delete document.documentElement.dataset.orbisStartupLanding;
-      delete document.documentElement.dataset.orbisWorkspaceEntrance;
     },
     [],
   );

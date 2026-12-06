@@ -24,6 +24,7 @@ const doc = {
     },
   },
 };
+let reveals = 0;
 const win = {
   _goober: { parentNode: true, firstChild: { data: '' } },
   document: doc,
@@ -35,8 +36,9 @@ const win = {
   removeEventListener() {
     return undefined;
   },
-  dispatchEvent() {
-    return undefined;
+  dispatchEvent(event: Event) {
+    if (event.type === 'orbis-startup-reveal') reveals++;
+    return true;
   },
   setTimeout,
   clearTimeout,
@@ -172,6 +174,7 @@ await flush(resolve);
 await settle();
 expect(covers).toBe(0);
 expect(startupComplete).toBe(true);
+expect(reveals).toBe(1);
 suspended = true;
 waiting = new Promise<void>((done) => {
   resolve = done;
@@ -184,6 +187,7 @@ await flush(resolve);
 await settle();
 expect(covers).toBe(0);
 expect(startupComplete).toBe(true);
+expect(reveals).toBe(1);
 failed = true;
 await flush(render);
 await settle();

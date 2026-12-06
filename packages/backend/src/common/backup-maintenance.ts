@@ -251,6 +251,11 @@ export function enterBackupMutation(operation = 'background operation'): (() => 
   return backupMaintenanceActive() ? null : holdBackupMutation(operation);
 }
 
+// A reauthorized reset can reconcile its own backup custody before draining the general mutation queue.
+export function enterResetOwnershipReconciliation(): (() => void) | null {
+  return backupMaintenanceOutsideResetActive() || resetOperationActive() ? null : holdBackupMutation('Reset ownership reconciliation');
+}
+
 // A queued continuation must finish before its already-admitted parent can drain.
 export function borrowBackupMutation(parent: () => void, operation?: string): (() => void) | null {
   const scope = mutationScopes.get(parent);

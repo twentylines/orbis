@@ -33,6 +33,7 @@
   height: 100%;
   z-index: -1;
   border-radius: inherit;
+  clip-path: border-box;
   background: var(--desktop-pane-surface);
   backdrop-filter: var(--desktop-pane-filter);
   -webkit-backdrop-filter: var(--desktop-pane-filter);
@@ -237,7 +238,7 @@
   background: transparent;
   border-color: transparent;
 }
-/* Keep the blur inside the pane so it cannot pick up the wallpaper above it. */
+/* Clip the decorative glass to the heading's rounded border without clipping its controls. */
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
@@ -245,6 +246,7 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
+  clip-path: border-box;
   -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
   mask-image: var(--desktop-header-mask);

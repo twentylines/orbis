@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { type } from 'arktype';
 import { WALLPAPER_LIMIT } from '../desktop-preferences/desktop-wallpaper-limits';
 import { resetSafetyArchiveCommitmentSchema, type ResetSafetyArchiveCommitment } from '../system-backups/reset-safety-commitment-contract';
@@ -40,7 +41,8 @@ export const archiveResetJournalSchema = type({ ...journalFields, version: '2', 
 export const resetJournalSchema = legacyResetJournalSchema.or(archiveResetJournalSchema);
 export type ResetJournal = typeof resetJournalSchema.infer;
 
-export function assertResetJournalReplacement(previous: ResetJournal | null, next: ResetJournal) {
+export function assertResetJournalReplacement(previous: ResetJournal | null, next: ResetJournal, expected?: ResetJournal | null) {
+  if (expected !== undefined && !isDeepStrictEqual(previous, expected)) throw new Error('Reset storage changed. Confirm this reset again.');
   if (previous?.version !== 2) return;
   if (
     next.version !== 2 ||

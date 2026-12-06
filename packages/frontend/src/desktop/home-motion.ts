@@ -5,28 +5,38 @@ import { dockMotionDuration, sectionMotionEasing } from './section-motion-geomet
 const surfaceSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
 const appTileSelector = '.workspace-app-entry';
 const startupSelector = '[data-initial-startup]';
+const startupTiles = new WeakMap<Element, WeakSet<HTMLElement>>();
 
 export function useHomeMotion(key: string, active: boolean, startupStyle: boolean, direction: number) {
   const entrance = useRef({ key, direction });
+  const startupKey = useRef<string | undefined>(undefined);
   if (entrance.current.key !== key) entrance.current = { key, direction };
   const entryDirection = entrance.current.direction;
   useLayoutEffect(() => {
-    if (!active || prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low') return;
+    const startupCover = document.querySelector(startupSelector);
+    if (!active) {
+      if (!startupCover && startupKey.current !== key) startupKey.current = undefined;
+      return;
+    }
+    if (prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || (!startupCover && startupKey.current === key)) return;
     const root = document.querySelector('#desktop-content');
     if (!root) return;
-    const entered = new WeakSet<HTMLElement>();
+    const entered = (startupCover && startupTiles.get(startupCover)) || new WeakSet<HTMLElement>();
+    if (startupCover) {
+      startupTiles.set(startupCover, entered);
+      startupKey.current = key;
+    }
     const animations = new Set<Animation>();
-    const startup = Boolean(document.querySelector(startupSelector));
-    const opening = startupStyle || startup;
-    const observedSelector = startup ? `${surfaceSelector}, ${appTileSelector}` : surfaceSelector;
+    const opening = startupStyle || Boolean(startupCover);
+    const observedSelector = startupCover ? `${surfaceSelector}, ${appTileSelector}` : surfaceSelector;
     let frame = 0;
     const animate = () => {
       const cover = document.querySelector(startupSelector);
-      if (cover && !cover.hasAttribute('data-revealing')) return;
-      if (startup && !cover) {
+      if (cover !== startupCover) {
         observer.disconnect();
         return;
       }
+      if (cover && !cover.hasAttribute('data-revealing')) return;
       const view = root.querySelector<HTMLElement>('.desktop-view-home');
       if (!view) return;
       view.dataset.homeEntry = key;
@@ -114,7 +124,9 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       window.removeEventListener('orbis-startup-reveal', animate);
       observer.disconnect();
       cancelAnimationFrame(frame);
-      for (const animation of animations) animation.cancel();
+      // A revealing cover can outlive this effect. Let its bounded entrance finish.
+      if (!startupCover || prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low')
+        for (const animation of animations) animation.cancel();
       const view = root.querySelector<HTMLElement>('.desktop-view-home');
       if (view?.dataset.homeEntry === key) delete view.dataset.homeEntry;
     };

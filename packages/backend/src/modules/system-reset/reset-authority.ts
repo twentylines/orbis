@@ -391,10 +391,10 @@ export async function authorityJournalState(authority: DedicatedResetAuthority):
 }
 
 /** Writes the journal inside the already-verified authority mount. It never creates that mount. */
-export async function saveAuthorityJournal(authority: DedicatedResetAuthority, value: ResetJournal) {
+export async function saveAuthorityJournal(authority: DedicatedResetAuthority, value: ResetJournal, expected?: ResetJournal | null) {
   const captured = resetJournalSchema.assert(structuredClone(value));
   return withVerifiedAuthority(authority, async ({ directory, uid, check, sync }) => {
-    assertResetJournalReplacement(await readJournalFile(directory, uid), captured);
+    assertResetJournalReplacement(await readJournalFile(directory, uid), captured, expected);
     const temporary = path.join(directory, `.journal-${randomUUID()}`);
     const handle = await fs.open(temporary, 'wx', 0o600);
     const identity = await handle.stat();

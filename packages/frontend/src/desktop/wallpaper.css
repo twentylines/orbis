@@ -46,34 +46,6 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   display: block;
 }
 
-/* Glass continues sampling the live palette while the detailed wallpaper
- * decodes behind the tile entrance, including under Safari's toolbar. */
-html[data-orbis-workspace-entrance] .desktop.orbis-theme[data-desktop-wallpaper] {
-  background-color: var(--desktop-chrome-opaque);
-  background-image:
-    radial-gradient(ellipse at 32% 15%, var(--desktop-wallpaper-base), transparent 72%),
-    linear-gradient(148deg, var(--desktop-chrome-opaque), var(--desktop-preset-tint));
-}
-html[data-orbis-workspace-entrance="finishing"] .desktop > .desktop-wallpaper-layer {
-  opacity: 0;
-}
-html[data-orbis-workspace-entrance="revealing"] .desktop > .desktop-wallpaper-layer {
-  animation: orbis-wallpaper-after-tiles 520ms 1200ms ease-out both;
-}
-@keyframes orbis-wallpaper-after-tiles {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  html[data-orbis-workspace-entrance="revealing"] .desktop > .desktop-wallpaper-layer {
-    animation: none;
-  }
-}
-
 .desktop-wallpaper-shade,
 .desktop-wallpaper-dim {
   position: absolute;

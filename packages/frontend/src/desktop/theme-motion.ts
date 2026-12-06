@@ -41,7 +41,7 @@ const registered = new Set<string>();
 let motion: Animation | null = null;
 let paletteIdentity: string | undefined;
 
-export function readAppearanceColours(element: Element) {
+export function readAppearanceColours(element: Element): Record<string, string> {
   const style = getComputedStyle(element);
   const scene = [
     ...colours,
@@ -51,22 +51,13 @@ export function readAppearanceColours(element: Element) {
     '--desktop-pane-status-background',
     '--desktop-status-background',
     '--desktop-wallpaper-tint',
+    '--orbis-auth-opacity',
   ];
-  return Object.fromEntries(scene.map((name) => [name, style.getPropertyValue(name).trim()]).filter(([, value]) => value));
+  return Object.fromEntries(scene.map((name) => [name, style.getPropertyValue(name).trim()] as const).filter(([, value]) => value));
 }
 
-export function transitionAppearance(apply: () => void, animate: boolean, identity?: string) {
-  if (identity !== undefined && identity === paletteIdentity) return;
-  paletteIdentity = identity;
-  const root = document.documentElement;
-  if (!animate || prefersReducedMotion() || typeof globalThis.CSS?.registerProperty !== 'function' || typeof root.animate !== 'function') {
-    motion?.cancel();
-    motion = null;
-    delete root.dataset.orbisPaletteMotion;
-    apply();
-    return;
-  }
-  // Animate live colours so glass can keep sampling the wallpaper behind it.
+export function registerAppearanceColours() {
+  if (typeof globalThis.CSS?.registerProperty !== 'function') return false;
   for (const name of colours) {
     if (registered.has(name)) continue;
     const channels = name.endsWith('-rgb');
@@ -79,6 +70,28 @@ export function transitionAppearance(apply: () => void, animate: boolean, identi
     });
     registered.add(name);
   }
+  return true;
+}
+
+export function appearanceColourFrames(before: Record<string, string>, after: Record<string, string>) {
+  const changed = colours.filter((name) => before[name] !== after[name]);
+  if (!changed.length) return null;
+  const frame = (values: Record<string, string>) => Object.fromEntries(changed.map((name) => [name, values[name]]));
+  return [frame(before), frame(after)];
+}
+
+export function transitionAppearance(apply: () => void, animate: boolean, identity?: string) {
+  if (identity !== undefined && identity === paletteIdentity) return;
+  paletteIdentity = identity;
+  const root = document.documentElement;
+  if (!animate || prefersReducedMotion() || typeof root.animate !== 'function' || !registerAppearanceColours()) {
+    motion?.cancel();
+    motion = null;
+    delete root.dataset.orbisPaletteMotion;
+    apply();
+    return;
+  }
+  // Animate live colours so glass can keep sampling the wallpaper behind it.
   const before = readAppearanceColours(root);
   motion?.cancel();
   motion = null;
@@ -88,14 +101,13 @@ export function transitionAppearance(apply: () => void, animate: boolean, identi
     return;
   }
   const after = readAppearanceColours(root);
-  if (colours.every((name) => before[name] === after[name])) {
+  const frames = appearanceColourFrames(before, after);
+  if (!frames) {
     delete root.dataset.orbisPaletteMotion;
     return;
   }
   root.dataset.orbisPaletteMotion = 'true';
-  const changed = colours.filter((name) => before[name] !== after[name]);
-  const frame = (values: Record<string, string>) => Object.fromEntries(changed.map((name) => [name, values[name]]));
-  const animation = root.animate([frame(before), frame(after)], { duration: 260, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+  const animation = root.animate(frames, { duration: 260, easing: 'cubic-bezier(.2, 0, .2, 1)' });
   animation.id = 'orbis-palette';
   motion = animation;
   void animation.finished.then(

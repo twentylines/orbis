@@ -1,6 +1,7 @@
 import { credentialWriters } from '../sentinel-recovery/writer-gate';
 import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import os from 'node:os';
 import { BadRequestException, ConflictException, Inject, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { Request } from 'express';
@@ -17,6 +18,7 @@ import { ClusterSyncStore } from '../cluster/cluster-sync.store';
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
 import {
   acquireBackupMaintenance,
+  enterResetOwnershipReconciliation,
   BackupDrainBusyError,
   backupMaintenanceActive,
   backupMaintenanceOutsideResetActive,
@@ -126,15 +128,43 @@ export class ResetService {
     let lease: (() => Promise<void>) | undefined;
     let ownership: OwnershipWriteLease | undefined;
     const journalId = pending?.id ?? randomUUID();
+    let removalIntent: LegacyResetJournal | undefined;
+    const readUsers = async () => {
+      const users = (await this.db.select({ id: user.id }).from(user)).map((account) => account.id);
+      if (!users.includes(before.userId)) throw new ConflictException('Your account changed. Confirm this reset again.');
+      return users;
+    };
+    const prepareJournal = async (): Promise<LegacyResetJournal> => {
+      lease = await this.store.acquireLease();
+      const users = await readUsers();
+      if (pending && users.some((id) => !pending.users.includes(id)))
+        throw new ConflictException('Accounts changed since this reset. Local recovery review is required.');
+      return pending
+        ? { ...pending, controller: os.hostname(), phase: 'prepared' }
+        : { version: 1, id: journalId, controller: os.hostname(), accounts, users, phase: 'prepared', createdAt: Date.now() };
+    };
+    const verifyAdmission = async (prepared?: LegacyResetJournal) => {
+      const state = (await readOperationStatus()).state;
+      if (
+        (prepared ? state !== 'resetting' || !isDeepStrictEqual(await this.store.read(), prepared) : !eligible(state)) ||
+        !sameActor(before, await this.auth.operatorActionContext(request))
+      )
+        throw new ConflictException('Server state changed. Confirm this reset again.');
+    };
     try {
       if (accounts === 'remove') {
         // Root's durable hold spans reconciliation outside this process gate;
         // reconciliation owns a separate backup-mutation scope and can wait
         // for earlier custody work that itself needs credentialWriters.
         await credentialWriters.run(async () => {
-          if (!sameActor(before, await this.auth.operatorActionContext(request)))
-            throw new ConflictException('Your sign-in changed. Confirm this reset again.');
+          await verifyAdmission();
           if (!this.ownership) throw new ServiceUnavailableException('Account ownership could not be verified. Check recovery before trying again.');
+          if (!pending) await this.ownership.requireAccountRemovalAdmission();
+          // Both Root's grant and reconciliation need a durable reset ID to recover from an interruption.
+          const prepared = await prepareJournal();
+          await this.store.save(prepared, stored);
+          removalIntent = prepared;
+          await verifyAdmission(prepared);
           ownership = await this.ownership.beginOwnership('account-removal', {
             requestId: createHash('sha256').update(`orbis-main-account-removal-v1:${journalId}`).digest('hex'),
             replay: Boolean(pending),
@@ -144,8 +174,9 @@ export class ResetService {
           if (pending) await ownership.verifyCurrent();
           else await ownership.beforeWrite();
         });
-        await this.bundles.reconcileResetOwnership(before.userId, request);
-        await this.machine.reconcileResetOwnership(before.userId, request);
+        const enterReconciliation = recovery ? enterResetOwnershipReconciliation : undefined;
+        await this.bundles.reconcileResetOwnership(before.userId, request, enterReconciliation);
+        await this.machine.reconcileResetOwnership(before.userId, request, enterReconciliation);
       }
       try {
         // The drain has its own deadline. An unrelated backup cancellation
@@ -161,16 +192,11 @@ export class ResetService {
         }
         throw error;
       }
-      if (!eligible((await readOperationStatus()).state) || !sameActor(before, await this.auth.operatorActionContext(request)))
-        throw new ConflictException('Server state changed. Confirm this reset again.');
+      await verifyAdmission(removalIntent);
       if (ownership) await ownership.verifyCurrent();
-      lease = await this.store.acquireLease();
-      const users = (await this.db.select({ id: user.id }).from(user)).map((account) => account.id);
-      if (!users.includes(before.userId)) throw new ConflictException('Your account changed. Confirm this reset again.');
-      const journal: LegacyResetJournal = pending
-        ? { ...pending, controller: os.hostname(), phase: 'prepared' }
-        : { version: 1, id: journalId, controller: os.hostname(), accounts, users, phase: 'prepared', createdAt: Date.now() };
-      if (pending && users.some((id) => !pending.users.includes(id)))
+      const journal = removalIntent ?? (await prepareJournal());
+      const users = removalIntent ? await readUsers() : journal.users;
+      if (removalIntent && users.some((id) => !journal.users.includes(id)))
         throw new ConflictException('Accounts changed since this reset. Local recovery review is required.');
       await this.store.preflight(journal);
       await this.keys.snapshot();
@@ -181,9 +207,10 @@ export class ResetService {
         await this.bundles.prepareResetOwnership(journal);
         await this.machine.prepareResetOwnership(journal, users);
       }
-      await this.store.save(journal);
+      if (!removalIntent) await this.store.save(journal, stored);
       const unlock = release;
       const unlockLease = lease;
+      if (!unlockLease) throw new Error('Reset storage lease was lost.');
       release = undefined;
       lease = undefined;
       setResetOperationActive(true);
@@ -208,9 +235,9 @@ export class ResetService {
         },
       };
     } catch (error) {
-      if (ownership) {
-        if (ownership.outcome.writes === 'not-started') await ownership.cancelUnwritten().catch(() => false);
-        else setResetRecoveryRequired(true);
+      if (removalIntent) {
+        setResetRecoveryRequired(true);
+        await this.store.save({ ...removalIntent, phase: 'recovery' }, removalIntent).catch(() => undefined);
       }
       this.busy = false;
       throw error;

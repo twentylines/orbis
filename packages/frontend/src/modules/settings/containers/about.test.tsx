@@ -129,9 +129,10 @@ const portalUrl = 'https://independent.example:8443/sentinel/recovery/';
 
 test('distinguishes the prepared local HTTPS route from recovery sign-in', () => {
   const markup = render({ operator: true, access: { state: 'prepared', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: null } });
-  expect(markup).toContain('Local recovery HTTPS is ready.');
-  expect(markup).toContain('Complete worker enrollment and save your emergency key');
-  expect(markup).toContain('Recover from the console or over SSH');
+  expect(markup).toContain('Recovery setup required.');
+  expect(markup).toContain('Set up your emergency key on the machine running Orbis');
+  expect(markup).not.toContain('Recover from the console or over SSH');
+  expect(markup).not.toContain('Open Sentinel');
   expect(markup).not.toContain('Pause Orbis');
 });
 
@@ -166,6 +167,7 @@ test('shows the staged operator the next human step without claiming emergency k
   const operator = render({ operator: true, access });
   expect(operator).toContain('Emergency key prepared.');
   expect(operator).toContain('confirm the saved file');
+  expect(operator).not.toContain('Open Sentinel');
   expect(operator).not.toContain('Host recorded a key acknowledgment.');
   expect(render({ access })).not.toContain('Emergency key prepared.');
 });

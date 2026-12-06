@@ -270,6 +270,9 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned:not([data-reset
     width 900ms cubic-bezier(0.22, 0.72, 0.18, 1),
     height 900ms cubic-bezier(0.22, 0.72, 0.18, 1);
 }
+.orbis-startup-redesigned[data-workspace-space][data-session-state="loading"] .orbis-session-galaxy {
+  overflow: visible;
+}
 .orbis-startup-redesigned[data-workspace-space] .orbis-session-galaxy::before {
   position: absolute;
   inset: 0;

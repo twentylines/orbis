@@ -103,11 +103,11 @@ export class ResetState {
     return this.legacyActive();
   }
 
-  async save(value: ResetJournal) {
+  async save(value: ResetJournal, expected?: ResetJournal | null) {
     const captured = resetJournalSchema.assert(structuredClone(value));
     const authority = await this.authority();
-    if (authority) return saveAuthorityJournal(authority, captured);
-    return this.legacySave(captured);
+    if (authority) return saveAuthorityJournal(authority, captured, expected);
+    return this.legacySave(captured, expected);
   }
 
   async acquireLease() {
@@ -244,10 +244,10 @@ export class ResetState {
     return journal;
   }
 
-  private async legacySave(value: ResetJournal) {
+  private async legacySave(value: ResetJournal, expected?: ResetJournal | null) {
     resetJournalSchema.assert(value);
     await this.directory(this.root(), true);
-    assertResetJournalReplacement(await this.legacyRead(), value);
+    assertResetJournalReplacement(await this.legacyRead(), value, expected);
     const temporary = path.join(this.root(), `.journal-${randomUUID()}`);
     const handle = await fs.open(temporary, 'wx', 0o600);
     try {

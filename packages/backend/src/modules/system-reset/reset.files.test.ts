@@ -43,7 +43,7 @@ let bundles: {
 let captures: typeof bundles & { preferences: ReturnType<typeof vi.fn>; updatePreferences: ReturnType<typeof vi.fn> };
 let service: ResetService;
 let passkeys: { verifySensitive: ReturnType<typeof vi.fn>; sensitiveOptions: ReturnType<typeof vi.fn> };
-let ownership: { beginOwnership: ReturnType<typeof vi.fn> };
+let ownership: { requireAccountRemovalAdmission: ReturnType<typeof vi.fn>; beginOwnership: ReturnType<typeof vi.fn> };
 let ownershipBroker: {
   ownershipPrepare: ReturnType<typeof vi.fn<HostCredentialRecoveryBroker['ownershipPrepare']>>;
   ownershipCheck: ReturnType<typeof vi.fn<HostCredentialRecoveryBroker['ownershipCheck']>>;
@@ -79,7 +79,10 @@ beforeEach(async () => {
   setResetRecoveryRequired(false);
   setResetOperationActive(false);
   setRestoreRecoveryRequired(false);
-  status.mockReset().mockResolvedValue({ state: 'idle' });
+  status.mockReset().mockImplementation(async () => {
+    const active = await new ResetState(root).active();
+    return { state: active && active.phase !== 'complete' ? 'resetting' : 'idle' };
+  });
   records = [{ id: 7, password: 'existing-hash', totpEnabled: true, hasSeenWelcome: true, locale: 'fr' }];
   receipts = [];
   mutations = [];
@@ -148,6 +151,7 @@ beforeEach(async () => {
     ownershipComplete: vi.fn(async (grant) => ({ ...grant, state: 'completed' as const })),
   };
   ownership = {
+    requireAccountRemovalAdmission: vi.fn().mockResolvedValue(undefined),
     beginOwnership: vi.fn(async (purpose, request) =>
       request.replay
         ? OwnershipWriteLease.resume(ownershipBroker, purpose, request.requestId)
@@ -273,7 +277,7 @@ it('keeps preferences and accounts when capture retention cannot be reserved', a
   captures.prepareResetOwnership.mockRejectedValue(new Error('Capture ownership needs review'));
   await expect(service.accept(request, body('remove'))).rejects.toThrow('Capture ownership needs review');
   expect(await fs.readFile(preference, 'utf8')).toBe('preserve this preference');
-  expect(await new ResetState(root).read()).toBeNull();
+  expect(await new ResetState(root).read()).toMatchObject({ phase: 'recovery', accounts: 'remove' });
   expect(mutations).toEqual([]);
   expect(records).toHaveLength(1);
   expect(backupMaintenanceLeaseHeld()).toBe(false);
@@ -285,7 +289,7 @@ it('keeps every preference and account when saved-backup custody cannot be reser
   bundles.prepareResetOwnership.mockRejectedValue(new Error('Backup ownership needs review'));
   await expect(service.accept(request, body('remove'))).rejects.toThrow('Backup ownership needs review');
   expect(await fs.readFile(preference, 'utf8')).toBe('preserve this preference');
-  expect(await new ResetState(root).read()).toBeNull();
+  expect(await new ResetState(root).read()).toMatchObject({ phase: 'recovery', accounts: 'remove' });
   expect(mutations).toEqual([]);
   expect(records).toHaveLength(1);
   expect(sessions.destroyAllSessionsByUserId).not.toHaveBeenCalled();
@@ -318,14 +322,14 @@ it('holds Root authority before reconciliation, throughout delayed start and unt
   expect(ownershipBroker.ownershipComplete.mock.invocationCallOrder[0]).toBeGreaterThan(captureCall);
 });
 
-it('Root refusal precedes reconciliation, reservation, journal creation and all reset writes', async () => {
+it('a Root refusal retains the original intent before reconciliation, reservation or reset writes', async () => {
   ownership.beginOwnership.mockRejectedValue(new Error('Root ownership unavailable'));
   await expect(service.accept(request, body('remove'))).rejects.toThrow('Root ownership unavailable');
   expect(bundles.reconcileResetOwnership).not.toHaveBeenCalled();
   expect(captures.reconcileResetOwnership).not.toHaveBeenCalled();
   expect(bundles.prepareResetOwnership).not.toHaveBeenCalled();
   expect(automatic.resetOrbisPreferences).not.toHaveBeenCalled();
-  expect(await new ResetState(root).read()).toBeNull();
+  expect(await new ResetState(root).read()).toMatchObject({ phase: 'recovery', accounts: 'remove' });
   expect(mutations).toEqual([]);
 });
 
@@ -337,13 +341,93 @@ it('missing ownership issuer cannot silently bypass an account-removal guard', a
   expect(mutations).toEqual([]);
 });
 
-it('a failed initial Root check permits only unwritten retirement before any reconciliation', async () => {
+it('does not create a reset intent when read-only Root admission refuses', async () => {
+  ownership.requireAccountRemovalAdmission.mockRejectedValue(new Error('Root read-only admission unavailable'));
+  await expect(service.accept(request, body('remove'))).rejects.toThrow('Root read-only admission unavailable');
+  expect(await new ResetState(root).read()).toBeNull();
+  expect(ownership.beginOwnership).not.toHaveBeenCalled();
+  expect(bundles.reconcileResetOwnership).not.toHaveBeenCalled();
+  expect(resetRecoveryHeld()).toBe(false);
+  expect(mutations).toEqual([]);
+});
+
+it('a failed initial Root check retains its grant for the exact reset intent', async () => {
   ownershipBroker.ownershipCheck.mockRejectedValue(new Error('Root authority changed'));
   await expect(service.accept(request, body('remove'))).rejects.toThrow();
   expect(bundles.reconcileResetOwnership).not.toHaveBeenCalled();
   expect(captures.reconcileResetOwnership).not.toHaveBeenCalled();
-  expect(ownershipBroker.ownershipComplete).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'not-written');
-  expect(await new ResetState(root).read()).toBeNull();
+  expect(ownershipBroker.ownershipComplete).not.toHaveBeenCalled();
+  expect(await new ResetState(root).read()).toMatchObject({ phase: 'recovery', accounts: 'remove' });
+});
+
+it.each(['reconciliation', 'preflight', 'maintenance drain'])('recovers the same account-removal reset after %s is refused', async (step) => {
+  const preference = await file('state/desktop/7.json');
+  const appData = await file('app-data/kept');
+  const store = new ResetState(root);
+  const refused = new Error('Fixture reset admission refusal');
+  const issueRootGrant = ownershipBroker.ownershipPrepare.getMockImplementation();
+  if (!issueRootGrant) throw new Error('Missing Root grant fixture');
+  ownershipBroker.ownershipPrepare.mockImplementationOnce(async (input) => {
+    const recorded = await store.read();
+    expect(recorded).toMatchObject({ phase: 'prepared', accounts: 'remove', users: [7] });
+    expect(input.requestId).toBe(createHash('sha256').update(`orbis-main-account-removal-v1:${recorded?.id}`).digest('hex'));
+    return issueRootGrant(input);
+  });
+  if (step === 'maintenance drain') {
+    const finishOtherWriter = enterBackupMutation('Fixture outstanding writer');
+    if (!finishOtherWriter) throw new Error('Missing fixture backup writer');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const rejected = expect(service.accept(request, body('remove'))).rejects.toMatchObject({
+        status: 409,
+        message: 'Reset could not start while another system operation was running. Review account recovery before trying again.',
+      });
+      await vi.waitFor(() => expect(backupMaintenanceActive()).toBe(true));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+      finishOtherWriter();
+    }
+  } else {
+    if (step === 'reconciliation') bundles.reconcileResetOwnership.mockRejectedValueOnce(refused);
+    else vi.spyOn(ResetState.prototype, 'preflight').mockRejectedValueOnce(refused);
+    await expect(service.accept(request, body('remove'))).rejects.toBe(refused);
+  }
+  const pending = await store.read();
+  if (!pending) throw new Error('Missing durable reset intent');
+  expect(pending).toMatchObject({ phase: 'recovery', accounts: 'remove', users: [7] });
+  expect(resetOperationActive()).toBe(false);
+  expect(resetRecoveryHeld()).toBe(true);
+  expect(ownershipBroker.ownershipComplete).not.toHaveBeenCalled();
+  expect(sessions.destroyAllSessionsByUserId).not.toHaveBeenCalled();
+  expect(mutations).toEqual([]);
+  expect(records).toHaveLength(1);
+  expect(await fs.readFile(preference, 'utf8')).toBe('unchanged');
+  expect(await fs.readFile(appData, 'utf8')).toBe('unchanged');
+  await expect(service.accept(request, body('keep'), true)).rejects.toThrow('current system operation');
+  await service.onModuleInit();
+  await service.resumePending();
+  expect(mutations).toEqual([]);
+  bundles.reconcileResetOwnership.mockImplementationOnce(async (_owner, _request, enter) => {
+    expect(backupMaintenanceLeaseHeld()).toBe(false);
+    expect(enterBackupMutation()).toBeNull();
+    const release = enter?.();
+    if (!release) throw new Error('Missing scoped custody reservation');
+    release();
+  });
+  const recovered = await service.accept(request, body('remove'), true);
+  expect(recovered.job.id).toBe(pending.id);
+  expect(ownership.beginOwnership).toHaveBeenLastCalledWith('account-removal', {
+    requestId: createHash('sha256').update(`orbis-main-account-removal-v1:${pending.id}`).digest('hex'),
+    replay: true,
+  });
+  expect(mutations).toEqual([]);
+  recovered.start();
+  await complete();
+  expect(receipts[0]?.id).toBe(pending.id);
+  expect(records).toEqual([]);
+  expect(await fs.readFile(appData, 'utf8')).toBe('unchanged');
 });
 
 it('the worker rechecks Root inside its writer gate before changing any preference or account', async () => {

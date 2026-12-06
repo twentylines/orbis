@@ -87,6 +87,8 @@
 .orbis-startup-session .orbis-startup-mark .orbis-logo {
   position: absolute;
   inset: 11%;
+  --orbis-logo-light: color-mix(in srgb, var(--orbis-logo-colour) 48%, white);
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.65));
 }
 
 :root[data-orbis-session-morph="contracting"] .orbis-startup.orbis-login-surface {

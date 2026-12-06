@@ -110,11 +110,11 @@ export class SettingsBackupsService {
   async completeResetOwnership(journal: ResetJournal, verifyReceipt: () => Promise<boolean>) {
     await this.custody().complete(journal, verifyReceipt);
   }
-  async reconcileResetOwnership(ownerId: number, request: Request) {
+  async reconcileResetOwnership(ownerId: number, request: Request, enterMutation = enterBackupMutation) {
     await this.initialize();
-    await this.claimResetOwnership(ownerId, request);
+    await this.claimResetOwnership(ownerId, request, undefined, enterMutation);
   }
-  private async claimResetOwnership(ownerId: number, request?: Request, onlyId?: string) {
+  private async claimResetOwnership(ownerId: number, request?: Request, onlyId?: string, enterMutation = enterBackupMutation) {
     if (!request) return;
     const claim = this.custodyWork.then(async () => {
       const pending = await this.custody().pending();
@@ -122,7 +122,7 @@ export class SettingsBackupsService {
         !pending.some(({ manifest }) => !manifest.users.includes(ownerId) && (onlyId === undefined || manifest.jobs.some((job) => job.id === onlyId)))
       )
         return;
-      const release = enterBackupMutation();
+      const release = enterMutation();
       if (!release || this.closing) {
         release?.();
         throw fail();

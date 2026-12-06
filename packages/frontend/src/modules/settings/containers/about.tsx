@@ -64,7 +64,8 @@ function RecoveryFallback({ portalUrl }: { portalUrl: string }) {
         .
       </p>
       <p>
-        On another device, replace <code>USER@ORBIS_LAN_ADDRESS</code> with your existing SSH login and the Orbis host’s LAN address.
+        On another device, replace <code>USER@ORBIS_LAN_ADDRESS</code> with your existing SSH login and the Orbis host’s LAN address. If Orbis runs in
+        a virtual machine, use that machine’s SSH address.
       </p>
       <code>
         {`ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:`}
@@ -141,8 +142,9 @@ function RecoveryAccess({
   const stage = operator ? configured?.enrollment : undefined;
   const enrollment = stage && stage !== 'activated' ? enrollmentGuidance[stage] : undefined;
   const localPortal = configured?.portalUrl === localRecoveryPortal;
-  const canOpenPortal = !!configured && (!localPortal || localConnection);
-  const requiresHttps = !secureConnection && !!configured && (stage === 'key-prepared' || (stage === 'activated' && canOpenPortal));
+  const portalReady = !!configured && !enrollment;
+  const canOpenPortal = portalReady && (!localPortal || localConnection);
+  const requiresHttps = !secureConnection && (stage === 'key-prepared' || (stage === 'activated' && canOpenPortal));
   const recoveryLabel = recoveryAccessNeedsSignIn(recovery.error)
     ? 'Sign in again to check recovery access.'
     : recovery.isPending
@@ -154,7 +156,7 @@ function RecoveryAccess({
             unknown: 'Portal configured. Recovery service status unknown.',
           }[configured.unitState]
         : prepared
-          ? 'Local recovery HTTPS is ready.'
+          ? 'Recovery setup required.'
           : access?.state === 'missing'
             ? 'Recovery setup is pending.'
             : 'Recovery access could not be verified.';
@@ -190,9 +192,11 @@ function RecoveryAccess({
           Open the portal to check sign-in availability.
         </p>
       ) : null}
-      {access?.portalUrl ? <RecoveryFallback portalUrl={access.portalUrl} /> : null}
+      {configured && portalReady ? <RecoveryFallback portalUrl={configured.portalUrl} /> : null}
       {prepared && operator ? (
-        <p className="settings-recovery-guidance">Complete worker enrollment and save your emergency key on the Orbis host to enable sign-in.</p>
+        <p className="settings-recovery-guidance">
+          Set up your emergency key on the machine running Orbis to enable Sentinel sign-in. For an Orbis VM, use its console.
+        </p>
       ) : null}
       {access?.state === 'missing' && operator ? (
         <p className="settings-recovery-guidance">Check the local recovery review in the installer output on the Orbis host.</p>

@@ -31,6 +31,16 @@ export class CredentialSynchronization {
     private readonly encryption: EncryptionService,
   ) {}
 
+  async requireAccountRemovalAdmission() {
+    try {
+      const broker = new HostCredentialRecoveryBroker(process.env.ORBIS_HOST_SOCKET);
+      if ((await broker.admission({})).mode === 'unmanaged') return;
+    } catch {
+      // An unavailable authority is never proof of an unmanaged installation.
+    }
+    throw new ServiceUnavailableException('Account ownership could not be verified. Check recovery before trying again.');
+  }
+
   /** This grant comes from Root's current ownership proof, independently of
    * Main's operator rows and the configured credential recovery realm.
    */

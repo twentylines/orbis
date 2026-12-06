@@ -87,11 +87,11 @@ export class TimeMachineCustody {
     if (!(await this.records.hasReset(journal))) return;
     await this.records.complete(journal, verifyReceipt);
   }
-  async reconcile(ownerId: number, request?: Request) {
+  async reconcile(ownerId: number, request?: Request, enterMutation = enterBackupMutation) {
     if (!request || !(await this.history())) return;
     const work = this.claims.then(async () => {
       if (!(await this.records.pendingFor(ownerId))) return;
-      const release = enterBackupMutation();
+      const release = enterMutation();
       if (!release) throw timeMachineConflict('operation-busy');
       try {
         const before = { ...(await this.auth.operatorActionContext(request)) };
