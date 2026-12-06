@@ -198,7 +198,7 @@ test('real source waits for the prepared shell, contracts on one clock, and canc
     expect(h.shell.calls[0]?.animation.startTime).toBe(42);
     expect(h.card.calls).toHaveLength(1);
     expect(h.card.calls[0]?.animation.startTime).toBe(42);
-    expect(h.card.calls[0]?.timing).toEqual({ duration: 640, easing: 'cubic-bezier(.22,.72,.18,1)', fill: 'both' });
+    expect(h.card.calls[0]?.timing).toEqual({ duration: 640, easing: 'cubic-bezier(.34,.38,.32,1)', fill: 'both' });
     expect(h.card.calls[0]?.frames[0]).toMatchObject({ transform: 'none', borderRadius: '18px', width: '400px', height: '360px' });
     expect(h.card.calls[0]?.frames.at(-1)).toMatchObject({ transform: 'none', width: '176px', height: '176px', borderRadius: '88px' });
     expect(h.shell.calls[0]?.frames[0]).toMatchObject({ opacity: 0, width: '400px', height: '360px', borderRadius: '18px' });

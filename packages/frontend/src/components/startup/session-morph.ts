@@ -322,7 +322,7 @@ export function contractSessionMorph(model: SessionMorph, shell: HTMLElement, re
   model.orb = currentOrb();
   placeStatus(shell, model.orb);
   const to = frame(model.orb, model.orb.width / 2);
-  const timing = { duration: reduced ? 0 : sessionMorphDuration, easing, fill: 'both' as const };
+  const timing = { duration: reduced ? 0 : sessionMorphDuration, easing: model.card ? 'cubic-bezier(.34,.38,.32,1)' : easing, fill: 'both' as const };
   const paintGlass = () => {
     if (model.glass) Object.assign(shell.style, model.glass, { boxShadow: 'none', boxSizing: 'border-box' });
   };

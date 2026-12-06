@@ -1,6 +1,6 @@
 export const startupCycle = 1400;
 export const setupLandingDuration = 1200;
-export const workspaceLandingDuration = 1700;
+export const workspaceLandingDuration = 1800;
 export const setupPreparationMinimum = 1600;
 export const setupCircleDuration = 1700;
 export function waitForStartupFormation(surface: HTMLElement | null, complete: () => void) {
@@ -27,7 +27,6 @@ export function waitForSignInDot(surface: HTMLElement | null, complete: () => vo
     ?.querySelector('.orbis-session-galaxy')
     ?.getAnimations?.()
     .find((animation) => 'animationName' in animation && animation.animationName === 'orbis-sign-in-dot');
-  if (!dot) return;
   let active = true;
   let frame = 0;
   const finish = () => {
@@ -41,7 +40,7 @@ export function waitForSignInDot(surface: HTMLElement | null, complete: () => vo
     window.clearTimeout(fallback);
     window.cancelAnimationFrame(frame);
   };
-  void dot.finished.then(
+  void dot?.finished.then(
     () => {
       if (!active) return;
       // Leave the completed dot visible for a frame before hiding the loader.

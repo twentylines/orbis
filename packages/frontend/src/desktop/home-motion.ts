@@ -37,7 +37,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       });
       if (!tiles.length) return;
       const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
-      const surfaceDuration = opening ? 920 : dockMotionDuration;
+      const surfaceDuration = opening ? 1000 : dockMotionDuration;
       // Give each newly mounted batch a full entrance, even after the first tiles have settled.
       const start = document.timeline?.currentTime;
       const viewBounds = opening ? view.getBoundingClientRect() : null;
@@ -59,8 +59,8 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
         const delay =
           bounds && viewBounds
             ? Math.min(
-                140,
-                Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
+                160,
+                Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 125 +
                   Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
               )
             : 0;
@@ -77,9 +77,9 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
           : `translateX(${distance}px)`;
         const to = opening && !appTile ? 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' : 'none';
         const animation = tile.animate([{ transform: from }, { transform: to }], {
-          duration: appTile ? 760 : surfaceDuration,
+          duration: appTile ? 960 : surfaceDuration,
           delay,
-          easing: opening ? 'cubic-bezier(.18, .72, .24, 1)' : sectionMotionEasing,
+          easing: opening ? 'cubic-bezier(.28, .36, .28, 1)' : sectionMotionEasing,
           fill: 'backwards',
         });
         animation.id = 'orbis-home-tile';

@@ -133,7 +133,7 @@ test('Home surfaces and individually staggered visible app entries start at reve
   home.reveal();
   expect(home.calls.map(({ name }) => name)).toEqual(['workspace-widget', 'workspace-heading', 'workspace-app-entry', 'workspace-app-entry']);
   expect(home.calls.map(({ animation }) => animation.startTime)).toEqual([100, 100, 100, 100]);
-  expect(home.calls[2]?.options.duration).toBe(760);
+  expect(home.calls[2]?.options.duration).toBe(960);
   expect(Number(home.calls[2]?.options.delay)).toBeLessThan(Number(home.calls[3]?.options.delay));
   expect(home.calls.every(({ frames }) => frames.every((frame) => Object.keys(frame).join() === 'transform'))).toBe(true);
   home.reveal();
@@ -158,7 +158,7 @@ test('normal and explicit Home navigation retain broad motion without replaying 
   for (const startupStyle of [false, true]) {
     const home = fixture({ startup: false, startupStyle });
     expect(home.calls.map(({ name }) => name)).toEqual(['workspace-widget', 'workspace-heading']);
-    expect(home.calls[0]?.options.duration).toBe(startupStyle ? 920 : dockMotionDuration);
+    expect(home.calls[0]?.options.duration).toBe(startupStyle ? 1000 : dockMotionDuration);
     if (!startupStyle) expect(home.calls[0]?.frames[0]?.transform).toBe('translateX(-40px)');
     home.addApp(100, 100);
     expect(home.calls).toHaveLength(2);

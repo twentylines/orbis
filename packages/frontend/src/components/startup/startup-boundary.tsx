@@ -240,10 +240,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     if (authExpansion) return;
     const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
     const advance = () => setPhase(phase === 'circle' ? 'finishing' : phase === 'finishing' ? 'revealing' : 'complete');
-    if (phase === 'finishing' && workspaceEntrance && !reduced) {
-      const stop = waitForSignInDot(surface.current, advance);
-      if (stop) return stop;
-    }
+    if (phase === 'finishing' && workspaceEntrance && !reduced) return waitForSignInDot(surface.current, advance);
     const timer = window.setTimeout(
       advance,
       phase === 'revealing' && workspaceEntrance ? workspaceLandingDuration : startupPhaseDelay(phase, homeLanding, reduced),
