@@ -14,7 +14,7 @@
 
 ## Install
 
-Run this on a 64-bit Linux server with systemd, including Raspberry Pi OS.
+Run this on a 64-bit Linux server with systemd.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/twentylines/orbis/main/install.sh | sh
