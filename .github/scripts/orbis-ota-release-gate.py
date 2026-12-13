@@ -468,6 +468,9 @@ def load_script(name):
     return module
 
 
+require_ancestor = load_script("orbis-release-watermark").require_ancestor
+
+
 def load_publisher():
     spec = spec_from_file_location("orbis_core_publisher", Path(__file__).with_name("orbis-core-publisher.py"))
     verifier = module_from_spec(spec)
@@ -563,7 +566,7 @@ def prepare_staged_draft(case_runs, tag, commit, assets, output, work):
     need(pair["commit"] == commit and target["tag"] == tag,
          "The upgrade rehearsals selected another source or version.")
     reader = load_script("orbis-release-check")
-    run("git", "merge-base", "--is-ancestor", pair["sourceCommit"], commit)
+    require_ancestor(pair["sourceCommit"], commit, run)
     release(pair["bridge"], pair["sourceCommit"], "4.12.0", False, work / "bridge", reader)
     need(reader.PLAN.POLICY.version_order(pair["bridge"]["tag"], tag) == -1,
          "The staged beta must follow its verified predecessor.")
@@ -609,7 +612,7 @@ def promote(case_runs, public_run, output, directory, installer_approval=None):
     public_case = SAME_RUNTIME_PUBLIC if same_runtime else PUBLIC
     if same_runtime:
         source_commit = pair["sourceCommit"]
-        run("git", "merge-base", "--is-ancestor", source_commit, commit)
+        require_ancestor(source_commit, commit, run)
         release(bridge, source_commit, "4.12.0", False, directory / "bridge", reader)
         bridge_draft = False
     else:

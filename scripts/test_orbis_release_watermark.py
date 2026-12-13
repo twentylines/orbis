@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,24 @@ SPEC.loader.exec_module(WATERMARK)
 class ReleaseWatermarkTests(unittest.TestCase):
     def compute(self, tag, channel, priority="normal", inherited=()):
         return WATERMARK.compute_critical_through(tag, channel, priority, list(inherited))
+
+    def test_only_the_pinned_snapshot_continues_archived_releases(self):
+        def check(source, target, allowed, failure=1):
+            def run(*args):
+                self.assertEqual(args[:3], ("git", "merge-base", "--is-ancestor"))
+                if args[3:] not in allowed:
+                    raise subprocess.CalledProcessError(failure, args)
+            WATERMARK.require_ancestor(source, target, run)
+
+        older = ("release", WATERMARK.ARCHIVE_TIP)
+        newer = (WATERMARK.SNAPSHOT_ROOT, "candidate")
+        check("release", "candidate", {("release", "candidate")})
+        check("release", "candidate", {older, newer})
+        for missing in ({older}, {newer}, set()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                check("release", "candidate", missing)
+        with self.assertRaises(subprocess.CalledProcessError):
+            check("release", "candidate", {older, newer}, failure=128)
 
     def test_current_critical_starts_the_durable_marker(self):
         self.assertEqual(self.compute("v1.1.2", "stable", "critical"), "v1.1.2")

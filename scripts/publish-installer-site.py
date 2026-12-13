@@ -177,9 +177,13 @@ def preserve_installers(repository, staged, records, fetch):
     privacy = load('release-artifact-privacy')
     budget = privacy.Budget()
     total = 0
+
+    def run(*args):
+        subprocess.run(args, cwd=repository, check=True, capture_output=True, timeout=10)
+
+    require_ancestor = load('orbis-release-watermark').require_ancestor
     for commit, digest in sorted(records.items()):
-        subprocess.run(['git', 'merge-base', '--is-ancestor', commit, 'HEAD'], cwd=repository, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        require_ancestor(commit, 'HEAD', run)
         source = BUILD.committed_files(repository, commit)
         _, schema = BUILD.source_contract(source)
         if schema is None:

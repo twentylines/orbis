@@ -47,19 +47,36 @@ def compute_critical_through(
     return compute_release_state(tag, channel, priority, inherited)[0]
 
 
+# The two pinned commits have identical trees. Only this exact snapshot
+# continues the archive for release, installer and critical-fix checks.
+ARCHIVE_TIP = "ed3dc0a779cc39131eda16a7b944c03765a80107"
+SNAPSHOT_ROOT = "47a762aaef82cf31e53ad7b404234f56b43ac0e7"
+
+
+def require_ancestor(source, target, run):
+    def require(older, newer):
+        run("git", "merge-base", "--is-ancestor", older, newer)
+
+    try:
+        require(source, target)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        require(SNAPSHOT_ROOT, target)
+        require(source, ARCHIVE_TIP)
+
+
 def is_ancestor(tag: str, commit: str) -> bool:
-    result = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", tag, commit],
-        capture_output=True,
-        check=False,
-        text=True,
-        timeout=10,
-    )
-    if result.returncode == 0:
+    def run(*args):
+        subprocess.run(args, capture_output=True, check=True, timeout=10)
+
+    try:
+        require_ancestor(tag, commit, run)
         return True
-    if result.returncode == 1:
-        return False
-    raise ValueError("release ancestry could not be verified")
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            return False
+        raise ValueError("release ancestry could not be verified") from error
 
 
 def tag_commit(tag: str) -> str:
