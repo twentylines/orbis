@@ -1,0 +1,113 @@
+.guest-applications-card {
+  min-width: 0;
+  padding: 28px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--desktop-home-surface);
+  color: var(--desktop-ink);
+  box-shadow: 0 24px 58px rgb(12 38 34 / 17%);
+  backdrop-filter: var(--desktop-pane-filter);
+  -webkit-backdrop-filter: var(--desktop-pane-filter);
+}
+.desktop-guest-main:has(.guest-applications-card) .container-xl {
+  max-width: none;
+}
+.guest-applications-card .guest-dashboard-title {
+  margin: 0 0 24px;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.guest-applications-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 16px;
+}
+.guest-applications-list:empty {
+  display: none;
+}
+.guest-applications-list > * {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.guest-applications-list .card {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+}
+.guest-applications-card > .orbis-empty-page {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (max-width: 600px) {
+  .guest-applications-card {
+    padding: 20px;
+  }
+}
+@media (max-width: 600px) {
+  .desktop .desktop-guest-bar {
+    flex-wrap: nowrap;
+  }
+  .desktop .desktop-guest-bar .desktop-system-actions {
+    display: flex;
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+  }
+  .desktop .desktop-guest-bar .desktop-icon-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+}
+html[data-orbis-startup-landing="true"] .desktop-guest-main {
+  animation: guest-page-arrive 420ms cubic-bezier(0.2, 0, 0.2, 1) backwards;
+}
+@keyframes guest-page-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-orbis-startup-landing="true"] .desktop-guest-main {
+    animation: none;
+  }
+}
+html:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])[data-orbis-startup-landing="true"] .desktop-guest-main {
+  animation: none;
+}
+
+.guest-list-feedback,
+.guest-app-unavailable {
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  color: var(--desktop-ink);
+  background: var(--desktop-pane-surface);
+  backdrop-filter: var(--desktop-pane-filter);
+}
+
+.guest-list-feedback {
+  display: block;
+  margin-block-end: 1rem;
+}
+.guest-list-feedback p {
+  margin-block-end: 0.5rem;
+}
+.guest-app-unavailable {
+  margin-block-start: 0.25rem;
+}

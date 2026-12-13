@@ -1,0 +1,55 @@
+.app-update-schedule {
+  display: grid;
+  gap: 16px;
+  padding-top: 20px;
+  border-top: 1px solid var(--desktop-line, var(--tblr-border-color));
+  container-type: inline-size;
+}
+.app-update-schedule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14rem;
+  align-items: center;
+  gap: 12px 24px;
+}
+.app-update-schedule :is(h3, p, label) {
+  margin: 0;
+}
+.app-update-schedule h3 {
+  font-size: 1.1875rem;
+  line-height: 1.4;
+}
+.app-update-schedule p {
+  color: var(--desktop-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.app-update-schedule h3 + p {
+  margin-top: 4px;
+}
+.app-update-schedule p[role="alert"] {
+  color: var(--desktop-negative);
+}
+.app-update-schedule-row .orbis-select-trigger {
+  min-height: 44px;
+}
+@container (max-width: 32rem) {
+  .app-update-schedule-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (width > 32rem) {
+  .app-update-schedule .orbis-time-field {
+    grid-template-columns: minmax(0, 1fr) 14rem;
+    column-gap: 24px;
+  }
+  .app-update-schedule .orbis-time-field > legend {
+    float: left;
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+  .app-update-schedule .orbis-time-format {
+    grid-area: 2 / 2;
+    justify-content: space-between;
+    margin: 0;
+  }
+}

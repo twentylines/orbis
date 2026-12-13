@@ -1,0 +1,49 @@
+.settings-system-status {
+  display: grid;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  pointer-events: none;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.settings-status-reserve,
+.settings-system-status-bubble {
+  grid-area: 1 / 1;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+}
+.settings-status-reserve {
+  visibility: hidden;
+}
+.settings-system-status-bubble {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-color: var(--desktop-line);
+  border-radius: var(--orbis-control-radius, 12px);
+  color: var(--desktop-ink);
+  background: color-mix(in srgb, var(--desktop-preset-tint) 9%, var(--desktop-surface));
+  transform-origin: left center;
+}
+.settings-system-status-bubble > svg {
+  flex: none;
+}
+.settings-status-spinner {
+  animation: settings-status-spin 1s linear infinite;
+}
+@keyframes settings-status-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-status-spinner {
+    animation: none;
+  }
+}
+html[data-orbis-motion="reduced"] .settings-status-spinner {
+  animation: none;
+}

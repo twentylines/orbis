@@ -1,0 +1,59 @@
+export type AnchorRect = { left: number; top: number; right: number; bottom: number };
+export type ConfirmationPoint = { x: number; y: number };
+
+export function confirmationPointer(
+  event: { detail: number; clientX: number; clientY: number },
+  opener: HTMLElement | null,
+): ConfirmationPoint | undefined {
+  if (!opener || event.detail === 0) return;
+  const rect = opener.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+export function placeAnchoredConfirmation(
+  anchor: AnchorRect,
+  content: { width: number; height: number },
+  boundary: AnchorRect,
+  pointer?: ConfirmationPoint,
+  expandFromButton = false,
+) {
+  const inset = 8;
+  const left = boundary.left + inset;
+  const top = boundary.top + inset;
+  const right = Math.max(left, boundary.right - inset);
+  const bottom = Math.max(top, boundary.bottom - inset);
+  const width = Math.min(Math.max(0, content.width), right - left);
+  if (expandFromButton) {
+    const buttonBottom = Math.min(boundary.bottom, anchor.bottom);
+    const buttonTop = Math.max(top, anchor.top);
+    const above = Math.max(0, buttonBottom - top);
+    const below = Math.max(0, bottom - buttonTop);
+    const downward = above < content.height && below > above;
+    const maxHeight = downward ? below : above;
+    const centered = (anchor.left + anchor.right - width) / 2;
+    return {
+      left: Math.max(left, Math.min(centered, right - width)),
+      top: downward ? buttonTop : buttonBottom - Math.min(content.height, maxHeight),
+      width,
+      maxHeight,
+      side: downward ? ('bottom' as const) : ('top' as const),
+    };
+  }
+  const pointerX = pointer && Math.min(right, Math.max(left, anchor.left + pointer.x));
+  const pointerY = pointer && Math.min(bottom, Math.max(top, anchor.top + pointer.y));
+  const anchorBottom = pointerY ?? anchor.bottom;
+  const anchorTop = pointerY ?? anchor.top;
+  const below = Math.max(0, bottom - anchorBottom - inset);
+  const above = Math.max(0, anchorTop - inset - top);
+  const side = below >= content.height || below >= above ? 'bottom' : 'top';
+  const space = side === 'bottom' ? below : above;
+  const maxHeight = space >= Math.min(140, bottom - top) ? space : bottom - top;
+  const height = Math.min(content.height, maxHeight);
+  return {
+    left: Math.max(left, Math.min(pointerX === undefined ? anchor.right - width : pointerX - width / 2, right - width)),
+    top: Math.max(top, Math.min(side === 'bottom' ? anchorBottom + inset : anchorTop - inset - height, bottom - height)),
+    width,
+    maxHeight,
+    side,
+  };
+}

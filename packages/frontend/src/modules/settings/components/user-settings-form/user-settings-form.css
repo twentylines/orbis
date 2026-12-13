@@ -1,0 +1,47 @@
+.fade-in {
+  opacity: 1;
+  animation-name: fadeInOpacity;
+  animation-iteration-count: 1;
+  animation-timing-function: ease-in;
+  animation-duration: 0.2s;
+}
+
+@keyframes fadeInOpacity {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.settings-guest-dashboard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.settings-guest-dashboard > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.orbis-theme .settings-guest-dashboard > .btn {
+  min-height: 44px;
+  padding-inline: 0.75rem;
+}
+
+.settings-guest-dashboard .orbis-switch {
+  margin-block: 0;
+}
+
+.settings-general-toggles {
+  display: grid;
+  gap: 1.25rem;
+  margin-block-end: 2rem;
+}
+.settings-general-toggles .orbis-switch.form-check {
+  min-height: 44px;
+  margin: 0;
+}

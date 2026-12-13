@@ -1,0 +1,85 @@
+.desktop-auth:not(.desktop-auth-setup) {
+  --desktop-wallpaper-tint: transparent;
+  --desktop-wallpaper-shade: none;
+}
+
+.desktop-auth.desktop-auth-setup {
+  --setup-glass-tint: 52%;
+  --auth-gutter: clamp(20px, 3vw, 36px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 20px;
+  background: #030508;
+}
+.desktop-auth-setup .desktop-auth-container {
+  display: grid;
+  gap: 20px;
+  padding: 0;
+}
+.desktop-auth-setup .desktop-auth-container > .card {
+  margin: 0;
+}
+.desktop-auth-setup .desktop-auth-identity {
+  padding: 0;
+  border: 0;
+  color: #edf0f3;
+}
+.desktop-auth-setup .desktop-auth-product {
+  color: inherit;
+  font-size: 1.4rem;
+}
+.desktop-auth-setup .desktop-auth-brand {
+  --desktop-ink: #edf0f3;
+  --desktop-accent: color-mix(in srgb, var(--desktop-base-accent) 40%, #e0e7eb);
+  gap: 10px;
+}
+.orbis-setup-space {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .desktop-auth.desktop-auth-setup {
+    padding: 20px 12px;
+  }
+}
+
+.desktop-auth:not(.desktop-auth-setup) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 100dvh;
+  padding: 24px;
+}
+.desktop-auth:not(.desktop-auth-setup) .desktop-auth-container {
+  flex: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Account creation uses this layout before the setup module is loaded. */
+.desktop-auth.desktop-auth-setup[data-auth-glass="true"] .card {
+  background: color-mix(in srgb, var(--desktop-surface) var(--setup-glass-tint, 38%), transparent);
+  backdrop-filter: blur(14px) saturate(1.18);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+}
+.desktop-auth.desktop-auth-setup[data-auth-glass="true"] .card::before {
+  background: transparent;
+}
+.desktop-auth-setup[data-desktop-mode="light"] {
+  --setup-glass-tint: 86%;
+}
+.desktop-auth-setup .desktop-auth-brand > .orbis-logo {
+  flex: none;
+}
+
+.desktop-auth:not(.desktop-auth-setup)[data-auth-glass="true"] .card {
+  background: rgb(from var(--desktop-surface) r g b / var(--orbis-auth-opacity, 0.9));
+  backdrop-filter: var(--desktop-glass-filter, blur(24px));
+  -webkit-backdrop-filter: var(--desktop-glass-filter, blur(24px));
+}

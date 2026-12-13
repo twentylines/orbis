@@ -1,0 +1,24 @@
+name: Attest Core release assets
+description: Run the pinned GitHub signer within the release workspace.
+inputs:
+  subject-checksums:
+    description: Verified release asset checksums.
+    required: true
+  github-token:
+    description: GitHub Actions token.
+    default: ${{ github.token }}
+  push-to-registry:
+    description: File attestations are published through GitHub.
+    default: 'false'
+  create-storage-record:
+    description: File attestations do not create image storage records.
+    default: 'false'
+  show-summary:
+    description: Include the attestation in the run summary.
+    default: 'true'
+outputs:
+  bundle-path:
+    description: Verified-artifact provenance bundle path.
+runs:
+  using: node24
+  main: index.mjs

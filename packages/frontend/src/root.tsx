@@ -1,0 +1,209 @@
+import './lib/validation-runtime';
+import { useEffect } from 'react';
+import { OrbisToaster } from './components/notifications/orbis-toaster';
+import { Links, Meta, Outlet, Scripts, ScrollRestoration, isRouteErrorResponse, redirect } from 'react-router';
+import type { Route } from './+types/root';
+import { userContext } from './api-client';
+import './api-client-config';
+import stylesheet from './app.css?url';
+import { Providers } from './components/providers/providers';
+import { FallbackSurface } from './components/error/error-page';
+import { ConfirmationDialog } from './desktop/confirmation';
+import { StartupBoundary, useStartupReady } from './components/startup/startup-boundary';
+import { appearanceBootstrap, readCachedAppearance } from './desktop/appearance-cache';
+import { resolveColourMode, readSystemColourMode } from './desktop/colour-mode';
+import { sessionExitBootstrap } from './desktop/session-motion';
+import { coreUpdateIsPending } from './desktop/host-update-watch';
+import { claimPreloadRetry } from './components/startup/preload-retry';
+import { reloadDestination } from './components/startup/reload-destination';
+import { recoverNavigation } from './components/startup/navigation-recovery';
+import { startupViewportBootstrap } from './components/startup/startup-surface';
+import { OperationBoundary } from './components/recovery-progress/operation-boundary';
+import { loadOperationStatus } from './components/recovery-progress/operation-status';
+import { operationPrepaintBootstrap } from './components/recovery-progress/operation-continuity';
+import { themeApplyHandoffBootstrap, themeApplyPrepaintCss } from './modules/theme-packs/theme-apply-handoff';
+
+export const links: Route.LinksFunction = () => [
+  { rel: 'preload', href: '/fonts/source-sans-3-variable.woff2', as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' },
+  { rel: 'stylesheet', href: stylesheet },
+  { rel: 'icon', type: 'image/svg+xml', href: '/icons/orbis.svg?v=c1eb491eafa0' },
+  { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png?v=c1eb491eafa0' },
+  { rel: 'manifest', href: '/icons/site.webmanifest?v=c1eb491eafa0' },
+];
+
+let navigationRecoveryChecked = false;
+let reloadDestinationChecked = false;
+let recoveredModuleNavigation = false;
+export async function clientLoader({ request }: Route.ActionArgs) {
+  const url = new URL(request.url);
+  const restoration = await loadOperationStatus();
+  if (restoration.state !== 'idle' && !['/login', '/reset-password'].includes(url.pathname)) return { restoration };
+  if (!navigationRecoveryChecked) {
+    navigationRecoveryChecked = true;
+    try {
+      const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+      const destination = recoverNavigation(window.sessionStorage, url.pathname + url.search + url.hash, Date.now(), entry?.type === 'reload');
+      if (destination) {
+        recoveredModuleNavigation = true;
+        return redirect(destination);
+      }
+    } catch {
+      // Browser storage is optional; authentication still runs normally.
+    }
+  }
+  // Once the initial destination is settled, Providers owns the desktop's
+  // session query. Keep checking operation status without a second auth read.
+  if (reloadDestinationChecked && url.pathname !== '/' && !['/login', '/register', '/reset-password'].includes(url.pathname)) {
+    return { restoration };
+  }
+  const user = await userContext();
+  if (restoration.state === 'idle' && !reloadDestinationChecked) {
+    reloadDestinationChecked = true;
+    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const destination = reloadDestination({
+      navigationType: entry?.type,
+      pathname: url.pathname,
+      authenticated: user.data?.isLoggedIn === true,
+      restorationIdle: true,
+      authHandoff: recoveredModuleNavigation || url.searchParams.has('redirect_url') || url.searchParams.has('return_to'),
+    });
+    if (destination) return redirect(destination);
+  }
+  if (url.pathname !== '/') {
+    return user;
+  }
+
+  if (!user.data) {
+    return redirect('/register');
+  }
+
+  if (user.data?.isLoggedIn || user.data?.isGuestDashboardEnabled) {
+    return redirect('/dashboard');
+  }
+
+  return redirect('/login');
+}
+
+export function HydrateFallback() {
+  return null;
+}
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  const bootAppearance = typeof window === 'undefined' ? null : readCachedAppearance();
+  const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
+  useEffect(() => {
+    const handlePreloadError = (event: Event) => {
+      if (coreUpdateIsPending()) {
+        // The update watcher owns the reload; import failures still reach their error boundary.
+        return;
+      }
+      try {
+        if (claimPreloadRetry(window.sessionStorage, Date.now())) {
+          event.preventDefault();
+          window.location.reload();
+        }
+      } catch {
+        // Keep the error boundary available when this browser blocks session storage.
+      }
+    };
+    window.addEventListener('vite:preloadError', handlePreloadError);
+
+    return () => {
+      window.removeEventListener('vite:preloadError', handlePreloadError);
+    };
+  }, []);
+
+  return (
+    <html
+      lang="en"
+      suppressHydrationWarning
+      data-desktop-preset={appearanceRoot?.dataset.desktopPreset ?? bootAppearance?.preset}
+      data-desktop-mode={
+        appearanceRoot?.dataset.desktopMode ??
+        (bootAppearance ? resolveColourMode(bootAppearance.mode, readSystemColourMode() === 'dark') : undefined)
+      }
+    >
+      <head>
+        <meta charSet="UTF-8" />
+        <title>Orbis</title>
+        <style data-orbis-boot-background>{'html{background:#05080e}'}</style>
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code validates and consumes only a bounded same-tab operation marker. */}
+        <script data-orbis-operation-boot dangerouslySetInnerHTML={{ __html: operationPrepaintBootstrap }} />
+        <style data-orbis-theme-reload>{themeApplyPrepaintCss}</style>
+        {/* Function serialization varies by build target; retain the prepaint scripts that already ran. */}
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code validates only a bounded public theme identity and timestamp. */}
+        <script data-orbis-theme-reload suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeApplyHandoffBootstrap }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Only static code and a fixed allowlist enter this script. */}
+        <script data-orbis-appearance suppressHydrationWarning dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code reads only a timestamp from this tab's session storage. */}
+        <script data-orbis-session dangerouslySetInnerHTML={{ __html: sessionExitBootstrap }} />
+        <script src="/js/tabler.min.js" async />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <Meta />
+        <Links />
+      </head>
+      <body>
+        <div
+          id="orbis-theme-reload-fallback"
+          role="alert"
+          style={{ position: 'fixed', inset: 0, background: '#000', color: '#fff', zIndex: 2147483646 }}
+        >
+          <p>The theme reload did not finish.</p>
+          <div>
+            <a href="/">Retry</a>
+            <a href="/dashboard">Cancel</a>
+          </div>
+        </div>
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
+        <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
+        <main id="root" tabIndex={-1}>
+          <OperationBoundary>
+            <StartupBoundary>{children}</StartupBoundary>
+          </OperationBoundary>
+          <ScrollRestoration />
+          <Scripts />
+        </main>
+      </body>
+    </html>
+  );
+}
+
+export default function App() {
+  return (
+    <Providers>
+      <Outlet />
+      <OrbisToaster />
+      <ConfirmationDialog />
+    </Providers>
+  );
+}
+
+export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  useStartupReady(true);
+  let message = 'Unable to load this page';
+  let details = 'Reload the page to try again.';
+  let stack: string | undefined;
+
+  if (isRouteErrorResponse(error)) {
+    message = error.status === 404 ? 'Page not found' : 'Unable to load this page';
+    details = error.status === 404 ? 'The requested page could not be found.' : error.statusText || details;
+  } else if (import.meta.env.DEV && error && error instanceof Error) {
+    details = error.message;
+    stack = error.stack;
+  }
+
+  return (
+    <FallbackSurface>
+      <h1>{message}</h1>
+      <p>{details}</p>
+      <a href="/dashboard" className="btn btn-primary">
+        Open workspace
+      </a>
+      {stack && (
+        <pre className="w-full p-4 overflow-x-auto">
+          <code>{stack}</code>
+        </pre>
+      )}
+    </FallbackSurface>
+  );
+}

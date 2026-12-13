@@ -1,0 +1,235 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: Outer tab rules are scoped apart from nested configuration tabs. */
+.app-detail-tabs.card {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.app-detail-tabs > [role="tablist"] .card-header {
+  padding: 0;
+  border: 0;
+}
+.app-detail-tabs > [role="tablist"] .nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 6px;
+  padding: 0 0 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--desktop-line);
+}
+.app-detail-tabs > [role="tablist"] [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: max-content;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+.app-detail-tabs > [role="tablist"] [role="tab"][data-state="active"] {
+  color: var(--desktop-ink);
+  background: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
+  border-color: var(--desktop-line);
+}
+.app-detail-tabs > [role="tablist"] [role="tab"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.app-detail-tabs > [role="tabpanel"] > .card-body {
+  padding: 26px 0 0;
+}
+.app-detail-tabs > [role="tabpanel"] .card {
+  background: transparent;
+  border-color: var(--desktop-line);
+  border-radius: 16px;
+  box-shadow: none;
+}
+.app-detail-tabs > [role="tabpanel"] .container-resources {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.app-detail-tabs .markdown {
+  max-width: 85ch;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.app-detail-tabs .card:has(.markdown) {
+  border: 0;
+}
+.app-detail-tabs .card-body:has(> .markdown) {
+  padding: 0;
+}
+.app-detail-tabs .markdown img {
+  max-width: 100%;
+  height: auto;
+}
+.app-detail-tabs .markdown :is(h1, h2, h3, h4, h5, h6) {
+  hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+}
+.app-detail-tabs .datagrid-content {
+  overflow-wrap: anywhere;
+}
+.app-detail-tabs .badge {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
+  color: var(--desktop-ink);
+}
+
+@container (max-width: 420px) {
+  .app-detail-tabs .markdown h1,
+  .app-detail-tabs .markdown h2,
+  .app-detail-tabs .markdown h3 {
+    font-size: var(--orbis-compact-page-title, 1.25rem);
+    line-height: 1.4;
+  }
+}
+@media (max-width: 480px) {
+  .app-detail-tabs .markdown h1 {
+    font-size: 1.125rem;
+  }
+  .app-detail-tabs .markdown h2 {
+    font-size: 1rem;
+  }
+}
+.app-panel-loading,
+.app-panel-empty {
+  display: block;
+  min-height: 160px;
+  padding: 24px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 16px;
+  color: var(--desktop-muted);
+}
+.app-log-connection {
+  display: block;
+  margin-bottom: 12px;
+  color: var(--desktop-muted);
+}
+.app-panel-empty h3 {
+  color: var(--desktop-ink);
+  font-size: var(--orbis-compact-section, 1.1875rem);
+  margin-bottom: 12px;
+}
+.app-panel-caption {
+  margin: 20px 0 0;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+.app-operations > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.app-operations h3 {
+  margin: 0;
+  font-size: var(--orbis-compact-section, 1.375rem);
+  letter-spacing: -0.03em;
+}
+.app-operations > header a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+}
+.app-operations ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--desktop-line);
+}
+.app-operations li {
+  border-bottom: 1px solid var(--desktop-line);
+}
+.app-operations summary {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 20px;
+  align-items: center;
+  padding: 20px 0;
+  cursor: pointer;
+}
+.app-operations time {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+.app-operations summary > span {
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.app-operations dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 8px 0;
+}
+.app-operations dt {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.app-operations dd {
+  overflow-wrap: anywhere;
+  margin: 5px 0 0;
+  font-size: 0.8125rem;
+}
+.app-operations dl > div:last-child {
+  grid-column: 1 / -1;
+}
+.app-operations details > a {
+  display: inline-block;
+  margin-bottom: 20px;
+}
+@container (max-width: 860px) {
+  .app-detail-tabs > [role="tablist"] [role="tab"] {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
+  .app-detail-tabs > [role="tablist"] .nav-tabs {
+    display: flex;
+  }
+}
+@container (max-width: 540px) {
+  .app-detail-tabs > [role="tablist"] .nav-tabs {
+    display: flex;
+    gap: 5px;
+  }
+  .app-detail-tabs > [role="tablist"] [role="tab"] {
+    flex: 1 1 auto;
+    padding: 9px 10px;
+  }
+  .app-operations summary {
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .app-operations time {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+.app-detail-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  color: var(--desktop-accent);
+}
+.app-detail-link > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

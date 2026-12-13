@@ -1,0 +1,67 @@
+.app-settings-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.app-settings-fields {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: min(58vh, 600px);
+  padding: 4px 24px 8px;
+  scroll-padding: 12px;
+}
+.app-settings-save {
+  display: flex;
+  justify-content: flex-end;
+  padding: 20px 24px 24px;
+  gap: 16px;
+}
+body:has(.orbis-theme) .app-settings-save .btn {
+  min-width: 6rem;
+  margin: 0;
+  min-height: 44px;
+}
+.app-window-settings .app-settings-fields {
+  overflow: visible;
+  max-height: none;
+  padding: 0;
+}
+.app-settings-preview {
+  padding: 4px;
+}
+.store-preview-content:has(.app-settings-preview) > .store-preview-close {
+  float: inline-end;
+  margin: 0 0 12px 12px;
+}
+.app-settings-preview > h2 {
+  margin: 0 52px 24px 0;
+  font-size: 1.25rem;
+  line-height: 1.45;
+}
+.app-settings-preview .app-settings-fields {
+  overflow: visible;
+  max-height: none;
+  padding: 0;
+}
+.app-settings-preview .app-settings-save {
+  padding: 24px 0 0;
+}
+.app-window-settings .app-settings-save {
+  padding: 20px 0 0;
+}
+.app-settings-dialog .orbis-dialog-header {
+  padding: 24px 76px 24px 24px;
+}
+@media (max-width: 600px) {
+  .app-settings-dialog .orbis-input-group:has(> button) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .app-settings-dialog .orbis-input-group:has(> button) > :is(input.form-control, button.btn) {
+    width: 100%;
+    flex: none;
+    margin: 0;
+    border-radius: var(--tblr-border-radius);
+  }
+}

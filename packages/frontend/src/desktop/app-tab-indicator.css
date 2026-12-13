@@ -1,0 +1,15 @@
+.app-tab-indicator {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.06em;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 0.875em;
+  height: 0.875em;
+  color: var(--desktop-muted);
+}
+.app-tab-indicator > svg {
+  width: 100%;
+  height: 100%;
+}

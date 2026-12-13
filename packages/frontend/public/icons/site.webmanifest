@@ -1,0 +1,15 @@
+{
+  "name": "Orbis",
+  "short_name": "Orbis",
+  "icons": [
+    {
+      "src": "/icons/orbis.svg?v=c1eb491eafa0",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "theme_color": "#183b33",
+  "background_color": "#c9d0bc",
+  "display": "standalone"
+}

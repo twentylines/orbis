@@ -1,0 +1,70 @@
+.task-centre-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.task-scope {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  color: var(--desktop-ink);
+}
+.task-scope > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-scope button {
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 8%, transparent);
+  color: var(--desktop-ink);
+  font: inherit;
+}
+
+@media (min-width: 1100px) and (min-height: 640px) {
+  .desktop .desktop-route-page[data-route-section="tasks"] .task-centre-scroll {
+    overflow-y: auto;
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="tasks"] .task-centre-page {
+    --task-centre-page-top: calc(var(--desktop-route-header-space, 0px) + var(--task-centre-page-heading-space, 0px));
+    padding-block-start: var(--desktop-route-header-space, 0px);
+  }
+  :root[data-orbis-header-glass="true"]
+    .desktop-route-page[data-route-section="tasks"]
+    .task-centre-page
+    :is(.task-scope, [data-surface="page"] .task-centre-heading) {
+    position: relative;
+    z-index: 1;
+  }
+  :root[data-orbis-header-glass="true"]
+    .desktop-route-page[data-route-section="tasks"]
+    .task-centre-page
+    :is(.task-scope, [data-surface="page"] .task-centre-heading)::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    -webkit-backdrop-filter: var(--desktop-header-blur);
+    backdrop-filter: var(--desktop-header-blur);
+    -webkit-mask-image: var(--desktop-header-mask);
+    mask-image: var(--desktop-header-mask);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="tasks"] .task-centre-page [data-surface="page"] .task-centre-scroll {
+    --task-centre-scroll-top: calc(var(--task-centre-page-top) + 12px);
+    margin-block-start: calc(-1 * var(--task-centre-page-top));
+    padding-block-start: var(--task-centre-scroll-top);
+    scroll-padding-block-start: calc(var(--task-centre-page-top) + 8px);
+  }
+}

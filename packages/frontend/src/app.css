@@ -1,0 +1,717 @@
+@import "./desktop/appearance-effects.css";
+@import "@tabler/core/dist/css/tabler.min.css";
+@import "@tabler/core/dist/css/tabler-themes.min.css";
+@import "./desktop/theme.css";
+@import "./desktop/field-focus.css";
+@import "./desktop/typography.css";
+
+:root {
+  font-size: calc(100% * var(--orbis-text-scale, 1));
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+#root {
+  min-height: 100svh;
+  height: auto;
+  display: flow-root;
+}
+#root:focus-visible {
+  outline: 3px solid var(--desktop-focus, #b75c3e);
+  outline-offset: -4px;
+}
+
+@media (min-width: 992px) {
+  :host,
+  :root {
+    margin-left: 0;
+  }
+}
+
+main {
+  height: 100%;
+}
+
+body {
+  overflow-y: scroll;
+}
+
+/* Scroll remains available through wheel, touch and keyboard throughout the interface. */
+*,
+html {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html:has(.orbis-startup),
+body:has(.orbis-startup),
+.orbis-startup {
+  background-color: var(--desktop-surface);
+  color: var(--desktop-ink);
+}
+.orbis-startup {
+  --orbis-startup-shade: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--desktop-surface) 62%, transparent),
+    color-mix(in srgb, var(--desktop-surface) 44%, transparent)
+  );
+  position: relative;
+  isolation: isolate;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  align-items: safe center;
+  padding: 32px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-family: var(--orbis-font-ui);
+  background-image: var(--orbis-startup-shade), var(--desktop-wallpaper);
+  background-position: center;
+  background-size: cover;
+}
+html:not([data-desktop-mode="dark"]) .orbis-startup:not([data-desktop-mode="dark"]) {
+  --orbis-startup-shade: radial-gradient(
+    ellipse at 50% 48%,
+    color-mix(in srgb, var(--desktop-surface) 82%, transparent) 0%,
+    color-mix(in srgb, var(--desktop-surface) 66%, transparent) 20%,
+    color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent) 76%
+  );
+}
+html:not([data-desktop-mode="dark"]) .orbis-startup:not([data-desktop-mode="dark"]) :is(output, .orbis-startup-detail) {
+  color: var(--desktop-ink);
+}
+.orbis-startup,
+.orbis-startup-content,
+.orbis-startup-brand,
+.orbis-startup-status,
+.orbis-startup-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+.orbis-startup-content {
+  position: relative;
+  inset-inline-start: calc((var(--orbis-startup-scrollbar, 0px) + var(--orbis-startup-viewport-gutter, 0px)) / 2);
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  min-width: 0;
+  width: min(400px, calc(100% - var(--orbis-startup-viewport-gutter, 0px)));
+  text-align: center;
+}
+.orbis-startup-brand {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.orbis-startup-name {
+  font-size: 2.375rem;
+  font-weight: 660;
+  letter-spacing: -0.055em;
+  padding-inline-end: 0.075em;
+  line-height: 1.15;
+}
+.orbis-startup-emblem {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(240px, 72vw);
+  max-width: 100%;
+  aspect-ratio: 6 / 5;
+}
+.orbis-startup-logo {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  animation: orbis-startup-float 4.2s ease-in-out infinite alternate;
+}
+.orbis-startup-logo::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -10px;
+  border-radius: 31px;
+  background: color-mix(in srgb, var(--desktop-accent) 9%, transparent);
+  transform: rotate(-9deg);
+}
+.orbis-startup-orbits {
+  position: absolute;
+  inset: 0;
+  animation: orbis-startup-orbit-sway 6s ease-in-out infinite alternate;
+}
+.orbis-startup-trails {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  stroke: color-mix(in srgb, var(--desktop-accent) 32%, transparent);
+  stroke-width: 1.25;
+}
+.orbis-startup-trails ellipse + ellipse {
+  opacity: 0.48;
+}
+.orbis-startup-orbits span {
+  position: absolute;
+  background: var(--desktop-accent);
+  animation: orbis-startup-satellite 3.4s ease-in-out infinite alternate;
+}
+.orbis-startup-orbits span:nth-of-type(1) {
+  left: 10%;
+  top: 66%;
+  width: 20px;
+  height: 14px;
+  border-radius: 5px;
+  --satellite-x: 7px;
+  --satellite-y: -6px;
+  rotate: -28deg;
+}
+.orbis-startup-orbits span:nth-of-type(2) {
+  right: 9%;
+  top: 25%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  --satellite-x: -5px;
+  --satellite-y: 7px;
+  animation-delay: -1.7s;
+}
+.orbis-startup-orbits span:nth-of-type(3) {
+  left: 22%;
+  top: 20%;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  opacity: 0.55;
+  --satellite-x: 5px;
+  --satellite-y: 6px;
+  rotate: 22deg;
+  animation-delay: -0.85s;
+}
+@keyframes orbis-startup-satellite {
+  to {
+    transform: translate(var(--satellite-x), var(--satellite-y));
+  }
+}
+@keyframes orbis-startup-orbit-sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+@keyframes orbis-startup-float {
+  from {
+    transform: translateY(-4px) rotate(-2deg);
+  }
+  to {
+    transform: translateY(4px) rotate(2deg);
+  }
+}
+.orbis-startup output {
+  max-width: 100%;
+  color: var(--desktop-muted);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.orbis-startup-message-logout {
+  display: none;
+}
+html[data-orbis-session-state="logging-out"] .orbis-startup-message-loading,
+.orbis-startup[data-session-state="logging-out"] .orbis-startup-message-loading {
+  display: none;
+}
+html[data-orbis-session-state="logging-out"] .orbis-startup-message-logout,
+.orbis-startup[data-session-state="logging-out"] .orbis-startup-message-logout {
+  display: inline;
+}
+.orbis-login-surface,
+.orbis-logout-surface {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  min-height: 100dvh;
+  animation: orbis-session-cover 360ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+.orbis-login-surface .orbis-startup-content,
+.orbis-logout-surface .orbis-startup-content {
+  animation: orbis-session-brand 360ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes orbis-session-cover {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes orbis-session-brand {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+html:has(.desktop),
+body:has(.desktop) {
+  margin: 0;
+  padding: 0;
+  background: var(--desktop-wallpaper-base);
+}
+html:has(.desktop[data-desktop-mode="dark"]),
+body:has(.desktop[data-desktop-mode="dark"]) {
+  background: var(--desktop-wallpaper-base);
+}
+
+.desktop-auth {
+  --auth-gutter: clamp(24px, 4vw, 36px);
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  justify-content: stretch;
+  padding-block: 24px;
+  min-height: 100dvh;
+  background: var(--desktop-wallpaper-base) var(--desktop-wallpaper) center center / cover fixed;
+  color: var(--desktop-ink);
+}
+.desktop-auth .card {
+  border: 1px solid var(--desktop-edge);
+  border-radius: 28px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.14);
+  backdrop-filter: var(--desktop-glass-filter);
+  -webkit-backdrop-filter: var(--desktop-glass-filter);
+}
+.desktop-auth-container {
+  align-self: center;
+  width: min(100%, 520px);
+  max-width: 520px;
+  padding-block: 24px;
+}
+.desktop-auth-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  min-width: 0;
+  padding: var(--auth-gutter) var(--auth-gutter) 0;
+}
+.desktop-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.desktop-auth-product {
+  color: var(--desktop-ink);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+}
+.desktop-auth-server {
+  margin: 0;
+  max-width: 100%;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--desktop-muted);
+  overflow-wrap: anywhere;
+}
+.desktop-auth .card-body {
+  padding: 28px var(--auth-gutter) var(--auth-gutter);
+}
+body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
+  min-height: 44px;
+}
+.desktop-auth .btn-icon {
+  min-width: 44px;
+}
+.desktop-auth-heading {
+  margin: 0 0 28px;
+  text-align: left;
+  font-size: 1.5rem;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.desktop-auth-help {
+  color: var(--desktop-muted);
+  line-height: 1.6;
+  margin: 0;
+}
+.desktop-auth-error {
+  margin: 20px 0 0;
+  color: var(--desktop-negative);
+  line-height: 1.5;
+}
+.desktop-login-passkey {
+  display: grid;
+  gap: 12px;
+}
+.desktop-login-passkey .desktop-auth-help {
+  font-size: 0.8125rem;
+}
+.desktop-login-actions {
+  display: grid;
+  gap: 16px;
+}
+.desktop-login-actions .desktop-login-recovery {
+  justify-self: center;
+  max-width: 100%;
+  margin: 0;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.desktop-login-recovery a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 8px;
+}
+.desktop-auth :focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .desktop-auth {
+    background-attachment: scroll;
+    grid-template-rows: auto 1fr;
+    padding-block: 16px;
+  }
+  .desktop-auth .container-tight {
+    width: min(100%, 480px);
+    padding: 16px;
+  }
+  .desktop-auth {
+    --auth-gutter: 24px;
+  }
+  .desktop-auth .card {
+    border-radius: 24px;
+  }
+  .desktop-auth pre {
+    padding: 12px;
+  }
+}
+
+.tooltip {
+  max-width: 300px;
+  text-align: center;
+}
+
+.desktop-auth-toolbar {
+  position: absolute;
+  top: 24px;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: auto;
+  padding-inline: 24px;
+  margin: 0;
+}
+.desktop-auth-toolbar > .btn {
+  flex: 0 0 auto;
+  color: var(--desktop-ink);
+  background: var(--desktop-code-background);
+  border-color: var(--desktop-line);
+}
+@media (max-width: 640px) {
+  .desktop-auth-toolbar {
+    position: static;
+    width: 100%;
+  }
+}
+@media (max-width: 480px) {
+  .desktop-auth-toolbar {
+    padding-inline: 16px;
+  }
+}
+
+.desktop.desktop-fallback {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+  color: var(--desktop-ink);
+  background: var(--desktop-wallpaper) center / cover;
+}
+.desktop-fallback-panel {
+  width: min(100%, 480px);
+  padding: 28px;
+  border: 1px solid var(--desktop-edge);
+  border-radius: 24px;
+  background: var(--desktop-surface);
+  box-shadow: 0 20px 70px rgba(5, 22, 17, 0.2);
+  backdrop-filter: var(--orbis-glass-filter, blur(24px));
+}
+.desktop-auth pre,
+.desktop-fallback-panel pre {
+  color: var(--desktop-ink);
+  background: color-mix(in srgb, var(--desktop-surface) 85%, var(--desktop-ink));
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.desktop-auth pre code {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.orbis-theme {
+  font-family: var(--orbis-font-ui);
+}
+.orbis-error {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 20px 14px;
+  text-align: start;
+}
+.orbis-error-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  color: var(--desktop-negative);
+  background: color-mix(in srgb, var(--desktop-negative) 12%, transparent);
+}
+.orbis-error-copy h1 {
+  margin: 0 0 8px;
+  font-size: var(--orbis-compact-page-title, 1.375rem);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.orbis-error-copy p {
+  margin: 0;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.orbis-error-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.orbis-error-actions .btn {
+  flex: 1 1 auto;
+  min-height: 42px;
+  white-space: normal;
+}
+.orbis-error-details {
+  grid-column: 1 / -1;
+  padding-top: 14px;
+  border-top: 1px solid var(--desktop-line);
+  font-size: 0.8125rem;
+}
+.orbis-error-details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 14px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-surface) 94%, var(--desktop-ink));
+}
+.orbis-error-details dt {
+  color: var(--desktop-muted);
+  font-weight: 550;
+}
+.orbis-error-details dd {
+  margin: 0;
+  min-width: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 380px) {
+  .desktop-fallback-panel {
+    padding: 22px;
+  }
+  .orbis-error {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+@media (max-width: 600px) {
+  .orbis-error-details dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .orbis-error-details dd + dt {
+    margin-top: 10px;
+  }
+}
+
+.orbis-startup-overlay,
+.orbis-update-surface {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+.orbis-startup-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.orbis-startup-scene span {
+  position: absolute;
+  width: min(65vw, 720px);
+  aspect-ratio: 1;
+  left: -12%;
+  top: -18%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--desktop-accent) 8%, transparent), transparent 68%);
+  animation: orbis-startup-drift 12s ease-in-out infinite alternate;
+}
+.orbis-startup-scene span + span {
+  left: auto;
+  top: auto;
+  right: -12%;
+  bottom: -18%;
+  animation-direction: alternate-reverse;
+  animation-duration: 16s;
+}
+.orbis-startup-progress {
+  width: min(264px, 76vw);
+  max-width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
+}
+.orbis-startup-progress > span {
+  display: block;
+  width: 32%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--desktop-accent) 45%, color-mix(in srgb, var(--desktop-accent) 40%, white));
+  animation: orbis-startup-flow 1.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+.orbis-startup[data-completing] .orbis-startup-progress > span {
+  width: 100%;
+  transform-origin: left;
+  animation: orbis-startup-complete 200ms ease-out both;
+}
+@keyframes orbis-startup-complete {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.orbis-startup-detail {
+  display: grid;
+  align-content: center;
+  min-height: 4.8em;
+  margin: 0;
+  color: var(--desktop-muted);
+  line-height: 1.6;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.orbis-startup-status {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+}
+.orbis-startup-actions {
+  display: grid;
+  justify-items: center;
+  min-height: max(44px, calc(1.5em + 22px));
+}
+.orbis-startup-return {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  font: inherit;
+  line-height: 1.5;
+}
+.orbis-startup-return:focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 4px;
+}
+.orbis-startup[data-revealing="true"] {
+  pointer-events: none;
+  animation: orbis-startup-reveal 420ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+.orbis-startup[data-revealing="true"] .orbis-startup-content {
+  animation: orbis-startup-brand-exit 420ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+.orbis-update-surface {
+  animation: orbis-session-cover 260ms ease both;
+}
+@keyframes orbis-startup-flow {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(420%);
+  }
+}
+@keyframes orbis-startup-drift {
+  to {
+    transform: translate(18%, 14%) scale(1.15);
+  }
+}
+@keyframes orbis-startup-reveal {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes orbis-startup-brand-exit {
+  to {
+    opacity: 0;
+  }
+}
+:root[data-orbis-motion="reduced"] .orbis-startup-progress > span {
+  width: 100%;
+  animation: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-startup,
+  .orbis-startup * {
+    /* biome-ignore lint/complexity/noImportantStyles: System reduced motion overrides every session-state animation. */
+    animation: none !important;
+  }
+  .orbis-startup-progress > span {
+    width: 100%;
+    transform: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .orbis-startup,
+:root[data-orbis-motion="reduced"] .orbis-startup * {
+  /* biome-ignore lint/complexity/noImportantStyles: The account motion preference overrides every session-state animation. */
+  animation: none !important;
+}

@@ -1,0 +1,296 @@
+.release-channel-settings {
+  min-width: 0;
+  margin-top: 32px;
+  padding-top: 28px;
+  border-top: 1px solid var(--desktop-line);
+}
+
+.release-channel-settings h2 {
+  margin: 0 0 8px;
+  font-size: 1.1875rem;
+  line-height: 1.4;
+}
+
+.release-channel-settings p,
+.release-channel-settings output {
+  margin: 0;
+  color: var(--desktop-muted);
+  line-height: 1.55;
+}
+
+.release-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  min-width: 0;
+}
+
+.release-channel-state {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.release-channel-state:not(:empty) {
+  margin-block-start: 16px;
+}
+
+.release-channel-settings .release-channel-state .alert-description {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.release-channel-settings .release-channel-state .alert-description > p {
+  min-width: 0;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.release-channel-settings .release-channel-state .alert-description > .btn {
+  justify-self: center;
+  min-height: 44px;
+  margin: 0;
+  text-align: center;
+}
+
+.release-channel-heading {
+  min-width: 0;
+  flex: 1 1 15rem;
+}
+
+.release-channel-settings .release-channel-heading h2 {
+  margin: 0;
+}
+
+.release-channel-switch {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  flex: 0 1 18rem;
+  width: 18rem;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-surface));
+}
+
+.release-channel-selection {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-accent) 20%, var(--desktop-surface));
+  pointer-events: none;
+}
+
+.release-channel-switch > button {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.release-channel-switch > button[aria-pressed="true"] {
+  color: var(--desktop-ink);
+}
+
+.release-channel-switch > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-accent) 7%, transparent);
+}
+
+.release-channel-switch > button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.release-channel-switch > button:focus-visible .release-channel-selection {
+  background: color-mix(in srgb, var(--desktop-accent) 32%, var(--desktop-surface));
+}
+
+.release-channel-note {
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.release-channel-settings .release-channel-note {
+  margin-top: 14px;
+}
+
+.modal-content.orbis-dialog-content .modal-footer.release-channel-dialog-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.modal-content.orbis-dialog-content .release-channel-dialog-actions > .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  justify-content: center;
+  white-space: normal;
+}
+
+.release-channel-plan {
+  display: grid;
+  gap: 16px;
+  margin-top: 0;
+}
+.release-channel-settings .release-channel-page-feedback {
+  margin-top: 0;
+}
+
+.release-channel-plan dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.release-channel-plan dl > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+}
+
+.release-channel-plan dt {
+  margin: 0 0 5px;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.release-channel-plan dd {
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--desktop-ink);
+  line-height: 1.5;
+}
+
+.release-channel-warnings {
+  padding: 12px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  color: var(--desktop-ink);
+  line-height: 1.5;
+}
+
+.release-channel-warnings ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.release-channel-force-risk {
+  padding: 12px 14px;
+  border: 1px solid var(--desktop-negative);
+  border-radius: 10px;
+  color: var(--desktop-negative);
+}
+
+.release-channel-acknowledge {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 4px;
+  color: var(--desktop-ink);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.release-channel-acknowledge input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--desktop-accent);
+}
+
+.release-channel-settings :is(button, input):focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--desktop-accent) 15%, var(--desktop-surface));
+  color: var(--desktop-ink);
+  text-decoration: none;
+}
+
+@media (max-width: 560px) {
+  .release-channel-switch {
+    flex-basis: 18rem;
+    width: 100%;
+  }
+
+  .release-channel-settings .release-channel-state .alert-description {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .release-channel-settings .release-channel-state .alert-description > .btn {
+    width: 100%;
+  }
+
+  .modal-content.orbis-dialog-content .modal-footer.release-channel-dialog-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .release-channel-plan dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (forced-colors: active) {
+  .release-channel-switch > button[aria-pressed="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .release-channel-settings :is(button, input):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-channel-settings *,
+  .release-channel-settings *::before,
+  .release-channel-settings *::after {
+    scroll-behavior: auto;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

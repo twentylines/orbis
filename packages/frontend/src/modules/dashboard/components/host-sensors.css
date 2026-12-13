@@ -1,0 +1,260 @@
+.host-sensors {
+  --host-sensor-warning: color-mix(in srgb, var(--desktop-warning) 90%, var(--desktop-ink));
+  margin-top: 24px;
+  padding: var(--orbis-compact-panel-space, 28px);
+  border: 1px solid var(--desktop-line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
+  container-type: inline-size;
+  scroll-margin-block: 16px;
+}
+.host-sensors-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 24px;
+}
+.host-sensors .host-sensors-heading h2 {
+  margin: 0;
+  font-size: var(--orbis-compact-section, 1.375rem);
+  line-height: 1.5;
+  letter-spacing: -0.035em;
+}
+body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
+  outline: none;
+  box-shadow: none;
+  filter: none;
+  text-decoration: none;
+}
+.host-sensors-state,
+.host-sensors .host-sensor-coverage,
+.host-sensors .host-sensor-chip,
+.host-sensors .host-sensor-threshold,
+.host-sensors .host-sensor-empty,
+.host-gpu-facts dt,
+.host-sensors-about {
+  color: var(--desktop-status-muted);
+  font-size: 0.875em;
+  line-height: 1.6;
+}
+.host-sensors-state[data-stale="true"],
+.host-sensors-stale {
+  color: var(--host-sensor-warning);
+}
+.host-sensor-reading[data-warning="true"] {
+  color: var(--desktop-negative);
+}
+.host-sensors-stale {
+  display: block;
+  margin-bottom: 20px;
+  line-height: 1.7;
+}
+.host-sensors-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-block: 20px;
+}
+.host-sensors-notice p {
+  flex: 1 1 20em;
+  margin: 0;
+  line-height: 1.7;
+}
+.host-sensors-empty {
+  margin: 0;
+  line-height: 1.7;
+}
+.host-sensor-groups {
+  display: grid;
+  gap: 24px;
+}
+.host-sensor-groups > section,
+.host-sensor-card,
+.host-gpu-facts > div {
+  min-width: 0;
+}
+.host-sensor-groups h3 {
+  margin: 0 0 16px;
+  font-size: 1em;
+  line-height: 1.5;
+}
+.host-sensor-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18em), 1fr));
+  gap: 12px;
+}
+.host-sensor-card {
+  padding: var(--orbis-compact-panel-space, 18px);
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 7%, transparent);
+}
+.host-sensor-card h4,
+.host-sensors .host-sensor-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin: 0;
+  line-height: 1.6;
+}
+.host-sensor-card h4 {
+  font-size: 1em;
+}
+.host-sensors .host-sensor-chip {
+  margin-top: 4px;
+}
+.host-sensors .host-sensor-chip[data-fallback="true"] {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+}
+.host-sensor-reading {
+  display: block;
+  margin-top: 18px;
+  font-size: 1.5em;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.host-sensor-reading:not([data-status="available"]) {
+  font-size: 1em;
+}
+.host-sensors .host-sensor-threshold {
+  margin: 12px 0 0;
+}
+.host-gpu-facts {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  gap: 18px 24px;
+  margin: 18px 0 0;
+}
+.host-gpu-facts dt {
+  font-weight: 400;
+  margin-bottom: 5px;
+}
+.host-gpu-facts dd {
+  margin: 0;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.host-sensors .host-sensor-coverage {
+  margin: 16px 0;
+}
+.host-sensors > .host-sensor-coverage {
+  margin-block: 16px 24px;
+}
+.host-sensors-about {
+  margin-top: 20px;
+}
+.host-sensors-about summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--desktop-ink);
+  list-style: none;
+  border-radius: 8px;
+}
+.host-sensors-about summary::-webkit-details-marker {
+  display: none;
+}
+.host-sensors-about summary span {
+  min-width: 0;
+}
+.host-sensors-about summary:hover {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent);
+}
+body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.host-sensors .host-sensors-about p {
+  color: var(--desktop-status-muted);
+  line-height: 1.7;
+  margin: 12px 0 0;
+}
+@container (max-width: 650px) {
+  .host-sensors {
+    padding: var(--orbis-compact-panel-space, 18px);
+  }
+}
+@container (max-width: 20em) {
+  .host-sensor-reading {
+    font-size: 1em;
+  }
+}
+@container (min-width: 32em) {
+  .host-sensor-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 20px;
+  }
+  .host-sensor-card h4,
+  .host-sensors .host-sensor-chip {
+    grid-column: 1;
+  }
+  .host-sensor-reading {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    margin: 0;
+    text-align: end;
+  }
+  .host-sensors .host-sensor-threshold {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 36em) {
+  .host-sensor-list:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 48em) {
+  .host-sensor-groups > section {
+    display: grid;
+    grid-template-columns: 9em minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: first baseline;
+  }
+  .host-sensor-groups h3 {
+    grid-column: 1;
+    grid-row: 1;
+    margin: 0;
+    line-height: 1.6;
+  }
+  .host-sensor-list,
+  .host-sensor-groups .host-sensor-coverage,
+  .host-sensors .host-sensor-empty {
+    grid-column: 2;
+  }
+  .host-sensor-list:empty {
+    display: none;
+  }
+  .host-sensors .host-sensor-empty {
+    margin-block: 18px 0;
+  }
+  .host-sensor-groups .host-sensor-coverage {
+    margin-block: 12px 0;
+  }
+}
+@media (forced-colors: active) {
+  body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

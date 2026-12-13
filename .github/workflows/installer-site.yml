@@ -1,0 +1,246 @@
+name: Orbis installer endpoint
+
+on:
+  workflow_run:
+    workflows: ['Orbis release', 'Qualify Orbis OTA rollout']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      public_release_run:
+        description: Successful public release workflow run to verify
+        required: false
+        type: string
+      qualified_rollout_run:
+        description: Successful final OTA rollout to verify
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbis-installer-endpoint
+  cancel-in-progress: false
+
+jobs:
+  release-admission:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      publish: ${{ steps.public.outputs.publish || steps.qualified.outputs.publish }}
+      approval: ${{ steps.qualified.outputs.approval }}
+    steps:
+      - name: Choose a single release verification
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PUBLIC_RUN: ${{ inputs.public_release_run }}
+          QUALIFIED_RUN: ${{ inputs.qualified_rollout_run }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          if [[ -n "$QUALIFIED_RUN" ]]; then
+            [[ -z "$PUBLIC_RUN" ]]
+          else
+            [[ -n "$PUBLIC_RUN" ]]
+          fi
+      - name: Require a verified public release
+        if: (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Orbis release') || inputs.public_release_run != ''
+        id: public
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN: ${{ inputs.public_release_run || github.event.workflow_run.id }}
+        run: |
+          [[ "$UPSTREAM_RUN" =~ ^[0-9]+$ ]]
+          run_path="repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN"
+          gh api "$run_path" --jq '[.path, .conclusion, .head_repository.full_name] | join(" ")' |
+            { read -r workflow conclusion repository
+              [[ "${workflow%@*}" == ".github/workflows/release.yml" && "$conclusion" == success && "$repository" == "$GITHUB_REPOSITORY" ]]
+            }
+          published="$(gh api "$run_path/jobs" --jq '
+            [.jobs[] | select(.name == "publish" and .conclusion == "success") |
+              .steps[] | select(.name == "Verify the GitHub release is public" and .conclusion == "success")] | length == 1
+          ')"
+          echo "publish=$published" >> "$GITHUB_OUTPUT"
+
+      - name: Require the completed OTA rollout
+        if: (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Qualify Orbis OTA rollout') || inputs.qualified_rollout_run != ''
+        id: qualified
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN: ${{ inputs.qualified_rollout_run || github.event.workflow_run.id }}
+        run: |
+          [[ "$UPSTREAM_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          run_path="repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN"
+          run="$(gh api "$run_path")"
+          attempt="$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select((.path | split("@")[0]) == ".github/workflows/ota-rollout.yml"
+              and .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"
+              and .head_repository.full_name == $repo and .head_branch == "main")
+            | .run_attempt | select(type == "number" and . >= 1 and floor == .)
+          ' <<< "$run")"
+          rollout_head="$(jq -er '.head_sha | select(type == "string" and test("^[a-f0-9]{40}$"))' <<< "$run")"
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          name="orbis-installer-rollout-$UPSTREAM_RUN-$attempt"
+          artifacts="$(gh api "$run_path/artifacts?per_page=100" | jq -ce --arg name "$name" '[.artifacts[] | select(.name == $name)]')"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$artifacts" == '[]' ]]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          jq -e 'length == 1 and all(.[]; .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 4096)' <<< "$artifacts" > /dev/null
+          if [[ "$rollout_head" != "$GITHUB_SHA" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$rollout_head...$GITHUB_SHA?per_page=1" |
+              jq -e --arg base "$rollout_head" '
+                .status == "ahead" and .ahead_by > 0 and .behind_by == 0
+                and .base_commit.sha == $base and .merge_base_commit.sha == $base
+              ' > /dev/null
+          fi
+          umask 077
+          proof="$(mktemp -d "$GITHUB_WORKSPACE/.orbis-qualified-proof.XXXXXX")"
+          gh run download "$UPSTREAM_RUN" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$proof"
+          approval="$(jq -cse '
+            select(length == 1) | .[0] | select(type == "object"
+              and keys == ["commit", "digest", "schema", "tag"]
+              and .schema == "orbis.installer-qualified-approval.v1"
+              and (.tag | test("^v[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(-(beta|rc)\\.[0-9]{1,8})?$"))
+              and (.commit | test("^[0-9a-f]{40}$"))
+              and (.digest | test("^sha256:[0-9a-f]{64}$")))
+          ' "$proof/approval.json")"
+          printf 'approval=%s\npublish=true\n' "$approval" >> "$GITHUB_OUTPUT"
+
+      - name: Record when publication is not admitted
+        if: steps.public.outputs.publish != 'true' && steps.qualified.outputs.publish != 'true'
+        run: printf '## Installer publication pending\n\nAwaiting a verified public release or completed OTA rollout.\n' >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    needs: release-admission
+    if: needs.release-admission.outputs.publish == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci.yml
+
+  integration:
+    needs: release-admission
+    if: needs.release-admission.outputs.publish == 'true'
+    uses: ./.github/workflows/integration-tests.yml
+
+  publish:
+    needs: [release-admission, verify, integration]
+    if: needs.release-admission.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      INSTALLER_WORK: ${{ github.workspace }}/.orbis-installer-endpoint
+      INSTALLER_ARTIFACT_NAME: orbis-installer-${{ github.run_id }}-${{ github.run_attempt }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Require the verified source to remain current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Prepare installer working files
+        run: |
+          umask 077
+          mkdir -p "$INSTALLER_WORK/tmp"
+      - name: Check endpoint selection and verification
+        working-directory: scripts
+        env:
+          TMPDIR: ${{ github.workspace }}/.orbis-installer-endpoint/tmp
+        run: python3 -m unittest test_orbis_installer_site test_orbis_installer_bundle test_orbis_installer_contract test_orbis_host_dependency_closure test_orbis_host_observer_profile test_orbis_host_service_upgrade -v
+      - name: Verify the newest published installer
+        id: installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ github.workspace }}/.orbis-installer-endpoint/tmp
+          QUALIFIED_APPROVAL: ${{ needs.release-admission.outputs.approval }}
+        run: |
+          gh api 'repos/twentylines/orbis/releases?per_page=100' > "$INSTALLER_WORK/releases.json"
+          approval=()
+          if [[ -n "$QUALIFIED_APPROVAL" ]]; then
+            printf '%s\n' "$QUALIFIED_APPROVAL" > "$INSTALLER_WORK/qualification.json"
+            approval+=(--qualified-approval "$INSTALLER_WORK/qualification.json")
+          fi
+          python3 scripts/publish-installer-site.py "$INSTALLER_WORK/releases.json" "$INSTALLER_WORK/public" --channels --preserve-installers --if-available --github-output "$GITHUB_OUTPUT" "${approval[@]}"
+      - name: Record pending installer rollout
+        if: steps.installer.outputs.rollout == 'pending'
+        run: |
+          printf '## Installer rollout pending\n\nThe release or its rollout evidence is not ready. The served installer was preserved.\n' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+        if: steps.installer.outputs.available == 'true'
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        id: pages_artifact
+        if: steps.installer.outputs.available == 'true'
+        with:
+          name: ${{ env.INSTALLER_ARTIFACT_NAME }}
+          path: ${{ github.workspace }}/.orbis-installer-endpoint/public
+      - name: Wait for the uploaded installer artifact
+        if: steps.installer.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+
+          artifact_id = os.environ['INSTALLER_ARTIFACT_ID']
+          if not artifact_id.isdecimal():
+              raise SystemExit('The uploaded installer artifact ID is invalid.')
+          endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100"
+          deadline = time.monotonic() + 60
+          ready_observations = 0
+          while time.monotonic() < deadline:
+              try:
+                  response = subprocess.run(['gh', 'api', endpoint], capture_output=True, text=True,
+                                            timeout=min(15, max(1, deadline - time.monotonic())))
+                  if response.returncode == 0:
+                      value = json.loads(response.stdout)
+                      matches = [item for item in value['artifacts']
+                                 if item['name'] == os.environ['INSTALLER_ARTIFACT_NAME']]
+                      if len(matches) > 1:
+                          raise SystemExit('The installer artifact selection is ambiguous.')
+                      if matches:
+                          item = matches[0]
+                          if (str(item['id']) != artifact_id or item['expired'] is not False
+                                  or item['size_in_bytes'] <= 0
+                                  or item['workflow_run']['head_sha'] != os.environ['GITHUB_SHA']):
+                              raise SystemExit('The uploaded installer artifact does not match this source.')
+                          ready_observations += 1
+                          if ready_observations >= 2:
+                              print('The uploaded installer artifact is ready.')
+                              break
+                      else:
+                          ready_observations = 0
+                  else:
+                      ready_observations = 0
+              except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+                  ready_observations = 0
+              time.sleep(min(2, max(0, deadline - time.monotonic())))
+          else:
+              raise SystemExit('The uploaded installer artifact did not become available in time.')
+          PY
+      - name: Publish installer endpoint
+        if: steps.installer.outputs.available == 'true'
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: ${{ env.INSTALLER_ARTIFACT_NAME }}
+      - name: Verify the served launcher and bundles
+        if: steps.installer.outputs.available == 'true'
+        run: |
+          python3 scripts/publish-installer-site.py --verify-served "$INSTALLER_WORK/public"
+          printf '## Installer deployment verified\n\nThe live launcher, channel catalogue and pinned bundles match this deployment.\n' >> "$GITHUB_STEP_SUMMARY"

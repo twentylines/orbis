@@ -1,0 +1,61 @@
+name: App migration runtime
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/.orbis-engine-cache
+      BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.orbis-engine-cache/bun
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: ${{ github.workspace }}/.orbis-engine-cache/transpiler
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare checkout-local temporary storage
+        run: |
+          mkdir -p "$XDG_CACHE_HOME/tmp"
+          echo "TMPDIR=$XDG_CACHE_HOME/tmp" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+
+      - name: Verify dashboard and application trust boundaries
+        working-directory: packages/backend
+        run: |
+          checks=(
+            src/common/verified-ingress.test.ts
+            src/modules/auth/__tests__/auth.guard.test.ts
+            src/modules/auth/__tests__/auth.middleware.test.ts
+            src/modules/auth/__tests__/auth.controller.throttling.test.ts
+            src/__tests__/app-settings-authorization.test.ts
+            src/modules/system-backups/backup-session-authorization.test.ts
+          )
+          for check in "${checks[@]}"; do
+            test -f "$check"
+          done
+          node node_modules/vitest/vitest.mjs run "${checks[@]}"
+
+      - name: Pull the immutable database fixture
+        run: docker pull --quiet docker.io/library/postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37 # renovate: tag=16.16-bookworm
+
+      - name: Verify real migration execution and data recovery
+        run: |
+          fixture_parent="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-engine-XXXXXX")"
+          trap 'if test -f "$fixture_parent/cleanup-complete"; then sudo --non-interactive rm -rf -- "$fixture_parent"; fi' EXIT
+          node_binary="$(command -v node)"
+          cd packages/backend
+          sudo --non-interactive env TMPDIR="$fixture_parent" \
+            ORBIS_MIGRATION_ENGINE_TEST=1 ORBIS_MIGRATION_TEST_ROOT="$fixture_parent" \
+            "$node_binary" node_modules/vitest/vitest.mjs run --config vitest.engine.config.mts

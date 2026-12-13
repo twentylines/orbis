@@ -1,0 +1,160 @@
+/* A separate class keeps Bootstrap's delegated dropdown keyboard handler away from Radix menus. */
+.orbis-dropdown-menu,
+.orbis-popup-surface {
+  --orbis-menu-offset-y: -4px;
+  min-width: 10rem;
+  padding: 4px;
+  color: var(--desktop-ink, var(--tblr-body-color));
+  background: var(--desktop-menu-surface, var(--tblr-bg-surface));
+  backdrop-filter: var(--desktop-menu-filter, blur(28px) saturate(1.2));
+  -webkit-backdrop-filter: var(--desktop-menu-filter, blur(28px) saturate(1.2));
+  border: 1px solid var(--desktop-line, var(--tblr-border-color));
+  border-radius: var(--orbis-control-radius, 12px);
+  box-shadow: none;
+  font-size: 0.875rem;
+  max-width: min(360px, calc(100vw - 32px));
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, center top);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  clip-path: inset(0 round var(--orbis-control-radius, 12px));
+  transition:
+    clip-path 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.orbis-dropdown-menu[data-side="top"],
+.orbis-popup-surface[data-side="top"] {
+  --orbis-menu-offset-y: 4px;
+}
+@starting-style {
+  .orbis-dropdown-menu[data-state="open"],
+  .orbis-popup-surface[data-state="open"] {
+    clip-path: inset(0 0 6% round var(--orbis-control-radius, 12px));
+    transform: translateY(var(--orbis-menu-offset-y)) scale(0.985);
+  }
+}
+.orbis-dropdown-menu[data-state="closed"],
+.orbis-popup-surface[data-state="closed"] {
+  clip-path: inset(0 0 100% round var(--orbis-control-radius, 12px));
+  transform: translateY(var(--orbis-menu-offset-y)) scale(0.985);
+  pointer-events: none;
+  transition-duration: 140ms;
+  /* Presence keeps the closing node mounted; transitions can reverse from their current position. */
+  animation: orbis-menu-retain 140ms linear;
+}
+@keyframes orbis-menu-retain {
+  from,
+  to {
+    visibility: visible;
+  }
+}
+.orbis-select-trigger.form-select {
+  gap: 12px;
+  padding-inline-end: 12px;
+  background-image: none;
+}
+.orbis-menu-chevron,
+.orbis-menu-sub-chevron {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: auto;
+  transform-origin: center;
+  transition: rotate 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[aria-expanded="true"] > .orbis-menu-chevron {
+  rotate: 180deg;
+}
+.orbis-menu-sub-chevron {
+  margin-inline-start: 12px;
+  transition: translate 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-state="open"] > .orbis-menu-sub-chevron {
+  translate: 2px 0;
+}
+.orbis-menu-sub-chevron:dir(rtl) {
+  rotate: 180deg;
+}
+[data-state="open"] > .orbis-menu-sub-chevron:dir(rtl) {
+  translate: -2px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-dropdown-menu,
+  .orbis-popup-surface,
+  .orbis-menu-chevron,
+  .orbis-menu-sub-chevron {
+    transition: none;
+    animation: none;
+  }
+}
+.orbis-dropdown-menu .dropdown-item {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 9px 12px;
+  line-height: 1.45;
+  white-space: normal;
+}
+.orbis-menu-item > :not(svg) {
+  transform: translateY(-0.1em);
+}
+.orbis-dropdown-menu .dropdown-divider {
+  height: 1px;
+  margin: 6px 4px;
+  border-top: 1px solid var(--desktop-line, var(--tblr-border-color));
+}
+
+.orbis-select-content {
+  --radix-select-trigger-width: var(--radix-dropdown-menu-trigger-width);
+  --radix-select-content-available-width: var(--radix-dropdown-menu-content-available-width);
+  --radix-select-content-available-height: var(--radix-dropdown-menu-content-available-height);
+  width: max-content;
+  min-width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width), calc(100vw - 32px));
+  max-width: min(var(--radix-select-content-available-width), calc(100vw - 32px));
+  max-height: min(480px, var(--radix-select-content-available-height));
+  overflow-y: auto;
+}
+.orbis-select-viewport {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+.orbis-select-value,
+.orbis-select-item-text {
+  min-width: 0;
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  text-align: start;
+}
+.orbis-select-item {
+  gap: 12px;
+}
+.orbis-select-item > :is(.orbis-select-item-text, .orbis-select-item-indicator) {
+  transform: translateY(-0.0625rem);
+}
+body:has(.orbis-theme) :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
+  outline: none;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
+  color: var(--desktop-ink);
+}
+@media (forced-colors: active) {
+  body:has(.orbis-theme) :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.orbis-select-item-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+}
+.orbis-select-item-indicator svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}

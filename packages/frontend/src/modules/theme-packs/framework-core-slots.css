@@ -1,0 +1,8 @@
+.framework-core-mount,
+.framework-core-host {
+  display: contents;
+}
+
+.desktop .framework-core-host[data-framework-relocated] :is(.desktop-system-bar, .desktop-dock) {
+  animation: none;
+}

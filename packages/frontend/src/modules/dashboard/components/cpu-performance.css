@@ -1,0 +1,55 @@
+.desktop-telemetry-lead > .monitor-cpu-clock {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
+}
+.monitor-cpu-clock > b {
+  color: var(--desktop-ink);
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.monitor-cpu-heading > .monitor-logical-switch {
+  flex: 0 1 auto;
+  align-self: center;
+  min-height: 44px;
+  max-width: 100%;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.monitor-logical-switch > .form-check-label {
+  overflow-wrap: break-word;
+}
+.desktop .monitor-logical-switch > .switch-root:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 4px;
+}
+.monitor-cpu-source-note {
+  margin: 0 0 16px;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+.monitor-live-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+}
+.monitor-live-scale {
+  margin-top: 6px;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+.monitor-performance .monitor-history-toolbar {
+  margin-top: 20px;
+}
+.monitor-processor-label > span {
+  overflow-wrap: anywhere;
+}

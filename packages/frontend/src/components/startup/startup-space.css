@@ -1,0 +1,438 @@
+.orbis-startup.orbis-startup-redesigned {
+  --orbis-logo-accent: color-mix(in srgb, var(--desktop-accent, var(--desktop-base-accent, #8cb9a7)) 72%, var(--desktop-ink, #edf3fa));
+  --orbis-loading-surface: var(--desktop-surface);
+  --orbis-startup-reveal-duration: 420ms;
+  --orbis-loading-size: max(48px, min(clamp(256px, 20vw, 416px), calc(100vw - 64px), calc(100svh - 180px)));
+  --orbis-loading-center-y: 50%;
+  --orbis-loading-copy-gap: 24px;
+  min-height: 100dvh;
+  padding: clamp(24px, 5vw, 64px);
+  background-color: var(--desktop-chrome-opaque, #173431);
+  background-image: linear-gradient(var(--orbis-loading-surface), var(--orbis-loading-surface));
+  color: var(--desktop-ink, #edf3fa);
+}
+.orbis-startup-redesigned > .desktop-wallpaper-layer {
+  visibility: hidden;
+}
+.orbis-startup-redesigned:where([data-workspace-space]) .orbis-startup-content {
+  z-index: 1;
+}
+.orbis-startup-redesigned .orbis-startup-content {
+  width: min(100%, 32rem);
+  max-width: 100%;
+  gap: 20px;
+  text-align: center;
+}
+.orbis-session-galaxy {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--orbis-loading-size);
+  height: var(--orbis-loading-size);
+  flex: none;
+  aspect-ratio: 1;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 50%;
+  background: transparent;
+}
+.orbis-startup-beacon {
+  display: grid;
+  place-items: center;
+  color: var(--orbis-logo-accent);
+}
+.orbis-startup-copy {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+.orbis-startup-scan,
+.orbis-startup-progress-meter {
+  width: min(100%, 352px);
+}
+.orbis-startup-progress-meter {
+  display: grid;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.orbis-startup-redesigned .orbis-startup-title {
+  max-width: 100%;
+  margin: 0;
+  color: inherit;
+  font-size: clamp(1.05rem, 1.6vw, 1.2rem);
+  font-weight: 450;
+  letter-spacing: 0;
+  line-height: 1.45;
+  overflow-wrap: normal;
+  text-wrap: balance;
+}
+.orbis-startup-redesigned .orbis-startup-detail {
+  max-width: 35ch;
+  margin: 0;
+  color: var(--desktop-muted, #bccbdc);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.orbis-startup-redesigned .orbis-startup-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+.orbis-startup-message-reset {
+  display: none;
+}
+html[data-orbis-session-state="logging-out"] .orbis-startup-redesigned .orbis-startup-message-loading,
+.orbis-startup.orbis-startup-redesigned[data-session-state="logging-out"] .orbis-startup-message-loading {
+  display: inline;
+}
+html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-message-loading {
+  display: none;
+}
+html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-message-reset {
+  display: inline;
+}
+.orbis-startup-redesigned[data-landing="true"] {
+  --orbis-startup-reveal-duration: 1200ms;
+}
+.orbis-startup.orbis-startup-redesigned[data-revealing="true"] {
+  animation: orbis-loading-reveal var(--orbis-startup-reveal-duration) cubic-bezier(0.22, 0.72, 0.18, 1) both;
+}
+.orbis-startup.orbis-startup-redesigned[data-revealing="true"] .orbis-startup-content {
+  animation: orbis-loading-copy-exit var(--orbis-startup-reveal-duration) cubic-bezier(0.22, 0.72, 0.18, 1) both;
+}
+@keyframes orbis-loading-reveal {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes orbis-loading-copy-exit {
+  to {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+}
+@keyframes orbis-workspace-loading-depart {
+  to {
+    opacity: 0;
+    translate: -40px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-startup.orbis-startup-redesigned {
+    --orbis-startup-reveal-duration: 0ms;
+  }
+  .orbis-startup-redesigned,
+  .orbis-startup-redesigned * {
+    animation: none;
+    transition: none;
+  }
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup.orbis-startup-redesigned {
+  --orbis-startup-reveal-duration: 0ms;
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned,
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned * {
+  animation: none;
+  transition: none;
+}
+@media (forced-colors: active) {
+  .orbis-startup.orbis-startup-redesigned {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .orbis-startup-redesigned :is(.orbis-startup-title, .orbis-startup-detail) {
+    color: CanvasText;
+  }
+}
+.orbis-startup-redesigned[data-desktop-mode="light"] {
+  --orbis-logo-accent: color-mix(in srgb, var(--desktop-accent, #365b52) 80%, var(--desktop-ink, #192c29));
+  color: var(--desktop-ink, #192c29);
+}
+.orbis-startup-redesigned[data-desktop-mode="light"] .orbis-logo {
+  --orbis-logo-light: var(--orbis-logo-colour);
+}
+.orbis-startup-redesigned[data-desktop-mode="light"] .orbis-startup-detail {
+  color: var(--desktop-muted, #485f59);
+}
+
+.orbis-startup[data-first-boot] {
+  --orbis-logo-accent: #d6dce4;
+  isolation: isolate;
+}
+.orbis-startup[data-first-boot] .orbis-startup-content {
+  position: relative;
+  z-index: 1;
+}
+/* Both skies stay dark even when the workspace uses the light palette. */
+@media (forced-colors: none) {
+  .orbis-startup.orbis-startup-redesigned:is(.orbis-startup-setup-space, [data-workspace-space])[data-session-state="loading"] {
+    --orbis-logo-accent: color-mix(in srgb, var(--desktop-base-accent, #8cb9a7) 18%, #edf3fa);
+    color: #edf3fa;
+  }
+}
+
+.orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-startup-content {
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: 0;
+  animation: none;
+}
+.orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-session-galaxy {
+  position: fixed;
+  left: 50%;
+  top: var(--orbis-loading-center-y);
+  transform: translate(-50%, -50%);
+}
+.orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--orbis-loading-center-y) + var(--orbis-loading-size) / 2 + var(--orbis-loading-copy-gap));
+  width: min(calc(100% - 48px), 32rem);
+  transform: translateX(-50%);
+}
+.orbis-startup .orbis-startup-mark {
+  --orbis-loading-size: inherit;
+}
+@keyframes orbis-workspace-loading-enter {
+  from {
+    opacity: 0;
+    transform: translateX(32px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes orbis-workspace-loading-exit {
+  to {
+    opacity: 0;
+    transform: translateX(-40px) scale(0.97);
+  }
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned[data-workspace-space] .orbis-startup-content {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .orbis-startup-redesigned[data-workspace-space][data-centered-loading] .orbis-startup-content {
+    animation: none;
+  }
+}
+@media (max-height: 360px) {
+  .orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) {
+    --orbis-loading-size: max(48px, min(120px, calc(100svh - 140px), calc(100vw - 48px)));
+    --orbis-loading-center-y: calc(50% - 24px);
+    --orbis-loading-copy-gap: 12px;
+  }
+}
+
+.orbis-startup.orbis-startup-redesigned:not(.orbis-startup-session) {
+  --orbis-loading-size: max(48px, min(clamp(224px, 18vw, 320px), calc(100vw - 64px), calc(100svh - 180px)));
+  --orbis-logo-accent: #d8e3f0;
+  background: #05080e;
+  color: #edf2f8;
+  isolation: isolate;
+}
+.orbis-startup-redesigned:not(.orbis-startup-session) .orbis-startup-detail {
+  color: #bdc9d8;
+}
+.orbis-startup-redesigned:not(.orbis-startup-session) > .orbis-interstellar {
+  z-index: 0;
+  clip-path: circle(75vmax at 50% var(--orbis-loading-center-y));
+  transition: clip-path 900ms cubic-bezier(0.22, 0.72, 0.18, 1);
+}
+.orbis-startup-redesigned:not(.orbis-startup-session) .orbis-session-galaxy {
+  transition:
+    width 900ms cubic-bezier(0.22, 0.72, 0.18, 1),
+    height 900ms cubic-bezier(0.22, 0.72, 0.18, 1);
+}
+.orbis-startup-redesigned[data-workspace-space][data-session-state="loading"] .orbis-session-galaxy {
+  overflow: visible;
+}
+.orbis-startup-redesigned[data-workspace-space] .orbis-session-galaxy::before {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: "";
+  backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
+  -webkit-backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
+  mask-image: radial-gradient(circle, black 10%, transparent 70%);
+}
+.orbis-startup-redesigned:not(.orbis-startup-session) .orbis-startup-copy {
+  transition: top 900ms cubic-bezier(0.22, 0.72, 0.18, 1);
+}
+.orbis-startup.orbis-startup-redesigned[data-setup-sign-in] {
+  --orbis-loading-size: max(48px, min(clamp(176px, 9.167vw, 352px), calc(100vw - 48px), calc(100svh - 160px)));
+}
+.orbis-startup-redesigned[data-setup-sign-in] > .orbis-interstellar {
+  clip-path: circle(calc(var(--orbis-loading-size) / 2) at 50% var(--orbis-loading-center-y));
+}
+html[data-orbis-reset-startup] .orbis-startup.orbis-startup-redesigned {
+  background: #000;
+  color: #f5f5f7;
+}
+html[data-orbis-reset-startup] .orbis-startup-redesigned :is(.orbis-interstellar, .orbis-session-galaxy),
+.orbis-startup-redesigned[data-text-only] .orbis-session-galaxy {
+  display: none;
+}
+.reset-haze {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--desktop-preset-tint, #98a6b8) 18%, #abb7c8);
+  transition: opacity 220ms ease-in;
+}
+.reset-haze::before,
+.reset-haze::after {
+  content: "";
+  position: absolute;
+  inset: -12% 0 40% -28%;
+  background:
+    radial-gradient(ellipse 57% 13% at 40% 48%, currentColor, transparent 95%),
+    radial-gradient(ellipse 62% 42% at 37% 61%, currentColor, transparent 100%);
+  mask-image: radial-gradient(ellipse closest-side, black 46%, transparent);
+  opacity: 0.16;
+  transform: rotate(-21deg);
+}
+.reset-haze::after {
+  inset: 45% -42% -12% -4%;
+  opacity: 0.09;
+  transform: rotate(-32deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::before,
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::after {
+    animation: reset-dissolve 8s ease-in-out infinite alternate;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::after {
+    animation-delay: -6s;
+    animation-direction: alternate-reverse;
+    animation-duration: 11s;
+  }
+}
+@keyframes reset-dissolve {
+  to {
+    opacity: 0.025;
+    translate: 7% -14%;
+    scale: 1.18;
+  }
+}
+html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy,
+.orbis-startup-redesigned[data-text-only][data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transition: opacity 220ms ease-in;
+}
+.orbis-startup-redesigned[data-text-only] .orbis-startup-scan {
+  width: min(100%, 15rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned[data-text-only] .orbis-startup-copy {
+    animation: account-start-enter 240ms ease-out;
+  }
+}
+@keyframes account-start-enter {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+html[data-orbis-reset-startup] .orbis-startup-redesigned .recovery-progress-bar {
+  --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint, white) 22%, white);
+  width: min(100%, 15rem);
+  height: 4px;
+  margin-inline: auto;
+  border-radius: 4px;
+  background: #ffffff24;
+}
+html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-loading][data-completing] :is(.orbis-startup-copy, .reset-haze) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-startup-redesigned:not(.orbis-startup-session) :is(.orbis-interstellar, .orbis-session-galaxy, .orbis-startup-copy) {
+    transition: none;
+  }
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+  .orbis-startup-redesigned:not(.orbis-startup-session)
+  :is(.orbis-interstellar, .orbis-session-galaxy, .orbis-startup-copy) {
+  transition: none;
+}
+@media (max-height: 360px) {
+  .orbis-startup.orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) {
+    --orbis-loading-size: max(48px, min(120px, calc(100svh - 140px), calc(100vw - 48px)));
+    --orbis-loading-center-y: calc(50% - 24px);
+    --orbis-loading-copy-gap: 12px;
+  }
+}
+@media (forced-colors: active) {
+  .orbis-startup.orbis-startup-redesigned:not(.orbis-startup-session) {
+    background: Canvas;
+    color: CanvasText;
+  }
+}
+
+.orbis-startup-redesigned:not(.orbis-startup-session) .orbis-logo {
+  --orbis-logo-light: #d8e3f0;
+  --orbis-logo-colour: #d8e3f0;
+}
+
+@media (max-height: 360px) {
+  .orbis-startup.orbis-startup-redesigned[data-setup-sign-in][data-centered-loading] {
+    --orbis-loading-size: max(48px, min(176px, calc(100svh - 160px), calc(100vw - 48px)));
+  }
+}
+
+.orbis-startup-redesigned .orbis-session-galaxy > .orbis-startup-mark {
+  width: 100%;
+  height: 100%;
+}
+.orbis-startup .orbis-startup-mark .orbis-logo {
+  width: 78%;
+  height: 78%;
+}
+
+.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing][data-session-state="loading"] {
+  pointer-events: none;
+  animation: orbis-loading-reveal 420ms cubic-bezier(0.32, 0, 0.22, 1) both;
+}
+.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing][data-session-state="loading"] .orbis-startup-content {
+  animation: orbis-loading-reveal 180ms ease-out both;
+}
+
+.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing]:not([data-session-state="loading"]) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  animation: none;
+}
+
+.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-session-galaxy {
+  animation: orbis-sign-in-dot 280ms cubic-bezier(0.4, 0, 0.4, 1) forwards;
+}
+.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-startup-copy {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+@keyframes orbis-sign-in-dot {
+  from {
+    transform-origin: center;
+    transform: scale(1);
+  }
+  to {
+    transform-origin: center;
+    transform: scale(0.035);
+  }
+}

@@ -1,0 +1,79 @@
+.secure-access-setup {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.secure-access-setup :is(p, h2, h3) {
+  margin: 0;
+}
+.secure-access-setup p {
+  color: var(--desktop-muted);
+  line-height: 1.6;
+}
+.secure-access-steps {
+  display: grid;
+  gap: 24px;
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+.secure-access-steps > li {
+  padding-inline-start: 8px;
+}
+.secure-access-steps > li::marker {
+  color: var(--desktop-muted);
+  font-weight: 600;
+}
+.secure-access-steps > li > * + * {
+  margin-block-start: 12px;
+}
+.secure-access-steps h3 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.secure-access-address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--desktop-code-background);
+}
+.secure-access-address > strong {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.secure-access-address > .btn {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+}
+.secure-access-setup .btn {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+.secure-access-setup .secure-access-error {
+  color: var(--desktop-negative);
+}
+@media (max-width: 480px) {
+  .secure-access-steps {
+    padding-inline-start: 1.25em;
+  }
+  .secure-access-steps > li {
+    padding-inline-start: 4px;
+  }
+}
+
+.secure-access-benefits {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 24px;
+  color: var(--desktop-muted);
+  line-height: 1.6;
+}

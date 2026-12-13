@@ -1,0 +1,413 @@
+.orbis-dialog-content.recovery-scene,
+body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
+  --desktop-ink: #edf0f3;
+  --desktop-accent: #b7c2cf;
+  --recovery-light: #c2d0dc;
+  --orbis-logo-accent: var(--recovery-light);
+  --desktop-line: rgb(237 240 243 / 14%);
+  --desktop-surface: #111923;
+  --desktop-action: color-mix(in srgb, var(--orbis-accent, var(--desktop-base-accent, #b7c2cf)) 30%, #c4cbd4);
+  --desktop-action-ink: #111923;
+  --desktop-action-hover: color-mix(in srgb, var(--desktop-action) 92%, white);
+  --desktop-action-active: color-mix(in srgb, var(--desktop-action) 96%, white);
+  justify-content: center;
+  align-items: center;
+  background: #06090e;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--desktop-ink);
+}
+.recovery-scene .loading-galaxy-space {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  min-height: 100%;
+  pointer-events: none;
+}
+.recovery-scene-content {
+  display: grid;
+  gap: var(--recovery-content-gap, 20px);
+  justify-items: center;
+  width: min(100% - 48px, 580px);
+  max-height: calc(100svh - 48px);
+  overflow: auto;
+  padding: 28px;
+  text-align: center;
+  color: #edf0f3;
+}
+.recovery-scene-content .modal-title {
+  margin: 0;
+  color: inherit;
+  font-size: var(--recovery-title-size, clamp(2rem, 4vw, 2.75rem));
+  line-height: 1.15;
+}
+.recovery-scene:is([data-variant="update"], [data-variant="downgrade"]) {
+  --recovery-content-gap: 16px;
+  --recovery-title-size: clamp(1.375rem, 2.5vw, 1.875rem);
+  --recovery-status-size: 1rem;
+}
+.recovery-scene-content output {
+  color: #d7dde4;
+  font-size: var(--recovery-status-size, 1.25rem);
+  line-height: 1.4;
+}
+.recovery-scene-content p {
+  margin: 0;
+  color: #bfc9d3;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.recovery-scene-content progress {
+  width: min(100%, 360px);
+  accent-color: #b7c2cf;
+}
+.recovery-scene-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: min(100%, 420px);
+}
+.recovery-scene-actions > .btn {
+  flex: 1 1 7rem;
+  min-width: 0;
+}
+.recovery-scene-actions > .btn:only-child {
+  flex: 0 1 auto;
+  min-width: min(9rem, 100%);
+}
+.orbis-dialog-content.recovery-scene .btn {
+  min-height: 44px;
+  color: #edf0f3;
+  background: rgb(237 240 243 / 5%);
+  border: 1px solid var(--desktop-line);
+  box-shadow: none;
+}
+.orbis-dialog-content.recovery-scene .btn:hover:not(:disabled) {
+  background: rgb(237 240 243 / 11%);
+}
+.orbis-dialog-content.recovery-scene .btn:is(.btn-primary, .btn-success) {
+  color: var(--desktop-action-ink);
+  background: var(--desktop-action);
+}
+.orbis-dialog-content.recovery-scene .btn.btn-danger {
+  color: var(--desktop-danger-ink);
+  background: var(--desktop-danger-fill);
+}
+.recovery-scene .btn:focus-visible {
+  outline: none;
+  background: rgb(237 240 243 / 15%);
+  border-color: #aeb9c5;
+}
+@media (max-width: 600px) {
+  .recovery-scene-content {
+    width: calc(100% - 24px);
+    padding: 20px;
+  }
+}
+@media (forced-colors: active) {
+  .recovery-scene .loading-galaxy-space {
+    display: none;
+  }
+  .orbis-dialog-content.recovery-scene,
+  body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .recovery-scene-content,
+  .recovery-scene-content .modal-title,
+  .recovery-scene-content output,
+  .recovery-scene-content p {
+    color: CanvasText;
+  }
+  .recovery-scene .btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+.restoration-lock-auth {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  text-align: left;
+}
+
+.orbis-dialog-content.recovery-scene[data-presentation="scene"][data-footer="true"] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  justify-items: center;
+  gap: 24px;
+  padding: 24px;
+  padding-bottom: max(env(safe-area-inset-bottom), clamp(1.25rem, 6svh, 3.5rem));
+}
+.recovery-scene-footer {
+  margin: 0;
+  width: 100%;
+  text-align: center;
+  color: #bfc9d3;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.recovery-scene[data-footer="true"] .recovery-scene-content {
+  width: min(100%, 580px);
+  max-height: 100%;
+}
+.recovery-scene-content > .recovery-progress-bar {
+  width: min(100%, 360px);
+}
+.recovery-scene-progress {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(100%, 360px);
+  font-variant-numeric: tabular-nums;
+}
+.recovery-scene .orbis-startup-beacon {
+  animation: none;
+}
+.recovery-restart-glint {
+  position: relative;
+  width: 160px;
+  height: 28px;
+}
+.recovery-restart-glint i {
+  position: absolute;
+  top: 9px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--recovery-light);
+  box-shadow: 0 0 9px var(--recovery-light);
+  animation: recovery-glint-sweep 2600ms cubic-bezier(0.25, 0.2, 0.3, 1) infinite;
+}
+.recovery-restart-glint i::before {
+  position: absolute;
+  content: "";
+  top: 4px;
+  right: 4px;
+  width: 52px;
+  height: 2px;
+  background: linear-gradient(to right, transparent, var(--recovery-light));
+  filter: blur(1.5px);
+  opacity: 0.65;
+}
+@keyframes recovery-glint-sweep {
+  0% {
+    transform: translateX(-64px) scale(0.65);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateX(64px) scale(0.8);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recovery-restart-glint i {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .recovery-restart-glint i,
+.recovery-scene[data-reduced="true"] .recovery-restart-glint i {
+  animation: none;
+  opacity: 0.8;
+  box-shadow: none;
+}
+.recovery-scene[data-visible="false"] .recovery-restart-glint i {
+  animation-play-state: paused;
+}
+.operation-auth-dialog form {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.operation-auth-dialog form p {
+  margin: 0;
+  line-height: 1.5;
+}
+.operation-auth-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.orbis-dialog-content.recovery-scene[data-state="open"] {
+  animation: recovery-scene-enter 720ms linear both;
+}
+/* The workspace yields to this scene immediately. Keep its status visible while it takes over. */
+.orbis-dialog-content.recovery-scene[data-state="open"]:where([data-variant="update"], [data-variant="downgrade"]):not(
+    [data-shared-backdrop="true"]
+  ) {
+  animation: none;
+}
+.orbis-dialog-content.recovery-scene[data-state="closed"] {
+  animation: recovery-scene-exit 720ms linear both;
+}
+@keyframes recovery-scene-enter {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  16%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes recovery-scene-exit {
+  0%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+.orbis-dialog-content.recovery-scene[data-reduced="true"],
+:root[data-orbis-effects="low"] .orbis-dialog-content.recovery-scene {
+  animation-duration: 0.01ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-dialog-content.recovery-scene {
+    animation-duration: 0.01ms;
+  }
+}
+
+.orbis-dialog-overlay.recovery-scene-shared-overlay,
+.orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"]),
+body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"]) {
+  background: transparent;
+}
+.recovery-scene:where([data-shared-backdrop="true"][data-state="open"]) .recovery-scene-content {
+  animation: recovery-shared-content-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"])[data-state="closed"] {
+  animation: recovery-shared-content-exit 220ms ease-out both;
+}
+@keyframes recovery-shared-content-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes recovery-shared-content-exit {
+  to {
+    opacity: 0;
+  }
+}
+:where(:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]))
+  .recovery-scene:where([data-shared-backdrop="true"])
+  .recovery-scene-content {
+  animation-duration: 0.01ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recovery-scene:where([data-shared-backdrop="true"]) .recovery-scene-content {
+    animation-duration: 0.01ms;
+  }
+}
+
+.recovery-scene:is([data-variant="update"], [data-variant="downgrade"]) .recovery-scene-content {
+  --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint) 72%, white);
+  width: min(100%, 29rem);
+  padding: 1.5rem 0;
+}
+.recovery-scene-content > .update-download-progress {
+  width: 100%;
+  text-align: center;
+}
+.recovery-scene-content .update-download-progress .recovery-progress-heading {
+  justify-content: center;
+  gap: 0.5em;
+  font-size: 1rem;
+  font-weight: 550;
+}
+.recovery-scene-content .update-download-progress small {
+  font-size: 0.9375rem;
+  color: #bdc9d2;
+  text-wrap: balance;
+}
+.recovery-scene-content .update-download-progress .recovery-progress-bar {
+  order: 1;
+  margin-top: 1.3rem;
+}
+
+/* Keep the space scene and its text on one dark palette, including light-mode desktops. */
+.recovery-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 62%, rgb(3 5 8 / 78%), transparent 68%);
+}
+
+.recovery-update-stages {
+  text-align: center;
+  display: flex;
+  width: min(100%, 36rem);
+  margin: 0.875rem auto 0;
+  padding: 0;
+  gap: 0.35rem;
+  color: #aeb7c9;
+  font-size: 0.875rem;
+  list-style: none;
+}
+.recovery-update-stages li {
+  flex: 1 1 0;
+  border-top: 2px solid #62728a73;
+  padding-top: 0.7rem;
+}
+.recovery-update-stages [data-done="true"] {
+  border-color: var(--desktop-preset-tint, #85ada9);
+}
+.recovery-update-stages [aria-current="step"] {
+  color: #f4f7ff;
+  font-weight: 650;
+  border-color: color-mix(in srgb, var(--desktop-preset-tint, #8ba6ce) 35%, white);
+}
+@container (max-width: 31rem) {
+  .recovery-update-stages {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 0.9rem;
+  }
+}
+
+@container (max-width: 16rem) {
+  .recovery-update-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.recovery-scene-content > .orbis-logo {
+  --orbis-logo-accent: color-mix(in srgb, var(--desktop-preset-tint) 24%, white);
+  width: clamp(4rem, 12vmin, 6rem);
+  height: auto;
+}
+
+.update-download-progress .recovery-progress-heading {
+  justify-content: center;
+}
+.update-download-progress > small {
+  display: block;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

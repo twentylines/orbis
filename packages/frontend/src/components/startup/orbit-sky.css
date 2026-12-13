@@ -1,0 +1,158 @@
+.orbit-sky.orbis-interstellar,
+.orbit-sky {
+  --tint: var(--desktop-preset-tint, var(--desktop-base-preset-tint, #8ba6ce));
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 75vmax;
+  background: #000;
+  --rim: color-mix(in srgb, var(--tint) 76%, white);
+}
+.orbit-sky::before,
+.orbit-sky::after {
+  content: "";
+  position: absolute;
+  inset: -14%;
+  background:
+    radial-gradient(circle, #fff 0 0.6px, transparent 1.3px) 15px 60px / 217px 163px,
+    radial-gradient(circle, var(--rim) 0 0.75px, transparent 1.5px) 110px 19px / 293px 237px,
+    radial-gradient(circle, #ccd3df 0 0.4px, transparent 0.95px) 10px 31px / 101px 129px,
+    radial-gradient(circle, var(--tint) 0 0.8px, transparent 1.7px) 60px 20px / 331px 379px;
+  mask-image: radial-gradient(ellipse at center, transparent 13%, #000 62%);
+  opacity: 0.65;
+  animation: orbit-flight 36s -12s linear infinite;
+}
+.orbit-sky::after {
+  animation-delay: -30s;
+  rotate: 163deg;
+}
+@keyframes orbit-flight {
+  0% {
+    opacity: 0;
+    transform: translate3d(-2%, 1%, -13vmax);
+  }
+  25%,
+  70% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(2%, -1%, 20vmax);
+  }
+}
+.orbit-limb {
+  position: absolute;
+  z-index: 1;
+  left: 82%;
+  top: 71%;
+  width: 148vmax;
+  height: 54vmax;
+  translate: -50% -36%;
+  rotate: -12deg;
+  transform-origin: 50% 36%;
+  mask-image: linear-gradient(90deg, transparent 25%, #0004 35%, #000b 45%, black 50%, #0008 60%, transparent 75%);
+  animation: orbit-rise 22s ease-in-out infinite alternate;
+}
+.orbit-limb::after {
+  content: "";
+  position: absolute;
+  inset: 36% -10% auto;
+  height: 108vmax;
+  border-radius: 50%;
+  background: #000;
+  border-top: 0.7px solid color-mix(in srgb, var(--rim) 56%, black);
+  box-shadow:
+    0 -0.5px 0.7px #fff9,
+    0 -1.5px 2.5px var(--rim),
+    0 -3px 7px color-mix(in srgb, var(--tint) 70%, transparent),
+    0 -7px 18px color-mix(in srgb, var(--tint) 30%, transparent),
+    0 -18px 53px color-mix(in srgb, var(--tint) 14%, transparent);
+}
+.orbit-limb::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 36%;
+  translate: -50% -50%;
+  z-index: 1;
+  mask-image: linear-gradient(#000 49%, #000d 50%, transparent 50.5%);
+  width: 72vmin;
+  height: 72vmin;
+  animation: orbit-corona 6.8s -1.5s ease-in-out infinite;
+  background:
+    radial-gradient(ellipse 21% 0.42% at center, #fff 12%, #fffa 42%, transparent), radial-gradient(ellipse 36% 1% at center, white, transparent 84%),
+    radial-gradient(circle, white 0 1.25%, #fffe 1.4%, transparent 2.25%),
+    radial-gradient(ellipse 42% 7% at center, white, var(--rim) 8%, color-mix(in srgb, var(--tint) 29%, transparent) 36%, transparent 94%),
+    radial-gradient(
+      circle,
+      var(--rim),
+      color-mix(in srgb, var(--tint) 50%, transparent) 7%,
+      color-mix(in srgb, var(--tint) 10%, transparent) 20%,
+      transparent 54%
+    );
+}
+@media (max-aspect-ratio: 4 / 5) {
+  .orbit-limb {
+    left: 85%;
+    top: 71%;
+    rotate: -10deg;
+  }
+}
+@media (max-height: 36rem) {
+  .orbit-limb {
+    left: 94%;
+    top: 78%;
+    rotate: -20deg;
+  }
+}
+@keyframes orbit-corona {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(0.91, 0.94);
+  }
+  43% {
+    opacity: 1;
+    transform: scale(1.08, 1.04);
+  }
+  72% {
+    opacity: 0.86;
+    transform: scale(0.98, 0.96);
+  }
+  83% {
+    opacity: 0.91;
+    transform: scale(1.01, 1);
+  }
+}
+@keyframes orbit-rise {
+  from {
+    transform: translate3d(-3vw, 2vh, 0) rotate(1deg);
+  }
+  to {
+    transform: translate3d(1vw, -2vh, 2vmax) rotate(-2deg);
+  }
+}
+
+:is(
+    :root[data-orbis-effects="low"],
+    :root[data-orbis-motion="reduced"],
+    .recovery-scene:is([data-visible="false"], [data-reduced="true"], [data-solid="true"])
+  )
+  .orbit-sky {
+  &::before,
+  &::after,
+  .orbit-limb,
+  .orbit-limb::before {
+    animation: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbit-limb,
+  .orbit-limb::before,
+  .orbit-sky::before,
+  .orbit-sky::after {
+    animation: none;
+  }
+}

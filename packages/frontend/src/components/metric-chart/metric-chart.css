@@ -1,0 +1,159 @@
+.metric-chart {
+  margin: 18px 0 20px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.metric-chart-plot {
+  position: relative;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  min-width: 0;
+  padding: 12px 12px 8px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
+}
+.metric-chart-plot:has(.metric-chart-empty) {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 180px;
+  padding: 24px;
+}
+body:has(.orbis-theme) .metric-chart-plot:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
+}
+.metric-chart-plot svg {
+  grid-column: 2;
+  grid-row: 1;
+  display: block;
+  width: 100%;
+  height: 140px;
+  overflow: visible;
+}
+.metric-chart-plot > [hidden],
+.metric-chart-plot[data-empty] > svg {
+  display: none;
+}
+.metric-chart-gridline {
+  stroke: var(--desktop-line);
+  stroke-dasharray: 3 5;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.metric-chart-cursor {
+  stroke: var(--desktop-status-muted);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.metric-chart-scale {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--desktop-status-muted);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  min-width: 4.5ch;
+}
+.metric-chart-scale span {
+  white-space: nowrap;
+}
+.metric-chart-times {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 0 0;
+  color: var(--desktop-status-muted);
+  font-size: 0.6875rem;
+}
+.metric-chart-times span {
+  max-width: 100%;
+}
+.metric-chart-times span:last-child {
+  text-align: right;
+}
+.metric-chart-empty {
+  position: relative;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  align-self: center;
+  padding: 0;
+  text-align: center;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.metric-chart-tooltip {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.metric-chart-tooltip strong {
+  font-size: 1.0625rem;
+}
+.metric-chart-sample-range,
+.metric-chart-tooltip small {
+  color: var(--desktop-status-muted);
+  font-size: 0.625rem;
+}
+@container (max-width: 30em) {
+  .metric-chart-times {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 20em) {
+  .metric-chart-plot {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+  .metric-chart-scale {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .metric-chart-scale span {
+    display: none;
+  }
+  .metric-chart-scale span:first-child {
+    display: block;
+    white-space: normal;
+  }
+  .metric-chart-scale span:first-child::before {
+    content: "0 – ";
+  }
+  .metric-chart-plot svg,
+  .metric-chart-empty {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .metric-chart-times {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}
+@media (max-width: 480px) {
+  .metric-chart-plot svg {
+    height: 180px;
+  }
+  .metric-chart-times span:nth-child(2) {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  body:has(.orbis-theme) .metric-chart-plot:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

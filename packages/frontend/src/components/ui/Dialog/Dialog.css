@@ -1,0 +1,657 @@
+.orbis-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgb(5 8 10 / 40%);
+}
+.modal-content.orbis-dialog-content {
+  --orbis-dialog-gutter: 24px;
+  --orbis-control-height: 44px;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 1101;
+  width: calc(100% - 32px);
+  max-width: 720px;
+  min-height: 0;
+  max-height: calc(100dvh - 32px);
+  margin: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-padding-block: 16px;
+  transform: translate(-50%, -50%);
+}
+.orbis-dialog-content[data-size="sm"] {
+  max-width: 420px;
+}
+.orbis-dialog-content[data-size="md"] {
+  max-width: 560px;
+}
+.orbis-dialog-content[data-size="xl"] {
+  max-width: 1080px;
+}
+.orbis-dialog-overlay[data-state="open"] {
+  animation: orbis-dialog-fade-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.orbis-dialog-overlay[data-state="closed"] {
+  animation: orbis-dialog-fade-out 160ms ease-out both;
+}
+.orbis-dialog-content[data-state="open"] {
+  animation: orbis-dialog-enter 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.orbis-dialog-content[data-state="closed"] {
+  animation: orbis-dialog-exit 160ms cubic-bezier(0.4, 0, 0.8, 0.4) both;
+}
+.orbis-modal-frame {
+  position: relative;
+  width: 100%;
+}
+.orbis-modal-frame > .modal-status {
+  top: 1px;
+  right: 20px;
+  left: 20px;
+  z-index: 3;
+}
+.orbis-dialog-content :is(button, input, select, textarea, a, [tabindex]) {
+  scroll-margin-block: 12px;
+}
+.orbis-dialog-content .orbis-dialog-header,
+body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  min-height: 80px;
+  padding: 18px 24px;
+}
+.orbis-dialog-heading {
+  min-width: 0;
+}
+.orbis-dialog-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+@media (max-width: 480px) {
+  .orbis-dialog-content .orbis-dialog-header[data-header-actions="true"],
+  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header[data-header-actions="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .orbis-dialog-header-actions {
+    justify-self: end;
+  }
+}
+.orbis-dialog-heading > .modal-body {
+  padding: 0;
+  margin-top: 10px;
+}
+.orbis-dialog-header .modal-title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: normal;
+  line-height: 1.35;
+}
+.orbis-dialog-content .modal-body {
+  padding: var(--orbis-dialog-gutter);
+  line-height: 1.55;
+}
+.orbis-dialog-section {
+  display: grid;
+  gap: 16px;
+  padding: 0 var(--orbis-dialog-gutter) var(--orbis-dialog-gutter);
+}
+.orbis-dialog-content > .modal-body,
+.orbis-dialog-content > .orbis-dialog-section {
+  flex: none;
+  overflow: visible;
+}
+.orbis-dialog-content > :is(.modal-header, .modal-footer, .orbis-dialog-feedback) {
+  flex: none;
+}
+.orbis-dialog-section > p {
+  margin: 0;
+}
+.orbis-dialog-section > .alert {
+  margin: 0;
+}
+.orbis-modal-frame > .orbis-dialog-feedback {
+  margin: 0 var(--orbis-dialog-gutter) var(--orbis-dialog-gutter);
+}
+.orbis-dialog-content .orbis-dialog-heading > .modal-body {
+  padding: 0;
+}
+.orbis-dialog-content .modal-footer {
+  gap: 12px;
+  padding: 18px 24px;
+}
+.orbis-dialog-content .modal-footer > * {
+  margin: 0;
+}
+.orbis-dialog-content .modal-footer > .btn {
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+  text-align: center;
+}
+.orbis-dialog-content .modal-footer > .btn:only-child {
+  flex: 0 1 auto;
+  min-width: min(12rem, 100%);
+}
+.orbis-dialog-content .orbis-dialog-close {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--desktop-line, var(--tblr-border-color));
+  border-radius: 11px;
+  color: var(--desktop-ink, var(--tblr-body-color));
+  background: var(--desktop-code-background, var(--tblr-bg-surface));
+  box-shadow: none;
+}
+.orbis-modal-frame > .orbis-dialog-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.orbis-dialog-close svg {
+  display: block;
+  margin: auto;
+}
+.orbis-dialog-content[data-focus-surface="parent"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 3px;
+  box-shadow: none;
+  text-decoration: none;
+  background: var(--tblr-btn-hover-bg, color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-surface)));
+  color: var(--tblr-btn-hover-color, var(--desktop-ink));
+  border-color: var(--desktop-accent);
+}
+body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 18%, var(--desktop-surface));
+}
+.orbis-dialog-content .orbis-dialog-close:focus-visible {
+  background: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-surface));
+  border-color: var(--desktop-accent);
+  color: var(--desktop-ink);
+  box-shadow: none;
+}
+.modal-content.orbis-dialog-content[data-presentation="scene"] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  transform: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  isolation: isolate;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@supports (height: 100dvh) {
+  .modal-content.orbis-dialog-content[data-presentation="scene"] {
+    height: 100dvh;
+  }
+}
+.orbis-dialog-content[data-presentation="scene"][data-state="open"] {
+  animation-name: orbis-scene-enter;
+}
+.orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
+  animation-name: orbis-scene-exit;
+}
+@keyframes orbis-scene-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes orbis-scene-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.orbis-dialog-overlay[data-reduced="true"],
+.orbis-dialog-content[data-reduced="true"],
+:root[data-orbis-motion="reduced"] :is(.orbis-dialog-content, .orbis-dialog-overlay),
+:root[data-orbis-effects="low"] :is(.orbis-dialog-content, .orbis-dialog-overlay) {
+  animation-duration: 0.01ms;
+}
+@media (forced-colors: active) {
+  body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+    forced-color-adjust: auto;
+  }
+}
+@keyframes orbis-dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes orbis-dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes orbis-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px));
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+@keyframes orbis-dialog-exit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 3px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-dialog-overlay,
+  .modal-content.orbis-dialog-content {
+    animation-duration: 0.01ms;
+  }
+}
+
+:root[data-orbis-header-glass="true"] .orbis-dialog-overlay {
+  backdrop-filter: var(--orbis-glass-filter, blur(12px));
+}
+body:has(.orbis-theme) .modal-content.orbis-dialog-content:not([data-confirmation-morph]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
+  --orbis-dialog-action-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--orbis-dialog-action-color) 12%, var(--desktop-pane-surface));
+}
+body:has(.orbis-theme) .modal-content.orbis-dialog-content:is([data-action-tint="warning"], :has(> .modal-status.bg-warning)) {
+  --orbis-dialog-action-color: var(--desktop-warning, #cc861c);
+}
+body:has(.orbis-theme) .modal-content.orbis-dialog-content:has(> .modal-status.bg-danger) {
+  --orbis-dialog-action-color: var(--desktop-negative, #c94a52);
+}
+body:has(.orbis-theme) .orbis-dialog-content > .modal-status {
+  display: none;
+}
+.orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
+  animation-duration: 90ms;
+}
+.orbis-dialog-overlay[data-presentation="scene"][data-state="closed"] {
+  animation-duration: 90ms;
+}
+
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-tint="success"] {
+  --orbis-dialog-action-color: var(--desktop-positive, #358753);
+}
+
+body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-footer) {
+  border-block-color: transparent;
+}
+@media (max-width: 480px) {
+  .modal-content.orbis-dialog-content {
+    --orbis-dialog-gutter: 16px;
+  }
+  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
+    padding-inline: var(--orbis-dialog-gutter);
+    gap: 12px;
+  }
+}
+
+.modal-content.orbis-dialog-content[data-presentation="anchored"] {
+  --orbis-dialog-gutter: 18px;
+  right: auto;
+  bottom: auto;
+  max-width: min(calc(100% - 32px), 22em);
+  padding: 0;
+  scroll-padding-block: 12px;
+}
+
+.modal-content.orbis-dialog-content[data-presentation="anchored"][data-size="md"] {
+  max-width: min(calc(100% - 32px), 32em);
+}
+
+.orbis-dialog-content[data-presentation="anchored"][data-placement] {
+  --orbis-confirm-offset: -6px;
+  transform: none;
+  transform-origin: top right;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement="top"] {
+  --orbis-confirm-offset: 6px;
+  transform-origin: bottom right;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement][data-state="open"] {
+  animation-name: orbis-anchored-confirmation-in;
+}
+.orbis-dialog-content[data-presentation="anchored"][data-placement][data-state="closed"] {
+  pointer-events: none;
+  animation-name: orbis-anchored-confirmation-out;
+}
+.orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header,
+body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
+  min-height: auto;
+  gap: 12px;
+  padding: 14px var(--orbis-dialog-gutter);
+}
+.orbis-dialog-content[data-presentation="anchored"] .modal-title {
+  font-size: 1rem;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-body {
+  padding: 0 18px 16px;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-footer {
+  padding: 0 18px 18px;
+  gap: 10px;
+}
+.orbis-dialog-content[data-presentation="anchored"] > .modal-footer > button {
+  flex: 1 1 6rem;
+  width: auto;
+  min-width: min-content;
+}
+
+.modal-content.orbis-dialog-content[data-confirmation-morph],
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-confirmation-morph] {
+  background: var(--desktop-menu-surface, var(--tblr-bg-surface));
+  border-color: var(--desktop-line, var(--tblr-border-color));
+  -webkit-backdrop-filter: var(--desktop-menu-filter, none);
+  backdrop-filter: var(--desktop-menu-filter, none);
+}
+
+.modal-content.orbis-dialog-content[data-action-pill],
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
+  --orbis-dialog-gutter: 0px;
+  --orbis-confirmation-radius: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-content: start;
+  align-items: center;
+  padding: 12px 12px 12px var(--confirmation-start, 18px);
+  border-radius: var(--orbis-confirmation-radius);
+}
+
+.orbis-dialog-content[data-confirmation-morph][data-placement="bottom"] {
+  transform-origin: var(--orbis-confirm-origin, 50%) top;
+}
+.orbis-dialog-content[data-confirmation-morph][data-placement="top"] {
+  transform-origin: var(--orbis-confirm-origin, 50%) bottom;
+}
+
+.orbis-dialog-content[data-confirmation-morph][data-placement][data-state="open"] {
+  animation-name: orbis-action-pill-enter;
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.32, 0.55, 0.4, 1);
+}
+
+.orbis-dialog-content[data-confirmation-morph][data-placement][data-state="closed"] {
+  animation-name: orbis-action-pill-exit;
+}
+
+.orbis-dialog-content[data-action-pill]:not(:has(> .modal-body)) {
+  grid-template-rows: auto;
+}
+.orbis-dialog-content[data-action-pill]:has(> .modal-body) {
+  grid-template-rows: auto auto;
+}
+
+.orbis-dialog-content[data-painted-confirmation][data-placement][data-state="open"] {
+  animation: none;
+}
+
+.orbis-dialog-content[data-action-pill][data-confirmation-painting][data-placement][data-state="open"]
+  > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
+  animation: none;
+}
+
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting],
+.modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-confirmation-source] {
+  opacity: 0;
+}
+
+.orbis-confirmation-paint {
+  position: fixed;
+  z-index: -1;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-style: solid;
+  pointer-events: none;
+}
+
+.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting][data-state="closed"] {
+  /* Radix keeps the portal mounted while the painted surface returns to the opener. */
+  transform: none;
+  animation: orbis-confirmation-retain var(--orbis-confirmation-return-time, 360ms) linear both;
+}
+
+@keyframes orbis-confirmation-retain {
+  from,
+  to {
+    outline-offset: 0;
+  }
+}
+
+.orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body),
+body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body) {
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.orbis-dialog-content[data-action-pill] > .orbis-dialog-header {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.orbis-dialog-content[data-action-pill][data-placement][data-state="open"] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
+  animation: orbis-action-content-enter 320ms ease-out both;
+}
+
+.orbis-dialog-content[data-action-pill] > .modal-body {
+  font-size: 0.875em;
+  line-height: 1.45;
+}
+
+.orbis-dialog-content[data-action-pill] > .orbis-action-choices,
+body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-flow: row nowrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+
+.modal-content.orbis-dialog-content > .orbis-action-choices > .btn {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  border-width: 1px;
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.orbis-dialog-content > .orbis-action-choices > .btn > svg {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+body:has(.orbis-theme) .orbis-dialog-content > .orbis-action-choices > .btn-primary {
+  --tblr-btn-bg: color-mix(in srgb, var(--desktop-accent) 18%, transparent);
+  --tblr-btn-border-color: color-mix(in srgb, var(--desktop-accent) 48%, var(--desktop-line));
+  --tblr-btn-color: var(--desktop-ink);
+  --tblr-btn-hover-bg: color-mix(in srgb, var(--desktop-accent) 29%, transparent);
+  --tblr-btn-hover-color: var(--desktop-ink);
+  --tblr-btn-active-bg: color-mix(in srgb, var(--desktop-accent) 38%, transparent);
+  --tblr-btn-active-color: var(--desktop-ink);
+  --tblr-btn-disabled-bg: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
+  --tblr-btn-disabled-color: var(--desktop-muted);
+}
+
+.orbis-action-pending {
+  animation: orbis-action-pending 750ms linear infinite;
+}
+
+@media (max-width: 279px) {
+  .modal-content.orbis-dialog-content[data-action-pill],
+  body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 12px;
+    row-gap: 8px;
+  }
+
+  .orbis-dialog-content[data-action-pill] > .orbis-action-choices,
+  body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: end;
+  }
+}
+
+@keyframes orbis-action-pill-enter {
+  0% {
+    border-radius: var(--orbis-confirm-start-radius, 28px);
+    transform: var(--orbis-confirm-start, scale(0.82));
+  }
+  76% {
+    transform: scale(1.025);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes orbis-action-pill-exit {
+  to {
+    opacity: 0;
+    transform: var(--orbis-confirm-start, scale(0.9));
+  }
+}
+
+@keyframes orbis-action-content-enter {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  85%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes orbis-action-pending {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.orbis-dialog-content[data-confirmation-morph][data-reduced="true"][data-state] {
+  animation-duration: 0.01ms;
+}
+.orbis-dialog-content[data-action-pill][data-reduced="true"][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
+  animation: none;
+}
+
+.orbis-dialog-content[data-reduced="true"] .orbis-action-pending {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-dialog-content[data-confirmation-morph][data-placement][data-state] {
+    animation-duration: 0.01ms;
+  }
+  .orbis-dialog-content[data-action-pill][data-placement][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices),
+  .orbis-dialog-content[data-action-pill] .orbis-action-pending {
+    animation: none;
+  }
+}
+
+@keyframes orbis-anchored-confirmation-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--orbis-confirm-offset)) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes orbis-anchored-confirmation-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--orbis-confirm-offset)) scale(0.985);
+  }
+}
+
+[data-preparing-review] {
+  cursor: progress;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.28em;
+}
+.orbis-dialog-content[data-confirmation-morph]:not([data-action-pill]) > .modal-footer {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  align-items: stretch;
+}
+.orbis-dialog-content[data-confirmation-morph]:not([data-action-pill]) > .modal-footer > .btn {
+  margin: 0;
+  min-width: 0;
+  white-space: normal;
+}

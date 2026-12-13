@@ -1,0 +1,37 @@
+.viewport {
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  scroll-padding: 10px;
+}
+
+.viewport :is(input, button, select, textarea, a, [tabindex]) {
+  scroll-margin: 10px;
+}
+
+/* Radix uses an inner table for measurement; fixed layout keeps forms within the viewport. */
+.viewport > div {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.scrollbar {
+  display: none;
+  touch-action: none;
+  user-select: none;
+  transition: color 0.3s ease;
+}
+
+.scrollbarVertical {
+  height: 100%;
+  width: 0.625rem;
+  border-left: 1px solid transparent;
+  padding: 0 1px;
+}
+
+.scrollbarHorizontal {
+  flex-direction: column;
+  height: 0.625rem;
+  border-top: 1px solid transparent;
+  padding: 0 1px;
+}

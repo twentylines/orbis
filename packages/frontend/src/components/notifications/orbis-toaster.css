@@ -1,0 +1,200 @@
+.orbis-notifications {
+  container: orbis-notices / inline-size;
+  --notice-inset: var(--desktop-inset);
+  --notice-top: 108px;
+  position: fixed;
+  top: var(--notice-top);
+  right: var(--notice-inset);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - var(--notice-inset) * 2));
+  max-height: calc(100dvh - var(--notice-top) - 124px);
+  padding: 6px;
+  margin: -6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--desktop-line) transparent;
+  pointer-events: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-family: var(--orbis-font-ui);
+}
+.orbis-notifications:empty {
+  display: none;
+}
+body:not(:has(.desktop)) .orbis-notifications {
+  --notice-top: 94px;
+}
+.orbis-notification {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 44px;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  min-height: 68px;
+  padding: 14px;
+  border: 1px solid var(--desktop-edge);
+  border-radius: 18px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  box-shadow: none;
+  isolation: isolate;
+  clip-path: inset(0 round 18px);
+  backdrop-filter: var(--orbis-glass-filter, blur(22px) saturate(1.15));
+  -webkit-backdrop-filter: var(--orbis-glass-filter, blur(22px) saturate(1.15));
+  pointer-events: auto;
+  --notice-color: var(--desktop-accent);
+}
+.orbis-notification[data-notification-type="success"] {
+  --notice-color: var(--desktop-positive);
+}
+.orbis-notification[data-notification-alert] {
+  --notice-color: var(--desktop-negative);
+}
+.orbis-notification-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  color: var(--notice-color);
+  background: color-mix(in srgb, var(--notice-color) 12%, transparent);
+}
+.orbis-notification-message {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  max-height: calc(100dvh - var(--notice-top) - 152px);
+  overflow-y: auto;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  font-weight: 520;
+  overflow-wrap: anywhere;
+}
+.orbis-notification-message:has(> .orbis-notification-actions) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+}
+.orbis-notification-message .btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.orbis-notification-message :last-child {
+  margin-bottom: 0;
+}
+.orbis-notification-message > p {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+}
+.orbis-notification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  justify-content: center;
+}
+.orbis-notification-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-surface));
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+.orbis-notification-action:hover {
+  background: color-mix(in srgb, var(--desktop-ink) 16%, var(--desktop-surface));
+}
+.orbis-notification-dismiss {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--desktop-muted);
+  background: transparent;
+  transition:
+    background 160ms ease,
+    color 160ms ease;
+}
+.orbis-notification-dismiss:hover {
+  color: var(--desktop-ink);
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+}
+.orbis-notification :focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-surface));
+}
+@media (forced-colors: active) {
+  .orbis-notification :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+.orbis-notification[data-notification-type="loading"] .orbis-notification-icon svg {
+  animation: orbis-notice-spin 1.2s linear infinite;
+}
+@keyframes orbis-notice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 760px) {
+  .orbis-notifications {
+    --notice-inset: 24px;
+    --notice-top: 96px;
+  }
+}
+@media (max-width: 600px) {
+  .orbis-notifications {
+    --notice-top: calc(90px + 2em);
+  }
+}
+@container orbis-notices (max-width: 18em) {
+  .orbis-notification-icon {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .orbis-notification-message {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .orbis-notification-message:has(> .orbis-notification-actions) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .orbis-notification-dismiss {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orbis-notification,
+  .orbis-notification-dismiss {
+    animation: none;
+    transition: none;
+  }
+  .orbis-notification[data-notification-type="loading"] .orbis-notification-icon svg {
+    animation: none;
+  }
+}

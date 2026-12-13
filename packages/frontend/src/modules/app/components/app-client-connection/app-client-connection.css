@@ -1,0 +1,83 @@
+.modal-content.orbis-dialog-content.app-client-connection {
+  overflow: hidden;
+}
+
+@supports not (height: 100dvh) {
+  .modal-content.orbis-dialog-content.app-client-connection {
+    max-height: calc(100vh - 32px);
+  }
+}
+
+.orbis-dialog-content > .orbis-dialog-section.app-client-list {
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow: auto;
+  padding-block-end: 12px;
+  scroll-padding-block: 12px;
+}
+
+.app-client-feedback {
+  flex: none;
+  min-block-size: 3.5em;
+  padding: 4px var(--orbis-dialog-gutter) 12px;
+}
+
+.app-client-endpoints {
+  display: grid;
+  gap: 0.875rem;
+  margin-block: 0;
+}
+
+.app-client-endpoint {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  padding-block: 0.75rem;
+  border-block-start: 1px solid var(--desktop-line);
+}
+
+.app-client-endpoint dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.app-client-endpoint code {
+  flex: 1 1 12rem;
+  min-width: 0;
+  color: inherit;
+  background: var(--desktop-code-background);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.app-client-endpoint .btn {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.desktop-installed-grid > .app-client-card.app-link {
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.app-client-card > .app-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-client-card > .btn {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+body:has(.orbis-theme) .modal-content.app-client-connection {
+  background:
+    linear-gradient(0deg, var(--desktop-surface), var(--desktop-surface)), linear-gradient(0deg, var(--desktop-surface), var(--desktop-surface)),
+    var(--desktop-surface);
+}

@@ -1,0 +1,121 @@
+/node_modules
+**/dist/**
+.turbo
+
+*.swo
+*.swp
+
+.DS_Store
+.vscode
+.idea
+
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+/dist
+server-preload.js
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# local env files
+.env*.local
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+__pycache__/
+
+logs
+.pnpm-debug.log
+.env*
+github.secrets
+node_modules/
+/app-data/
+/data/
+/repos/
+/apps/
+/traefik/
+/backups/
+
+# media folder
+media
+
+/state/
+/test-results/
+/playwright-report/
+/playwright/.cache/
+temp
+
+./traefik/
+/user-config/
+
+# Sentry Config File
+.sentryclirc
+
+public/js/*
+!public/js/.gitkeep
+
+/cache
+
+coverage
+docs/jira/
+
+docs/jira/
+
+.internal/cache/*
+.internal/apps/*
+.internal/app-data/*
+.internal/user-config/*
+.internal/backups/*
+.internal/repos/*
+.internal/state/*
+.internal/media/*
+.internal/traefik/*
+!.internal/cache/.gitkeep
+
+# Local development notes
+HANDOFF.md
+PRODUCT-BRIEF.md
+PROGRESS.md
+ACCEPTANCE.md
+IMPLEMENTATION.md
+DESIGN.md
+FEATURE-INVENTORY.md
+MULTI-HOMELAB.md
+AUTHENTICATION-QA.md
+VISUAL-QA.md
+/.github/memory-bank/
+/.github/prompts/
+/.orbis-private/
+
+/verification/*.json
+/screenshots/**/*.json
+/screenshots/**/*.log
+/screenshots/**/*.txt
+/screenshots/**/README.md
+/screenshots/
+/.orbis-tests.*/
+/.internal/

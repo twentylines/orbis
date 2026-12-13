@@ -1,0 +1,84 @@
+import crypto from 'node:crypto';
+import { CacheService } from '@/core/cache/cache.service';
+import { Injectable } from '@nestjs/common';
+import { issueBrowserSession } from './browser-session';
+
+@Injectable()
+export class SessionManager {
+  private readonly sessionLifetime = 60 * 60 * 24 * 7;
+
+  constructor(private cache: CacheService) {}
+
+  /**
+   * Create a new session for the given user.
+   * @param userId - The ID of the user to create a session for.
+   * @returns The session ID.
+   */
+  public async createSession(userId: number) {
+    const sessionId = crypto.randomUUID();
+    const sessionKey = `session:${sessionId}`;
+
+    this.cache.set(sessionKey, userId.toString(), this.sessionLifetime);
+    this.cache.set(`session:${userId}:${sessionId}`, sessionKey, this.sessionLifetime);
+
+    return sessionId;
+  }
+
+  public generateSalt() {
+    return crypto.randomBytes(16).toString('hex');
+  }
+
+  public isSessionForUser(sessionId: string, userId: number) {
+    return this.cache.get(`session:${sessionId}`) === String(userId);
+  }
+
+  public bindBrowserSession(sessionId: string, origin: string) {
+    const key = `browser-session:${sessionId}`;
+    if (!this.cache.get(`session:${sessionId}`) || this.cache.get(key)) {
+      throw new Error('Browser session could not be registered');
+    }
+    const { authorization, record } = issueBrowserSession(sessionId, origin);
+    // Retain the transport binding for the lifetime of the session. A browser
+    // credential expiring must never restore cookie authentication.
+    this.cache.set(key, record, this.sessionLifetime);
+    return authorization;
+  }
+
+  /**
+   * Delete a session by its ID.
+   * @param sessionId - The ID of the session to delete.
+   */
+  public async deleteSession(sessionId: string) {
+    const sessionKey = `session:${sessionId}`;
+    const userId = this.cache.get(sessionKey);
+
+    this.cache.del(sessionKey);
+    this.cache.del(`browser-session:${sessionId}`);
+    if (userId) {
+      this.cache.del(`session:${userId}:${sessionId}`);
+    }
+  }
+
+  /**
+   * Given a user ID, destroy all sessions for that user
+   *
+   * @param {number} userId - The user ID
+   */
+  public destroyAllSessionsByUserId = async (userId: number) => {
+    const pendingTotp = await this.cache.getByPrefix(`totp-by-user:${userId}:`);
+    for (const grant of pendingTotp) {
+      if (grant.val) this.cache.del(grant.val);
+      this.cache.del(grant.key);
+    }
+    const sessions = await this.cache.getByPrefix(`session:${userId}:`);
+
+    await Promise.all(
+      sessions.map(async (session) => {
+        // Keep the index until revocation succeeds so a failed deletion remains retryable.
+        if (session.val) this.cache.del(session.val);
+        this.cache.del(`browser-session:${session.key.slice(`session:${userId}:`.length)}`);
+        this.cache.del(session.key);
+      }),
+    );
+  };
+}

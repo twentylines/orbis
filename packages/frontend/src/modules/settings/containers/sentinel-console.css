@@ -1,0 +1,11 @@
+.sentinel-console-command {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--desktop-ink);
+  margin-block: 1rem 0.25rem;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+  border-radius: 0.75rem;
+  line-height: 1.55;
+}

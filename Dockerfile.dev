@@ -1,0 +1,50 @@
+ARG NODE_IMAGE="node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475"
+ARG BUN_IMAGE="oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
+
+FROM ${BUN_IMAGE} AS bun_base
+FROM ${NODE_IMAGE} AS node_base
+
+COPY packages/backend/scripts/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
+RUN node /usr/local/lib/orbis/verify-node-security.cjs
+
+COPY --from=bun_base /usr/local/bin/bun /usr/local/bin/bun
+
+RUN apk upgrade --no-cache && apk add --no-cache g++ make curl python3 openssl git tar pigz file
+
+ARG TARGETARCH
+ARG DOCKER_COMPOSE_VERSION="v5.8.1"
+ENV TARGETARCH=${TARGETARCH}
+ENV NODE_ENV="development"
+
+WORKDIR /app
+
+RUN echo "Building for ${TARGETARCH}"
+RUN case "${TARGETARCH}" in \
+      arm64) artifact=docker-compose-linux-aarch64; expected=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce ;; \
+      amd64) artifact=docker-compose-linux-x86_64; expected=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 ;; \
+      *) echo "Unsupported Docker Compose architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl --fail --silent --show-error --location --retry 3 --output docker-binary \
+      "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/${artifact}" && \
+    printf '%s  %s\n' "${expected}" docker-binary | sha256sum -c - && \
+    chmod +x docker-binary
+RUN mv docker-binary /usr/local/bin/docker-compose
+
+COPY ./package.json ./package.json
+COPY ./bun.lock ./bunfig.toml ./
+COPY ./packages/backend/package.json ./packages/backend/package.json
+COPY ./packages/frontend/package.json ./packages/frontend/package.json
+COPY ./packages/common/package.json ./packages/common/package.json
+COPY ./packages/frontend/scripts ./packages/frontend/scripts
+COPY ./packages/frontend/public ./packages/frontend/public
+
+RUN bun install --frozen-lockfile --verbose
+
+COPY ./turbo.json ./turbo.json
+COPY ./packages ./packages
+COPY ./packages/backend/assets ./assets
+COPY ./packages/backend/src/core/database/drizzle ./assets/migrations
+
+EXPOSE 3000
+
+CMD ["npm", "run", "dev"]
