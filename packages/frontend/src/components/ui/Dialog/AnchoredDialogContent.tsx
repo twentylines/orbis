@@ -7,7 +7,7 @@ export function AnchoredDialogContent({
   anchor,
   point,
   action = false,
-  expand = action,
+  expand = true,
   morph = expand,
   closeDisabled = false,
   menuItem,
@@ -23,8 +23,10 @@ export function AnchoredDialogContent({
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
 
+  const pointX = point?.x;
+  const pointY = point?.y;
   useLayoutEffect(() => {
-    if (!panel) return;
+    if (!panel || panel.dataset.state === 'closed') return;
 
     const item = menuItem?.current;
     const opener = expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
@@ -81,7 +83,7 @@ export function AnchoredDialogContent({
         rect,
         { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
         bounds,
-        point,
+        pointX === undefined || pointY === undefined ? undefined : { x: pointX, y: pointY },
         expand,
       );
       panel.style.left = `${position.left}px`;
@@ -102,7 +104,11 @@ export function AnchoredDialogContent({
       panel.style.setProperty('--orbis-confirm-start', `translate3d(${x}px, ${y}px, 0) scale(${scaleX}, ${scaleY})`);
       panel.style.setProperty('--orbis-confirm-start-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
       originMeasured = true;
-      if (!panel.matches('[data-reduced="true"]') && document.documentElement.dataset.orbisEffects !== 'low') {
+      if (
+        !panel.matches('[data-reduced="true"]') &&
+        document.documentElement.dataset.orbisEffects !== 'low' &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
         paint = animateConfirmationSurface(panel, opener);
       }
     }
@@ -135,7 +141,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [anchor, expand, menuItem, morph, panel, point, props.size]);
+  }, [anchor, expand, menuItem, morph, panel, pointX, pointY, props.size]);
 
   return (
     <DialogContent

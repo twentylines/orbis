@@ -833,6 +833,21 @@ class HostServiceTests(unittest.TestCase):
             self.assertTrue(event.wait(2))
             self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "poweroff", "--no-block"])
 
+    def test_dashboard_identity_ignores_retained_proxy_but_requires_one_canonical_controller(self):
+        dashboard = {'Name': '/runtipi', 'Id': 'a' * 64, 'State': {'Status': 'running'},
+                     'Config': {'Labels': {'com.docker.compose.project.working_dir': str(self.service.root)}}}
+        members = {'runtipi': [dashboard], 'runtipi-reverse-proxy': [
+            {'Name': '/runtipi-reverse-proxy', 'State': {'Status': 'running'}},
+            {'Name': '/orbis-proxy-original-' + 'b' * 24, 'State': {'Status': 'exited'}}]}
+        with (mock.patch.object(SERVICE.DISCOVERY, 'local_docker', return_value=True),
+              mock.patch.object(SERVICE.HOST, '_core_service_members', return_value=members)):
+            self.assertEqual(self.service.recovery_controller_id(), dashboard['Id'])
+            for rows in ([], [dashboard, dashboard], [{**dashboard, 'Name': '/old'}],
+                         [{**dashboard, 'State': {'Status': 'exited'}}], [{**dashboard, 'Id': 'short'}]):
+                members['runtipi'] = rows
+                with self.assertRaises(ValueError):
+                    self.service.recovery_controller_id()
+
     def test_dashboard_controls_use_only_verified_id_and_prepare_sentinel_first(self):
         target = 'b' * 64
         with (self.restart_host(), mock.patch.object(self.service, 'recovery_controller_id', return_value=target) as controller,

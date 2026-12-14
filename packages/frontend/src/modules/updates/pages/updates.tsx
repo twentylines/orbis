@@ -1184,7 +1184,7 @@ function LocalUpdates() {
                     open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
                     onOpenChange={setConfirmPackages}
                   >
-                    <AnchoredDialogContent action expand={false} anchor={packageButton}>
+                    <AnchoredDialogContent action anchor={packageButton}>
                       <DialogHeader>
                         <DialogTitle>
                           Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
@@ -1257,13 +1257,7 @@ function LocalUpdates() {
                       if (!open && !applyRestart.isPending) closeRestartReview();
                     }}
                   >
-                    <AnchoredDialogContent
-                      action
-                      anchor={restartReviewButton}
-                      expand={false}
-                      data-action-tint="warning"
-                      closeDisabled={applyRestart.isPending}
-                    >
+                    <AnchoredDialogContent action anchor={restartReviewButton} data-action-tint="warning" closeDisabled={applyRestart.isPending}>
                       <DialogHeader>
                         <DialogTitle>Restart this server?</DialogTitle>
                       </DialogHeader>

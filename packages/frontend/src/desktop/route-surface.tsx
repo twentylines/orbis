@@ -4,7 +4,6 @@ import { prefersReducedMotion } from './motion-setting';
 import { sectionMotionEasing, sectionMotionTiming, visibleSectionBounds } from './section-motion-geometry';
 import { useDesktopDisplay } from './preferences';
 import './route-surface.css';
-import { pageScrollSelector } from './dock-scroll-state';
 import { RouteHeaderToolbarContext } from './route-header-toolbar';
 import { RouteHeaderStatusContext } from './route-header-status';
 
@@ -148,7 +147,8 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
           measure();
         });
     });
-    for (const child of view.children) if (child.classList.contains('desktop-window-content') || child.tagName === 'HEADER') observer.observe(child);
+    if (heading.current) observer.observe(heading.current);
+    if (contentPane.current) observer.observe(contentPane.current);
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = 0;
       measure();
@@ -181,36 +181,34 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
           aria-label={label}
         >
           <div className="desktop-route-surface" aria-hidden="true" />
-          <header ref={heading} className="desktop-page-heading">
-            <div className="desktop-page-label">
-              <div className="desktop-page-title">
-                <span className="desktop-window-icon" aria-hidden="true">
-                  {icon}
-                </span>
-                <h1>{label}</h1>
+          <div className="desktop-route-foreground">
+            <header ref={heading} className="desktop-page-heading">
+              <div className="desktop-page-label">
+                <div className="desktop-page-title">
+                  <span className="desktop-window-icon" aria-hidden="true">
+                    {icon}
+                  </span>
+                  <h1>{label}</h1>
+                </div>
+                <div className="desktop-page-status" ref={setStatus} />
               </div>
-              <div className="desktop-page-status" ref={setStatus} />
+              <div className="desktop-page-toolbar" ref={setToolbar} />
+            </header>
+            <div
+              ref={contentPane}
+              className="desktop-window-content"
+              onFocusCapture={(event) => {
+                const target = event.target;
+                if (!target.matches(':focus-visible')) return;
+                if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+                focusFrame.current = requestAnimationFrame(() => {
+                  focusFrame.current = null;
+                  if (target.isConnected && document.activeElement === target) revealPageFocus(target);
+                });
+              }}
+            >
+              {children}
             </div>
-            <div className="desktop-page-toolbar" ref={setToolbar} />
-          </header>
-          <div
-            ref={contentPane}
-            onScrollCapture={({ target }) => {
-              if (target instanceof HTMLElement && target.matches(pageScrollSelector))
-                target.toggleAttribute('data-under-heading', target.scrollTop > 0);
-            }}
-            className="desktop-window-content"
-            onFocusCapture={(event) => {
-              const target = event.target;
-              if (!target.matches(':focus-visible')) return;
-              if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
-              focusFrame.current = requestAnimationFrame(() => {
-                focusFrame.current = null;
-                if (target.isConnected && document.activeElement === target) revealPageFocus(target);
-              });
-            }}
-          >
-            {children}
           </div>
         </section>
       </RouteHeaderToolbarContext.Provider>

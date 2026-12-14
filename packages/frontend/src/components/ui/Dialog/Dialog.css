@@ -452,10 +452,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirma
   backdrop-filter: none;
 }
 
-[data-confirmation-source] {
-  opacity: 0;
-}
-
 .orbis-confirmation-paint {
   position: fixed;
   z-index: -1;
@@ -468,7 +464,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirma
 .orbis-dialog-content[data-painted-confirmation][data-confirmation-painting][data-state="closed"] {
   /* Radix keeps the portal mounted while the painted surface returns to the opener. */
   transform: none;
-  animation: orbis-confirmation-retain var(--orbis-confirmation-return-time, 360ms) linear both;
+  animation: orbis-confirmation-retain var(--orbis-confirmation-return-time, 305ms) linear both;
 }
 
 @keyframes orbis-confirmation-retain {

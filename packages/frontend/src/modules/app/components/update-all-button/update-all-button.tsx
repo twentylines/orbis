@@ -39,7 +39,7 @@ export const UpdateAllButton = () => {
           if (!open) updateDisclosure.close();
         }}
       >
-        <AnchoredDialogContent action anchor={anchor} expand={false}>
+        <AnchoredDialogContent action anchor={anchor}>
           <DialogHeader>
             <DialogTitle>{t('MY_APPS_UPDATE_ALL_FORM_TITLE')}</DialogTitle>
           </DialogHeader>

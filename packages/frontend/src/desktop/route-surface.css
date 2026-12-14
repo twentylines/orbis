@@ -235,10 +235,29 @@
   display: none;
 }
 
+.desktop-route-foreground {
+  display: contents;
+}
+/* A separate backdrop root keeps the heading's filter confined to foreground
+   content. The pane and wallpaper are composited once, even during navigation. */
+:root[data-orbis-header-glass="true"] .desktop-route-foreground {
+  display: block;
+  border-radius: inherit;
+  clip-path: inset(0 round 26px 26px 0 0);
+}
+@media (min-width: 1100px) and (min-height: 640px) {
+  :root[data-orbis-header-glass="true"] [data-header-internal-scroll] > .desktop-route-foreground {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+}
+
 :root[data-orbis-header-glass="true"] .desktop-route-page {
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
-  --desktop-header-blur: blur(10px);
+  --desktop-header-blur: blur(12px);
   --desktop-header-mask: linear-gradient(to bottom, black 0% 36%, rgb(0 0 0 / 93%) 51%, rgb(0 0 0 / 58%) 70%, rgb(0 0 0 / 15%) 90%, transparent);
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
@@ -264,8 +283,6 @@
   content: "";
   position: absolute;
   inset: 0 0 -0.875rem;
-  border-start-start-radius: inherit;
-  border-start-end-radius: inherit;
   z-index: -1;
   pointer-events: none;
   -webkit-backdrop-filter: var(--desktop-header-blur);
@@ -305,13 +322,6 @@
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-controls {
     padding-block-start: var(--desktop-route-header-space);
-  }
-  /* The pane already blurs the wallpaper. Sample a second layer only when
-     scrolling content actually crosses behind the heading. */
-  :root[data-orbis-header-glass="true"]
-    .desktop-route-page[data-header-internal-scroll]:not(:has([data-under-heading]))
-    .desktop-page-heading::before {
-    visibility: hidden;
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
     margin-block-start: 0;

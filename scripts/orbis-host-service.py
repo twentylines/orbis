@@ -1784,7 +1784,10 @@ class HostService:
         if not DISCOVERY.local_docker(self.root, self.context):
             raise ValueError("The dashboard must be on this host.")
         members = HOST._core_service_members(self.root, self.context)
-        if not HOST._ambiguous_core_compose(members) and len(members["runtipi"]) == 1:
+        # The action addresses one dashboard by immutable ID, never a Compose
+        # project. A stopped proxy retained for rollback is not a second
+        # dashboard. Suspension checks the actual live proxy independently.
+        if len(members["runtipi"]) == 1 and not HOST._ambiguous_core_compose(members, ("runtipi",)):
             row = members["runtipi"][0]
             if (row["Config"]["Labels"].get("com.docker.compose.project.working_dir") == str(self.root)
                     and HOST.CONTAINER_ID.fullmatch(row["Id"]) and row.get("State", {}).get("Status") == "running"):
