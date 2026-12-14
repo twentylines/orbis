@@ -81,9 +81,8 @@ mock.module('@/modules/system-backups/backup-api', () => ({
 }));
 const { OperationBoundary } = await import('./operation-boundary');
 const { operationContinuityStorageName } = await import('./operation-continuity');
-const { duringCoreUpdateRequest, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, readSubmittedCoreUpdate } = await import(
-  '@/desktop/core-update-request'
-);
+const { duringCoreUpdateRequest, forgetSubmittedCoreUpdate, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, readSubmittedCoreUpdate } =
+  await import('@/desktop/core-update-request');
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 let liveProgress = false;
 let progressId = id;
@@ -261,7 +260,12 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
     ),
   ).rejects.toThrow('The page reloaded before the response');
   expect(readSubmittedCoreUpdate()).toMatchObject({ id, targetTag: 'v0.9.2', operation: 'update' });
-  expect(readSubmittedCoreUpdate(Date.now() + 45_000)).toBeNull();
+  expect(readSubmittedCoreUpdate(Date.now() + 130_000)?.id).toBe(id);
+  expect(readSubmittedCoreUpdate(Date.now() + 30 * 60_000)).toBeNull();
+  // A fresh tab instance has only the persisted receipt.
+  const saved = new Map(values);
+  forgetSubmittedCoreUpdate(id);
+  for (const [key, value] of saved) values.set(key, value);
   const recoveredRoot = createRoot(container() as unknown as HTMLElement);
   await act(async () => {
     recoveredRoot.render(
@@ -280,5 +284,56 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
     recoveredRoot.unmount();
   });
   results.push({ kind, progressVisibleBeforeNetwork: true, workspaceReleased: false });
+}
+// A lost response in an already mounted tab must not reveal the dashboard,
+// even without storage, while idle status and another job are visible.
+const { applyCoreUpdate } = await import('@/desktop/core-update-api');
+for (const source of ['progress', 'host'] as const) {
+  values.clear();
+  scenes.length = 0;
+  let posts = 0;
+  let matched = false;
+  const job = () => ({ id: matched ? id : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', targetTag: 'v0.9.2', state: 'running', phase: 'starting' });
+  Object.assign(globalThis, {
+    sessionStorage: undefined,
+    fetch: async (path: string) => {
+      if (path.endsWith('/apply')) {
+        posts++;
+        throw new DOMException('The signal timed out', 'TimeoutError');
+      }
+      if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'idle' });
+      if (path === '/api/system/build') return Response.json({ version: 'v0.9.1' });
+      if (path === '/api/host-updates/status') return Response.json({ available: true, job: source === 'host' ? job() : null });
+      if (path === '/api/system/core-update-progress') return Response.json({ version: 1, job: source === 'progress' ? job() : null });
+      return new Response(null, { status: 503 });
+    },
+  });
+  const tab = createRoot(container() as unknown as HTMLElement);
+  await act(async () =>
+    tab.render(
+      <OperationBoundary>
+        <Child />
+      </OperationBoundary>,
+    ),
+  );
+  await act(async () => {
+    await expect(
+      duringCoreUpdateRequest(
+        async (submit) => {
+          submit(id);
+          await applyCoreUpdate(id, 'v0.9.2');
+        },
+        { targetTag: 'v0.9.2' },
+      ),
+    ).rejects.toThrow('Waiting for Orbis');
+  });
+  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking whether Orbis Host accepted the request.' });
+  matched = true;
+  await act(async () => refocus?.());
+  expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Starting Orbis' });
+  expect(scenes.slice(scenes.findIndex((scene) => scene.open)).every((scene) => scene.open)).toBe(true);
+  expect(posts).toBe(1);
+  await act(async () => tab.unmount());
+  Object.assign(globalThis, { sessionStorage: storage });
 }
 process.stdout.write(JSON.stringify(results));

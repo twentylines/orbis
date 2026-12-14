@@ -17,6 +17,24 @@ compose = compose_baseline.subject
 
 
 class ReviewContracts(unittest.TestCase):
+    def test_controller_handoff_requires_real_peer_restarts_and_an_uninterrupted_proxy(self):
+        def original(name):
+            return {'Id': name, 'State': {'Running': True, 'StartedAt': 'before'}}
+        peers = ('runtipi-db', 'runtipi-queue')
+        proxy = 'runtipi-reverse-proxy'
+        record = {'source': original('old'), 'candidateId': 'runtipi', 'phase': 'committed',
+                  'unbackedWritesPossible': True, 'noBackupHandoffSha256': 'a' * 64,
+                  'peers': {name: original(name) for name in peers}, 'proxy': original(proxy)}
+        live = {name: {'id': name, 'running': True, 'started': 'before' if name == proxy else 'after'}
+                for name in (*peers, proxy, 'runtipi')}
+        runtime.verify_controller_handoff(record, live)
+        for name, change in [('runtipi', {'id': 'old'}), (peers[0], {'started': 'before'}),
+                             (peers[1], {'running': False}), (proxy, {'started': 'after'})]:
+            with self.subTest(name=name), self.assertRaises(runtime.Refused):
+                runtime.verify_controller_handoff(record, {**live, name: {**live[name], **change}})
+        with self.assertRaises(runtime.Refused):
+            runtime.verify_controller_handoff({**record, 'noBackupHandoffSha256': None}, live)
+
     def test_both_exact_package_writers_use_only_the_catalogue_private_network(self):
         temp = Path(__file__).parent / '.test-tmp'
         temp.mkdir(exist_ok=True)

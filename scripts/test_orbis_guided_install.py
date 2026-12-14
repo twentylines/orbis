@@ -421,9 +421,9 @@ class InstallerRegressionTests(unittest.TestCase):
             (root / "docker-compose.yml").touch()
             manifest = state / "release.json"
             manifest.write_text(json.dumps(MANIFEST))
-            argv = ["orbis", "--manifest", str(manifest), "--state-dir", str(state)]
+            argv = ["orbis", "--manifest", str(manifest), "--state-dir", str(state), "--root", str(root)]
             terminal = mock.Mock()
-            terminal.ask.return_value = str(root)
+            terminal.ask.side_effect = AssertionError("An explicit installation root must not prompt")
             with mock.patch.object(sys, "argv", argv), mock.patch.object(GUIDE.BOOT, "require_supported_host"), \
                  mock.patch.object(GUIDE.SENTINEL, "require_host"), mock.patch.object(GUIDE, "Terminal", return_value=terminal), \
                  mock.patch.object(GUIDE, "require_docker_prerequisites"), mock.patch.object(GUIDE.APPS, "Docker"), \
@@ -779,6 +779,26 @@ class GuidedTests(GuidedFixture):
             os.close(master)
             if slave is not None:
                 os.close(slave)
+
+    def test_fresh_interactive_install_uses_default_without_prompting_or_trying_another_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "manifest.json"
+            manifest.write_text(json.dumps(MANIFEST))
+            argv = ["installer", "--manifest", str(manifest), "--state-dir", folder, "--accept-nightly"]
+            terminal = mock.Mock()
+            terminal.ask.side_effect = AssertionError('Unexpected path prompt')
+            with (mock.patch.object(sys, "argv", argv), mock.patch.object(GUIDE.sys, "platform", "linux"),
+                  mock.patch.object(GUIDE.os, "geteuid", return_value=0), mock.patch.object(GUIDE, "require_docker_prerequisites"),
+                  mock.patch.object(GUIDE, "Terminal", return_value=terminal), mock.patch.object(GUIDE, "recover_pending", return_value=None),
+                  mock.patch.object(GUIDE.APPS.DETECT, "discover", return_value={"installations": []}),
+                  mock.patch.object(GUIDE, "load", return_value=NEW),
+                  mock.patch.object(NEW, "choose_ports", return_value=(80, 443)),
+                  mock.patch.object(NEW, "preflight", side_effect=NEW.InstallPathError("occupied")) as check,
+                  self.assertRaisesRegex(NEW.InstallPathError, "occupied")):
+                GUIDE.main()
+            self.assertEqual(check.call_args.args[0], Path("/opt/orbis/server"))
+            check.assert_called_once()
+            terminal.ask.assert_not_called()
 
     def test_orphaned_managed_apps_are_not_treated_as_an_empty_server(self):
         with tempfile.TemporaryDirectory() as folder:

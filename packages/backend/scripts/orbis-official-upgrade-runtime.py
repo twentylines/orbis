@@ -1349,6 +1349,38 @@ def verify_component_order(journal, original_release, target_release):
             'installed-component-release-refused')
 
 
+def verify_controller_handoff(record, observed):
+    # A healthy image alone would also pass after a Compose-only replacement.
+    # Require proof of the same stopped-service handoff as a real in-app OTA.
+    require(record.get('phase') == 'committed' and record.get('unbackedWritesPossible') is True
+            and re.fullmatch(r'[0-9a-f]{64}', record.get('noBackupHandoffSha256') or '')
+            and record['candidateId'] != record['source']['Id']
+            and observed['runtipi']['id'] == record['candidateId'], 'controller-handoff-unverified')
+    for name in ('runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'):
+        proxy = name == 'runtipi-reverse-proxy'
+        before = record['proxy'] if proxy else record['peers'][name]
+        now = observed[name]
+        require(before['Id'] == now['id'] and before['State']['Running'] is True
+                and now['running'] is True and bool(now['started'])
+                and (now['started'] == before['State']['StartedAt']) == proxy,
+                'controller-peer-handoff-unverified')
+
+
+def read_controller_handoff(snapshot, producer):
+    key = sha(str(snapshot).encode())
+    path = STATE / 'controller-updates' / key / 'runtime.json'
+    launcher = load('orbis-host-upgrade-launcher', HOST)
+    record = json.loads(launcher.read_file(path, 16 * 1024 * 1024))
+    require(record.get('snapshot') == str(snapshot) and record.get('checkpoint') == producer['checkpoint']
+            and record['target']['digest'] == producer['targetDigest']
+            and record['current']['digest'] == producer['previousDigest'], 'controller-handoff-binding-refused')
+    names = ['runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy']
+    template = '{"id":{{json .Id}},"running":{{json .State.Running}},"started":{{json .State.StartedAt}}}'
+    lines = run(DOCKER + ['container', 'inspect', '--format', template, *names]).splitlines()
+    require(len(lines) == len(names), 'controller-handoff-inventory-refused')
+    verify_controller_handoff(record, dict(zip(names, map(json.loads, lines))))
+
+
 def verified_operation(status, source, target, policy, prior_operations, *, component_order=False):
     expected_sentinel = sentinel_pin(target)
     operation = status['job']['id']
@@ -1387,6 +1419,8 @@ def verified_operation(status, source, target, policy, prior_operations, *, comp
     producer = update.read_journal(snapshot, ROOT, 'default', job['current'], job['target'])
     require(producer['stage'] == 'complete' and producer['backupScope'] == update.CONTROLLER.SCOPE,
             'coordinated-producer-refused')
+    if policy == 'none':
+        read_controller_handoff(snapshot, producer)
     return operation, update, snapshot
 
 

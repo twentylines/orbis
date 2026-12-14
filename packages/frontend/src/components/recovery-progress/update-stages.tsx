@@ -2,7 +2,7 @@ import './update-stages.css';
 
 // Keep the same six positions before and after the maintenance responder
 // takes over. Transfers can occur before confirmation or during preparation.
-const stages = ['Prepare', 'Sentinel', 'Host', 'Orbis', 'Restart', 'Verify'] as const;
+const stages = ['Checks', 'Sentinel', 'Host', 'Orbis', 'Restart', 'Verify'] as const;
 const positions = new Map<string, number>([
   ['updating-sentinel', 1],
   ['updating-host', 2],

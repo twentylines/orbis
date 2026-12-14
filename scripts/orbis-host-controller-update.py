@@ -8,6 +8,8 @@ import copy
 import hashlib
 import importlib.util
 import io
+import json
+import sys
 import os
 import re
 import secrets
@@ -908,6 +910,11 @@ class ControllerUpdate:
         self.save(record)
 
     def no_backup_handoff(self, record):
+        saved = self.check_no_backup_handoff(record)
+        self.save(record)
+        return saved
+
+    def check_no_backup_handoff(self, record):
         if not unbacked(record):
             raise ValueError('This controller operation requires a no-backup policy')
         checkpoint = record['checkpoint']
@@ -928,7 +935,6 @@ class ControllerUpdate:
                 if peer['State'].get('Running') or peer['HostConfig'].get('RestartPolicy') != {'Name': 'no', 'MaximumRetryCount': 0}:
                     raise ValueError('The no-backup controller peers must be stopped and restart-disabled')
         record['noBackupHandoffSha256'] = digest
-        self.save(record)
         return saved
 
     def checkpoint_manifest(self, record):
@@ -1083,6 +1089,29 @@ class ControllerUpdate:
         self.preserved(record)
         return True
 
+    def inspect_preserved_apps(self, identifiers):
+        # Full definitions are required. Avoid a fresh Docker CLI process for
+        # every app on every health poll while the controller is stopped.
+        identifiers = list(identifiers)
+        if len(identifiers) > 4096 or len(set(identifiers)) != len(identifiers) or any(
+                not re.fullmatch(r'[a-f0-9]{64}', identifier) for identifier in identifiers):
+            raise ValueError('Invalid preserved application inventory')
+        for offset in range(0, len(identifiers), 16):
+            group = identifiers[offset:offset + 16]
+            try:
+                body = self.runtime.reader._read(['container', 'inspect', '--format', '{{json .}}', *group])
+            except D.APPS.DETECT.InspectionError:
+                # Preserve the per-container size limit for large definitions.
+                if len(group) == 1:
+                    raise
+                rows = [self.runtime.inspect(identifier) for identifier in group]
+            else:
+                rows = [json.loads(line) for line in body.split('\n')]
+            if (len(rows) != len(group) or any(not isinstance(row, dict) for row in rows)
+                    or {row.get('Id') for row in rows} != set(group)):
+                raise ValueError('Docker returned a different preserved application inventory')
+            yield from rows
+
     def preserved(self, record):
         self.require_reset_mount(record)
         self.require_cli_storage(record)
@@ -1095,8 +1124,8 @@ class ControllerUpdate:
                 or self.runtime.controller_proxy_policy(proxy) != record['proxyPolicy']):
             raise ValueError('The preserved live proxy changed')
         self.proxy_candidate_body(record['body'], transform=False)
-        for identifier, prior in record.get('appIdentities', {}).items():
-            raw = self.runtime.inspect(identifier)
+        for raw in self.inspect_preserved_apps(record.get('appIdentities', {})):
+            prior = record['appIdentities'][raw['Id']]
             if (self.runtime.definition(raw) != prior['definition']
                     or raw['State'].get('Running') != prior['running'] or raw['State'].get('StartedAt') != prior['startedAt']):
                 raise ValueError('A preserved application container changed')
@@ -1268,9 +1297,8 @@ class ControllerUpdate:
             body['NetworkingConfig'] = {'EndpointsConfig': {name: {'Aliases': sorted({alias for alias in (endpoint.get('Aliases') or [])
                 if alias not in {source['Id'], source['Id'][:12]}})} for name, endpoint in source['NetworkSettings']['Networks'].items()}}
             app_identities = {}
-            for identifier in checkpoint['storage'].get('preservedAppContainers', []):
-                raw = self.runtime.inspect(identifier)
-                app_identities[identifier] = {'definition': self.runtime.definition(raw), 'running': raw['State'].get('Running'),
+            for raw in self.inspect_preserved_apps(checkpoint['storage'].get('preservedAppContainers', [])):
+                app_identities[raw['Id']] = {'definition': self.runtime.definition(raw), 'running': raw['State'].get('Running'),
                                               'startedAt': raw['State'].get('StartedAt')}
             body = self.reset_candidate_body(record, body)
             body = self.proxy_candidate_body(body, transform=True)
@@ -1332,6 +1360,9 @@ class ControllerUpdate:
             self.retain_source_image(record)
         record['phase'] = 'prepared'
         self.save(record)
+        # Re-read the final, durable plan before pausing any service. CLI
+        # storage and private networks were not present at the first check.
+        self.preserved(self.read())
         return record
 
     def prepare_cli_storage(self, record):
@@ -1476,11 +1507,37 @@ class ControllerUpdate:
                         or candidate['State'].get('Running') and not set(requested) <= set(dns)):
                     raise ValueError('The controller candidate Docker DNS names changed')
 
-    def start_target(self, progress=None):
+    def checked_handoff(self):
         record = self.read()
-        self.preserved(record)
+        # Only repeat observations, against the very same protected record.
+        # Never retry a write, source retirement, create, rename or start.
+        for attempt in range(3):
+            try:
+                self.preserved(record)
+                if unbacked(record):
+                    self.check_no_backup_handoff(record)
+                break
+            except (ValueError, D.APPS.DETECT.InspectionError, OSError) as error:
+                # The public journal is deliberately generic. Keep a private,
+                # source-only location for diagnosing the failing invariant.
+                trace = error.__traceback__
+                while trace.tb_next:
+                    trace = trace.tb_next
+                frame = trace.tb_frame.f_code
+                print(f'Controller handoff check {attempt + 1}: {type(error).__name__} in '
+                      f'{Path(frame.co_filename).name}:{trace.tb_lineno} ({frame.co_name})', file=sys.stderr)
+                if (attempt == 2 or record.get('phase') != 'prepared' or record.get('candidateId')
+                        or record.get('unbackedWritesPossible') or not unbacked(record)):
+                    raise
+                time.sleep(0.25 * (attempt + 1))
+                if self.read() != record:
+                    raise ValueError('The protected controller handoff changed during verification') from error
         if unbacked(record):
-            self.no_backup_handoff(record)
+            self.save(record)
+        return record
+
+    def start_target(self, progress=None):
+        record = self.checked_handoff()
         if record.get('sourceRetirement'):
             self.retire_dedicated_source(record)
             original = None

@@ -409,6 +409,10 @@ function watchCoreUpdate() {
   const sentinel = document.querySelector('#sentinel');
   const steps = document.querySelector('#steps');
   const recovery = document.querySelector('#recovery');
+  const back = document.querySelector('#return');
+  back?.addEventListener('click', async () => {
+    if (!back.hidden && (await controllerReady()) && lastProgress?.job.state === 'failed') returnToOrbis();
+  });
   const dialog = document.querySelector('#local-recovery');
   const keyInput = document.querySelector('#key');
   const confirm = document.querySelector('#confirm');
@@ -683,7 +687,8 @@ function watchCoreUpdate() {
       if (!sentinelAvailable && job?.state === 'interrupted' && location.protocol !== 'https:')
         show(detail, 'Open your secure Orbis address to recover this update.');
     }
-    return job?.state === 'complete' || job?.state === 'failed';
+    if (back) back.hidden = job?.state !== 'failed' || !(await controllerReady());
+    return job?.state === 'complete';
   }
 
   async function controllerReady() {
@@ -1033,6 +1038,7 @@ function updateDocument(request, response, binding, state) {
 </div>
 <a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a>
 <button id="recovery" type="button" aria-haspopup="dialog" hidden>Open Sentinel</button>
+<button id="return" type="button" hidden>Return to Orbis</button>
 <dialog id="local-recovery" aria-labelledby="recovery-title">
   <h2 id="recovery-title">Sentinel recovery</h2>
   <p id="notice" role="status"></p>
@@ -1041,7 +1047,7 @@ function updateDocument(request, response, binding, state) {
 </dialog>
 <noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>
 </main>
-<ol id="steps" aria-label="Update stages"><li>Prepare</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
+<ol id="steps" aria-label="Update stages"><li>Checks</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
 <script>${updateScript}</script></body></html>`;
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',

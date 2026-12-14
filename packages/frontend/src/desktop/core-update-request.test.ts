@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { coreUpdateRequestPending, duringCoreUpdateRequest, readCoreUpdatePreparation } from './core-update-request';
+import {
+  coreApplyTimeoutMs,
+  updateRequestRejected,
+  coreUpdateRequestPending,
+  duringCoreUpdateRequest,
+  readCoreUpdatePreparation,
+} from './core-update-request';
 import { coreUpdateIsPending } from './host-update-watch';
 
 test('shows preparation synchronously and retains it through Host acknowledgement', async () => {
@@ -69,4 +75,12 @@ test('a preparation failure releases the guard and does not replay the request',
   ).rejects.toThrow('Preparation unavailable');
   expect(calls).toBe(1);
   expect(coreUpdateRequestPending()).toBe(false);
+});
+
+test('Host has its full admission window and a timeout is never a rejection', () => {
+  expect(coreApplyTimeoutMs).toBeGreaterThan(120_000);
+  for (const error of [new DOMException('Timed out', 'TimeoutError'), { status: 408 }, { status: 502 }, { status: 504 }]) {
+    expect(updateRequestRejected(error)).toBe(false);
+  }
+  expect(updateRequestRejected({ status: 409 })).toBe(true);
 });

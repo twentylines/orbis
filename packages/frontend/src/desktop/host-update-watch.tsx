@@ -132,7 +132,7 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
         : null,
     [watch],
   );
-  const continuity = useOperationDeparture(operationJob, false, (id) => {
+  const continuity = useOperationDeparture(operationJob, operationJob?.status === 'returned', (id) => {
     recordRefresh(id);
     forgetAcceptedCoreUpdate(id);
   });

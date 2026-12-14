@@ -1,3 +1,4 @@
+import { coreApplyTimeoutMs } from './core-update-request';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { OrbisReleaseChannel, OrbisReleaseChannelStatus } from '@runtipi/common/schemas/orbis-release-channel';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
@@ -23,7 +24,11 @@ export type StableChannelApply = { jobId: string; state: string };
 export class ReleaseChannelRequestError extends Error {
   canForce = false;
 
-  constructor(status: number, canForce = false, code?: string) {
+  constructor(
+    readonly status: number,
+    canForce = false,
+    code?: string,
+  ) {
     super(releaseChannelRequestMessage(status, code));
     this.name = 'ReleaseChannelRequestError';
     this.canForce = canForce;
@@ -76,7 +81,10 @@ async function request<T>(path: string, method: 'POST' | 'PUT', body: object, si
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(path.endsWith('/plan') ? 110_000 : 20_000)]),
+    signal: AbortSignal.any([
+      ...(signal ? [signal] : []),
+      AbortSignal.timeout(path.endsWith('/apply') ? coreApplyTimeoutMs : path.endsWith('/plan') ? 110_000 : 20_000),
+    ]),
   });
   if (!response.ok) {
     let canForce = false;

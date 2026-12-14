@@ -215,8 +215,8 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
         outcome,
         message:
           outcome === 'rolled-back'
-            ? `The ${action} did not complete. Orbis ${currentTag} was restored. Returning to your dashboard.`
-            : `The ${action} stopped before restart. Orbis ${currentTag} is still running. Returning to your dashboard.`,
+            ? `The ${action} did not complete. Orbis ${currentTag} was restored.`
+            : `The ${action} stopped before restart. Orbis ${currentTag} is still running.`,
       };
     }
     return { ...next, phase: 'failed', message: job.message || 'The update needs review in Updates.' };

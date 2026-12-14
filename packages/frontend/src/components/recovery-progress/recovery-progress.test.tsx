@@ -145,8 +145,8 @@ test('update downloads show measured sizes, unknown totals and cached files with
 test('Sentinel has a stable place throughout installation even when the image was already downloaded', async () => {
   const { UpdateStages } = await import('./update-stages');
   for (const [phase, current] of [
-    ['preparing', 'Prepare'],
-    ['downloading', 'Prepare'],
+    ['preparing', 'Checks'],
+    ['downloading', 'Checks'],
     ['updating-sentinel', 'Sentinel'],
     ['updating-host', 'Host'],
     ['updating', 'Orbis'],
@@ -155,7 +155,7 @@ test('Sentinel has a stable place throughout installation even when the image wa
   ] as const) {
     const html = renderToStaticMarkup(<UpdateStages phase={phase} />);
     expect(html.match(/<li /g)).toHaveLength(6);
-    expect(html.replace(/<[^>]+>/g, '')).toBe('PrepareSentinelHostOrbisRestartVerify');
+    expect(html.replace(/<[^>]+>/g, '')).toBe('ChecksSentinelHostOrbisRestartVerify');
     expect(html).toContain(`aria-current="step" data-done="false">${current}</li>`);
   }
   expect(renderToStaticMarkup(<UpdateStages phase="recovering" />)).toBe('');

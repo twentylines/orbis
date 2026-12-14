@@ -137,7 +137,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.match(html, /class="orbit-limb"/);
   assert.ok(
     html.includes(
-      '<ol id="steps" aria-label="Update stages"><li>Prepare</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>',
+      '<ol id="steps" aria-label="Update stages"><li>Checks</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>',
     ),
   );
   assert.match(html, /<\/main>\s*<ol id="steps"/);
@@ -201,6 +201,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
       },
     },
     '#sentinel': { hidden: true },
+    '#return': { hidden: true, addEventListener: () => undefined },
   };
   const nextPoll = () => Promise.withResolvers();
   let scheduled = nextPoll();
@@ -311,7 +312,10 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(transfer.dataset.measured, 'true');
   assert.equal(elements.progress.value, 8192);
   job = { id, targetTag, state: 'failed', phase: null };
+  browserProbes.length = 0;
   await advance();
+  assert.equal(elements['#return'].hidden, true);
+  assert.equal(storage.get(storageSlot), marker);
   assert.equal(elements['#status'].textContent, 'Update needs attention');
   assert.equal(transfer.dataset.active, 'false');
   assert.equal(elements.progress.hidden, true);
@@ -356,6 +360,11 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     assert.equal(elements['#status'].textContent, 'Checking whether Orbis is ready');
     assert.equal(elements['#steps'].children[5].dataset.state, 'current');
   }
+  job = { id, targetTag, state: 'failed', phase: null };
+  bypassResponder = true;
+  await advance();
+  assert.equal(elements['#return'].hidden, false);
+  assert.equal(storage.get(storageSlot), marker, 'Even a healthy workspace must not auto-dismiss failure');
   job = null;
   browserProbes.length = 0;
   // The proxy can switch while a browser still has the update page open.

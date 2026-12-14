@@ -671,6 +671,53 @@ class ControllerUpdateTests(unittest.TestCase):
         self.handoff_reader = patch.start()
         self.addCleanup(patch.stop)
 
+    def test_large_app_inventory_checks_every_definition_in_bounded_batches(self):
+        apps = {f'{n:064x}': {**self.objects['1' * 64], 'Id': f'{n:064x}'} for n in range(34)}
+        self.record['appIdentities'] = {key: {'running': False, 'startedAt': raw['State']['StartedAt'],
+                                            'definition': self.runtime.definition(raw)} for key, raw in apps.items()}
+        def inspect(args):
+            self.assertEqual(args[:4], ['container', 'inspect', '--format', '{{json .}}'])
+            return '\n'.join(json.dumps(apps[key]) for key in reversed(args[4:]))
+        self.runtime.reader._read.side_effect = inspect
+        self.updater.preserved(self.record)
+        self.assertEqual([len(call.args[0]) - 4 for call in self.runtime.reader._read.call_args_list], [16, 16, 2])
+        apps[f'{33:064x}']['State'] = {**apps[f'{33:064x}']['State'], 'Running': True}
+        with self.assertRaisesRegex(ValueError, 'preserved application'):
+            self.updater.preserved(self.record)
+        self.runtime.reader._read.side_effect = lambda args: inspect(args[:-1])
+        with self.assertRaisesRegex(ValueError, 'different preserved'):
+            self.updater.preserved(self.record)
+        self.assertFalse(self.calls)
+
+    def test_prepared_handoff_rechecks_only_observations_before_first_write(self):
+        self.select_no_backup()
+        self.record.pop('candidateId')
+        self.record['phase'] = 'prepared'
+        save = mock.Mock(wraps=self.updater.save)
+        with mock.patch.object(self.updater, 'save', save), mock.patch.object(C.time, 'sleep'), \
+                mock.patch.object(self.updater, 'preserved', side_effect=[ValueError('transient'), None]) as observed:
+            self.updater.checked_handoff()
+            self.assertEqual(observed.call_count, 2)
+            save.assert_called_once()
+        self.assertIn('noBackupHandoffSha256', self.record)
+        self.assertFalse(self.calls)
+
+    def test_prepared_handoff_refuses_persistent_failure_or_changed_record_without_writes(self):
+        self.select_no_backup()
+        self.record.pop('candidateId')
+        self.record['phase'] = 'prepared'
+        with mock.patch.object(self.updater, 'save') as save, mock.patch.object(C.time, 'sleep') as wait, \
+                mock.patch.object(self.updater, 'preserved', side_effect=ValueError('mismatch')) as observed:
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                self.updater.checked_handoff()
+            self.assertEqual(observed.call_count, 3)
+            wait.side_effect = lambda _: self.record.update(nonce='changed')
+            with self.assertRaisesRegex(ValueError, 'changed during verification'):
+                self.updater.checked_handoff()
+            self.assertEqual(observed.call_count, 4)
+            save.assert_not_called()
+        self.assertFalse(self.calls)
+
     def test_no_backup_missing_handoff_or_running_peer_blocks_before_effects(self):
         self.select_no_backup()
         self.handoff_reader.side_effect = ValueError('handoff unavailable')

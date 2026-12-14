@@ -1,3 +1,4 @@
+import { coreApplyTimeoutMs, updateRequestRejected } from './core-update-request';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 import { readCoreOperationProgress } from './core-operation-progress';
@@ -20,13 +21,15 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
     signal: AbortSignal.any([
       ...(signal ? [signal] : []),
       AbortSignal.timeout(
-        path === 'plan' || path.startsWith('downgrade/') || path.startsWith('versions')
-          ? 110_000
-          : path === 'packages/plan' || path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
-            ? 70_000
-            : path === 'packages'
-              ? 40_000
-              : 20_000,
+        path === 'apply' || path === 'versions/apply'
+          ? coreApplyTimeoutMs
+          : path === 'plan' || path.startsWith('downgrade/') || path.startsWith('versions')
+            ? 110_000
+            : path === 'packages/plan' || path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
+              ? 70_000
+              : path === 'packages'
+                ? 40_000
+                : 20_000,
       ),
     ]),
   });
@@ -51,15 +54,11 @@ export async function applyCoreUpdate(planId: string, tag: string, route: 'apply
   try {
     return await hostRequest<{ jobId: string; state: string }>(route, { planId });
   } catch (error) {
-    const gatewayLost = error instanceof Error && 'status' in error && [502, 503, 504].includes(Number(error.status));
-    if (!(error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError') || gatewayLost)) throw error;
-    const deadline = AbortSignal.timeout(45_000);
-    while (!deadline.aborted) {
-      const progress = await readCoreOperationProgress(deadline).catch(() => null);
-      if (progress?.job?.id === planId && progress.job.targetTag === tag) return { jobId: planId, state: progress.job.state };
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    throw error;
+    if (updateRequestRejected(error)) throw error;
+    // The operation boundary continues watching if neither endpoint can answer yet.
+    const progress = await readCoreOperationProgress().catch(() => null);
+    if (progress?.job?.id === planId && progress.job.targetTag === tag) return { jobId: planId, state: progress.job.state };
+    throw new Error('Waiting for Orbis to confirm the update.');
   }
 }
 

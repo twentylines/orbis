@@ -5,8 +5,22 @@ type Preparation = { targetTag: string; operation?: CoreUpdateOperation };
 type PendingPreparation = Preparation & { submitted: boolean };
 type AcceptedUpdate = Preparation & { id: string };
 type SubmittedUpdate = AcceptedUpdate & { operation: CoreUpdateOperation; expiresAt: number };
+// Match the installed OTA rehearsal and allow Host's 120s admission window.
+export const coreApplyTimeoutMs = 135_000;
 const submittedUpdateKey = 'orbis-core-submitted-update-v1';
-const submittedUpdateWaitMs = 45_000;
+// Age out stale reload hints, never an open progress screen.
+const submittedUpdateWaitMs = 30 * 60_000;
+let interrupted: (SubmittedUpdate & { rejected: boolean }) | null = null;
+const interruptedSnapshot = () => interrupted;
+export function useInterruptedSubmission() {
+  return useSyncExternalStore(subscribe, interruptedSnapshot, noPreparation);
+}
+
+export function updateRequestRejected(error: unknown) {
+  const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+  return status >= 400 && status < 500 && status !== 408;
+}
+
 const preparations = new Map<symbol, PendingPreparation>();
 const listeners = new Set<() => void>();
 let pending: PendingPreparation | null = null;
@@ -60,33 +74,39 @@ export function readSubmittedCoreUpdate(now = Date.now()): SubmittedUpdate | nul
 
 function rememberSubmittedCoreUpdate(planId: string, preparation: Preparation) {
   if (!validCoreUpdate(planId, preparation.targetTag)) return;
+  const submission: SubmittedUpdate = {
+    id: planId,
+    targetTag: preparation.targetTag,
+    operation: preparation.operation ?? 'update',
+    expiresAt: Date.now() + submittedUpdateWaitMs,
+  };
   try {
-    sessionStorage.setItem(
-      submittedUpdateKey,
-      JSON.stringify({
-        id: planId,
-        targetTag: preparation.targetTag,
-        operation: preparation.operation ?? 'update',
-        expiresAt: Date.now() + submittedUpdateWaitMs,
-      }),
-    );
+    sessionStorage.setItem(submittedUpdateKey, JSON.stringify(submission));
   } catch {
-    /* Storage only helps the same tab show the request on reload. */
+    // Keep the in-memory receipt even when storage is blocked.
   }
+  return submission;
 }
 
-export function forgetSubmittedCoreUpdate(id: string) {
+function clearSavedSubmission(id: string) {
   if (readSubmittedCoreUpdate()?.id !== id) return;
   try {
     sessionStorage.removeItem(submittedUpdateKey);
   } catch {
-    /* The saved request also has a short expiry. */
+    // The saved request also expires.
   }
 }
 
+export function forgetSubmittedCoreUpdate(id: string) {
+  clearSavedSubmission(id);
+  if (interrupted?.id !== id) return;
+  interrupted = null;
+  refreshPreparation();
+}
+
 export function publishAcceptedCoreUpdate(update: AcceptedUpdate) {
-  forgetSubmittedCoreUpdate(update.id);
   accepted = update;
+  forgetSubmittedCoreUpdate(update.id);
   for (const listener of listeners) listener();
 }
 
@@ -98,13 +118,14 @@ export function forgetAcceptedCoreUpdate(id: string) {
 
 // This protects the current page from chunk-recovery reloads. It never grants
 // update authority or retries an operation whose acknowledgement was lost.
-export const coreUpdateRequestPending = () => activeRequests > 0;
+export const coreUpdateRequestPending = () => activeRequests > 0 || interrupted !== null;
 
 export async function duringCoreUpdateRequest<T>(
   request: (submitted: (planId?: string) => void) => Promise<T>,
   preparation?: Preparation,
 ): Promise<T> {
   const token = Symbol();
+  let submission: SubmittedUpdate | undefined;
   activeRequests += 1;
   if (preparation) {
     preparations.set(token, { ...preparation, submitted: false });
@@ -113,11 +134,20 @@ export async function duringCoreUpdateRequest<T>(
   try {
     return await request((planId) => {
       if (preparation && preparations.has(token)) {
-        if (planId) rememberSubmittedCoreUpdate(planId, preparation);
+        if (planId) submission = rememberSubmittedCoreUpdate(planId, preparation);
         preparations.set(token, { ...preparation, submitted: true });
         refreshPreparation();
       }
     });
+  } catch (error) {
+    // Publish the receipt in the same notification that ends preparation, so
+    // a lost acknowledgement cannot briefly reveal the dashboard.
+    if (submission && accepted?.id !== submission.id) {
+      const rejected = updateRequestRejected(error);
+      if (rejected) clearSavedSubmission(submission.id);
+      interrupted = { ...submission, rejected };
+    }
+    throw error;
   } finally {
     activeRequests -= 1;
     if (preparations.delete(token)) refreshPreparation();

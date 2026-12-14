@@ -1056,25 +1056,15 @@ def run(args, emit=None):
             raise ValueError("No Runtipi installation matches the requested replacement mode")
         new = None if selected else load("orbis-install-new.py", "orbis_guided_new")
         if new:
+            if root is None:
+                root = safe_root(Path("/opt/orbis/server"))
             while True:
-                if root is None:
-                    answer = ask("Installation directory [/opt/orbis/server]: ").strip()
-                    try:
-                        root = safe_root(Path(answer or "/opt/orbis/server"))
-                    except ValueError as error:
-                        print(error, file=sys.stderr)
-                        continue
                 if recover(root):
                     return 0
                 try:
                     args.http_port, args.https_port = new.choose_ports(
                         root, reader, args.http_port, args.https_port, None if args.yes else ask)
                     new.preflight(root, reader, args)
-                except new.InstallPathError as error:
-                    if args.yes or supplied_root is not None:
-                        raise
-                    print(error, file=sys.stderr)
-                    root = None
                 except new.ServerAddressError as error:
                     if args.yes:
                         raise
