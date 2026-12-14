@@ -457,6 +457,68 @@ class OrbisHostUpdateTests(unittest.TestCase):
         with self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
             UPDATE.rollback(self.root, CURRENT, 'test-daemon', self.snapshot, record)
 
+    def test_reconcile_staged_interruption_only_before_first_cutover_effect(self):
+        fake = FakeDocker(self.root)
+        checkpoint = {'backupPolicy': 'none', 'storage': {'backupScope': UPDATE.CONTROLLER.SCOPE}}
+        protected = {'schema': UPDATE.CONTROLLER.NO_BACKUP_POLICY, 'checkpoint': checkpoint,
+                     'phase': 'prepared', 'sourceRetirement': {'phase': 'held'}, 'coreNetwork': {'goal': 'source'},
+                     'targetImageId': TARGET['digest'], 'candidateName': 'candidate'}
+        runtime = mock.Mock()
+        runtime.read.return_value = protected
+        runtime.optional_container.return_value = None
+        runtime.commit.return_value = False
+        runtime.start_target.side_effect = ValueError('interrupted before handoff')
+        with (mock.patch.object(UPDATE, 'update_plan', return_value={'checkpoint': checkpoint}),
+              mock.patch.object(UPDATE.CONTROLLER, 'ControllerUpdate', return_value=runtime),
+              mock.patch.object(UPDATE, 'controller_tools', return_value=(mock.Mock(), mock.Mock())),
+              mock.patch.object(UPDATE.HOST, 'docker', side_effect=fake),
+              mock.patch.object(UPDATE, 'prepared_image_matches', return_value=True) as image,
+              mock.patch.object(UPDATE.CONTROLLER.TOOLS, 'read_no_backup_handoff') as proof,
+              mock.patch.object(UPDATE, 'rollback') as rollback):
+            args = (self.root, CURRENT, TARGET, 'test-daemon', self.snapshot)
+            proof.return_value = {'review': checkpoint}
+            runtime.optional_container.return_value = None
+            with self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
+                UPDATE.apply_update(*args)
+            self.assertEqual(runtime.start_target.call_count, 2)
+            proof.reset_mock()
+            runtime.start_target.reset_mock()
+            for change in ({'candidateId': 'existing'}, {'noBackupHandoffSha256': 'sealed'},
+                           {'unbackedWritesPossible': True}, {'phase': 'replacing'},
+                           {'sourceRetirement': {'phase': 'retiring'}}, {'coreNetwork': {'goal': 'target'}}):
+                with self.subTest(change=change), self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
+                    runtime.read.return_value = {**protected, **change}
+                    UPDATE.recover(*args)
+            runtime.read.return_value = protected
+            image.return_value = False
+            with self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
+                UPDATE.recover(*args)
+            proof.assert_not_called()
+            image.return_value = True
+            proof.return_value = {'review': {}}
+            with self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
+                UPDATE.recover(*args)
+            proof.return_value = {'review': checkpoint}
+            runtime.optional_container.return_value = {'Id': 'unexpected'}
+            with self.assertRaises(UPDATE.CONTROLLER.NoBackupRecoveryRequired):
+                UPDATE.recover(*args)
+            runtime.optional_container.return_value = None
+            runtime.start_target.assert_not_called()
+            runtime.commit.assert_not_called()
+            runtime.start_target.side_effect = lambda **options: setattr(fake, 'image', TARGET_IMAGE)
+            self.assertEqual(UPDATE.recover(*args)['result'], 'healthy')
+            proof.assert_called_with(UPDATE.checkpoint_path(self.snapshot), self.root, runtime.runtime.reader)
+            runtime.start_target.assert_called_once()
+            runtime.restore_policies.assert_called_once_with(target=True)
+            runtime.commit.assert_called_once()
+            rollback.assert_not_called()
+            saved = json.loads(UPDATE.journal_path(self.snapshot).read_text())
+            self.assertEqual(saved['stage'], 'complete')
+            self.assertFalse(UPDATE.safe_failure(saved))
+            with self.assertRaisesRegex(ValueError, 'already complete'):
+                UPDATE.recover(*args)
+            runtime.start_target.assert_called_once()
+
     def test_no_backup_committed_target_settles_after_lost_completion_reply(self):
         checkpoint = {'backupPolicy': 'none', 'storage': {'backupScope': UPDATE.CONTROLLER.SCOPE}}
         record = {'schema': UPDATE.NO_BACKUP_JOURNAL_SCHEMA, 'backupPolicy': 'none',

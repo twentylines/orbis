@@ -2,9 +2,9 @@
 """Plan, apply, or recover a digest-pinned Orbis core update on a CLI v4 host.
 
 Modern controller updates pause control services without an automatic data
-backup. App containers, their data and the reverse proxy remain live. An
-interrupted unbacked cutover requires local review; historical backup journals
-retain their original verified restoration protocol.
+backup. App containers, their data and the reverse proxy remain live.
+Recovery can resume a verified stopped source before cutover. Later unbacked
+interruptions require review. Historical backups retain verified restoration.
 Only the explicit Docker context is used for runtime operations.
 """
 
@@ -928,6 +928,50 @@ def prepared_image_matches(context, target, root, prepared_image_id):
         return False
 
 
+def finish_staged_update(root, context, target, snapshot, record, scoped_runtime):
+    def publish_progress(phase):
+        if record["stage"] != "staged" or phase not in PROGRESS_PHASES:
+            raise ValueError("update progress does not match the staged target")
+        record["progressPhase"] = phase
+        write_journal(snapshot, record)
+    if record.get("backupScope") == CONTROLLER.SCOPE:
+        scoped_runtime.start_target(progress=publish_progress)
+    else:
+        publish_progress("starting")
+        start_core(root, context)
+        publish_progress("verifying")
+    core = HOST.current_core(root, context)
+    if core.get("image") != f"{target['image']}@{target['digest']}" or core.get("state") != "running" or core.get("health") != "healthy":
+        raise RuntimeError("new Orbis core did not reach the verified image and healthy state")
+    HOST.write_state(root, HOST.published_installation_fingerprint(root, target, context))
+    if record.get("backupScope") == CONTROLLER.SCOPE:
+        scoped_runtime.restore_policies(target=True)
+        record["controllerCleanupRequired"] = scoped_runtime.commit()
+    elif record.get("backupScope") == "controller":
+        restore_core_policies(root, context, record["checkpoint"])
+
+
+def can_resume_before_cutover(root, context, target, snapshot, record, runtime, protected):
+    """Prove the original stopped source still owns the reviewed, unwritten handoff."""
+    network = protected.get('coreNetwork') or {}
+    override = root / 'orbis-compose.yml'
+    checkpoint = record['checkpoint']
+    if (record.get('targetPublication') != target or 'retainedSource' in record or 'progressPhase' in record
+            or not CONTROLLER.unbacked(protected) or protected.get('checkpoint') != checkpoint
+            or protected.get('phase') != 'prepared'
+            or (protected.get('sourceRetirement') or {}).get('phase') != 'held'
+            or network.get('goal') != 'source' or network.get('active') is not None
+            or network.get('retirement') is not None
+            or {'candidateId', 'candidateDefinition', 'noBackupHandoffSha256', 'unbackedWritesPossible'} & protected.keys()
+            or override.is_symlink() or override.read_text() != HOST.STAGE.staged_content(target)
+            or not prepared_image_matches(context, target, root, protected.get('targetImageId'))):
+        return False
+
+    proof = CONTROLLER.TOOLS.read_no_backup_handoff(checkpoint_path(snapshot), root, runtime.runtime.reader)
+    return (proof['review'] == checkpoint and runtime.optional_container(protected['candidateName']) is None
+            and runtime.read() == protected)
+
+
 def apply_update(root: Path, current: dict[str, str], target: dict[str, str], context: str, snapshot: Path, *, expected_source=None, expected_backup_policy=None, runtipi_binding=None, controller_state_dir=Path("/var/lib/orbis/state"), lock_fds=None, prepared_image_id=None) -> dict[str, object]:
     lock_options = {} if lock_fds is None else {'inherited': lock_fds}
     with HOST.host_lock(root, **lock_options) as lock_fd:
@@ -964,6 +1008,7 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
             if planned["checkpoint"].get('backupPolicy') == 'none':
                 record.update(schema=NO_BACKUP_JOURNAL_SCHEMA, backupPolicy='none')
         write_journal(snapshot, record)
+        scoped_runtime = None
         try:
             if not prepared_image_matches(context, target, root, prepared_image_id):
                 record["stage"] = "downloading"
@@ -1018,32 +1063,21 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
                 HOST.STAGE.stage(root, target)
             record["stage"] = "staged"
             write_journal(snapshot, record)
-            def publish_progress(phase):
-                if record["stage"] != "staged" or phase not in PROGRESS_PHASES:
-                    raise ValueError("update progress does not match the staged target")
-                record["progressPhase"] = phase
-                write_journal(snapshot, record)
-            if record.get("backupScope") == CONTROLLER.SCOPE:
-                scoped_runtime.start_target(progress=publish_progress)
-            else:
-                publish_progress("starting")
-                start_core(root, context)
-                publish_progress("verifying")
-            core = HOST.current_core(root, context)
-            if core.get("image") != f"{target['image']}@{target['digest']}" or core.get("state") != "running" or core.get("health") != "healthy":
-                raise RuntimeError("new Orbis core did not reach the verified image and healthy state")
-            HOST.write_state(root, HOST.published_installation_fingerprint(root, target, context))
-            if record.get("backupScope") == CONTROLLER.SCOPE:
-                scoped_runtime.restore_policies(target=True)
-            elif record.get("backupScope") == "controller":
-                restore_core_policies(root, context, planned["checkpoint"])
-            if record.get("backupScope") == CONTROLLER.SCOPE:
-                record["controllerCleanupRequired"] = scoped_runtime.commit()
+            try:
+                finish_staged_update(root, context, target, snapshot, record, scoped_runtime)
+            except ValueError:
+                # A transient observation can fail after quiescence. Check the
+                # complete stopped inventory before one final attempt. Never
+                # repeat a sealed handoff, creation, retirement or start.
+                if not unbacked_job(record) or not can_resume_before_cutover(
+                        root, context, target, snapshot, record, scoped_runtime, scoped_runtime.read()):
+                    raise
+                finish_staged_update(root, context, target, snapshot, record, scoped_runtime)
             record["stage"] = "complete"
             write_journal(snapshot, record)
             return {"result": "healthy", "releaseTag": target["tag"], "snapshot": str(snapshot), "journal": str(journal_path(snapshot))}
         except Exception as error:
-            if record.get('backupScope') == CONTROLLER.SCOPE and 'scoped_runtime' in locals():
+            if scoped_runtime is not None:
                 try:
                     protected = scoped_runtime.read()
                 except FileNotFoundError:
@@ -1055,7 +1089,7 @@ def apply_update(root: Path, current: dict[str, str], target: dict[str, str], co
             if record["stage"] in {"preparing", "downloading", "pulled"}:
                 record["stage"] = "aborted"
                 write_journal(snapshot, record)
-                if (record.get('backupScope') == CONTROLLER.SCOPE and 'scoped_runtime' in locals()
+                if (scoped_runtime is not None
                         and isinstance(error, CONTROLLER.CapabilityError)):
                     try:
                         scoped_runtime.retire_rejected_probe()
@@ -1092,8 +1126,17 @@ def recover(root: Path, current: dict[str, str], target: dict[str, str], context
             if protected is not None:
                 if not CONTROLLER.unbacked(protected) or protected.get('checkpoint') != record['checkpoint']:
                     raise ValueError('The protected controller update policy changed')
-                if protected.get('phase') == 'committed':
-                    record['controllerCleanupRequired'] = runtime.commit()
+                if protected.get('phase') == 'committed' or record.get('stage') == 'recovery-required':
+                    if protected.get('phase') == 'committed':
+                        record['controllerCleanupRequired'] = runtime.commit()
+                    else:
+                        if (record.get('failureStage') != 'staged' or record.get('failureCode') != 'recovery-required'
+                                or not can_resume_before_cutover(root, context, target, snapshot, record, runtime, protected)):
+                            require_local_recovery(snapshot, record)
+                        for key in ('failureStage', 'failureCode', 'failureType'):
+                            record.pop(key, None)
+                        record['stage'] = 'staged'
+                        finish_staged_update(root, context, target, snapshot, record, runtime)
                     record['stage'] = 'complete'
                     write_journal(snapshot, record)
                     return {'result': 'healthy', 'releaseTag': target['tag'], 'snapshot': str(snapshot),
