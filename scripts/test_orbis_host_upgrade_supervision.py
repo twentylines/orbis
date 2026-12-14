@@ -88,6 +88,30 @@ class SupervisionTests(unittest.TestCase):
         self.runtime=Runtime(self.state,self.operation,self.target)
         self.authority=Authority()
 
+    def test_only_reviewed_system_timeout_is_transparent_to_worker(self):
+        runtime = S.Runtime()
+        vendor = str(S.VENDOR_TIMEOUT)
+        info = mock.Mock(st_uid=0, st_nlink=1, st_mode=stat.S_IFREG | 0o644)
+        directory = mock.Mock(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+        def observe(paths, body, reload='no'):
+            info.st_size = len(body)
+            props = dict.fromkeys(S.PROPERTIES, '')
+            props.update(DropInPaths=paths, NeedDaemonReload=reload)
+            reply = subprocess.CompletedProcess([], 0, ''.join(f'{k}={v}\n' for k, v in props.items()).encode())
+            with mock.patch.object(S.subprocess, 'run', return_value=reply), mock.patch.object(runtime, 'read', return_value=body), \
+                    mock.patch.object(Path, 'lstat', autospec=True, side_effect=lambda path: info if path == S.VENDOR_TIMEOUT else directory):
+                return runtime.unit(self.unit_file.name)['DropInPaths']
+        valid = b'# Fedora default\n[Service]\nTimeoutStopFailureMode=abort\n'
+        self.assertEqual(observe(vendor, valid), '')
+        self.assertEqual(observe(vendor, valid, 'yes'), vendor)
+        extra = vendor + ' /run/override.conf'
+        self.assertEqual(observe(extra, valid), extra)
+        with self.assertRaises(S.UpgradeSupervisionError):
+            observe(vendor, valid + b'Environment=OTHER=1\n')
+        info.st_mode |= 0o020
+        with self.assertRaises(S.UpgradeSupervisionError):
+            observe(vendor, valid)
+
     def bind(self):
         return S.BoundSupervisor(self.authority,self.target,self.state,self.operation,'d'*64,'stable',runtime=self.runtime)
 

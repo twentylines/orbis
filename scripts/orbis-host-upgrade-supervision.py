@@ -16,6 +16,7 @@ import sys
 
 PYTHON = Path('/usr/bin/python3')
 UNITS = Path('/etc/systemd/system')
+VENDOR_TIMEOUT = Path('/usr/lib/systemd/system/service.d/10-timeout-abort.conf')
 HASH = re.compile(r'[a-f0-9]{64}\Z')
 INVOCATION = re.compile(r'[a-f0-9]{32}\Z')
 UUID4 = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\Z')
@@ -173,6 +174,22 @@ class Runtime:
         return {'pid': pid, 'parent': parent, 'startTime': start, 'argv': command[:-1].split(b'\0'),
                 'executable': executable, 'invocationId': invocation[0], 'cgroup': membership[0][3:]}
 
+    def check_vendor_timeout(self):
+        # This snapshot runs independently of the installed Host. Recognize
+        # only the same system-wide stop policy as the Host observer profile.
+        for directory in VENDOR_TIMEOUT.parents:
+            info = directory.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+        before = VENDOR_TIMEOUT.lstat()
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == 0 and before.st_nlink == 1
+                and not before.st_mode & 0o022 and 0 < before.st_size <= 4096)
+        body = self.read(VENDOR_TIMEOUT, 4096)
+        after = VENDOR_TIMEOUT.lstat()
+        require((before.st_dev, before.st_ino, before.st_ctime_ns, before.st_size)
+                == (after.st_dev, after.st_ino, after.st_ctime_ns, len(body)))
+        require([line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith(b'#')]
+                == [b'[Service]', b'TimeoutStopFailureMode=abort'])
+
     def unit(self, name):
         try:
             result = subprocess.run(['/usr/bin/systemctl', 'show', name, '--no-pager',
@@ -185,6 +202,9 @@ class Runtime:
         require(all(len(pair) == 2 for pair in pairs) and len({pair[0] for pair in pairs}) == len(pairs))
         values = dict(pairs)
         require(set(values) == set(PROPERTIES))
+        if values['DropInPaths'] == str(VENDOR_TIMEOUT) and values['NeedDaemonReload'] == 'no':
+            self.check_vendor_timeout()
+            values['DropInPaths'] = ''
         return values
 
 
