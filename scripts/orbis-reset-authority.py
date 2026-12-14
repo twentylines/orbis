@@ -574,6 +574,18 @@ def _btrfs_subvolume(fd):
     return struct.unpack_from("=Q", args)[0]
 
 
+def same_btrfs_subvolume(backing, recorded, *descriptors):
+    """Only after verifying the durable mount record, check each open object."""
+    if (backing['fsType'] != 'btrfs' or type(recorded) is not int or not 0 < recorded <= 0xffffffff
+            or os.major(recorded) != 0 or not descriptors):
+        return False
+    devices = {os.fstat(fd).st_dev for fd in descriptors}
+    if len(devices) != 1 or os.major(devices.pop()) != 0:
+        return False
+    ids = [item[9:] for item in backing['superOptions'] if item.startswith('subvolid=')]
+    return len(ids) == 1 and all(str(_btrfs_subvolume(fd)) == ids[0] for fd in descriptors)
+
+
 def _same_storage_device(binding, namespace, data, device, backing):
     recorded = binding.get("device")
     if type(recorded) is not int:
@@ -583,12 +595,8 @@ def _same_storage_device(binding, namespace, data, device, backing):
     # Btrfs allocates an anonymous st_dev per subvolume at mount time.
     # Only accept renumbering after the durable mount comparison below,
     # with both open descriptors on the exact enrolled subvolume.
-    if (binding["schema"] not in {SCHEMA_V3, SCHEMA_V4} or backing["fsType"] != "btrfs"
-            or not 0 < recorded <= 0xffffffff or os.major(recorded) != 0
-            or os.major(device) != 0 or os.fstat(namespace).st_dev != device):
-        return False
-    ids = [item[9:] for item in _durable_filesystem(backing)["superOptions"] if item.startswith("subvolid=")]
-    return len(ids) == 1 and ids[0] == str(_btrfs_subvolume(data)) == str(_btrfs_subvolume(namespace))
+    return (binding["schema"] in {SCHEMA_V3, SCHEMA_V4}
+            and same_btrfs_subvolume(_durable_filesystem(backing), recorded, data, namespace))
 
 
 def _verify_external_opened(root, binding, daemon, context, mountinfo, reviewed_seal=None):

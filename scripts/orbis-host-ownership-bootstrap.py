@@ -68,6 +68,34 @@ def installer_storage(host, root, context=None):
     return {'schema': INSTALLER_STORAGE_PROTOCOL, 'custody': selected} if selected is not None else None
 
 
+def renumbered_custody(host, root, recorded, current, *additional):
+    """Match a persisted layout receipt after Btrfs allocates a new anonymous device."""
+    try:
+        prior = recorded['namespaceIdentity'][0]
+        adjusted = copy.deepcopy(current)
+        if prior == current['namespaceIdentity'][0]:
+            return False
+        adjusted['namespaceIdentity'][0] = adjusted['receipt']['identity'][0] = prior
+        if K.canonical(recorded) != K.canonical(adjusted):
+            return False
+        layout = host.AUTHORITY.LAYOUT
+        namespace = layout.namespace(root)
+        backing = layout.read(root)['plan']['authorityFilesystem']
+        pin = C.PinnedFile(namespace / 'layout.json', limit=65536, private=True)
+        try:
+            parent = pin.fds[-1][1]
+            if (list(pin.identity) != current['receipt']['identity']
+                    or list(C.seal(os.fstat(parent))[:5]) != current['namespaceIdentity']
+                    or not layout.R.same_btrfs_subvolume(backing, prior, parent, pin.file, *additional)):
+                return False
+            pin.verify()
+            return current == custody(host, root)
+        finally:
+            pin.close()
+    except (KeyError, IndexError, TypeError, OSError, ValueError):
+        return False
+
+
 def verify_installer_storage(host, root, reference, context=None):
     selected = installer_storage(host, root, context)
     if (reference is None) != (selected is None):
@@ -75,6 +103,9 @@ def verify_installer_storage(host, root, reference, context=None):
     if selected is not None:
         try:
             matches = type(reference) is dict and K.canonical(reference) == K.canonical(selected)
+            if (not matches and type(reference) is dict and set(reference) == set(selected)
+                    and reference['schema'] == INSTALLER_STORAGE_PROTOCOL):
+                matches = renumbered_custody(host, root, reference['custody'], selected['custody'])
         except (TypeError, ValueError):
             matches = False
         if not matches:
@@ -199,7 +230,8 @@ def vetoes(host, root):
 
 def require_no_transition(host, root, *, own_pending=False, proof=None):
     adopted = custody(host, root) if proof is not None else None
-    if proof is not None and proof.get('custody') != adopted: fail()
+    if (proof is not None and proof.get('custody') != adopted
+            and not renumbered_custody(host, root, proof.get('custody'), adopted)): fail()
     if adopted is not None:
         namespace = host.AUTHORITY.LAYOUT.namespace(root)
         if any(os.path.lexists(path) for path in (receipt_path(root), pending_path(root, host), retired_path(root, host))

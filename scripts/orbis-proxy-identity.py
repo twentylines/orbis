@@ -98,8 +98,13 @@ def _birth_identity(root):
             value = P.metadata(body)
         with A.protected_directory(store) as identity:
             expected = _birth_identity_value(root, store, os.fstat(identity), storage)
-        if P.canonical(value) != P.canonical(expected):
-            raise fail()
+            if P.canonical(value) != P.canonical(expected):
+                prior = value.get('custody') if type(value) is dict else None
+                if not BOOTSTRAP.renumbered_custody(HOST, root, prior, storage['custody'], identity):
+                    raise fail()
+                expected.update(custody=prior, device=str(prior['namespaceIdentity'][0]))
+                if P.canonical(value) != P.canonical(expected):
+                    raise fail()
         BOOTSTRAP.verify_installer_storage(HOST, root, storage)
         return value
 

@@ -160,6 +160,31 @@ class BootstrapTests(unittest.TestCase):
         executor.chmod(0o600)
         return namespace, legacy, journal, executor, pointer, record
 
+    def test_btrfs_renumbering_preserves_all_other_custody_checks(self):
+        namespace, *_ = self.completed_keep_installer()
+        layout = {'plan': {'authorityFilesystem': {'fsType': 'btrfs'}}}
+        (namespace / 'layout.json').write_text(json.dumps(layout))
+        self.layout.read = lambda *_: layout
+        check = Mock(return_value=True)
+        self.layout.R = SimpleNamespace(same_btrfs_subvolume=check)
+        current = B.installer_storage(self.host, self.root)
+        prior = copy.deepcopy(current)
+        previous = current['custody']['namespaceIdentity'][0] + 1
+        prior['custody']['namespaceIdentity'][0] = prior['custody']['receipt']['identity'][0] = previous
+        self.assertEqual(B.verify_installer_storage(self.host, self.root, prior), current)
+        check.assert_called_once()
+        for key in ('namespaceIdentity', 'receipt'):
+            changed = copy.deepcopy(prior)
+            identity = changed['custody'][key]
+            if key == 'receipt':
+                identity = identity['identity']
+            identity[1] += 1
+            with self.assertRaises(ValueError):
+                B.verify_installer_storage(self.host, self.root, changed)
+        check.return_value = False
+        with self.assertRaises(ValueError):
+            B.verify_installer_storage(self.host, self.root, prior)
+
     def test_adopted_installer_selects_protected_pointer_without_altering_completed_keep_history(self):
         namespace, _, _, _, _, _ = self.completed_keep_installer()
         before = self.snapshot()
