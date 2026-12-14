@@ -1527,6 +1527,24 @@ class DraftSentinelReplayTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve() / "sentinel"
 
+    def test_rehearsal_uses_the_pinned_snapshot_only_for_a_strict_predecessor(self):
+        policy = runtime.load("orbis-release-watermark")
+        checkout = self.root
+        edges = {("source", policy.ARCHIVE_TIP), (policy.SNAPSHOT_ROOT, "target")}
+
+        def git(args, **options):
+            self.assertEqual(args[:-2], ["/usr/bin/git", "-c", f"safe.directory={checkout}", "merge-base", "--is-ancestor"])
+            self.assertTrue(options["check"])
+            self.assertEqual(options["cwd"], checkout)
+            if tuple(args[-2:]) not in edges:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(subprocess, "run", side_effect=git):
+            self.assertTrue(self.pair.released_predecessor(runtime, checkout, "source", "target"))
+            self.assertFalse(self.pair.released_predecessor(runtime, checkout, "other", "target"))
+            self.assertFalse(self.pair.released_predecessor(runtime, checkout, "source", "other"))
+            self.assertFalse(self.pair.released_predecessor(runtime, checkout, "target", "target"))
+
     def test_staged_installer_is_limited_to_disposable_beta_cases(self):
         environment = {**ENV, "DRAFT_BRIDGE_TAG": "v0.9.13", "DRAFT_TARGET_TAG": "v0.9.14-beta.1",
                        "DRAFT_STAGED_TARGET": "true"}

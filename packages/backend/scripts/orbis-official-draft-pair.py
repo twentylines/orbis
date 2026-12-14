@@ -211,6 +211,22 @@ def acquire_sentinel(runtime, transport, root, pin, run, *, api_token=None):
     (root / (asset + '.sigstore.json')).write_text(json.dumps(selected[0]) + '\n')
 
 
+def released_predecessor(runtime, checkout, source, target):
+    """Use the same pinned history boundary as release and installer promotion."""
+    if source == target:
+        return False
+
+    def run(_git, *args):
+        subprocess.run(['/usr/bin/git', '-c', f'safe.directory={checkout}', *args],
+                       cwd=checkout, check=True, capture_output=True, timeout=15)
+
+    try:
+        runtime.load('orbis-release-watermark').require_ancestor(source, target, run)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def acquire(runtime, environment):
     require = runtime.require
     require(os.getuid() == os.geteuid() == 0
@@ -267,10 +283,8 @@ def acquire(runtime, environment):
             require(not staged_source or selected_commit == STATUS_TARGET[2], 'installed-status-target-commit-refused')
             require(run_info.get('head_branch') == 'main' and run_info.get('head_repository', {}).get('full_name') == REPO,
                     'released-source-publisher-refused')
-            history = subprocess.run(['/usr/bin/git', '-c', f'safe.directory={checkout}', 'merge-base',
-                                      '--is-ancestor', selected_commit, commit],
-                                     cwd=checkout, check=False, capture_output=True, timeout=15)
-            require(selected_commit != commit and history.returncode == 0, 'released-source-is-not-candidate-ancestor')
+            require(released_predecessor(runtime, checkout, selected_commit, commit),
+                    'released-source-is-not-candidate-ancestor')
         require((run_info.get('head_sha'), run_info.get('conclusion'), run_info.get('event'),
                  run_info.get('path', '').partition('@')[0])
                 == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
