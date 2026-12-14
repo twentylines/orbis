@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import {
   downgradeAllowedOnChannel,
+  recoveryReleaseOperation,
   isPublishedOrbisReleaseTag,
   isStableOrbisReleaseTag,
   orbisVersionOrder,
@@ -52,4 +53,16 @@ test('matches shared downgrade fixtures and enforces channel base boundaries', (
   expect(downgradeAllowedOnChannel('v1.0.0', 'v1.0.1-beta.1', 'nightly')).toBe(true);
   expect(downgradeAllowedOnChannel('v1.0.0-beta.12', 'v1.0.1-beta.1', 'stable')).toBe(false);
   expect(downgradeAllowedOnChannel('v1.0.1-rc.1', 'v1.0.1-rc.2', 'stable')).toBe(false);
+});
+
+test('recovery supports intermediate releases and fails closed on invalid, equal, hidden and obsolete targets', () => {
+  const choose = recoveryReleaseOperation;
+  expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.1', 'nightly')).toBe('update');
+  expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.10', 'nightly')).toBe('downgrade');
+  expect(choose('v0.9.14', 'v0.9.16', 'stable')).toBe('downgrade');
+  expect(choose('v0.9.15-beta.1', 'v0.9.14', 'stable')).toBeNull();
+  expect(choose('v0.9.14-beta.3', 'v0.9.15-beta.1', 'nightly')).toBeNull();
+  expect(choose('v0.9.13', 'v0.9.12', 'nightly')).toBeNull();
+  for (const tag of ['v0.9.14-beta.1', '0.9.14-beta.2', 'v0.9.14-beta.foo', 'v0.9.13', null])
+    expect(choose(tag, 'v0.9.14-beta.1', 'nightly')).toBeNull();
 });

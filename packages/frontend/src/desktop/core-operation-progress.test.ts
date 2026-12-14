@@ -162,3 +162,15 @@ test('a proxy restart can lose the reply without submitting installation twice',
     globalThis.fetch = original;
   }
 });
+
+test('measure only validated matching component work and reject stale counts without certifying completion', () => {
+  const sample = (completed: number, phase = 'updating-host') =>
+    parseCoreOperationProgress({ version: 1, job: { id, targetTag, phase, state: 'running', component: { completed, total: 6 } } });
+  const current = observeCoreOperationProgress(accepted(), sample(4));
+  expect(current?.component?.completed).toBe(4);
+  expect(observeCoreOperationProgress(current, sample(3))?.component?.completed).toBe(4);
+  expect(observeCoreOperationProgress(current, sample(6))?.phase).toBe('updating-host');
+  expect(observeCoreOperationProgress(current, progress('installing'))?.component).toBeUndefined();
+  for (const count of [-1, 1.5, 7]) expect(() => sample(count)).toThrow();
+  expect(() => sample(1, 'installing')).toThrow();
+});

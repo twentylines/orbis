@@ -104,13 +104,13 @@ function MountPath({ mount }: { mount: string }) {
   );
 }
 
-export function useHostReadings() {
+export function useHostReadings(active = true) {
   const visible = useWindowVisible();
   const path = useServerPath()('/api/system/host-telemetry');
   return useQuery({
     queryKey: ['host-telemetry', path],
     queryFn: ({ signal }) => loadHostDevices(signal, path),
-    enabled: visible,
+    enabled: visible && active,
     staleTime: 800,
     refetchInterval: 1000,
     refetchIntervalInBackground: false,

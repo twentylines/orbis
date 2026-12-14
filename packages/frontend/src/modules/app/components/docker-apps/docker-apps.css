@@ -252,3 +252,18 @@ body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentatio
 .orbis-managed-apps {
   min-width: 0;
 }
+
+/* Keep the opener in place and neutral while the danger confirmation fades out. */
+body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall {
+  background: transparent;
+  color: var(--desktop-ink);
+  border-color: color-mix(in srgb, currentColor 19%, transparent);
+  box-shadow: none;
+  transition: background-color 140ms ease;
+}
+body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall:focus-visible {
+  outline-color: currentColor;
+}

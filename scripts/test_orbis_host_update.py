@@ -62,7 +62,9 @@ class FakeDocker:
                 "com.docker.compose.project.working_dir": str(self.root),
                 "com.docker.compose.service": name,
             }
-            if template == "{{json .Config.Image}}":
+            if template.startswith("[{{json .Config.Image}},"):
+                value = json.dumps([self.image, labels, self.states[name], "healthy"])
+            elif template == "{{json .Config.Image}}":
                 value = json.dumps(self.image)
             elif template == "{{json .Config.Labels}}":
                 value = json.dumps(labels)
@@ -124,6 +126,13 @@ class OrbisHostUpdateTests(unittest.TestCase):
         self.pull.start()
         self.addCleanup(self.pull.stop)
         UPDATE.HOST.write_state(self.root, UPDATE.HOST.installation_fingerprint(self.root, CURRENT, "test-daemon"))
+
+    def test_core_observation_uses_one_inspect_and_skips_environment(self):
+        fake = FakeDocker(self.root)
+        with mock.patch.object(UPDATE.HOST, 'docker', side_effect=fake) as inspect:
+            self.assertEqual(UPDATE.HOST.current_core(self.root, 'test-daemon')['health'], 'healthy')
+        inspect.assert_called_once()
+        self.assertNotIn('.Config.Env', inspect.call_args.args[1][2])
 
     def test_live_proxy_update_uses_reviewed_runtime_and_never_compose_up(self):
         fake = FakeDocker(self.root)

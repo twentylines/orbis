@@ -8,12 +8,12 @@ function Page({ children }: { children: ReactNode }) {
 }
 
 export function PackagePages({
-  children,
+  renderOverview,
   available,
   fullUpgrade,
   renderPackages,
 }: {
-  children: ReactNode;
+  renderOverview: (details: ReactNode) => ReactNode;
   available: boolean;
   fullUpgrade: boolean;
   renderPackages: () => ReactNode;
@@ -67,15 +67,20 @@ export function PackagePages({
                 {renderPackages()}
               </>
             ) : (
-              <>
-                {children}
-                {available && (
-                  <button type="button" ref={link} className="desktop-update-action secondary package-open" onClick={() => setOpen(true)}>
+              renderOverview(
+                available ? (
+                  <button
+                    type="button"
+                    ref={link}
+                    className="desktop-update-action secondary package-open"
+                    aria-label={title}
+                    onClick={() => setOpen(true)}
+                  >
                     <IconPackages size={18} aria-hidden="true" />
-                    {title}
+                    Package details
                   </button>
-                )}
-              </>
+                ) : null,
+              )
             )}
           </Page>
         </motion.div>

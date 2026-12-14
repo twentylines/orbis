@@ -31,7 +31,7 @@ import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { appOpeningMode, primaryAppAddress } from '@/desktop/app-opening';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
 
@@ -42,7 +42,7 @@ export default () => {
 };
 
 function LocalApps() {
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const blockedEmbeds = useBlockedAppEmbeds();
   const { filters, change } = useLibraryFilters();
   const opened = useOpenedApps();

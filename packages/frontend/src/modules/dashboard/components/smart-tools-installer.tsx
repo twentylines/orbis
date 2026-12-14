@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SmartToolsPlan } from '@runtipi/common/schemas/drive-health';
@@ -31,6 +32,7 @@ export function SmartToolsInstaller({
   const [plan, setPlan] = useState<SmartToolsPlan | null>(null);
   const [requested, setRequested] = useState<string | null>(null);
   const review = useMutation({
+    meta: { invalidates: false },
     mutationFn: () => reviewSmartTools(serverId),
     networkMode: 'always',
     onSuccess: setPlan,
@@ -47,6 +49,7 @@ export function SmartToolsInstaller({
   const installing = job?.kind === 'smart-tools' && ['queued', 'running'].includes(job.state);
   const blocked = job && !job.retryable && ['queued', 'running', 'failed', 'interrupted'].includes(job.state);
   const install = useMutation({
+    meta: { invalidates: false },
     mutationFn: async () => {
       if (!plan || Date.now() >= plan.expiresAt * 1000) throw new Error('This installation review expired. Cancel and review it again.');
       setRequested(plan.planId);
@@ -83,7 +86,7 @@ export function SmartToolsInstaller({
   const waiting = review.isPending || install.isPending;
   const prepared = usePreparedReview(open, review.isError || Boolean(plan), opener, () => setOpen(false));
   if (missing && !serverId && host.data?.capabilities?.includes('packages.external.v1')) {
-    return <p className="drive-health-tool-status">Use the host package manager to install smartmontools, then refresh Drive health.</p>;
+    return <p className="drive-health-tool-status">Drive health setup isn’t supported on this operating system yet.</p>;
   }
   return (
     <div className="drive-health-smart-tools">
@@ -115,12 +118,12 @@ export function SmartToolsInstaller({
       ) : null}
       {job?.kind === 'smart-tools' && ['failed', 'interrupted'].includes(job.state) ? (
         <p role="alert" className="drive-health-tool-status" data-tone="warning">
-          {job.message || 'Installation stopped. Inspect the host package transaction before retrying.'}
+          Drive tools weren’t installed. {serverId ? 'Check Updates on the selected server.' : <Link to="/updates">Review system updates</Link>}
         </p>
       ) : null}
       {blocked && !installing && job?.kind !== 'smart-tools' ? (
         <p className="drive-health-tool-status" data-tone="warning">
-          Finish the current host package transaction before installing SMART tools.
+          Drive tools will be available to install when system updates finish.
         </p>
       ) : null}
       {requested && !installing ? (
@@ -156,12 +159,12 @@ export function SmartToolsInstaller({
             ) : null}
             {review.isError ? (
               <p role="alert" className="drive-health-tool-status" data-tone="warning">
-                {review.error.message}
+                Orbis couldn’t prepare the installation. Review again to retry.
               </p>
             ) : null}
             {install.isError ? (
               <p role="alert" className="drive-health-tool-status" data-tone="warning">
-                {install.error.message}
+                {requested ? 'Checking whether installation started…' : 'The installation didn’t start. Review again to retry.'}
               </p>
             ) : null}
             {status.isError && requested ? (

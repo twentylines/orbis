@@ -1,14 +1,14 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 import { dockCollapseForMonitorChart } from './dock-scroll-state';
 import { useDockScroll } from './use-dock-scroll';
 
 vi.mock('./window-viewport', () => ({ useDesktopWindows: () => true }));
 
-function Desktop({ route }: { route: string }) {
+function Desktop({ route, mode = 'auto' }: { route: string; mode?: 'auto' | 'scroll' }) {
   const ref = useRef<HTMLElement>(null);
-  const dock = useDockScroll(ref, route, true, 'auto');
+  const dock = useDockScroll(ref, route, true, mode);
   return (
     <>
       <nav ref={ref} data-compact={dock.collapsed}>
@@ -19,17 +19,16 @@ function Desktop({ route }: { route: string }) {
           Monitor
         </button>
       </nav>
-      <main id="desktop-content" />
+      <main id="desktop-content">
+        <div className="desktop-window-content" data-testid="page" style={{ overflowY: 'auto' }}>
+          <div className="desktop-release-history-list" data-testid="notes" style={{ overflowY: 'auto' }} />
+        </div>
+      </main>
     </>
   );
 }
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-test('auto-hide lets the user navigate again until the idle timer expires', () => {
+beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal(
     'ResizeObserver',
@@ -39,6 +38,14 @@ test('auto-hide lets the user navigate again until the idle timer expires', () =
       unobserve() {}
     },
   );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test('auto-hide lets the user navigate again until the idle timer expires', () => {
   const view = render(<Desktop route="/dashboard" />);
   const dock = view.getByRole('navigation');
   expect(dock.dataset.compact).toBe('true');
@@ -51,4 +58,29 @@ test('auto-hide lets the user navigate again until the idle timer expires', () =
   expect(dock.dataset.compact).toBe('false');
   act(() => vi.advanceTimersByTime(1));
   expect(dock.dataset.compact).toBe('true');
+});
+
+test('only page travel compacts and reopens the menu bar', () => {
+  const view = render(<Desktop route="/updates" mode="scroll" />);
+  const page = view.getByTestId('page');
+  const notes = view.getByTestId('notes');
+  const nav = view.getByRole('navigation');
+  const scroll = (surface: HTMLElement, top: number) => {
+    fireEvent.wheel(surface, { deltaY: top - surface.scrollTop });
+    surface.scrollTop = top;
+    fireEvent.scroll(surface);
+    act(() => vi.advanceTimersByTime(36));
+  };
+  for (const el of [page, notes]) {
+    Object.defineProperties(el, { clientHeight: { value: 320 }, scrollHeight: { value: 1400 } });
+    scroll(el, 0);
+  }
+  scroll(notes, 180);
+  expect(nav.dataset.compact).toBe('false');
+  scroll(page, 180);
+  expect(nav.dataset.compact).toBe('true');
+  scroll(notes, 0);
+  expect(nav.dataset.compact).toBe('true');
+  scroll(page, 0);
+  expect(nav.dataset.compact).toBe('false');
 });

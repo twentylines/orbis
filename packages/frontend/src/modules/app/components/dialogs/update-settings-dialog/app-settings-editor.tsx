@@ -1,8 +1,9 @@
-import { getAppQueryKey, updateAppSettingsMutation } from '@/api-client/@tanstack/react-query.gen';
+import { appDetailsChanged } from '@/desktop/app-event-cache';
+import { updateAppSettingsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import type { AppInfo } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
@@ -26,13 +27,12 @@ export function AppSettingsEditor({
   const { t } = useTranslation();
   const { user } = useAppContext();
   const formId = useId();
-  const cache = useQueryClient();
   const [edited, setEdited] = useState(false);
   const schedule = useAppUpdateSchedule(info.urn, user.operator);
   const updateConfig = useMutation({
+    meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateAppSettingsMutation(),
     onSuccess: () => {
-      void cache.invalidateQueries({ queryKey: getAppQueryKey({ path: { urn: info.urn } }) });
       toast.success(t('APP_UPDATE_CONFIG_SUCCESS'));
       onSaved();
     },

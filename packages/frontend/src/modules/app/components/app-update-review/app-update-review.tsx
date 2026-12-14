@@ -14,8 +14,8 @@ import './app-update-review.css';
 type Props = {
   appName: string;
   urn: string;
-  currentVersion: string;
-  nextVersion: string;
+  currentVersion?: string;
+  nextVersion?: string;
   reviewPath: string;
   returnPath: string;
   anchor: RefObject<HTMLElement | null>;
@@ -59,6 +59,8 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
       <AnchoredDialogContent
         size="sm"
         action
+        expand={false}
+        {...(!currentVersion && { 'aria-describedby': undefined })}
         anchor={anchor}
         closeDisabled={update.isPending}
         className="app-update-action-review"
@@ -76,9 +78,11 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_FORM_TITLE', { name: appName, defaultValue: `Update ${appName}` })}</DialogTitle>
         </DialogHeader>
-        <DialogDescription className="app-update-action-versions">
-          {currentVersion} to {nextVersion}
-        </DialogDescription>
+        {currentVersion && nextVersion ? (
+          <DialogDescription className="app-update-action-versions">
+            {currentVersion} to {nextVersion}
+          </DialogDescription>
+        ) : null}
         <ActionConfirmationChoices
           cancelLabel={t('APP_ACTION_CANCEL')}
           confirmLabel={t('APP_UPDATE_FORM_SUBMIT')}

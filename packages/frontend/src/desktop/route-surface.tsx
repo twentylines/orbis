@@ -2,8 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Pr
 import { revealPageFocus, useDesktopWindows } from './window-viewport';
 import { prefersReducedMotion } from './motion-setting';
 import { sectionMotionEasing, sectionMotionTiming, visibleSectionBounds } from './section-motion-geometry';
-import { useDesktopPreferences } from './preferences';
+import { useDesktopDisplay } from './preferences';
 import './route-surface.css';
+import { pageScrollSelector } from './dock-scroll-state';
 import { RouteHeaderToolbarContext } from './route-header-toolbar';
 import { RouteHeaderStatusContext } from './route-header-status';
 
@@ -19,7 +20,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   const deferred = useRef(false);
   const measured = useRef<{ key: string; height: number } | null>(null);
   const reveal = useRef<{ animation: Animation; target: number } | null>(null);
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const desktop = useDesktopWindows();
   const routeSection = section.split('/')[1];
   const mainSection = /^\/(?:apps|app-store|settings|tasks|monitor|updates)(?:\/|$)/.test(section);
@@ -194,6 +195,10 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
           </header>
           <div
             ref={contentPane}
+            onScrollCapture={({ target }) => {
+              if (target instanceof HTMLElement && target.matches(pageScrollSelector))
+                target.toggleAttribute('data-under-heading', target.scrollTop > 0);
+            }}
             className="desktop-window-content"
             onFocusCapture={(event) => {
               const target = event.target;

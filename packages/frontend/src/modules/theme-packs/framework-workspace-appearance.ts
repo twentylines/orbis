@@ -1,3 +1,4 @@
+import { clearFrameworkAssets } from './framework-assets';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useUserContext } from '@/context/user-context';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
@@ -82,6 +83,7 @@ export function workspaceAppearanceOptions(accountId: number, session: AbortSign
       } catch (error) {
         request.throwIfAborted();
         if (error instanceof TemporaryAppearanceError) throw error;
+        clearFrameworkAssets(session);
         // Replace cached data after a definitive failure so a later outage cannot restore a revoked theme.
         return { appearance: null, problem: error instanceof Error ? error.message : 'The workspace appearance is unavailable.' };
       }

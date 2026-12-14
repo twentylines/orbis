@@ -1,5 +1,5 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { advanceCoreUpdate, validCoreUpdate, type CoreUpdateWatch } from './core-update-state';
+import { advanceCoreUpdate, validCoreUpdate, validComponent, type ComponentProgress, type CoreUpdateWatch } from './core-update-state';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
 
 export type CoreOperationProgress = {
@@ -10,6 +10,7 @@ export type CoreOperationProgress = {
     targetTag: string;
     phase: (typeof phases)[number] | null;
     download?: DownloadProgress;
+    component?: ComponentProgress;
   } | null;
 };
 const phases = [
@@ -33,7 +34,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
   if (!item.job || typeof item.job !== 'object' || Array.isArray(item.job)) throw invalid();
   const job = item.job as Record<string, unknown>;
   if (
-    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download'].includes(key)) ||
+    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component'].includes(key)) ||
     typeof job.id !== 'string' ||
     typeof job.targetTag !== 'string' ||
     job.targetTag.length > 128 ||
@@ -41,6 +42,12 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
     typeof job.state !== 'string' ||
     !['queued', 'running', 'recovering', 'complete', 'failed', 'interrupted'].includes(job.state) ||
     !(job.phase === null || phases.some((phase) => phase === job.phase))
+  )
+    throw invalid();
+  const component = job.component;
+  if (
+    component !== undefined &&
+    (job.state !== 'running' || (job.phase !== 'updating-host' && job.phase !== 'updating-sentinel') || !validComponent(component))
   )
     throw invalid();
   const download = job.download === undefined ? undefined : readDownloadProgress(job.download);
@@ -60,6 +67,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
       state: job.state as NonNullable<CoreOperationProgress['job']>['state'],
       targetTag: job.targetTag,
       phase: job.phase as NonNullable<CoreOperationProgress['job']>['phase'],
+      ...(component ? { component } : {}),
       ...(download ? { download } : {}),
     },
   };
@@ -67,6 +75,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
 
 export async function readCoreOperationProgress(signal?: AbortSignal): Promise<CoreOperationProgress> {
   const response = await dashboardFetch('/api/system/core-update-progress', {
+    headers: { 'X-Orbis-Progress': 'components' },
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

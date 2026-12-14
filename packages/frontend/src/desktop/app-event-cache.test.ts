@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appEventAffectsQuery } from './app-event-cache';
+import { appEventAffectsQuery, installationInvalidation, appDetailsChanged, linksChanged, batchUpdateChanged } from './app-event-cache';
 
 test('resynchronizes open app details and backups after missed events while keeping unrelated host queries cached', () => {
   for (const id of ['getApp', 'getAppBackups', 'getUserConfig'])
@@ -87,4 +87,32 @@ test('optimistic status changes preserve the real operational app, catalogue met
   expect(client.getQueryData<typeof value>([...key])).toEqual({ ...value, app: { ...value.app, status: 'installing' } });
   expect(value.app?.status).toBe('stopped');
   client.clear();
+});
+
+test('install and uninstall refresh catalogue and affected app without reloading host telemetry and unrelated apps', () => {
+  const refresh = installationInvalidation('notes:store');
+  for (const _id of ['getInstalledApps', 'searchApps', 'appContext', 'getGuestApps']) expect(refresh([{ _id }])).toBe(true);
+  expect(refresh([{ _id: 'getApp', path: { urn: 'notes:store' } }])).toBe(true);
+  expect(refresh([{ _id: 'getApp', path: { urn: 'other:store' } }])).toBe(false);
+  expect(refresh(['host-telemetry'])).toBe(false);
+  expect(refresh(['orbis-host-update-status'])).toBe(false);
+});
+
+test('link changes refresh both link lists and leave unrelated data alone', () => {
+  for (const _id of ['getLinks', 'getGuestLinks']) expect(linksChanged([{ _id }])).toBe(true);
+  for (const key of [['host-telemetry'], [{ _id: 'appContext' }], [{ _id: 'getInstalledApps' }]]) expect(linksChanged(key)).toBe(false);
+});
+
+test('app edits stay local, while updating all apps also refreshes their versions and backups', () => {
+  const local = appDetailsChanged('notes:store');
+  for (const key of [['app-job', 1, 'notes:store'], ['template-diff', 'notes:store'], [{ _id: 'getUserConfig', path: { urn: 'notes:store' } }]])
+    expect(local(key)).toBe(true);
+  for (const key of [['template-diff', 'other:store'], [{ _id: 'getAppBackups', path: { urn: 'other:store' } }], [{ _id: 'searchApps' }]]) {
+    expect(local(key)).toBe(false);
+    expect(batchUpdateChanged(key)).toBe(true);
+  }
+  for (const key of [['host-telemetry'], ['theme-packs'], [{ _id: 'getGuestLinks' }]]) {
+    expect(local(key)).toBe(false);
+    expect(batchUpdateChanged(key)).toBe(false);
+  }
 });

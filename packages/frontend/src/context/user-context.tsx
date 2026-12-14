@@ -1,3 +1,4 @@
+import { FrameworkAssetSession } from '@/modules/theme-packs/framework-assets';
 import type { UserContextDto } from '@/api-client';
 import { userContextOptions, userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ export const UserContextProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const queryKey = userContextQueryKey();
   // Keep the existing session view during a transient restart; Suspense still handles initial failures.
-  const { data: userContext } = useSuspenseQuery({ ...userContextOptions() });
+  const { data: userContext } = useSuspenseQuery({ ...userContextOptions(), staleTime: 2000 });
 
   const [session, setSession] = useState(() => new PreferenceSession(userContext.isLoggedIn));
   const currentSession = useRef({ authenticated: userContext.isLoggedIn, session });
@@ -70,7 +71,11 @@ export const UserContextProvider: React.FC<{ children: React.ReactNode }> = ({ c
     },
   };
 
-  return <UserContext.Provider value={value}>{children}</UserContext.Provider>;
+  return (
+    <UserContext.Provider value={value}>
+      <FrameworkAssetSession.Provider value={session.signal}>{children}</FrameworkAssetSession.Provider>
+    </UserContext.Provider>
+  );
 };
 
 export const useUserContext = () => {

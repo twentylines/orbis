@@ -1,3 +1,4 @@
+import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { updateAppMetadataMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
@@ -66,6 +67,7 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
   const schemaVersion = metadata?.composeSchemaVersion;
 
   const saveMetaMutation = useMutation({
+    meta: { invalidates: appMutationInvalidation(info.urn) },
     ...updateAppMetadataMutation(),
     onSuccess: () => {
       setIsEditing(false);

@@ -49,12 +49,23 @@ test('indeterminate glint is omitted from measured progress and receives a pause
 test('indeterminate glint stays within the track and pauses while hidden', async () => {
   const styles = await Bun.file(new URL('./recovery-progress.css', import.meta.url)).text();
   expect(styles).toMatch(/\.recovery-progress-bar\s*\{[^}]*overflow:\s*hidden/s);
-  expect(styles).toMatch(/\.recovery-progress-scan\s*\{[^}]*inset:\s*0 auto 0 0;[^}]*width:\s*35%;[^}]*animation:\s*recovery-glint-track/s);
-  expect(styles).toContain('translateX(-100%)');
-  expect(styles).toContain('translateX(285.72%)');
+  expect(styles).toMatch(/\.recovery-progress-scan\s*\{[^}]*inset:\s*0 auto 0 29%;[^}]*width:\s*42%;[^}]*animation:\s*recovery-glint-track/s);
+  const stops = [...styles.matchAll(/translateX\((-?[\d.]+)%\) scale\(([\d.]+)/g)].map(([, at, scale]) => [Number(at), Number(scale)]);
+  expect(stops).toEqual([
+    [-119.0476, 0],
+    [-69.0476, 1],
+    [69.0476, 1],
+    [119.0476, 0],
+  ]);
+  for (const [at, scale] of stops) expect(Math.abs(Number(at)) * 0.42 + Number(scale) * 21).toBeLessThan(50);
   expect(styles).toMatch(/\[data-visible="false"\] > \.recovery-progress-scan\s*\{[^}]*animation-play-state:\s*paused/s);
-  expect(styles).toContain('translateX(-102%)');
-  expect(styles).toContain('translateX(244%)');
+  expect(styles).toContain('linear infinite;');
+  expect(styles).not.toContain('alternate');
+  expect(styles.slice(styles.indexOf('.recovery-progress-bar[data-variant='))).not.toContain('mask-image: linear-gradient');
+  expect(styles.slice(styles.indexOf('@keyframes recovery-glint-track'), styles.indexOf('.recovery-progress-bar[data-visible'))).not.toContain(
+    'opacity',
+  );
+  expect(Number(stops.at(-1)?.[0]) * 0.42).toBeCloseTo(50, 4);
   expect(styles).toContain('@media (prefers-reduced-motion: reduce)');
 });
 test('record preparation and reduced-motion preference retain honest accessible progress', () => {
@@ -102,7 +113,7 @@ test('update downloads show measured sizes, unknown totals and cached files with
   };
   const render = (input: unknown) => renderToStaticMarkup(<UpdateDownloadProgress value={input} />);
   expect(render(value)).toContain('512 B of 1 KiB');
-  expect(render(value)).not.toContain('50%</span>');
+  expect(render(value)).not.toContain('50%');
   expect(render(value)).toContain('value="50"');
   const verified = renderToStaticMarkup(<UpdateDownloadProgress value={value} verified />);
   expect(verified).toContain('Download complete');
@@ -120,12 +131,32 @@ test('update downloads show measured sizes, unknown totals and cached files with
   expect(unknown).not.toContain('value=');
   const cached = render({ ...value, phase: 'complete', currentBytes: 0, totalBytes: 0, alreadyCached: true });
   expect(cached).toContain('Update files are already downloaded.');
-  expect(cached).toContain('value="100"');
+  expect(cached).not.toContain('<progress');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).toContain('Unpacking update');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('1 of 2 layers ready');
-  expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).not.toContain('value=');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('value="50"');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersTotal: 0 })).not.toContain('value=');
   for (const changed of [{ currentBytes: -1 }, { totalBytes: 10 }, { totalKnown: false }, { layersComplete: 3 }, { updatedAt: Number.NaN }]) {
     expect(readDownloadProgress({ ...value, ...changed })).toBeUndefined();
     expect(render({ ...value, ...changed })).toBe('');
   }
+});
+
+test('Sentinel has a stable place throughout installation even when the image was already downloaded', async () => {
+  const { UpdateStages } = await import('./update-stages');
+  for (const [phase, current] of [
+    ['preparing', 'Prepare'],
+    ['downloading', 'Prepare'],
+    ['updating-sentinel', 'Sentinel'],
+    ['updating-host', 'Host'],
+    ['updating', 'Orbis'],
+    ['starting', 'Restart'],
+    ['checking', 'Verify'],
+  ] as const) {
+    const html = renderToStaticMarkup(<UpdateStages phase={phase} />);
+    expect(html.match(/<li /g)).toHaveLength(6);
+    expect(html.replace(/<[^>]+>/g, '')).toBe('PrepareSentinelHostOrbisRestartVerify');
+    expect(html).toContain(`aria-current="step" data-done="false">${current}</li>`);
+  }
+  expect(renderToStaticMarkup(<UpdateStages phase="recovering" />)).toBe('');
 });

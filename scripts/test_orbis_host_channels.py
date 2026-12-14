@@ -318,7 +318,16 @@ class HostReleaseChannelTests(unittest.TestCase):
         self.assertEqual(job["state"], "rolled-back")
         self.assertEqual(SERVICE.read_channel(self.root)["channel"], "nightly")
 
+    def test_reviewed_stable_return_cannot_cross_the_signed_release_floor(self):
+        target = manifest("v0.9.13", "b")
+        with mock.patch.object(SERVICE, "latest_stable_tag", return_value=target["tag"]):
+            with self.assertRaises(ValueError):
+                self.service.validate_channel_plan({"channel": "nightly"}, manifest("v0.9.14-beta.3", "a"), target, True)
+        self.update_plan_mock.assert_not_called()
+
     def test_reviewed_immutable_stable_uses_existing_core_update_and_overlay(self):
+        # This route was used by installations predating the signed release floor.
+        self.current = manifest("v0.9.2-beta.1", "a")
         tag, commit, digest, base = SERVICE.LEGACY_STABLE_RELEASE
         target = {**manifest(tag, "b"), "commit": commit, "digest": digest,
                   "runtipiCompatibility": base, "installationProtocol": SERVICE.PLAN.INSTALLATION_PROTOCOL}

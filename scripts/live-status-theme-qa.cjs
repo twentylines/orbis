@@ -1,8 +1,9 @@
+const { parsePrivate, temporaryOutput, privateDirectory, privateWrite, parseCookies } = require('./qa-files.cjs');
+const { settleNative, inspectSurface } = require('./qa-appearance.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
 const { chromium } = require('@playwright/test');
 
@@ -14,15 +15,8 @@ const preferenceKey = 'server-desktop-preferences-v1';
 const readMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const { readDocker } = require('./qa-host.cjs')(dockerContext, installRoot, hash);
 const samePrivate = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message);
-
-function parsePrivate(value, label) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error(`${label} is not valid JSON`);
-  }
-}
 
 function readOwnedInput(file) {
   assert.ok(path.isAbsolute(file) && path.resolve(file) === file, 'Audit input must be an absolute normalized path');
@@ -36,44 +30,6 @@ function readOwnedInput(file) {
     assert.ok(file.startsWith('/tmp/') && real.startsWith(`${fs.realpathSync('/tmp')}/`), 'Release manifest must remain under /tmp');
   }
   return fs.readFileSync(file, 'utf8');
-}
-
-function temporaryOutput(file) {
-  assert.ok(path.isAbsolute(file) && path.resolve(file) === file && file.startsWith('/tmp/'), 'Audit output must remain under /tmp');
-  if (fs.existsSync(file)) {
-    const stat = fs.lstatSync(file);
-    assert.ok(!stat.isSymbolicLink() && stat.uid === process.getuid(), 'Audit output must be owned and must not be a symlink');
-  }
-  let parent = file;
-  while (!fs.existsSync(parent)) parent = path.dirname(parent);
-  const real = fs.realpathSync(parent);
-  const temporaryRoot = fs.realpathSync('/tmp');
-  assert.ok(real === temporaryRoot || real.startsWith(`${temporaryRoot}/`), 'Audit output must not redirect outside /tmp');
-}
-
-function privateDirectory(directory) {
-  temporaryOutput(directory);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assert.ok(fs.lstatSync(directory).isDirectory(), 'Audit output directory is not a directory');
-  fs.chmodSync(directory, 0o700);
-}
-
-function privateWrite(file, value) {
-  temporaryOutput(file);
-  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
-  try {
-    fs.fchmodSync(descriptor, 0o600);
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
-function readDocker(args) {
-  assert.ok(['ps', 'inspect'].includes(args[0]), 'Only read-only Docker inspection is permitted');
-  const result = spawnSync('docker', ['--context', dockerContext, ...args], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
-  assert.ok(!result.error && result.status === 0, 'Owned Docker inspection failed');
-  return result.stdout;
 }
 
 function verifyCore(image) {
@@ -112,269 +68,11 @@ function verifyCore(image) {
   return { idHash: hash(ids[0]), image: core.image, imageId: core.imageId, healthy: true, ownedBinds: true };
 }
 
-function parseCookies(value, hostname) {
-  const cookies = value
-    .split('\n')
-    .filter((line) => line && (!line.startsWith('#') || line.startsWith('#HttpOnly_')))
-    .map((line) => {
-      const fields = line.split('\t');
-      assert.equal(fields.length, 7, 'Cookie entry is malformed');
-      const [rawDomain, , cookiePath, secure, expires, name, cookieValue] = fields;
-      const domain = rawDomain.replace(/^#HttpOnly_/, '');
-      assert.ok(['127.0.0.1', 'localhost'].includes(domain), 'Only loopback cookies are allowed');
-      assert.ok(cookiePath.startsWith('/') && name && cookieValue, 'Cookie entry is incomplete');
-      return {
-        domain,
-        path: cookiePath,
-        secure: secure === 'TRUE',
-        expires: Number(expires) || -1,
-        name,
-        value: cookieValue,
-        httpOnly: rawDomain.startsWith('#HttpOnly_'),
-      };
-    });
-  assert.ok(
-    cookies.some((cookie) => cookie.name === 'runtipi-sid' && cookie.domain === hostname),
-    'Matching owned session cookie is required',
-  );
-  return cookies;
-}
-
 const presets = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush'];
 const viewports = [
   { width: 1440, height: 1120 },
   { width: 390, height: 844 },
 ];
-
-async function settleNative(page, selector) {
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    const finite = document.getAnimations().filter((animation) => {
-      const timing = animation.effect?.getComputedTiming();
-      return timing && Number.isFinite(timing.endTime) && timing.endTime <= 4000 && animation.playState !== 'finished';
-    });
-    let timeout;
-    try {
-      await Promise.race([
-        Promise.all(finite.map((animation) => animation.finished.catch(() => undefined))),
-        new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error('Finite navigation or machine animation did not finish')), 4500);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timeout);
-    }
-  });
-  await page.evaluate(async (target) => {
-    const surface = document.querySelector(target);
-    let previous = '';
-    let stable = 0;
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 60)));
-      const box = surface.getBoundingClientRect();
-      const machine = surface.querySelector('.desktop-host-machine')?.getBoundingClientRect();
-      const frame = document.querySelector('.desktop-route-window');
-      const content = frame?.querySelector('.desktop-window-content');
-      const current = [
-        scrollX,
-        scrollY,
-        frame?.scrollTop || 0,
-        content?.scrollTop || 0,
-        box.x,
-        box.y,
-        box.width,
-        box.height,
-        machine?.x || 0,
-        machine?.y || 0,
-        machine?.width || 0,
-        machine?.height || 0,
-      ]
-        .map((number) => Math.round(number * 10) / 10)
-        .join(',');
-      stable = current === previous ? stable + 1 : 0;
-      if (stable >= 3) return;
-      previous = current;
-    }
-    throw new Error('Native status geometry did not settle');
-  }, selector);
-}
-
-async function inspectSurface(page, surface) {
-  return page.locator(surface === 'home' ? '.workspace-activity' : '.desktop-host-overview').evaluate((element, kind) => {
-    const box = (node) => {
-      const rect = node.getBoundingClientRect();
-      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
-    };
-    const resolveColor = (property, variable) => {
-      const probe = document.createElement('span');
-      Object.assign(probe.style, { position: 'absolute', width: '0', height: '0', visibility: 'hidden' });
-      probe.style.setProperty(property, `var(${variable})`);
-      element.append(probe);
-      const result = getComputedStyle(probe).getPropertyValue(property);
-      probe.remove();
-      return result;
-    };
-    const splitGradient = (value) => {
-      const parts = [];
-      let depth = 0;
-      let start = 0;
-      for (let index = 0; index < value.length; index++) {
-        if (value[index] === '(') depth++;
-        else if (value[index] === ')') depth--;
-        else if (value[index] === ',' && depth === 0) {
-          parts.push(value.slice(start, index).trim());
-          start = index + 1;
-        }
-      }
-      parts.push(value.slice(start).trim());
-      return parts;
-    };
-    const luminance = (color) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1;
-      canvas.height = 1;
-      const context = canvas.getContext('2d');
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-      const data = [...context.getImageData(0, 0, 1, 1).data];
-      const linear = data.slice(0, 3).map((value) => {
-        const channel = value / 255;
-        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-      });
-      return { color, rgba: data, luminance: linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722 };
-    };
-    const style = getComputedStyle(element);
-    const heading = element.querySelector('h2');
-    const muted = element.querySelector(kind === 'home' ? '.workspace-section-heading p' : '.desktop-host-overview-readings span');
-    const gradient = style.backgroundImage;
-    const gradientBody = gradient.match(/^linear-gradient\((.*)\)$/)?.[1];
-    const colors = gradientBody ? splitGradient(gradientBody).filter((value) => CSS.supports('color', value)) : [];
-    const gradientColors = colors.map(luminance);
-    const surfaceBox = box(element);
-    const wordIssues = [];
-    const paintIssues = [];
-    let wordCount = 0;
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const parent = node.parentElement;
-      if (!parent || parent.closest('[aria-hidden="true"],.visually-hidden,.sr-only,svg,script,style') || !parent.getClientRects().length) continue;
-      const text = node.textContent;
-      for (const match of text.matchAll(/[A-Za-z][A-Za-z'-]{3,}/g)) {
-        wordCount++;
-        const range = document.createRange();
-        range.setStart(node, match.index);
-        range.setEnd(node, match.index + match[0].length);
-        const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
-        if (new Set(rects.map((rect) => Math.round(rect.y))).size > 1) wordIssues.push({ word: match[0], reason: 'fractured' });
-        if (
-          rects.some(
-            (rect) =>
-              rect.left < surfaceBox.left - 1 ||
-              rect.right > surfaceBox.right + 1 ||
-              rect.top < surfaceBox.top - 1 ||
-              rect.bottom > surfaceBox.bottom + 1,
-          )
-        )
-          paintIssues.push({ word: match[0], reason: 'outside-card' });
-        const whole = parent.closest('.orbis-whole-word');
-        if (whole && whole.scrollWidth > whole.clientWidth + 1) wordIssues.push({ word: match[0], reason: 'ellipsis' });
-      }
-    }
-    const bar = document.querySelector('.desktop-system-bar');
-    const dock = document.querySelector('.desktop-dock');
-    const frame = element.closest('.desktop-route-window');
-    const content = frame?.querySelector('.desktop-window-content');
-    const windowBar = frame?.querySelector('.desktop-window-bar');
-    const labels =
-      kind === 'home'
-        ? [
-            ...element.querySelectorAll(
-              '.workspace-gauge > span:last-child,.workspace-network-heading,.workspace-status-storage > span,.workspace-status-storage > small',
-            ),
-          ].map((node) => node.textContent.trim())
-        : [...element.querySelectorAll('.desktop-host-overview-readings span')].map((node) => node.textContent.trim());
-    const nodeOverflow = [
-      ...element.querySelectorAll(
-        'h2,p,strong,.workspace-gauge > span:last-child,.workspace-network-heading,.workspace-network-rate,.workspace-status-storage > span,.workspace-status-storage > small,.desktop-host-overview-readings span',
-      ),
-    ]
-      .filter((node) => !node.closest('[aria-hidden="true"]') && node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1)
-      .map((node) => ({ tag: node.tagName, className: node.className }));
-    const grid = kind === 'home' ? document.querySelector('.workspace-grid') : null;
-    const launcher = grid?.querySelector('.workspace-apps');
-    const launcherEnd = launcher?.lastElementChild;
-    return {
-      surface: kind,
-      card: surfaceBox,
-      heading: heading.textContent.trim(),
-      labels,
-      wordCount,
-      wordIssues,
-      paintIssues,
-      nodeOverflow,
-      background: gradient,
-      gradientColors,
-      backgroundLuminance: gradientColors.length ? gradientColors.reduce((sum, item) => sum + item.luminance, 0) / gradientColors.length : null,
-      colors: { ink: style.color, heading: getComputedStyle(heading).color, muted: getComputedStyle(muted).color, edge: style.borderTopColor },
-      readingColors: [...element.querySelectorAll(kind === 'home' ? '.workspace-dial strong' : '.desktop-host-overview-readings strong')].map(
-        (node) => getComputedStyle(node).color,
-      ),
-      expectedBackground: resolveColor('background-image', '--desktop-status-background'),
-      expectedColors: {
-        ink: resolveColor('color', '--desktop-ink'),
-        muted: resolveColor('color', '--desktop-status-muted'),
-        edge: resolveColor('color', '--desktop-edge'),
-      },
-      bar: box(bar),
-      dock: box(dock),
-      outerScroll: { x: scrollX, y: scrollY },
-      documentWidth: document.documentElement.scrollWidth,
-      workspace: grid
-        ? {
-            grid: box(grid),
-            defaultLayout: grid.dataset.defaultLayout === 'true',
-            gap: Number.parseFloat(getComputedStyle(grid).columnGap),
-            widgets: [...grid.querySelectorAll(':scope > .workspace-widget')].map((node) => ({
-              id: node.dataset.widget,
-              ...box(node),
-            })),
-            launcher: launcher
-              ? {
-                  ...box(launcher),
-                  minHeight: getComputedStyle(launcher).minHeight,
-                  forcedBlank: launcherEnd
-                    ? Math.max(0, box(launcher).bottom - box(launcherEnd).bottom - Number.parseFloat(getComputedStyle(launcher).paddingBottom))
-                    : null,
-                }
-              : null,
-          }
-        : null,
-      frame: frame
-        ? {
-            ...box(frame),
-            navigation: frame.dataset.windowNavigation,
-            mode: frame.dataset.windowMode,
-            scrollTop: frame.scrollTop,
-            contentScrollTop: content.scrollTop,
-            header: box(windowBar),
-            headerScrollHeight: windowBar.scrollHeight,
-            headerClientHeight: windowBar.clientHeight,
-            transitionName: getComputedStyle(frame).viewTransitionName,
-            contentTransitionName: getComputedStyle(content).viewTransitionName,
-            background: getComputedStyle(frame).backgroundColor,
-            filter: getComputedStyle(frame).backdropFilter,
-            headerFilter: getComputedStyle(windowBar).backdropFilter,
-            dockFilter: getComputedStyle(dock).backdropFilter,
-            topFilter: getComputedStyle(bar).backdropFilter,
-            border: getComputedStyle(frame).borderTopColor,
-            controls: frame.querySelectorAll('.desktop-window-controls,.desktop-window-resize,.desktop-window-resume').length,
-            toolbar: frame.querySelectorAll('[role="toolbar"]').length,
-          }
-        : null,
-    };
-  }, surface);
-}
 
 function checkSurface(metrics, viewport) {
   assert.equal(metrics.heading, 'System status', 'System status heading must be complete');

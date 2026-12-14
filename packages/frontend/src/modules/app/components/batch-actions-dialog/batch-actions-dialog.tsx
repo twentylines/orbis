@@ -1,3 +1,4 @@
+import { batchLifecycleChanged } from '@/desktop/app-event-cache';
 import { restartAllAppsMutation, startAllAppsMutation, stopAllAppsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -5,162 +6,59 @@ import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { TranslatableError } from '@/types/error.types';
 import { IconPlayerPause, IconPlayerPlay, IconRotateClockwise } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
-import React from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
-type BatchAction = 'start-all' | 'stop-all' | 'restart-all';
-
-type BatchActionDialogProps = {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  action: BatchAction | null;
+const actions = {
+  START: { mutation: startAllAppsMutation, Icon: IconPlayerPlay },
+  STOP: { mutation: stopAllAppsMutation, Icon: IconPlayerPause },
+  RESTART: { mutation: restartAllAppsMutation, Icon: IconRotateClockwise },
 };
 
-const BatchActionDialog = ({ isOpen, onClose, onConfirm, action }: BatchActionDialogProps) => {
-  const { t } = useTranslation();
-
-  if (!action) return null;
-
-  const actionConfig = {
-    'start-all': {
-      title: t('MY_APPS_START_ALL_FORM_TITLE'),
-      subtitle: t('MY_APPS_START_ALL_FORM_SUBTITLE'),
-      submit: t('MY_APPS_START_ALL_FORM_SUBMIT'),
-    },
-    'stop-all': {
-      title: t('MY_APPS_STOP_ALL_FORM_TITLE'),
-      subtitle: t('MY_APPS_STOP_ALL_FORM_SUBTITLE'),
-      submit: t('MY_APPS_STOP_ALL_FORM_SUBMIT'),
-    },
-    'restart-all': {
-      title: t('MY_APPS_RESTART_ALL_FORM_TITLE'),
-      subtitle: t('MY_APPS_RESTART_ALL_FORM_SUBTITLE'),
-      submit: t('MY_APPS_RESTART_ALL_FORM_SUBMIT'),
-    },
-  };
-
-  const config = actionConfig[action];
-
-  return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent size="sm" data-action-tint={action === 'start-all' ? 'success' : 'warning'}>
-        <DialogHeader>
-          <DialogTitle>{config.title}</DialogTitle>
-        </DialogHeader>
-        <DialogDescription>
-          <div className="text-muted" style={{ whiteSpace: 'pre-line' }}>
-            {config.subtitle}
-          </div>
-        </DialogDescription>
-        <DialogFooter>
-          <Button onClick={onConfirm} intent="success">
-            {config.submit}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
-export const StartAllButton = () => {
-  const { t } = useTranslation();
-  const dialogDisclosure = useDisclosure();
-  const [selectedAction, setSelectedAction] = React.useState<BatchAction | null>(null);
-
-  const startAllMutation = useMutation({
-    ...startAllAppsMutation(),
-    onMutate: () => {
-      dialogDisclosure.close();
-    },
-    onSuccess: () => {
-      toast.loading(t('MY_APPS_START_ALL_IN_PROGRESS'), { duration: 3000 });
-    },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
-  });
-
-  const handleActionClick = () => {
-    setSelectedAction('start-all');
-    dialogDisclosure.open();
-  };
-
-  const handleConfirm = () => {
-    startAllMutation.mutate({});
-  };
-
-  return (
-    <>
-      <BatchActionDialog isOpen={dialogDisclosure.isOpen} onClose={dialogDisclosure.close} onConfirm={handleConfirm} action={selectedAction} />
-      <Button size="icon" intent="default" onClick={handleActionClick} className="batch-action-desktop-button gap-2">
-        <IconPlayerPlay size={18} />
-        {t('MY_APPS_START_ALL_FORM_SUBMIT')}
-      </Button>
-    </>
-  );
-};
-
-export const StopAllButton = () => {
-  const { t } = useTranslation();
-  const dialogDisclosure = useDisclosure();
-  const [selectedAction, setSelectedAction] = React.useState<BatchAction | null>(null);
-
-  const stopAllMutation = useMutation({
-    ...stopAllAppsMutation(),
-    onMutate: () => {
-      dialogDisclosure.close();
-    },
-    onSuccess: () => {
-      toast.loading(t('MY_APPS_STOP_ALL_IN_PROGRESS'), { duration: 3000 });
-    },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
-  });
-
-  const handleActionClick = () => {
-    setSelectedAction('stop-all');
-    dialogDisclosure.open();
-  };
-
-  const handleConfirm = () => {
-    stopAllMutation.mutate({});
-  };
-
-  return (
-    <>
-      <BatchActionDialog isOpen={dialogDisclosure.isOpen} onClose={dialogDisclosure.close} onConfirm={handleConfirm} action={selectedAction} />
-      <Button size="icon" intent="default" onClick={handleActionClick} className="batch-action-desktop-button gap-2">
-        <IconPlayerPause size={18} />
-        {t('MY_APPS_STOP_ALL_FORM_SUBMIT')}
-      </Button>
-    </>
-  );
-};
-
-export const RestartAllButton = () => {
+function BatchActionButton({ action }: { action: keyof typeof actions }) {
   const { t } = useTranslation();
   const dialog = useDisclosure();
-  const mutation = useMutation({
-    ...restartAllAppsMutation(),
+  const { mutation, Icon } = actions[action];
+  const label = t(`MY_APPS_${action}_ALL_FORM_SUBMIT`);
+  const request = useMutation({
+    ...mutation(),
+    meta: { invalidates: batchLifecycleChanged },
     onMutate: dialog.close,
     onSuccess: () => {
-      toast.loading(t('MY_APPS_RESTART_ALL_IN_PROGRESS'), { duration: 3000 });
+      toast.loading(t(`MY_APPS_${action}_ALL_IN_PROGRESS`), { duration: 3000 });
     },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
+    onError: (error: TranslatableError) => {
+      toast.error(t(error.message, error.intlParams));
     },
   });
 
   return (
     <>
-      <BatchActionDialog isOpen={dialog.isOpen} onClose={dialog.close} onConfirm={() => mutation.mutate({})} action="restart-all" />
-      <Button size="icon" intent="default" disabled={mutation.isPending} onClick={dialog.open} className="batch-action-desktop-button gap-2">
-        <IconRotateClockwise size={18} aria-hidden="true" />
-        {t('MY_APPS_RESTART_ALL_FORM_SUBMIT')}
+      <Dialog open={dialog.isOpen} onOpenChange={dialog.close}>
+        <DialogContent size="sm" data-action-tint={action === 'START' ? 'success' : 'warning'}>
+          <DialogHeader>
+            <DialogTitle>{t(`MY_APPS_${action}_ALL_FORM_TITLE`)}</DialogTitle>
+          </DialogHeader>
+          <DialogDescription>
+            <div className="text-muted" style={{ whiteSpace: 'pre-line' }}>
+              {t(`MY_APPS_${action}_ALL_FORM_SUBTITLE`)}
+            </div>
+          </DialogDescription>
+          <DialogFooter>
+            <Button onClick={() => request.mutate({})} intent="success">
+              {label}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Button size="icon" intent="default" disabled={request.isPending} onClick={dialog.open} className="batch-action-desktop-button gap-2">
+        <Icon size={18} aria-hidden="true" />
+        {label}
       </Button>
     </>
   );
-};
+}
+
+export const StartAllButton = () => <BatchActionButton action="START" />;
+export const StopAllButton = () => <BatchActionButton action="STOP" />;
+export const RestartAllButton = () => <BatchActionButton action="RESTART" />;

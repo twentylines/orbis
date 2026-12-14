@@ -125,7 +125,7 @@ class RunnerTests(unittest.TestCase):
             STATE_DIR=self.state, MAINTENANCE=self.state / 'helper-maintenance.json',
             preflight=lambda *args: {'installedEnvironmentSha256': self.env_sha},
             require_installed=lambda *args: copy.deepcopy(self.host_profile), verify_service=self.verify_host,
-            upgrade=self.upgrade_host)
+            upgrade=self.upgrade_host, HOST_UPGRADE_CHECKPOINTS=5)
         self.prepared = object()
         self.sentinel = SimpleNamespace(activation_lease=lambda: self.hold('sentinel-lock'),
             prepare_release=self.prepare, require_observer_change_support=lambda _: self.events.append('support'),
@@ -242,6 +242,7 @@ class RunnerTests(unittest.TestCase):
         ready(copy.deepcopy(self.profile), ticket)
         self.assertIn('progress', self.held)
         self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'updating-sentinel')
+        self.assertEqual(R.read_progress(self.service, self.job)['job']['component'], {'completed': 3, 'total': 4})
         self.events.append('integration-activate')
         self.collector['profile'] = copy.deepcopy(self.profile)
         self.host_profile = {'schema': 'orbis.sentinel-observer-profile.v1', 'groupId': 1234, 'files': {}}
@@ -250,6 +251,11 @@ class RunnerTests(unittest.TestCase):
     def upgrade_host(self, root, context, source, confirmation, **options):
         self.verify_admission()
         self.assertIn('progress', self.held)
+        report = options.pop('checkpoint')
+        for number in range(6):
+            if number:
+                report(number)
+            self.assertEqual(R.read_progress(self.service, self.job)['job']['component'], {'completed': number, 'total': 6})
         self.assertEqual(options, {'source_custody': self.manifest['sourceSelectionSha256'],
                                   'retain': self.binding, 'lock_fds': self.locks})
         self.assertEqual(R.read_progress(self.service, self.job)['job']['phase'], 'updating-host')

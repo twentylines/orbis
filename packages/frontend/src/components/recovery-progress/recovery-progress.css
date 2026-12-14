@@ -17,6 +17,16 @@
 .recovery-progress small {
   font-variant-numeric: tabular-nums;
 }
+.update-download-progress .recovery-progress-heading {
+  text-align: center;
+  display: block;
+}
+.update-download-progress > small {
+  display: block;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .recovery-progress progress {
   appearance: none;
   display: block;
@@ -99,35 +109,25 @@
 }
 .recovery-progress-scan {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 35%;
-  border-radius: inherit;
-  background:
-    radial-gradient(ellipse 24px 8px at 58% 50%, color-mix(in srgb, white 90%, var(--desktop-accent)), transparent 85%),
-    linear-gradient(
-      90deg,
-      transparent,
-      color-mix(in srgb, var(--desktop-accent) 55%, transparent) 26%,
-      color-mix(in srgb, var(--desktop-accent) 35%, white) 58%,
-      transparent
-    );
-  animation: recovery-glint-track 2200ms linear infinite;
+  inset: 0 auto 0 29%;
+  width: 42%;
+  background: radial-gradient(ellipse 48% 50%, currentColor, transparent);
+  animation: recovery-glint-track 2100ms linear infinite;
   pointer-events: none;
 }
+/* A 42% wide light reaches each endpoint at zero width. The bright center travels at constant speed. */
 @keyframes recovery-glint-track {
   0% {
-    transform: translateX(-100%);
-    opacity: 0;
+    transform: translateX(-119.0476%) scale(0, 1);
   }
-  12% {
-    opacity: 0.9;
+  21% {
+    transform: translateX(-69.0476%) scale(1);
   }
-  88% {
-    opacity: 0.9;
+  79% {
+    transform: translateX(69.0476%) scale(1);
   }
   100% {
-    transform: translateX(285.72%);
-    opacity: 0;
+    transform: translateX(119.0476%) scale(0, 1);
   }
 }
 .recovery-progress-bar[data-visible="false"] > .recovery-progress-scan {
@@ -146,26 +146,14 @@
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 18%, transparent), transparent);
 }
 .recovery-progress-bar[data-variant="scan"] > .recovery-progress-scan {
-  width: 42%;
   background:
-    radial-gradient(ellipse at 64% 50%, currentColor 1%, transparent 8%),
-    radial-gradient(ellipse 48% 24% at 64% 50%, color-mix(in srgb, currentColor 38%, transparent), transparent 85%),
-    radial-gradient(ellipse 60% 10% at 59% 50%, color-mix(in srgb, currentColor 85%, transparent), transparent 90%);
-  animation-name: recovery-scan-sweep;
-  animation-duration: 2500ms;
-}
-@keyframes recovery-scan-sweep {
-  from {
-    transform: translateX(-102%);
-  }
-  to {
-    transform: translateX(244%);
-  }
+    radial-gradient(ellipse 7% 10% at center, white, transparent), radial-gradient(ellipse 48% 8% at center, currentColor, transparent),
+    radial-gradient(ellipse 34% 23% at center, color-mix(in srgb, currentColor 52%, transparent), transparent),
+    radial-gradient(ellipse 48% 48% at center, color-mix(in srgb, var(--desktop-accent, currentColor) 28%, transparent), transparent);
 }
 .recovery-progress-bar[data-motion="false"] > .recovery-progress-scan,
 :root[data-orbis-effects="low"] .recovery-progress-scan {
   animation: none;
-  left: 32.5%;
   opacity: 0.8;
   transform: none;
 }
@@ -176,7 +164,6 @@
 @media (prefers-reduced-motion: reduce) {
   .recovery-progress-scan {
     animation: none;
-    left: 32.5%;
     opacity: 0.8;
     transform: none;
   }

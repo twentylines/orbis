@@ -21,6 +21,7 @@ describe('bounded server metric history', () => {
     sampledAt: new Date().toISOString(),
     cpu: { scope, totalPercent: cpu, perCorePercent: [], uptimeSeconds: 100 },
     memory: { scope: 'host-proc' as const, totalBytes: 100, availableBytes: 25, swapTotalBytes: null, swapFreeBytes: null },
+    filesystemStatus: 'unavailable',
     filesystems: [],
     network: [{ interface: 'eth0', scope: 'runtime', rxBytesPerSecond: 100, txBytesPerSecond: 50, receivedBytes: 1000, transmittedBytes: 500 }],
   });

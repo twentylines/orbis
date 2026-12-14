@@ -1,5 +1,5 @@
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService } from './host-updates.service';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
@@ -50,6 +50,26 @@ export class HostUpdatesController {
     )
       throw new BadRequestException('Confirm one reviewed Stable installation.');
     return this.downgrades.apply(body.planId, body.force === true, true);
+  }
+
+  @Get('versions')
+  @Header('Cache-Control', 'no-store')
+  versions() {
+    return this.downgrades.versions();
+  }
+
+  @Post('versions/plan')
+  @HttpCode(200)
+  versionPlan(@Body() body: Record<string, unknown>) {
+    if (!body || typeof body.tag !== 'string' || Object.keys(body).length !== 1) throw new BadRequestException('Choose one Orbis version.');
+    return this.downgrades.plan(body.tag, false, false, true);
+  }
+
+  @Post('versions/apply')
+  @HttpCode(200)
+  versionApply(@Body() body: Record<string, unknown>) {
+    if (!body || typeof body.planId !== 'string' || Object.keys(body).length !== 1) throw new BadRequestException('Confirm one reviewed version.');
+    return this.downgrades.apply(body.planId, false, false, true);
   }
 
   @Post('downgrade/plan')
@@ -118,6 +138,21 @@ export class HostUpdatesController {
       throw new BadRequestException('Confirm one reviewed smartmontools installation.');
     }
     return this.hostUpdates.smartToolsApply(body.planId);
+  }
+
+  @Get('tailscale/setup')
+  @Header('Cache-Control', 'private, no-store')
+  tailscaleSetupStatus() {
+    return this.hostUpdates.tailscaleSetup(false);
+  }
+
+  @Post('tailscale/setup')
+  @Header('Cache-Control', 'private, no-store')
+  @HttpCode(202)
+  tailscaleSetup(@Body() body: Record<string, unknown>) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+      throw new BadRequestException('Private access setup takes no options.');
+    return this.hostUpdates.tailscaleSetup(true);
   }
 
   @Post('drives/test')

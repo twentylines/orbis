@@ -8,6 +8,18 @@ class UninstallDockerAppDto extends createArkDto(type({ reviewId: /^[a-f0-9]{64}
   name: 'UninstallDockerAppDto',
 }) {}
 
+class DockerReviewsDto extends createArkDto(
+  type({
+    ids: type(/^[a-f0-9]{64}$/)
+      .array()
+      .atLeastLength(1)
+      .atMostLength(512),
+  }),
+  {
+    name: 'DockerReviewsDto',
+  },
+) {}
+
 @Controller('docker-apps')
 @UseGuards(AuthGuard)
 export class DockerAppsController {
@@ -21,6 +33,11 @@ export class DockerAppsController {
   @Get(':id/uninstall')
   review(@Param('id') id: string) {
     return this.apps.removalReview(id);
+  }
+
+  @Post('removal-reviews')
+  reviews(@Body() body: DockerReviewsDto) {
+    return this.apps.removalReviews(body.ids);
   }
 
   @Post(':id/uninstall')

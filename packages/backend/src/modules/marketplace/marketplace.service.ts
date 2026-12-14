@@ -1,3 +1,4 @@
+import type { SearchAppsDto } from './dto/marketplace.dto';
 import type { Architecture } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { notEmpty, pLimit } from '@/common/helpers/file-helpers';
@@ -215,7 +216,23 @@ export class MarketplaceService {
 
     const start = cursor ? filteredApps.findIndex((app) => app.urn === cursor) : 0;
     const end = start + (pageSize ?? 24);
-    const data = filteredApps.slice(start, end);
+    const data = filteredApps
+      .slice(start, end)
+      .map<SearchAppsDto['data'][number]>(
+        ({ id, urn, name, short_desc, categories, deprecated, created_at, supported_architectures, available, catalog_format, compatibility }) => ({
+          id,
+          urn,
+          name,
+          short_desc,
+          categories,
+          deprecated,
+          created_at,
+          supported_architectures,
+          available,
+          catalog_format,
+          compatibility,
+        }),
+      );
 
     return {
       data,

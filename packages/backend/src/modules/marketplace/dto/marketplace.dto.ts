@@ -36,7 +36,7 @@ const simpleAppInfoSchema = appInfoSchema.pick(
 );
 
 const searchAppsResponseSchema = type({
-  data: simpleAppInfoSchema.array(),
+  data: simpleAppInfoSchema.omit('gallery', 'release_notes').array(),
   nextCursor: type('string').or('null').optional(),
   total: 'number',
 });

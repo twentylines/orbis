@@ -338,35 +338,35 @@ export function tailscaleSetupMessage(status: PlatformAccessStatus | undefined) 
   switch (status?.state) {
     case 'connected': {
       if (status.dashboardSetup === 'enable-https') {
-        return 'Ask a tailnet administrator to enable HTTPS certificates in Tailscale Admin → DNS. Then rerun Orbis setup with Tailscale enabled.';
+        return 'Ask a tailnet administrator to enable HTTPS certificates in Tailscale Admin → DNS. Then return here to finish setup.';
       }
       switch (status.dashboard) {
         case 'conflict':
-          return 'Ask the Orbis host operator to review the existing Tailscale Serve route before enabling Orbis private access.';
+          return 'An existing Tailscale Serve route uses this address. Orbis will leave it in place.';
         case 'not-configured':
-          return 'Ask the Orbis host operator to rerun the installer with Tailscale access enabled. Check that HTTPS is enabled in the tailnet.';
+          return 'Set up a private address for Orbis and your apps on this tailnet.';
         case 'unavailable':
-          return 'Refresh after Orbis finishes setting up the private HTTPS route. If it stays unavailable, ask the Orbis host operator to check the installer result.';
+          return 'Run setup to reconnect your private Dashboard.';
         default:
           return 'Connect this device to the same tailnet, then open the private Dashboard and sign in.';
       }
     }
     case 'disconnected':
-      return 'Ask an operator to reconnect Tailscale on the server, then refresh the status.';
+      return 'Run setup to reconnect this server to Tailscale.';
     case 'needs-login':
-      return 'Ask an operator to sign the server in to Tailscale, then refresh the status.';
+      return 'Sign in to Tailscale to connect this server.';
     case 'needs-approval':
       return 'Ask a tailnet administrator to approve this server in the Tailscale admin console.';
     case 'key-expired':
-      return 'Ask an operator to reauthenticate this server in Tailscale, then refresh the status.';
+      return 'Sign in to Tailscale again to reconnect this server.';
     case 'connecting':
       return 'Wait for Tailscale to connect on the server, then refresh the status.';
     case 'not-installed':
-      return 'Ask a host operator to run the Orbis installer with Tailscale access enabled.';
+      return 'Setup installs Tailscale and connects Orbis and your apps to your private network.';
     default:
       return status?.nativeInstalled
-        ? 'Tailscale is installed. Check that its service is running on the server, then refresh the status.'
-        : 'Check the server’s Tailscale service and refresh the status.';
+        ? 'Run setup to start Tailscale and reconnect this server.'
+        : 'Refresh to check the connection or run setup to connect this server.';
   }
 }
 

@@ -120,3 +120,14 @@ it('retains receipt-backed completion for an idle install reservation', async ()
   expect(repository.updateAppById).not.toHaveBeenCalled();
   expect(mutex.resourceLocks.size).toBe(0);
 });
+
+it('does not read durable jobs or individual rows for already synchronized apps during startup', async () => {
+  const apps = Array.from({ length: 75 }, (_, id) => ({ ...app, id, appName: `app${id}`, status: id ? ('stopped' as const) : ('running' as const) }));
+  repository.getApps.mockResolvedValue(apps);
+  docker.listContainers.mockResolvedValue([mock<Dockerode.ContainerInfo>({ Labels: { 'runtipi.appurn': 'app0:store' }, State: 'running' })]);
+  expect(await service.syncAllAppStatuses()).toMatchObject({ success: true, totalApps: 75, syncedCount: 0 });
+  expect(docker.listContainers).toHaveBeenCalledTimes(1);
+  expect(jobs.hasUnsettledJob).not.toHaveBeenCalled();
+  expect(repository.getAppByUrn).not.toHaveBeenCalled();
+  expect(repository.updateAppById).not.toHaveBeenCalled();
+});

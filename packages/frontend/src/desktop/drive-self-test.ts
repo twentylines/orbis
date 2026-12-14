@@ -1,3 +1,4 @@
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { DriveHealth } from '@runtipi/common/schemas/drive-health';
 
 export type DriveSelfTest = { id: string; kind: 'short' | 'extended' | 'abort'; serverId?: string | null };
@@ -11,9 +12,18 @@ export function driveSelfTestIssue(kind: DriveSelfTest['kind'] | undefined, driv
   return null;
 }
 
+const deviceReasons = new Set([
+  'This drive already has a test running.',
+  'A self-test is already running on this drive.',
+  'This drive has no running self-test to stop.',
+  'The selected drive is no longer connected.',
+  'The drive did not accept the self-test request.',
+  'A drive operation is in progress. Wait and try again.',
+]);
+
 export async function requestDriveSelfTest(
   { id, kind, serverId }: DriveSelfTest,
-  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  request: (url: string, init: RequestInit) => Promise<Response> = dashboardFetch,
 ): Promise<string> {
   const payload = { id, kind };
   const response = await request(serverId ? `/api/cluster/servers/${encodeURIComponent(serverId)}/command` : '/api/host-updates/drives/test', {
@@ -22,9 +32,19 @@ export async function requestDriveSelfTest(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(serverId ? { action: 'drive-self-test', payload } : payload),
     signal: AbortSignal.timeout(40_000),
+  }).catch(() => {
+    throw new Error('Refresh drive health to check whether the test started.');
   });
   const result = (await response.json().catch(() => null)) as { accepted?: unknown; message?: unknown } | null;
+  if (response.status === 401) throw new Error('Sign in again before running a drive test.');
+  if (response.status === 403) throw new Error('Sign in as an operator to run a drive test.');
   const message = typeof result?.message === 'string' ? result.message : null;
-  if (!response.ok || result?.accepted !== true) throw new Error(message || 'The self-test request could not be completed. Try again.');
+  if (!response.ok || result?.accepted !== true) {
+    // Only surface the device's actionable responses. Proxy and transport
+    // diagnostics must not appear as a command result.
+    throw new Error(
+      message && deviceReasons.has(message) ? message : 'The self-test request could not be completed. Refresh drive health before trying again.',
+    );
+  }
   return message || 'Self-test request accepted.';
 }

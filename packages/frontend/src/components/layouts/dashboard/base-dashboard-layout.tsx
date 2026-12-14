@@ -1,6 +1,6 @@
 import type { PropsWithChildren, ReactNode } from 'react';
 import './layout.css';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 
 type BaseDashboardLayoutProps = PropsWithChildren<{
@@ -19,7 +19,7 @@ export const BaseDashboardLayout = ({
   startupReady = true,
   children,
 }: BaseDashboardLayoutProps) => {
-  const { preferences, resolvedMode } = useDesktopPreferences();
+  const { preferences, resolvedMode } = useDesktopDisplay();
   return (
     <div
       className="desktop desktop-guest orbis-theme"

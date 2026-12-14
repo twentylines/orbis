@@ -178,6 +178,15 @@ export class SystemController {
   @UseGuards(AuthGuard)
   @Header('Cache-Control', 'no-store')
   @HttpCode(200)
+  @Post('/sentinel/update-key')
+  sentinelUpdateKey(@Req() request: Request, @Body() body: unknown) {
+    this.requireRecoveryOperator(request);
+    return this.sentinel.updateKey(body);
+  }
+
+  @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
   @Post('/sentinel/enrollment/save-key')
   saveSentinelEmergencyKey(@Req() request: Request, @Body() body: unknown) {
     this.requireRecoveryOperator(request);

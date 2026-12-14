@@ -14,7 +14,7 @@ import { appAddress, canEmbedApp, primaryAppAddress } from './app-opening';
 import { splitAppBounds } from './app-window-layout';
 import type { AppLaunchRequest } from './app-window-state';
 import type { WindowArea } from './window-geometry';
-import { useDesktopPreferences } from './preferences';
+import { useDesktopDisplay } from './preferences';
 import { useBlockedAppEmbeds } from './app-embedding';
 import { useReducedMotion } from './motion-preferences';
 
@@ -39,7 +39,7 @@ export function AppSplitPicker({
 }) {
   const { userSettings } = useAppContext();
   const access = usePlatformAccess();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const blocked = useBlockedAppEmbeds();
   const apps = useQuery(getInstalledAppsOptions());
   const [search, setSearch] = useState('');

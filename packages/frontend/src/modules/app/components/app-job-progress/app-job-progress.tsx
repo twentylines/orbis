@@ -28,6 +28,7 @@ export function AppJobCancel({
   const { t } = useTranslation();
   const client = useQueryClient();
   const cancel = useMutation({
+    meta: { invalidates: false },
     mutationKey: ['app-job-cancel', owner, appUrn, requestId],
     mutationFn: () => cancelAppJob({ path: { urn: appUrn, requestId }, throwOnError: true }),
     onSettled: () => {

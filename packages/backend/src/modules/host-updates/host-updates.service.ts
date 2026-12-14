@@ -108,6 +108,7 @@ export type HostUpdateStatus = {
     message?: string;
     phase?: string | null;
     download?: HostDownloadProgress;
+    component?: { completed: number; total: number };
   } | null;
 };
 
@@ -211,7 +212,10 @@ export type HostRestartPlan = { planId: string; expiresAt: number; rebootRequire
 export class HostUpdatesService {
   private readonly socketPath = process.env.ORBIS_HOST_SOCKET;
   private readonly captureV6Capabilities = new WeakSet<object>();
-  private readonly plans = new Map<string, { downgrade: boolean; returnToStable: boolean; revision: string; expiresAt: number }>();
+  private readonly plans = new Map<
+    string,
+    { downgrade: boolean; selection: boolean; returnToStable: boolean; revision: string; expiresAt: number }
+  >();
 
   constructor(
     private readonly channels: OrbisReleaseChannelsService,
@@ -242,7 +246,9 @@ export class HostUpdatesService {
       | '/v1/restart'
       | '/v1/restart/plan'
       | '/v1/restart/apply'
+      | '/v1/recovery/control'
       | '/v1/drives/test'
+      | '/v1/tailscale/setup'
       | '/v1/controller-config/capture'
       | '/v1/controller-config/capability'
       | '/v1/controller-publication/capability'
@@ -309,7 +315,7 @@ export class HostUpdatesService {
             ? volumeTimeout
             : endpoint === '/v1/controller-publication/prepare'
               ? controllerPublicationLimits.deadlineMs
-              : endpoint === '/v1/controller-config/capture'
+              : endpoint === '/v1/controller-config/capture' || endpoint === '/v1/recovery/control'
                 ? 30_000
                 : endpoint === '/v1/plan'
                   ? 90_000
@@ -1065,6 +1071,14 @@ export class HostUpdatesService {
     return this.call('/v1/drives/tools/apply', { planId });
   }
 
+  async tailscaleSetup(start: boolean) {
+    const { phase, url } = await this.call<{ phase: unknown; url?: unknown }>('/v1/tailscale/setup', start ? {} : undefined);
+    if (phase === 'sign-in' && typeof url === 'string' && /^https:\/\/login\.tailscale\.com\/a\/[a-zA-Z0-9_-]{1,256}$/.test(url))
+      return { phase, url };
+    if (typeof phase === 'string' && ['idle', 'starting', 'installing', 'connecting', 'ready', 'retry'].includes(phase)) return { phase };
+    throw new ServiceUnavailableException('Please try private access setup again.');
+  }
+
   driveTest(id: unknown, kind: unknown): Promise<{ accepted: boolean; message: string }> {
     if (typeof id !== 'string' || !/^drive:[a-f0-9]{24}$/.test(id) || typeof kind !== 'string' || !['short', 'extended', 'abort'].includes(kind)) {
       throw new BadRequestException('Choose one drive and a supported self-test.');
@@ -1085,6 +1099,10 @@ export class HostUpdatesService {
         job: null,
       };
     }
+  }
+
+  recoveryControl(action: 'suspend' | 'stop-orbis' | 'uninstall' | 'restart' | 'shutdown') {
+    return this.call<{ jobId: string; state: 'accepted' | 'restarting' }>('/v1/recovery/control', { action });
   }
 
   restartPlan(): Promise<HostRestartPlan> {
@@ -1161,12 +1179,12 @@ export class HostUpdatesService {
     return this.call<{ jobId: string; state: string }>('/v1/packages/apply', { planId });
   }
 
-  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false): Promise<HostUpdatePlan> {
+  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<HostUpdatePlan> {
     if (!isPublishedOrbisReleaseTag(tag)) {
       throw new BadRequestException('Choose a valid Orbis release tag.');
     }
     const channel = await this.channels.read();
-    if (process.env.ORBIS_INTERNAL_BUILD) throw new BadRequestException('Internal builds use the local update feed.');
+    if (process.env.ORBIS_INTERNAL_BUILD && !selection) throw new BadRequestException('Internal builds use the local update feed.');
     const installed = process.env.ORBIS_VERSION;
     if (returnToStable) {
       if (channel.channel !== 'nightly' || !isStableOrbisReleaseTag(tag))
@@ -1195,7 +1213,13 @@ export class HostUpdatesService {
       }
       for (const [id, previous] of this.plans) if (previous.expiresAt < Date.now()) this.plans.delete(id);
       if (this.plans.size >= 32) this.plans.delete(this.plans.keys().next().value as string);
-      this.plans.set(plan.planId, { downgrade: reviewedDowngrade, returnToStable, revision: channel.revision, expiresAt: Date.now() + 15 * 60_000 });
+      this.plans.set(plan.planId, {
+        downgrade: reviewedDowngrade,
+        selection,
+        returnToStable,
+        revision: channel.revision,
+        expiresAt: Date.now() + 15 * 60_000,
+      });
       return plan;
     });
   }
@@ -1205,7 +1229,7 @@ export class HostUpdatesService {
       throw new ServiceUnavailableException('The host service must support verified operation status before starting an update.');
   }
 
-  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false) {
+  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false, selection = false) {
     if (typeof planId !== 'string' || !PLAN_ID.test(planId)) {
       throw new BadRequestException('Create a new update plan first.');
     }
@@ -1213,6 +1237,7 @@ export class HostUpdatesService {
     if (
       !plan ||
       plan.expiresAt < Date.now() ||
+      plan.selection !== selection ||
       plan.downgrade !== reviewedDowngrade ||
       plan.returnToStable !== returnToStable ||
       plan.revision !== (await this.channels.read()).revision
@@ -1227,8 +1252,8 @@ export class HostUpdatesService {
     return this.call('/v1/download', { planId });
   }
 
-  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false): Promise<{ jobId: string; state: string }> {
-    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable);
+  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<{ jobId: string; state: string }> {
+    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable, selection);
     await this.requireOperationStatus();
     this.plans.delete(planId);
     return this.call('/v1/apply', { planId });

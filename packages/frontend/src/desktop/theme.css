@@ -507,6 +507,8 @@ body:has(.orbis-theme)
 body:has(.orbis-theme) .btn {
   --tblr-btn-box-shadow: none;
   --tblr-btn-active-shadow: none;
+  /* Enabling an action changes only its fill and text. Do not interpolate a focus halo. */
+  transition-property: background-color, color, opacity, transform;
   max-width: 100%;
   white-space: normal;
   min-height: var(--orbis-control-height, 40px);
@@ -597,6 +599,8 @@ body:has(.orbis-theme) .btn-ghost-danger {
   --tblr-btn-active-border-color: transparent;
   --tblr-btn-active-color: var(--desktop-negative);
   --tblr-btn-active-shadow: none;
+  /* Enabling an action changes only its fill and text. Do not interpolate a focus halo. */
+  transition-property: background-color, color, opacity, transform;
   --tblr-btn-disabled-border-color: transparent;
 }
 body:has(.orbis-theme) .alert {
@@ -693,8 +697,13 @@ body:has(.orbis-theme) .btn > svg {
   display: block;
   flex: none;
 }
-body:has(.orbis-theme) .btn:focus-visible {
+body:has(.orbis-theme) :is(.btn, button:focus):not(:focus-visible) {
   outline: none;
+  box-shadow: none;
+}
+body:has(.orbis-theme) .btn:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 3px;
   box-shadow: none;
   text-decoration: none;
 }
@@ -1050,4 +1059,10 @@ html[data-desktop-wallpaper="theme-orange"],
 .orbis-theme[data-desktop-wallpaper="theme-orange"],
 body:has(.orbis-theme[data-desktop-wallpaper="theme-orange"]) {
   --desktop-wallpaper: url("/wallpapers/orange-v2.webp");
+}
+
+body:has(.orbis-theme) .dropdown-item.app-uninstall-item:is(:hover, :focus, [data-highlighted]) {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: var(--desktop-ink);
+  box-shadow: none;
 }

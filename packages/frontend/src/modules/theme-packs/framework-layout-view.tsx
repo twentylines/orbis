@@ -18,8 +18,8 @@ import type {
   FrameworkRect,
 } from '@runtipi/common/schemas/theme-framework-resolution';
 import { frameworkSettingAllows } from '@runtipi/common/schemas/theme-framework-validation';
-import { useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { retainFrameworkImage } from './framework-assets';
+import { useContext, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { FrameworkAssetSession, retainFrameworkImage } from './framework-assets';
 import { frameworkFontFamily, frameworkLineHeight } from './framework-layout-measure';
 import { frameworkVariantTokens } from './framework-shell-palette';
 import './framework-layout-view.css';
@@ -103,13 +103,14 @@ function buildLayout(document: ThemeFrameworkDocument, projection: FrameworkProj
 }
 
 function AssetImage({ asset, alt, model, icon = false }: { asset: FrameworkAsset; alt: string; model: FrameModel; icon?: boolean }) {
+  const session = useContext(FrameworkAssetSession);
   const ref = useRef<HTMLImageElement>(null);
   const { document, deferImages } = model;
   const { onAssetError } = model.bindings;
   useLayoutEffect(() => {
     const image = ref.current;
     if (!image) return;
-    const lease = retainFrameworkImage(document, asset);
+    const lease = retainFrameworkImage(document, asset, session);
     let active = true;
     const prepare = async () => {
       const url = await lease.prepare();
@@ -137,7 +138,7 @@ function AssetImage({ asset, alt, model, icon = false }: { asset: FrameworkAsset
       imagePreparations.delete(image);
       lease.release();
     };
-  }, [asset, document, deferImages, onAssetError]);
+  }, [asset, document, deferImages, onAssetError, session]);
   if (!('width' in asset)) return null;
   return (
     <img

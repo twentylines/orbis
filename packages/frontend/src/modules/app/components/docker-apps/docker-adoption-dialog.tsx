@@ -1,8 +1,9 @@
+import { installationInvalidation } from '@/desktop/app-event-cache';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DockerApp } from '@runtipi/common/schemas';
-import { getAppOptions, getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { type FormValues, InstallForm } from '../install-form/install-form';
@@ -70,6 +71,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
     retry: false,
   });
   const prepare = useMutation({
+    meta: { invalidates: installationInvalidation(selected) },
     mutationFn: (values: FormValues) =>
       adoptionRequest<{ requestId: string }>(app.id, 'prepare', {
         appUrn: selected,
@@ -86,6 +88,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
     },
   });
   const review = useMutation({
+    meta: { invalidates: false },
     mutationFn: (request: PreparedApp) => adoptionRequest<Review>(app.id, 'review', { appUrn: request.urn, installId: request.installId }),
     onSuccess: (next) => {
       setPlan(next);
@@ -94,6 +97,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
     },
   });
   const apply = useMutation({
+    meta: { invalidates: target ? installationInvalidation(target.urn) : false },
     mutationFn: async () => {
       if (!target || !plan || !confirmed) throw new Error('Review the copy and confirm the original storage is stopped.');
       return adoptionRequest(app.id, 'apply', {
@@ -111,11 +115,10 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
         /* The copy is already committed. */
       }
       queryClient.setQueryData(['docker-adoption-status', app.id], { target: null });
-      void queryClient.invalidateQueries({ queryKey: ['docker-apps'] });
-      void queryClient.invalidateQueries({ queryKey: getInstalledAppsQueryKey() });
     },
   });
   const cancel = useMutation({
+    meta: { invalidates: false },
     mutationFn: async () => {
       if (!target || !plan) throw new Error('Review the pending adoption before cancelling.');
       return adoptionRequest(app.id, 'cancel', { appUrn: target.urn, reviewId: plan.reviewId });

@@ -116,7 +116,9 @@ function ServerMonitor() {
   const selectedRange = searchParams.get('range');
   const range: MetricHistoryRange = selectedRange && Object.hasOwn(metricHistoryRanges, selectedRange) ? (selectedRange as MetricHistoryRange) : '1h';
   const history = useMetricHistory(range, section === 'performance' && monitorPerformanceResource(requestedMetric, location.hash) !== 'gpu');
-  const telemetry = useQuery(telemetryOptions(visible, telemetryPath, selectedId));
+  const liveReadings = section === 'overview' || section === 'performance' || section === 'devices';
+  // Keep session health observations, at a lower cadence away from the live charts.
+  const telemetry = useQuery({ ...telemetryOptions(visible, telemetryPath, selectedId), refetchInterval: liveReadings ? 1000 : 30_000 });
   const sample = telemetry.data;
   const cpuPercent = hostCpuPercent(sample?.cpu);
   const sensors = useQuery(sensorOptions(visible, sensorsPath));
@@ -135,7 +137,7 @@ function ServerMonitor() {
   const gpuTemperature = hottest(/amdgpu|nouveau|nvidia|radeon/i);
   const storageTemperature = hottest(/nvme|drivetemp|sata|disk/i);
   const delayedTemperature = sensors.isError || Boolean(sensors.data?.available && sensors.data.stale);
-  const host = useHostReadings();
+  const host = useHostReadings(liveReadings);
   const monitor = useRef<HTMLDivElement>(null);
   const cpuPreferencePending = syncState === 'loading';
   useMonitorChartFocus(monitor, section, host.isPending, cpuPreferencePending);

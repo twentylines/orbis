@@ -16,6 +16,39 @@ describe('host update authorization', () => {
   const downgrades = mock<OrbisDowngradeService>();
   const logger = mock<LoggerService>();
 
+  it('limits private access setup and sign-in links to the operator session', async () => {
+    const route = '/host-updates/tailscale/setup';
+    const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
+    const server = app.getHttpServer();
+    for (const Authorization of ['Bearer guest-session', 'Bearer fixture-cli']) {
+      await request(server)
+        .get(route)
+        .set({ ...headers, Authorization })
+        .expect(403);
+      await request(server)
+        .post(route)
+        .set({ ...headers, Authorization })
+        .send({})
+        .expect(403);
+    }
+    await request(server)
+      .post(route)
+      .set({ ...headers, Origin: 'https://elsewhere.example' })
+      .send({})
+      .expect(403);
+    await request(server).post(route).set(headers).send({ command: 'anything' }).expect(400);
+    expect(hostUpdates.tailscaleSetup).not.toHaveBeenCalled();
+    hostUpdates.tailscaleSetup.mockResolvedValue({ phase: 'starting' });
+    await request(server).post(route).set(headers).send({}).expect(202);
+    expect(hostUpdates.tailscaleSetup).toHaveBeenLastCalledWith(true);
+    await request(server)
+      .get(route)
+      .set(headers)
+      .expect('Cache-Control', /no-store/)
+      .expect(200);
+    expect(hostUpdates.tailscaleSetup).toHaveBeenLastCalledWith(false);
+  });
+
   it('restricts physical drive tests to an operator session and exact action fields', async () => {
     const route = '/host-updates/drives/test';
     const body = { id: `drive:${'a'.repeat(24)}`, kind: 'short' };
@@ -129,6 +162,36 @@ describe('host update authorization', () => {
     downgrades.plan.mockReset();
     downgrades.apply.mockReset();
     downgrades.releaseCompatibility.mockReset();
+  });
+
+  it('limits Sentinel version selection to operator sessions and never accepts a force or channel override', async () => {
+    const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
+    const root = '/host-updates/versions';
+    const server = app.getHttpServer();
+    expect((await request(server).get(root)).status).toBe(401);
+    for (const session of ['guest-session', 'fixture-cli']) {
+      expect((await request(server).get(root).set('Authorization', `Bearer ${session}`)).status).toBe(403);
+    }
+    expect((await request(server).get(root).set(headers)).headers['cache-control']).toBe('no-store');
+    const tag = 'v0.9.14-beta.2';
+    for (const [route, body] of [
+      ['plan', { tag }],
+      ['apply', { planId: 'reviewed' }],
+    ] as const) {
+      for (const extra of [{ force: true }, { channel: 'nightly' }, { returnToStable: true }]) {
+        expect(
+          (
+            await request(server)
+              .post(`${root}/${route}`)
+              .set(headers)
+              .send({ ...body, ...extra })
+          ).status,
+        ).toBe(400);
+      }
+      expect((await request(server).post(`${root}/${route}`).set(headers).send(body)).status).toBe(200);
+    }
+    expect(downgrades.plan).toHaveBeenCalledExactlyOnceWith(tag, false, false, true);
+    expect(downgrades.apply).toHaveBeenCalledExactlyOnceWith('reviewed', false, false, true);
   });
 
   it('accepts only strict boolean force flags and exact downgrade request shapes', async () => {

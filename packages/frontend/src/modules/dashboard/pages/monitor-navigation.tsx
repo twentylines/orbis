@@ -169,16 +169,7 @@ export function MonitorWorkspace({
   children,
 }: PropsWithChildren<{ section: MonitorSection; onSection: (value: string) => void }>) {
   return (
-    <Tabs.Root
-      className="monitor-sections"
-      orientation="vertical"
-      value={section}
-      onValueChange={onSection}
-      onScrollCapture={({ target }) => {
-        if (target instanceof HTMLElement && target.matches('.monitor-sections, .monitor-section-navigation, .monitor-section-panels'))
-          target.toggleAttribute('data-under-heading', target.scrollTop > 0);
-      }}
-    >
+    <Tabs.Root className="monitor-sections" orientation="vertical" value={section} onValueChange={onSection}>
       <div className="monitor-section-navigation">
         <div className="monitor-section-compact">
           <Select value={section} onValueChange={onSection}>

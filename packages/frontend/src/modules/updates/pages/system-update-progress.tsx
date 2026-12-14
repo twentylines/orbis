@@ -60,13 +60,17 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
         </header>
       )}
       {busy ? <RecoveryProgressBar label={title} variant="scan" /> : null}
-      {job.rebootRequired ? <p>Restart required to finish applying installed updates.</p> : null}
       <details>
         <summary>
           <IconChevronDown className="update-disclosure" aria-hidden="true" size={17} />
-          <span aria-live="polite">{complete ? title : busy ? 'View live output' : 'View operation details'}</span>
+          <span aria-live="polite">{complete ? 'Last update details' : busy ? 'View live output' : 'View operation details'}</span>
         </summary>
-        {complete && job.message ? <p>{job.message}</p> : null}
+        {complete ? (
+          <p>
+            {title}
+            {job.message ? ` · ${job.message}` : ''}
+          </p>
+        ) : null}
         {(job.operationCount !== undefined && !checking) || job.startedAt || job.finishedAt ? (
           <dl>
             {!checking && job.operationCount !== undefined ? (
@@ -103,7 +107,11 @@ export function UpdateRequestError({ error }: { error: Error }) {
   const captureHeld = /a protected controller capture requires completion or explicit reconciliation/i.test(error.message);
   return (
     <div className="system-update-error" role="alert">
-      <p>{captureHeld ? 'A Time Machine capture is holding system changes. Review the capture before starting an update.' : error.message}</p>
+      <p>
+        {captureHeld
+          ? 'A Time Machine capture is holding system changes. Review the capture before starting an update.'
+          : 'Check for updates again before continuing.'}
+      </p>
       {captureHeld ? (
         <Link className="desktop-update-action" to="/settings?tab=time-machine">
           Review Time Machine

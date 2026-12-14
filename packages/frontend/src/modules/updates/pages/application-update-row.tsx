@@ -3,7 +3,6 @@ import { motion, useIsPresent } from 'framer-motion';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { GetInstalledAppsResponse } from '@/api-client/types.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { taskProgressLabel } from '@/desktop/task-progress';
 import { taskIsActive } from '@/desktop/tasks';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
@@ -70,9 +69,8 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
           aria-disabled={busy || undefined}
           aria-haspopup="dialog"
           aria-expanded={reviewOpen}
-          onClick={(event) => {
+          onClick={() => {
             if (busy) return;
-            captureConfirmationOpener(event.currentTarget);
             setReviewOpen(true);
           }}
         />
@@ -83,8 +81,6 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
         onClose={() => setReviewOpen(false)}
         urn={info.urn}
         appName={info.name}
-        currentVersion={info.version || String(app.version)}
-        nextVersion={metadata.latestDockerVersion || String(metadata.latestVersion)}
         busy={busy}
         reviewPath={`${appPath}/update`}
         returnPath="/updates?section=apps"

@@ -87,6 +87,11 @@ export function DriveHealthView() {
     meta: { invalidates: false },
     mutationFn: ({ drive, kind }: NonNullable<typeof confirmation>) =>
       requestDriveSelfTest({ id: drive.id, kind, serverId: server && !server.local ? server.id : null }),
+    retry: false,
+    onError: () => {
+      // A lost acknowledgement may still mean the device started its test.
+      void client.invalidateQueries({ queryKey, exact: true });
+    },
     onSuccess: (message) => {
       setNotice(message);
       setConfirmation(null);
@@ -132,7 +137,7 @@ export function DriveHealthView() {
           Drive health could not be loaded. Try refreshing.
         </p>
       ) : null}
-      {query.data?.available === false ? <output className="workspace-message">{query.data.reason}</output> : null}
+      {query.data?.available === false && !query.data.toolsMissing ? <output className="workspace-message">{query.data.reason}</output> : null}
       {user?.operator && query.data?.available === false ? (
         <SmartToolsInstaller
           key={path}
@@ -168,9 +173,7 @@ export function DriveHealthView() {
             {new Date(data.sampledAt).toLocaleTimeString()}. Checks respect standby when the device supports power detection.
           </p>
           {data.limited ? (
-            <p className="workspace-message">
-              Some drives could not be checked. Verify that smartmontools is installed and that the controller passes through SMART data.
-            </p>
+            <p className="workspace-message">Some drives aren’t reporting their health. Orbis will check again automatically.</p>
           ) : null}
           {data.historyAvailable ? null : <p className="workspace-message">Drive history could not be saved. Current readings remain available.</p>}
           {drives.length ? (
@@ -496,7 +499,7 @@ export function DriveHealthView() {
               ref={retry}
               type="button"
               className="btn btn-primary"
-              disabled={test.isPending || !confirmation || Boolean(confirmationIssue)}
+              disabled={test.isPending || (test.isError && query.isFetching) || !confirmation || Boolean(confirmationIssue)}
               onClick={() => {
                 if (confirmation) test.mutate(confirmation);
               }}

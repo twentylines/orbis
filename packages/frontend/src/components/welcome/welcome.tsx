@@ -26,7 +26,7 @@ import { useResolvedColourMode } from '@/desktop/colour-mode';
 import { AppLaunchModeChoice } from '@/desktop/app-launch-mode-choice';
 import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-preferences';
 import { visibleThemePresets, presetLabels, presetWallpaperColours } from '@/desktop/wallpaper-presets';
-import { IconArrowLeft, IconCheck, IconDeviceDesktop, IconHistory, IconLeaf, IconSparkles } from '@tabler/icons-react';
+import { IconArrowLeft, IconCheck, IconDeviceDesktop, IconHistory, IconLayoutDashboard, IconLeaf } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   lazy,
@@ -538,7 +538,7 @@ export const Welcome = () => {
                           <div className="orbis-setup-performance">
                             {(
                               [
-                                { low: false, title: 'Full experience', text: 'Backdrop blur, depth and fluid motion.', Icon: IconSparkles },
+                                { low: false, title: 'Full experience', text: 'Backdrop blur, depth and fluid motion.', Icon: IconLayoutDashboard },
                                 {
                                   low: true,
                                   title: 'Save resources',

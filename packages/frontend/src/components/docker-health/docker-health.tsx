@@ -1,4 +1,4 @@
-import type { ContainerTelemetry } from '@runtipi/common/schemas';
+import type { HealthView } from '@/desktop/container-health';
 import { appHealthSnapshot, sameAppHealth } from '@/desktop/container-health';
 import { memo } from 'react';
 import './docker-health.css';
@@ -11,7 +11,7 @@ export const DockerHealth = memo(
     summary = false,
   }: {
     appUrn: string;
-    telemetry?: ContainerTelemetry;
+    telemetry?: HealthView;
     stale?: boolean;
     summary?: boolean;
   }) {

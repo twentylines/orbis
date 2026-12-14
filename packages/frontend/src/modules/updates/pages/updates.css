@@ -70,11 +70,15 @@
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
 }
-.desktop-updates-tab-count {
+.desktop-updates-tabs button > .desktop-updates-tab-count {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  min-width: 1.75em;
-  padding: 2px 6px;
-  border-radius: 6px;
+  min-inline-size: 1.75em;
+  block-size: 1.75em;
+  line-height: 1;
+  padding-inline: 0.35em;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 10%, var(--desktop-surface));
   color: var(--desktop-ink);
   font-size: 0.8125em;
@@ -97,7 +101,7 @@
     width: 100%;
   }
 }
-@container (max-width: 15rem) {
+@container (max-width: 23rem) {
   .desktop-updates-tabs {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -114,13 +118,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
+  --update-card-radius: 1.25rem;
 }
 .desktop-updates-card,
 .desktop-release-overview {
   min-width: 0;
   padding: clamp(1rem, 2.3cqi, 1.75rem);
   border: 1px solid var(--desktop-line);
-  border-radius: 1.25rem;
+  border-radius: var(--update-card-radius, 1.25rem);
   background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-content-fill));
 }
 .desktop-updates-card {
@@ -147,14 +152,34 @@
     border-top: 0;
     border-inline-start: 1px solid var(--desktop-line);
   }
-  .desktop-updates-release .desktop-release-history-list {
-    max-height: max(18rem, 44svh);
-    overflow-y: auto;
-    overscroll-behavior: auto;
-    padding: 0.4rem;
-    margin: -0.4rem;
-    scroll-padding-block: 0.5rem;
-  }
+}
+.desktop-updates-release .desktop-release-history-list {
+  overflow: clip;
+  border: 1px solid var(--desktop-line);
+  border-radius: 0.875rem;
+  background: color-mix(in srgb, var(--desktop-surface) 45%, transparent);
+}
+.desktop-updates-release .desktop-release-history-list > .desktop-release-note {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-block-size: clamp(14rem, 42svh, 35rem);
+  border: 0;
+  border-radius: 0;
+}
+.desktop-updates-release .desktop-release-history-list > .desktop-release-note > header {
+  border-radius: 0;
+}
+.desktop-updates-release .desktop-release-note-content[role="region"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 0.75rem;
+}
+.desktop-updates-release .desktop-release-note-content[role="region"]:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -3px;
+}
+.desktop-updates-release .desktop-release-note-content > .desktop-release-note {
+  margin-block-start: 1rem;
 }
 .desktop-updates-release .desktop-release-heading {
   margin-bottom: 0.8rem;
@@ -170,8 +195,9 @@
   min-height: 44px;
   font-size: 0.875rem;
 }
-.desktop-release-source:hover {
-  text-decoration: underline;
+.desktop .desktop-release-source:hover {
+  color: var(--desktop-accent);
+  text-decoration: none;
 }
 .desktop-release-source:focus-visible {
   outline: 3px solid var(--desktop-focus);
@@ -212,28 +238,53 @@
 .desktop-updates-sentinel {
   padding-block: 1rem;
 }
-.os-heading {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  min-width: 0;
-}
-.os-heading > div:first-child,
 .os-setup {
   display: grid;
+  gap: 0.25rem;
   min-width: 0;
-  gap: 0.2rem;
-  overflow-wrap: anywhere;
 }
-@container (min-width: 48rem) {
+.desktop-updates-host .desktop-updates-product {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+}
+.desktop-updates-host .desktop-updates-product-content {
+  padding: 0;
+}
+.os-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  grid-column: 1 / -1;
+}
+.os-actions:empty,
+.os-actions:not(:has(button)) {
+  display: none;
+}
+.os-actions .package-open {
+  flex: 1;
+}
+@container (min-width: 34rem) {
   .desktop-updates-host .desktop-updates-product {
-    grid-template-columns: auto minmax(15rem, calc(35% - 4rem)) minmax(0, 1fr);
-    align-items: center;
-    column-gap: 1rem;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
-
+  .os-actions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+  .desktop-updates-host .desktop-updates-product-content {
+    grid-column: 2;
+  }
+}
+@container (min-width: 51rem) {
+  .desktop-updates-host .desktop-updates-product {
+    grid-template-columns: auto minmax(13rem, 1fr) minmax(15rem, 1.35fr) auto;
+  }
   .desktop-updates-host .desktop-updates-product-content {
     grid-area: 1 / 3;
+  }
+  .os-actions {
+    grid-area: 1 / 4;
   }
 }
 
@@ -326,23 +377,16 @@
   border-radius: 14px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 7%, transparent);
 }
-.system-update-progress[data-state="complete"],
-.desktop-os-operation[data-refreshing="true"] > .system-update-progress {
+.system-update-progress[data-state="complete"] {
   padding: 0;
   margin-block: 0.75rem 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
-.desktop-os-operation[data-refreshing="true"] > .system-update-progress > :is(header, .recovery-progress-bar) {
-  display: none;
-}
 .system-update-progress > .recovery-progress-bar + details,
 .system-update-progress > p {
   margin-top: 0.65rem;
-}
-.desktop-os-operation[data-refreshing="true"] > .system-update-progress > details {
-  margin-top: 0;
 }
 .system-update-progress > header {
   display: flex;
@@ -536,8 +580,8 @@
 }
 .desktop .desktop-updates-apps .desktop-update-actions > .btn {
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  flex: none;
   color: var(--desktop-action-ink);
   background: var(--desktop-action);
   border-color: var(--desktop-action);
@@ -550,150 +594,80 @@
   padding: 0.5rem 0.9rem;
   line-height: 1.35;
 }
-/** Reserve the action's resting footprint while its surface retracts. */
-.desktop-update-check-slot {
-  position: relative;
-  max-width: 100%;
-}
-.desktop-update-check-reserve {
-  visibility: hidden;
-  pointer-events: none;
-}
-.desktop-update-check-slot .desktop-update-check {
-  position: absolute;
-  inset: 50% auto auto 50%;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  transform: translate(-50%, -50%);
-  overflow: hidden;
-  transition:
-    width 240ms cubic-bezier(0.2, 0.7, 0.2, 1),
-    height 240ms cubic-bezier(0.2, 0.7, 0.2, 1),
-    border-radius 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.desktop-update-check-label,
-.desktop-update-check-spinner {
-  grid-area: 1 / 1;
-  pointer-events: none;
-}
-.desktop-update-check-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  min-width: 0;
-  padding-inline: 14px;
-  opacity: 1;
-  transition: opacity 110ms ease-out 140ms;
-}
-.desktop-update-check-label > svg {
-  flex: none;
-}
-.desktop-update-check-spinner {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
-  opacity: 0;
-  transition: opacity 100ms ease-out;
-}
-.desktop-update-check[aria-busy="true"] {
-  width: 44px;
-  height: 44px;
-  border-radius: 22px;
-  transition-delay: 100ms;
-}
-.desktop-update-check[aria-busy="true"] .desktop-update-check-label {
-  opacity: 0;
-  transition-delay: 70ms;
-}
-.desktop-update-check[aria-busy="true"] .desktop-update-check-spinner {
-  opacity: 1;
-  transition-delay: 140ms;
-  animation: desktop-update-check-spin 720ms linear infinite;
-}
 .desktop-update-check[aria-disabled="true"] {
   cursor: wait;
 }
-@keyframes desktop-update-check-spin {
-  to {
-    transform: rotate(1turn);
+.desktop-update-scanning {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1.1rem;
+  min-height: clamp(14rem, 50svh, 42rem);
+  text-align: center;
+  font-size: 1.1rem;
+}
+.desktop-update-scanning .recovery-progress-bar {
+  width: min(15rem, 80%);
+}
+.desktop-update-views[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-update-check[aria-busy="true"] > svg {
+    animation: update-orbit 900ms linear infinite;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+    .desktop-updates[data-check-transition]
+    > :is(.desktop-update-scanning, .desktop-update-views:not([hidden])) {
+    animation: update-view-reveal 240ms ease-out;
   }
 }
-:root[data-orbis-motion="reduced"] :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *),
-:root[data-orbis-effects="low"] :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *) {
-  animation-duration: 0s;
-  transition-duration: 0s;
-  transition-delay: 0s;
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-update-check-slot :is(.desktop-update-check[aria-busy], .desktop-update-check[aria-busy] *) {
-    animation-duration: 0s;
-    transition-duration: 0s;
-    transition-delay: 0s;
+@keyframes update-view-reveal {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
   }
 }
 .desktop-os-check-status {
-  display: grid;
-  margin-top: 0.625rem;
+  margin: 0.2rem 0 0;
   color: var(--desktop-muted);
-  line-height: 1.5;
+  font-size: 0.875rem;
 }
-.desktop-os-check-status > span {
-  grid-area: 1 / 1;
+.desktop-updates-host .desktop-host-update-actions {
+  margin-top: 1.1rem;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 11%, transparent);
+}
+.desktop-host-update-actions > span {
+  flex: 1 1 14rem;
+  font-weight: 600;
+}
+.desktop-updates-host .desktop-update-summary > div:first-child strong {
+  font-size: 1.075rem;
+}
+.desktop-app-update-title {
+  flex: 1 1 10rem;
   min-width: 0;
 }
-.desktop-os-check-status > [aria-hidden="true"] {
-  visibility: hidden;
+.desktop-app-update-title p {
+  margin: 0.18rem 0 0;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
 }
-.desktop-os-check-active {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
+.desktop-updates-apps .desktop-updates-card-head {
+  gap: 1rem;
+  margin: 0 0 1.25rem;
 }
-.desktop-os-check-indicator {
-  flex: none;
-  overflow: hidden;
-  inline-size: 2rem;
-  block-size: 0.25rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--desktop-accent) 20%, var(--desktop-content-fill));
-}
-.desktop-os-check-indicator::before {
-  content: "";
-  display: block;
-  inline-size: 50%;
-  block-size: 100%;
-  border-radius: inherit;
-  background: var(--desktop-accent);
-}
-.desktop-os-check-status[data-checking="true"] .desktop-os-check-indicator::before {
-  animation: orbis-os-update-check 1.25s ease-in-out infinite alternate;
-}
-@keyframes orbis-os-update-check {
-  to {
-    transform: translateX(100%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-os-check-status[data-checking="true"] .desktop-os-check-indicator::before {
-    animation: none;
-    transform: translateX(50%);
-  }
-}
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])
-  .desktop-os-check-status[data-checking="true"]
-  .desktop-os-check-indicator::before {
-  animation: none;
-  transform: translateX(50%);
+.desktop-updates-apps .desktop-updates-card-icon {
+  inline-size: 42px;
+  block-size: 42px;
+  border-radius: 12px;
 }
 .desktop-updates-app-list {
   display: grid;
@@ -959,17 +933,18 @@ p.desktop-host-package-versions {
   align-items: center;
   gap: 0.75rem;
   min-height: 72px;
-  padding: 1rem 0;
-  border-block-start: 1px solid var(--desktop-line);
+  padding: 0.75rem;
+  border-radius: 1rem;
+  margin-inline: -0.75rem;
   color: var(--desktop-ink);
+  transition: background-color 160ms ease;
+}
+.desktop-update-app:has(.desktop-update-app-info:is(:hover, :focus-visible)) {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 9%, transparent);
+}
+.desktop .desktop-update-app-info:is(:hover, :focus-visible, :active) {
+  color: inherit;
   text-decoration: none;
-}
-.desktop-update-app:last-child {
-  padding-bottom: 0;
-}
-.desktop-update-app-info:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
 }
 .desktop-update-app-info {
   display: flex;
@@ -1074,6 +1049,86 @@ p.desktop-host-package-versions {
   background: var(--desktop-surface);
   overflow-wrap: anywhere;
 }
+.core-install-card:not(:empty),
+.desktop-release-overview .desktop-update-job,
+.desktop-update-job:has(.update-download-progress) {
+  border: 1px solid var(--desktop-line);
+  border-radius: var(--orbis-confirmation-radius);
+  background: var(--desktop-surface);
+  padding: 1.25rem;
+}
+.core-install-card:not(:empty) {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+  margin-top: 1.25rem;
+  text-align: center;
+}
+.core-install-card:empty {
+  display: none;
+}
+.core-install-expand {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.core-install-expand > div {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-expand {
+    animation: install-expand 320ms cubic-bezier(0.2, 0.72, 0.25, 1);
+  }
+}
+@keyframes install-expand {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+.core-install-inline {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.core-install-inline p {
+  color: var(--desktop-muted);
+  margin: 0;
+  text-wrap: pretty;
+}
+.core-install-inline > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+.core-install-inline button {
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--desktop-line);
+  cursor: pointer;
+}
+.core-install-inline button:last-child {
+  background: var(--desktop-accent);
+  color: var(--desktop-surface);
+}
+.core-install-inline button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .desktop-update-job span,
 .desktop-update-plan p {
   margin: 0;
@@ -1156,80 +1211,20 @@ p.desktop-host-package-versions {
   color: var(--desktop-action-ink);
   border-color: var(--desktop-action);
 }
-.desktop-downgrade {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-}
-.desktop-downgrade > h3 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
-  line-height: 1.5;
-}
-.desktop-downgrade-content {
-  display: grid;
-  gap: 14px;
-  padding-top: 12px;
-}
-.desktop-downgrade-retry {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.desktop-downgrade-content p {
-  margin: 0;
-  color: var(--desktop-muted);
-  line-height: 1.55;
-  overflow-wrap: break-word;
-}
-.desktop-downgrade-content > .desktop-update-action {
-  justify-self: start;
-}
-.desktop-downgrade-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 1rem;
-}
-.desktop-downgrade-field {
-  display: grid;
-  gap: 0.625rem;
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-body:has(.orbis-theme) .desktop-downgrade-field .form-select {
-  width: 100%;
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.625rem 2.5rem 0.625rem 0.875rem;
-}
-.desktop-downgrade-controls button {
-  min-height: 2.75rem;
-  flex: 0 1 auto;
-}
-.desktop-downgrade-dialog p {
-  margin-block: 0.25rem 0.75rem;
-  overflow-wrap: break-word;
-}
-:is(.desktop-downgrade-dialog, .desktop-update-review-dialog) {
+.desktop-update-review-dialog {
   max-height: calc(100dvh - 32px);
 }
-:is(.desktop-downgrade-dialog, .desktop-update-review-dialog) > .modal-body {
+.desktop-update-review-dialog > .modal-body {
   min-height: 0;
   overflow-y: auto;
   scroll-padding-block: 20px;
 }
-:is(.desktop-downgrade-dialog, .desktop-update-review-dialog) > :is(.orbis-dialog-header, .modal-footer) {
+.desktop-update-review-dialog > :is(.orbis-dialog-header, .modal-footer) {
   flex-shrink: 0;
 }
 body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible {
   outline: 2px solid var(--desktop-accent);
   outline-offset: -3px;
-}
-.desktop-downgrade-dialog .orbis-dialog-header .modal-body {
-  overflow-wrap: anywhere;
 }
 .desktop-update-process {
   display: grid;
@@ -1278,29 +1273,6 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
 .desktop-update-risk button {
   justify-self: start;
 }
-.desktop-downgrade-confirm {
-  display: grid;
-  gap: 10px;
-  margin-top: 24px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.desktop-downgrade-confirm input {
-  width: 100%;
-  min-width: 0;
-  min-height: 46px;
-  padding: 10px 12px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 9px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  font: inherit;
-  scroll-margin-block: 20px;
-}
-.desktop-downgrade-confirm input:focus-visible {
-  outline: 3px solid var(--desktop-accent);
-  outline-offset: 3px;
-}
 .desktop-update-action.is-danger,
 .desktop-update-plan-actions button.is-danger {
   border-color: #b4232f;
@@ -1311,11 +1283,6 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
 .desktop-update-plan-actions button.is-danger:hover:not(:disabled) {
   border-color: #921d27;
   background: #921d27;
-}
-@container (max-width: 420px) {
-  .desktop-downgrade-controls > button {
-    flex: 1 1 100%;
-  }
 }
 .desktop-orbis-release-state {
   display: grid;
@@ -1358,7 +1325,7 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
   line-height: 1.5;
 }
 
-.desktop-updates-card :is(.desktop-updates-release, .desktop-downgrade) {
+.desktop-updates-card .desktop-updates-release {
   border-block-start: 0;
 }
 
@@ -1369,14 +1336,14 @@ body:has(.orbis-theme) .desktop-update-review-dialog > .modal-body:focus-visible
   line-height: 1.5;
 }
 @container (min-width: 48rem) {
-  .desktop-updates-product:has(.os-setup) > * {
-    align-self: start;
+  .desktop-updates-host .desktop-updates-product-content {
+    padding-block-end: 0;
   }
 }
 .desktop-updates-card .system-update-progress > details > summary {
-  padding: 0.75rem 0;
-  border-block-start: 1px solid var(--desktop-line);
-  padding-block-end: 0.25rem;
+  padding: 0.45rem 0;
+  width: fit-content;
+  font-size: 0.875rem;
   color: var(--desktop-ink);
 }
 .desktop-updates-card summary:hover {
@@ -1496,7 +1463,7 @@ details[open] > summary > .update-disclosure {
   .desktop .desktop-updates-host .update-download > button {
     inline-size: 44px;
   }
-  .os-heading {
+  .os-actions {
     gap: 0.5rem;
   }
 }
@@ -1512,7 +1479,7 @@ details[open] > summary > .update-disclosure {
   text-wrap: balance;
 }
 .package-open {
-  margin-top: 1rem;
+  margin: 0;
   font-size: 0.875rem;
 }
 .update-download {
@@ -1550,17 +1517,17 @@ details[open] > summary > .update-disclosure {
 .update-download path {
   transform-origin: 12px 15px;
 }
-.desktop .update-download > button:is([aria-busy="true"], [data-preparing-review]) {
+.desktop .update-download > button[aria-busy="true"]:not([data-preparing-review]) {
   cursor: progress;
   opacity: 1;
   color: var(--desktop-accent);
   background: color-mix(in srgb, var(--desktop-accent) 10%, transparent);
 }
-.update-download :is([aria-busy="true"], [data-preparing-review]) path {
+.update-download [aria-busy="true"]:not([data-preparing-review]) path {
   transform: translateY(4px) scale(0);
   opacity: 0;
 }
-.update-download :is([aria-busy="true"], [data-preparing-review]) circle {
+.update-download [aria-busy="true"]:not([data-preparing-review]) circle {
   stroke-dasharray: 68 32;
   stroke-dashoffset: 9;
 }
@@ -1588,7 +1555,7 @@ details[open] > summary > .update-disclosure {
         stroke-dasharray 340ms,
         stroke-dashoffset 340ms;
     }
-    & :is([aria-busy="true"], [data-preparing-review]) circle {
+    & [aria-busy="true"]:not([data-preparing-review]) circle {
       animation: update-orbit 920ms linear 120ms infinite;
     }
   }

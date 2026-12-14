@@ -1,3 +1,4 @@
+import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { getTemplateDiff, syncWithTemplate } from '@/api-client';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -27,6 +28,7 @@ export const TemplateSyncDialog = ({ appUrn, isOpen, onClose }: TemplateSyncDial
   });
 
   const syncMutation = useMutation({
+    meta: { invalidates: appDetailsChanged(appUrn) },
     mutationFn: () => syncWithTemplate({ path: { urn: appUrn } }),
     onSuccess: () => {
       toast.success(t('APP_SYNC_SUCCESS'));

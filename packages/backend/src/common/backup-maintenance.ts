@@ -335,7 +335,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   }
   if (/^\/api\/system-backups(?:\/|$)/.test(pathname)) return next();
   // Reset acquires and retains the same drain itself; counting its admission request would deadlock it.
-  if (request.method === 'POST' && /^\/api\/system-reset(?:\/(?:recover|passkey-options))?\/?$/.test(pathname)) return next();
+  if (request.method === 'POST' && /^\/api\/system-reset(?:\/(?:recover|passkey-options|control))?\/?$/.test(pathname)) return next();
   // A held restore must still admit fresh operator authentication for protected recovery.
   if (
     (restoreRecoveryRequired || settingsRestoreRecoveryRequired) &&

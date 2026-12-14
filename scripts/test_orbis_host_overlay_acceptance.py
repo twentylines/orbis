@@ -28,6 +28,51 @@ REAL_HOST_LOCK = H.host_lock
 D = M.DRIVER
 
 
+class SuspensionTests(unittest.TestCase):
+    def setUp(self):
+        self.target, self.responder, self.db, self.queue = (c * 64 for c in 'abcd')
+        self.docker = ['/usr/bin/docker', '--context', 'default']
+        self.containers = [
+            {'Id': identity, 'Name': '/' + name, 'State': {'Status': 'running'},
+             'HostConfig': {'PortBindings': {}}, 'NetworkSettings': {'Networks': {'runtipi_tipi_core_network': {}}},
+             'Config': {'Labels': {'com.docker.compose.project': 'runtipi', 'com.docker.compose.service': name,
+                                   'com.docker.compose.project.working_dir': '/srv/orbis'}}}
+            for name, identity in zip(('runtipi', 'runtipi-db', 'runtipi-queue'), (self.target, self.db, self.queue))]
+        self.network = {'Internal': True, 'Containers': {item['Id']: {} for item in self.containers}}
+
+    def peers(self):
+        with mock.patch.object(M.subprocess, 'check_output', side_effect=[json.dumps(self.containers), json.dumps([self.network])]):
+            return M.suspension_peers(self.docker, self.target)
+
+    def test_stop_only_private_services(self):
+        self.assertEqual(self.peers(), (self.db, self.queue))
+        self.network['Containers']['e' * 64] = {}
+        self.assertEqual(self.peers(), ())
+        del self.network['Containers']['e' * 64]
+        self.containers[1]['HostConfig']['PortBindings'] = {'5432/tcp': [{}]}
+        self.assertEqual(self.peers(), ())
+        self.containers[1]['HostConfig']['PortBindings'] = {}
+        self.containers[2]['Config']['Labels']['com.docker.compose.project.working_dir'] = '/other'
+        self.assertEqual(self.peers(), ())
+
+    def test_partial_stop_still_restores_peers_before_dashboard(self):
+        calls = []
+        def run(command, **kwargs):
+            args = command[len(self.docker):]
+            calls.append(args)
+            if args[0] == 'stop' and self.queue in args:
+                raise M.subprocess.TimeoutExpired(command, 110)
+            return SimpleNamespace(returncode=0)
+        with (mock.patch.object(M, 'suspension_peers', return_value=(self.db, self.queue)),
+              mock.patch.object(M.subprocess, 'check_output', side_effect=['true', 'true', 'true', 'false', 'false']),
+              mock.patch.object(M.subprocess, 'run', side_effect=run), self.assertRaises(M.subprocess.TimeoutExpired)):
+            M.suspend_until_wake('default', self.target, self.responder)
+        self.assertEqual([c[0] for c in calls], ['stop', 'stop', 'start', 'exec', 'exec', 'start', 'rm'])
+        self.assertEqual(calls[2], ['start', self.db, self.queue])
+        self.assertEqual(calls[-2], ['start', self.target])
+        self.assertEqual(calls[-1], ['rm', '-f', self.responder])
+
+
 class OverlayAcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

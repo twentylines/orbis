@@ -97,7 +97,7 @@ describe('reviewed Orbis downgrades', () => {
     read: vi.fn(async () => ({ version: 1 as const, channel: 'nightly' as const, revision: 'initial' })),
     status: vi.fn(),
   };
-  const releases = { latest: vi.fn() };
+  const releases = { listPublished: vi.fn(), latest: vi.fn() };
   const execute = vi.fn();
   const database = { db: { execute } } as unknown as DatabaseService;
   let service: OrbisDowngradeService;
@@ -133,6 +133,48 @@ describe('reviewed Orbis downgrades', () => {
       vi.fn().mockImplementation(async () => Response.json(manifest)),
     );
     service = new OrbisDowngradeService(host, database, automaticUpdates, preferences, channels as never, releases as never);
+  });
+
+  it.each([
+    ['v0.9.14-beta.1', 'update'],
+    ['v0.9.14-beta.4', 'downgrade'],
+  ])('reviews the exact intermediate version from %s', async (currentTag, operation) => {
+    const tag = 'v0.9.14-beta.3';
+    vi.stubEnv('ORBIS_VERSION', currentTag);
+    host.status.mockResolvedValue({ ...status, currentTag });
+    host.plan.mockResolvedValue({
+      planId: id,
+      currentTag,
+      targetTag: tag,
+      targetDigest: manifest.digest,
+      snapshotBytes: 0,
+      appsMustBeStopped: false,
+    });
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ ...manifest, tag }));
+    const release = { tag, imageManifestUrl: 'manifest' };
+    releases.listPublished.mockResolvedValue({
+      complete: true,
+      releases: [
+        release,
+        release,
+        { tag: currentTag, imageManifestUrl: 'current' },
+        { ...release, tag: 'v0.9.13' },
+        { tag: 'v0.9.15' },
+        { ...release, tag: 'v0.9.14-beta.10' },
+      ],
+    });
+    expect((await service.versions()).versions.map((r) => r.tag)).toEqual(['v0.9.14-beta.10', tag]);
+    await expect(service.plan('v0.9.14-beta.2', false, false, true)).rejects.toThrow('published version');
+    const review = await service.plan(tag, false, false, true);
+    expect(review.operation).toBe(operation);
+    await expect(service.apply(id)).rejects.toThrow('same channel');
+    releases.listPublished.mockResolvedValueOnce({ complete: true, releases: [] });
+    await expect(service.apply(id, false, false, true)).rejects.toThrow('published version');
+    expect(host.apply).not.toHaveBeenCalled();
+    await service.apply(id, false, false, true);
+    expect(host.apply).toHaveBeenCalledWith(id, operation === 'downgrade', false, true);
+    expect(automaticUpdates.pauseForDowngrade).toHaveBeenCalledTimes(operation === 'downgrade' ? 1 : 0);
+    await expect(service.apply(id, false, false, true)).rejects.toThrow('new downgrade review');
   });
 
   function legacyTarget() {
@@ -195,7 +237,7 @@ describe('reviewed Orbis downgrades', () => {
     await service.plan(tag);
     await expect(service.apply(id)).resolves.toEqual({ jobId: id, state: 'running' });
     expect(preferences.read).toHaveBeenCalledTimes(2);
-    expect(host.apply).toHaveBeenCalledWith(id, true, false);
+    expect(host.apply).toHaveBeenCalledWith(id, true, false, false);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -227,12 +269,12 @@ describe('reviewed Orbis downgrades', () => {
     const plan = await service.plan(target);
     expect(plan.compatibility).toContain('Same compatibility base');
     expect(plan.forced).toBe(false);
-    expect(plan.warnings).toEqual([]);
-    expect(host.plan).toHaveBeenCalledWith(target, true, false);
+    expect(plan.warnings).toEqual([expect.stringContaining('paused')]);
+    expect(host.plan).toHaveBeenCalledWith(target, true, false, false);
     expect(await service.apply(id)).toEqual({ jobId: id, state: 'running' });
     expect(execute).toHaveBeenCalledTimes(2);
     expect(host.apply).toHaveBeenCalledTimes(1);
-    expect(host.apply).toHaveBeenCalledWith(id, true, false);
+    expect(host.apply).toHaveBeenCalledWith(id, true, false, false);
     expect(automaticUpdates.pauseForDowngrade).toHaveBeenCalledTimes(1);
     expect(preferences.read).not.toHaveBeenCalled();
     await expect(service.apply(id)).rejects.toThrow('new downgrade review');
@@ -329,8 +371,8 @@ describe('reviewed Orbis downgrades', () => {
     expect(host.apply).not.toHaveBeenCalled();
     await expect(service.apply(id, true)).resolves.toEqual({ jobId: id, state: 'running' });
     expect(automaticUpdates.pauseForDowngrade).toHaveBeenCalledTimes(1);
-    expect(host.plan).toHaveBeenCalledWith(tag, true, false);
-    expect(host.apply).toHaveBeenCalledWith(id, true, false);
+    expect(host.plan).toHaveBeenCalledWith(tag, true, false, false);
+    expect(host.apply).toHaveBeenCalledWith(id, true, false, false);
     await expect(service.apply(id, true)).rejects.toThrow('new downgrade review');
   });
 

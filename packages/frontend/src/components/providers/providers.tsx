@@ -1,3 +1,5 @@
+import { userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import type { SessionSeed } from '@/lib/route-session';
 import { UserContextProvider } from '@/context/user-context';
 import { QueryClientProvider, QueryErrorResetBoundary } from '@tanstack/react-query';
 import { createAppQueryClient } from '@/lib/query-client';
@@ -7,7 +9,7 @@ import { ErrorPage } from '../error/error-page';
 import { I18nProvider } from './i18n/i18n-provider';
 import { ThemeProvider } from './theme/theme-provider';
 import { DebugPanel } from '../debug-panel/debug-panel';
-import { DesktopPreferencesProvider, useDesktopPreferences } from '@/desktop/preferences';
+import { DesktopPreferencesProvider, useDesktopPreferences, useDesktopDisplay } from '@/desktop/preferences';
 import { useStartupReady, useStartupSession } from '@/components/startup/startup-boundary';
 import { PlatformAccessProvider } from '@/desktop/platform-access-context';
 
@@ -27,7 +29,7 @@ const StartupOnboardingBridge = () => {
 };
 
 const ThemedProviders = ({ children }: PropsWithChildren) => {
-  const { resolvedMode } = useDesktopPreferences();
+  const { resolvedMode } = useDesktopDisplay();
   return (
     <ThemeProvider colourMode={resolvedMode}>
       <I18nProvider>{children}</I18nProvider>
@@ -35,8 +37,13 @@ const ThemedProviders = ({ children }: PropsWithChildren) => {
   );
 };
 
-export const Providers = ({ children }: PropsWithChildren) => {
-  const [queryClient] = useState(createAppQueryClient);
+export const Providers = ({ children, initialSession }: PropsWithChildren<{ initialSession?: SessionSeed }>) => {
+  const [queryClient] = useState(() => {
+    const client = createAppQueryClient();
+    if (initialSession && Date.now() - initialSession.at < 2000)
+      client.setQueryData(userContextQueryKey(), initialSession.data, { updatedAt: initialSession.at });
+    return client;
+  });
   return (
     <QueryClientProvider client={queryClient}>
       <QueryErrorResetBoundary>
@@ -55,7 +62,7 @@ export const Providers = ({ children }: PropsWithChildren) => {
           </ErrorBoundary>
         )}
       </QueryErrorResetBoundary>
-      <DebugPanel />
+      {import.meta.env.DEV ? <DebugPanel /> : null}
     </QueryClientProvider>
   );
 };

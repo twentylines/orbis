@@ -106,6 +106,22 @@ describe('detected Docker apps', () => {
   };
   const add = (item: Dockerode.ContainerInspectInfo) => instances.set(item.Id, item);
 
+  it('uses one fresh inventory for eight reviews and keeps the individual fingerprints and storage', async () => {
+    for (let n = 1; n <= 12; n++) add(inspection(n, `notes-${n}`));
+    const ids = (await service.read()).apps
+      .slice(0, 8)
+      .map(({ id }) => id)
+      .reverse();
+    const singles = await Promise.all(ids.map((id) => service.removalReview(id)));
+    vi.clearAllMocks();
+    expect(await service.removalReviews(ids)).toEqual(singles);
+    expect(docker.info).toHaveBeenCalledTimes(1);
+    expect(docker.listContainers).toHaveBeenCalledTimes(2);
+    expect(docker.getContainer).toHaveBeenCalledTimes(12);
+    expect(apps.getApps).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([]);
+  });
+
   it('accepts Docker mount ordering changes while still detecting actual mount changes', () => {
     const original = inspection(1, 'notes');
     original.Mounts.push({

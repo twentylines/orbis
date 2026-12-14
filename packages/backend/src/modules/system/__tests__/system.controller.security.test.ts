@@ -148,10 +148,11 @@ describe('SystemController certificate security', () => {
     expect(sentinel.readRecoveryAccess).not.toHaveBeenCalled();
   });
 
-  it('requires a same-origin HTTPS Main operator session for both fixed recovery handoffs', async () => {
+  it('requires a same-origin HTTPS Main operator session for recovery handoffs and key activation', async () => {
     sentinel.recoveryKeyHandoff.mockResolvedValue({ state: 'acknowledged' });
-    for (const action of ['save-key', 'confirm-key'] as const) {
-      const endpoint = `/system/sentinel/enrollment/${action}`;
+    sentinel.updateKey.mockResolvedValue({ fingerprint: null });
+    for (const action of ['enrollment/save-key', 'enrollment/confirm-key', 'update-key'] as const) {
+      const endpoint = `/system/sentinel/${action}`;
       for (const [token, protocol, origin] of [
         ['synthetic-operator', 'https', 'https://main.example'],
         ['cli-token', 'https', 'https://main.example'],
@@ -177,6 +178,7 @@ describe('SystemController certificate security', () => {
       expect(accepted.status).toBe(200);
       expect(accepted.headers['cache-control']).toBe('no-store');
     }
+    expect(sentinel.updateKey).toHaveBeenCalledExactlyOnceWith({});
     expect(sentinel.recoveryKeyHandoff.mock.calls).toEqual([
       ['save', {}],
       ['confirm', {}],
@@ -278,6 +280,7 @@ describe('SystemController certificate security', () => {
       sampledAt: '2026-10-15T00:00:00.000Z',
       cpu: { scope: 'runtime', totalPercent: 0, perCorePercent: [], uptimeSeconds: 0 },
       memory: { scope: 'host-proc', totalBytes: null, availableBytes: null, swapTotalBytes: null, swapFreeBytes: null },
+      filesystemStatus: 'unavailable',
       filesystems: [],
       network: [],
     });

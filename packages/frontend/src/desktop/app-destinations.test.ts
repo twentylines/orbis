@@ -185,9 +185,7 @@ test('shows the authenticated Dashboard URL only while its private route is read
   expect(parsePlatformAccess({ ...status, dashboardUrl: 'https://public.example.net/' }).dashboard).toBe('unavailable');
   expect(parsePlatformAccess({ ...status, dashboardUrl: `${status.dashboardUrl}?unexpected=1` }).dashboardUrl).toBeNull();
   expect(parsePlatformAccess({ ...status, state: 'needs-approval' }).dashboardUrl).toBeNull();
-  expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, dashboard: 'not-configured' }))).toContain(
-    'rerun the installer with Tailscale access enabled',
-  );
+  expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, dashboard: 'not-configured' }))).toContain('Set up a private address');
   expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, dashboard: 'conflict' }))).toContain('existing Tailscale Serve route');
 });
 
@@ -213,7 +211,7 @@ test('keeps detected native access available for troubleshooting when the daemon
   expect(tailscaleStatusLabel(status)).toBe('Service unavailable');
   expect(tailscaleServiceAvailable(status)).toBe(false);
   expect(tailscaleServiceAvailable({ ...status, state: 'connected' })).toBe(true);
-  expect(tailscaleSetupMessage(status)).toContain('Check that its service is running on the server');
+  expect(tailscaleSetupMessage(status)).toContain('Run setup to start Tailscale');
   expect(hasNativeTailscale(parsePlatformAccess(outage))).toBe(false);
   expect(hasNativeTailscale(parsePlatformAccess({ ...outage, nativeInstalled: 'true' }))).toBe(false);
   expect(hasNativeTailscale(parsePlatformAccess({ ...outage, state: 'not-installed', nativeInstalled: true }))).toBe(false);

@@ -714,7 +714,11 @@ def prepare_legacy_update_page(root, context, operation, responder_sha):
     service.core_overlays().stage_legacy_responder(job, responder_sha)
 
 
-def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *, source_custody=None, retain=None, lock_fds=None) -> dict:
+# The coordinator performs the final independent Host and Sentinel checks.
+HOST_UPGRADE_CHECKPOINTS = 5
+
+
+def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *, source_custody=None, retain=None, lock_fds=None, checkpoint=None) -> dict:
     if os.geteuid() != 0:
         raise ValueError("helper upgrade requires root privileges")
     root = root.resolve(strict=True)
@@ -737,6 +741,8 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
             SETUP.install_cli()
             return {**ready, "service": "active", "socket": str(SETUP.SOCKET_FILE), "upgraded": False}
         previous_job = job_identity(root, context, **package_options)
+        if checkpoint:
+            checkpoint(1)
         workspace = Path(tempfile.mkdtemp(prefix=WORKSPACE_PREFIX, dir=SETUP.INSTALL_DIR.parent))
         os.chmod(workspace, 0o700)
         new = workspace / "new"
@@ -793,6 +799,8 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
                     copy_custody['candidate']['inventory']['orbis-host-maintenance-responder.mjs'])
             SERVICE.write_private(MAINTENANCE, record)
             require_maintenance_identity(root, context)
+            if checkpoint:
+                checkpoint(2)
             require_profile(ready['observerProfile'], new)
             _require_custodied_copy(copy_custody, "prior", SETUP.INSTALL_DIR, SETUP.UNIT_FILE)
             stop_service(ready['observerProfile'])
@@ -800,6 +808,8 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
                 raise ValueError("a core update was accepted while stopping the old helper; retry after resolving it")
             record["stage"] = "stopped"
             SERVICE.write_private(MAINTENANCE, record)
+            if checkpoint:
+                checkpoint(3)
             os.replace(SETUP.INSTALL_DIR, workspace / "previous")
             sync_directory(SETUP.INSTALL_DIR.parent)
             sync_directory(workspace)
@@ -810,6 +820,8 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
             _require_custodied_copy(copy_custody, "candidate", SETUP.INSTALL_DIR, SETUP.UNIT_FILE)
             record["stage"] = "replaced"
             SERVICE.write_private(MAINTENANCE, record)
+            if checkpoint:
+                checkpoint(4)
             SETUP.run_systemctl("daemon-reload")
             require_profile(ready['observerProfile'], SETUP.INSTALL_DIR)
             SETUP.run_systemctl("start", "orbis-host.service")
@@ -820,6 +832,8 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
                 record["hostCopyCustodySha256"] = receipt
             record["stage"] = "verified"
             SERVICE.write_private(MAINTENANCE, record)
+            if checkpoint:
+                checkpoint(5)
         except Exception as error:
             if MAINTENANCE.exists():
                 try:

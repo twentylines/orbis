@@ -69,7 +69,9 @@ class FakeDocker:
             return subprocess.CompletedProcess(arguments, 0, json.dumps(STOCK_ID) + "\n", "")
         if arguments[0] == "inspect":
             template, name = arguments[2], arguments[3]
-            if template == "{{json .Config.Image}}":
+            if template.startswith("[{{json .Config.Image}},"):
+                value = json.dumps([self.image, self.labels(name), self.states[name], "healthy"])
+            elif template == "{{json .Config.Image}}":
                 value = json.dumps(self.image)
             elif template == "{{json .Config.Labels}}":
                 value = json.dumps(self.labels(name))

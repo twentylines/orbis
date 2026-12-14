@@ -1,3 +1,4 @@
+import { clearFrameworkAssets } from './framework-assets';
 import { useUserContext } from '@/context/user-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { frameworkAppearanceKey, manageFrameworkPackage, readInstalledFrameworkThemes, type FrameworkPackageAction } from './framework-packages';
@@ -13,6 +14,7 @@ export function useFrameworkPackages(accountId: number, active: boolean) {
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     onSuccess: async (data, action) => {
       if (sessionAbortSignal.aborted) return;
+      clearFrameworkAssets(sessionAbortSignal);
       client.setQueryData(queryKey, data);
       const appearanceKey = frameworkAppearanceKey(accountId, sessionAbortSignal);
       const appearanceQuery = { queryKey: appearanceKey, exact: true };
@@ -34,7 +36,17 @@ export function useFrameworkPackages(accountId: number, active: boolean) {
   });
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => readInstalledFrameworkThemes(AbortSignal.any([signal, sessionAbortSignal])),
+    queryFn: async ({ signal }) => {
+      try {
+        const result = await readInstalledFrameworkThemes(AbortSignal.any([signal, sessionAbortSignal]));
+        const prior = client.getQueryData(queryKey);
+        if (!result.runtimeAvailable || JSON.stringify(prior) !== JSON.stringify(result)) clearFrameworkAssets(sessionAbortSignal);
+        return result;
+      } catch (error) {
+        if (!signal.aborted) clearFrameworkAssets(sessionAbortSignal);
+        throw error;
+      }
+    },
     enabled: active && !sessionAbortSignal.aborted && !mutations.isPending,
     retry: false,
     staleTime: 30_000,

@@ -13,7 +13,7 @@ import { ScrollArea } from '@/components/ui/ScrollArea';
 import { InstallForm, type FormValues, type InstallSettings } from '@/modules/app/components/install-form/install-form';
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
 import { clusterRequest, ServerSelector, useCluster } from './cluster';
-import { useDesktopPreferences } from './preferences';
+import { useDesktopDisplay } from './preferences';
 import './cluster-install.css';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
 
@@ -40,7 +40,7 @@ export function ClusterInstallDialog({
 }) {
   const cluster = useCluster();
   const { user } = useAppContext();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState(serverId);
   const [selecting, setSelecting] = useState(false);

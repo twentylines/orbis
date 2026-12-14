@@ -1,3 +1,4 @@
+import { RecoveryControlController } from './recovery-control.controller';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { ClusterModule } from '../cluster/cluster.module';
@@ -10,7 +11,7 @@ import { ResetController } from './reset.controller';
 @Module({
   imports: [AuthModule, ClusterModule, HostUpdatesModule, SystemBackupsModule, SettingsBackupsModule],
   providers: [ResetService],
-  controllers: [ResetController],
+  controllers: [ResetController, RecoveryControlController],
   exports: [ResetService],
 })
 export class ResetModule {}

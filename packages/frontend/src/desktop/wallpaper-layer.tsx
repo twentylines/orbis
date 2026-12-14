@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import {
   resolveWallpaperKey,
+  presetWallpaperSources,
+  presetWidth,
   taggedWallpaperColours,
   wallpaperSources,
   type WallpaperChoice,
@@ -110,6 +112,12 @@ function WallpaperImages({
         model.attach(frame.id, image);
         if (image?.complete && image.naturalWidth > 0) queueMicrotask(() => loaded(frame.id, image));
       }}
+      srcSet={
+        import.meta.env.PROD && Object.values(presetWallpaperSources).includes(frame.source)
+          ? `${frame.source.replace('.webp', '-1920.webp')} 1920w, ${frame.source} ${presetWidth(frame.source)}w`
+          : undefined
+      }
+      sizes="max(100vw, calc(1600vh / 9))"
       src={frame.source}
       alt=""
       decoding="async"

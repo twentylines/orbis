@@ -1,3 +1,4 @@
+import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -109,30 +110,6 @@ async function normalControllerReady(signal: AbortSignal) {
     return false;
   }
 }
-function UpdateStages({ phase }: { phase: CoreUpdateWatch['phase'] }) {
-  if (phase === 'recovering' || phase === 'failed' || phase === 'returned') return null;
-  const stage = {
-    preparing: 0,
-    downloading: 0,
-    'updating-sentinel': 1,
-    'updating-host': 2,
-    updating: 3,
-    offline: 4,
-    starting: 4,
-    checking: 5,
-    ready: 5,
-  }[phase];
-  return (
-    <ol className="recovery-update-stages" aria-label="Update stages">
-      {[phase === 'preparing' ? 'Prepare' : 'Download', 'Sentinel', 'Host', 'Orbis', 'Restart', 'Verify'].map((label, index) => (
-        <li key={label} aria-current={stage === index ? 'step' : undefined} data-done={index < stage}>
-          {label}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 export function OperationBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const revalidator = useRevalidator();
@@ -199,7 +176,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     setSnapshot({ state: kind === 'downgrade' ? 'downgrading' : 'updating', operation: kind, supported: true });
     setAttempt((previous) => previous + 1);
   }, [accepted]);
-  const handoffId = core && !['ready', 'returned', 'failed', 'recovering'].includes(core.phase) ? core.id : null;
+  // An interrupted job may be the first observation after refreshing. Keep
+  // looking for its independent recovery page until the dashboard returns.
+  const handoffId = core && !['ready', 'returned'].includes(core.phase) ? core.id : null;
   const handoffTarget = core?.targetTag;
   useEffect(() => {
     if (!visible || !handoffId || !handoffTarget) return;
@@ -481,6 +460,20 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       void revalidator.revalidate();
     }
   }, [snapshot?.state, job?.status, revalidator]);
+  useEffect(() => {
+    // Retire only this verified post-reload watch. A later outage must not
+    // send the dashboard back to the previous update's progress screen.
+    if (!bootReady || !core || core.id !== startedId.current || core !== coreRef.current) return;
+    const storage = operationContinuityStorage();
+    const marker = storage && readOperationContinuity(storage);
+    if (storage && marker?.jobId === core.id && marker.operation === operation.current) clearOperationContinuity(storage);
+    initialMarker.current = null;
+    operation.current = null;
+    startedId.current = null;
+    observed.current = false;
+    coreRef.current = null;
+    setCore(null);
+  }, [bootReady, core]);
   const requestAction = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!job || actionBusy) return;
@@ -548,13 +541,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   // Match the shipped startup tree until the same-tab receipt has mounted on the client.
   const useSpace = operationUsesSpace(snapshot, Boolean(operation.current ?? (continuityMounted && initialMarker.current?.operation)));
   const pendingPreparation = core ? null : (preparation ?? (resumedSubmission && { ...resumedSubmission, submitted: true }));
-  const kind = pendingPreparation?.operation ?? (pendingPreparation ? 'update' : (operation.current ?? 'restore'));
+  const kind = pendingPreparation?.operation ?? (pendingPreparation ? 'update' : (activeKind ?? 'restore'));
   const restoration = kind === 'restore' && job && server.state === 'idle' && matchingTerminal ? restorePresentation(job, false) : undefined;
   const coreStage = core ? coreUpdateTitle(core.phase, core.operation) : undefined;
   const reconnecting = core ? core.progressUnavailable === true : waiting;
-  const download = core?.phase === 'downloading' ? core.download : undefined;
+  const download = core?.phase === 'downloading' || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
+  const work = core?.phase === 'updating-host' || core?.phase === 'updating-sentinel' ? core.component : undefined;
   const lastConfirmed = coreStage && !download ? `The last confirmed status was “${coreStage}”.` : undefined;
-  const sentinel = reconnecting && kind !== 'restore' ? sentinelUrl : null;
+  const interrupted = kind !== 'restore' && (core?.phase === 'failed' || server.state === 'recovery');
+  const sentinel = interrupted ? (sentinelUrl ?? '/recovery/') : reconnecting && kind !== 'restore' ? sentinelUrl : null;
   const status =
     restoration?.status ??
     (server.state === 'recovery'
@@ -595,9 +590,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       )}
       <RecoveryScene
         open={Boolean(pendingPreparation) || (!showChildren && snapshot !== null)}
-        title={
-          pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Waiting for the server to respond' : title
-        }
+        title={pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Reconnecting to Orbis' : title}
         status={
           pendingPreparation
             ? pendingPreparation.submitted && kind === 'update' && preparation
@@ -611,7 +604,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                 ? undefined
                 : status
         }
-        variant={kind}
+        variant={reconnecting && !core && !pendingPreparation ? 'restart' : kind}
         detail={
           pendingPreparation
             ? pendingPreparation.submitted
@@ -629,8 +622,14 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                 (core && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase) ? core.message : undefined) ??
                 (job?.status === 'rolled-back' ? 'The restore did not complete. Your previous state was restored.' : undefined))
         }
-        progress={!waiting && kind === 'restore' ? (restoration?.progress ?? server.progress) : undefined}
-        stages={pendingPreparation ? <UpdateStages phase="preparing" /> : core && kind !== 'restore' ? <UpdateStages phase={core.phase} /> : null}
+        progress={
+          work ? (100 * work.completed) / work.total : !waiting && kind === 'restore' ? (restoration?.progress ?? server.progress) : undefined
+        }
+        stages={
+          kind !== 'restore' && !interrupted ? (
+            <UpdateStages phase={pendingPreparation ? 'preparing' : (core?.phase ?? server.stage ?? 'preparing')} />
+          ) : null
+        }
         progressContent={download ? <UpdateDownloadProgress value={download} lastReported={reconnecting} /> : undefined}
         active={
           Boolean(pendingPreparation) ||
@@ -644,7 +643,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             : 'progress'
         }
         actions={
-          reconnecting ? (
+          reconnecting || interrupted ? (
             sentinel ? (
               <Button asChild variant="outline">
                 <a href={sentinel} target="_blank" rel="noreferrer">

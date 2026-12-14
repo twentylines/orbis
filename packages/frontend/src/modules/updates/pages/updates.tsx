@@ -1,3 +1,4 @@
+import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { AnimatePresence } from 'framer-motion';
 import { PackagePages } from './package-pages';
 import { UpdateDownloadButton } from './update-download-button';
@@ -19,7 +20,6 @@ import { OrbisReleaseNotes } from './orbis-release-notes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { useAppContext } from '@/context/app-context';
 import {
   IconAlertTriangle,
@@ -42,7 +42,7 @@ import { ClusterUpdates } from '@/desktop/cluster-updates';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
 import { SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
 import { UpdateCheckButton } from './update-check-button';
-import { compatibilityReviewTime, useCompatibilityResult } from './orbis-downgrade';
+import { compatibilityReviewTime, useCompatibilityResult } from './use-compatibility-result';
 import { useHostUpdateWatch, serverRestartQueryKey, type ServerRestartStatus } from '@/desktop/host-update-watch';
 import { coreHostCanPlan, type CoreUpdateStatus, coreUpdatePhaseMessage, coreUpdateTitle, coreWatchIsActive } from '@/desktop/core-update-state';
 import { installedOrbisBuildOptions, orbisReleaseErrorMessage, orbisReleasesOptions, newerOrbisRelease } from '@/desktop/orbis-release';
@@ -234,7 +234,8 @@ function LocalUpdates() {
   const [restartPlan, setRestartPlan] = useState<{ planId: string; expiresAt: number; rebootRequired: boolean } | null>(null);
   const restartReviewIntent = useRef(0);
   const restartReviewButton = useRef<HTMLButtonElement>(null);
-  const [restartReviewPoint, setRestartReviewPoint] = useState<ConfirmationPoint>();
+  const [confirmPackages, setConfirmPackages] = useState(false);
+  const packageButton = useRef<HTMLButtonElement>(null);
   // The host restart protocol timestamps are Unix seconds.
   const restartReviewExpired = useReviewExpired(restartPlan ? restartPlan.expiresAt * 1000 : undefined);
   const closeRestartReview = () => {
@@ -244,6 +245,7 @@ function LocalUpdates() {
   const systemActionFocus = useRef<HTMLButtonElement | null>(null);
   const checkingUpdates = useRef(false);
   const [checking, setChecking] = useState(false);
+  const [animateCheck, setAnimateCheck] = useState(false);
   const reviewRestart = useMutation({
     meta: { invalidates: false },
     mutationFn: () => hostRequest<NonNullable<typeof restartPlan>>('restart/plan', {}),
@@ -304,6 +306,7 @@ function LocalUpdates() {
     if (previous.section !== section || previous.entry !== entry) {
       lastReviewScope.current = { section, entry };
       setRestartPlan(null);
+      setConfirmPackages(false);
     }
     return () => {
       restartReviewIntent.current += 1;
@@ -391,6 +394,7 @@ function LocalUpdates() {
     retry: 1,
   });
   const refreshPackages = useMutation({
+    meta: { invalidates: false },
     mutationFn: () => hostRequest<{ jobId: string; state: string }>('packages/refresh', {}),
     retry: false,
     onMutate: () => {
@@ -457,7 +461,10 @@ function LocalUpdates() {
         while (intent === install.intent.current) {
           if (Date.now() >= deadline) throw new Error('The update plan expired. Check for updates again.');
           const progress = await hostRequest<{ state: string; download?: unknown }>('download', { planId: plan.planId });
-          if (progress.state === 'ready') break;
+          if (progress.state === 'ready') {
+            if (intent === install.intent.current && progress.download) install.setTransfer(progress.download);
+            break;
+          }
           if (progress.state !== 'downloading') throw new Error('Orbis could not download and verify this release. Try again.');
           if (intent !== install.intent.current) return;
           install.setTransfer(progress.download);
@@ -486,7 +493,7 @@ function LocalUpdates() {
   const corePhase = coreUpdatePhaseMessage(job?.phase);
   const jobBusy = job?.state === 'running' || job?.state === 'recovering';
   const activeWatch = watch && coreWatchIsActive(watch) ? watch : null;
-  // Keep the download button in place as it expands into the verified review.
+  // The download button stays in place throughout the verified review.
   const reviewing = install?.reviewing;
   const initialisingCore = !activeWatch && !jobBusy && (checkingCore || reviewing || coreUpdatePending);
   const showWatch = activeWatch && (!jobBusy || job?.id !== activeWatch.id) ? activeWatch : null;
@@ -534,6 +541,7 @@ function LocalUpdates() {
   const refreshSupported = host.data?.capabilities?.includes('packages.refresh.v1') === true;
   const externalPackages = host.data?.capabilities?.includes('packages.external.v1') === true;
   const osChecking = refreshPackages.isPending || (packageJobBusy && latestPackageJob?.kind === 'refresh');
+  const scanning = checking || (osChecking && !packageJob.isError);
   const canRefreshPackages =
     user.operator === true &&
     refreshSupported &&
@@ -559,9 +567,12 @@ function LocalUpdates() {
         ? () => Promise.allSettled([systemPackages.refetch(), packageJob.refetch(), host.refetch()])
         : undefined;
     return checkUpdateSources(checkingUpdates, {
-      blocked: !visible || osChecking,
-      onChecking: setChecking,
-      checkOrbis: () => Promise.allSettled([checkRelease(), build.refetch()]),
+      blocked: !visible || scanning,
+      onChecking: (active) => {
+        if (active) setAnimateCheck(true);
+        setChecking(active);
+      },
+      checkOrbis: () => Promise.allSettled([checkRelease(), build.refetch(), apps.refetch(), ...(section === 'apps' ? [appTasks.refetch()] : [])]),
       checkSystem,
     });
   };
@@ -575,6 +586,15 @@ function LocalUpdates() {
     host.data.coreState !== 'running' ||
     !packageJob.data?.available ||
     (!systemPackages.data?.available && !needsTools);
+  const packageButtonDisabled =
+    (!needsTools && !selectedPackages.length) ||
+    packageUpdateBlocked ||
+    reviewRestart.isPending ||
+    applyRestart.isPending ||
+    coreWatchIsActive(watch);
+  useEffect(() => {
+    if (scanning || packageButtonDisabled || needsTools || readyPackageCount < 1) setConfirmPackages(false);
+  }, [scanning, packageButtonDisabled, needsTools, readyPackageCount]);
   const missingHostFeatures = host.data?.available
     ? [
         refreshSupported || externalPackages ? null : 'checking for system updates',
@@ -605,12 +625,12 @@ function LocalUpdates() {
   }, [packageJob.data?.job?.id, packageJob.data?.job?.kind, packageJobState, systemPackages.refetch, host.refetch, queryClient]);
 
   return (
-    <div className="desktop-updates">
+    <div className="desktop-updates" data-check-transition={animateCheck || undefined}>
       <div className="desktop-updates-toolbar">
         <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
           {(
             [
-              { key: 'system', label: 'System', Icon: IconServerCog, count: null },
+              { key: 'system', label: 'System', Icon: IconServerCog, count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) },
               { key: 'apps', label: 'Applications', Icon: IconPackage, count: appTasks.data && !apps.isError && apps.data ? available.length : null },
             ] as const
           ).map(({ key, label, Icon, count }, index, tabs) => (
@@ -621,7 +641,7 @@ function LocalUpdates() {
               id={`${tabsId}-${key}-tab`}
               aria-controls={`${tabsId}-${key}-panel`}
               aria-selected={section === key}
-              aria-label={count ? `${label}, ${count} available updates` : undefined}
+              aria-label={count ? `${label}, ${count} available ${count === 1 ? 'update' : 'updates'}` : undefined}
               tabIndex={section === key ? 0 : -1}
               onClick={() => setSection(key)}
               onKeyDown={(event) => {
@@ -652,13 +672,26 @@ function LocalUpdates() {
           ))}
         </SelectionGroup>
         <div className="desktop-updates-toolbar-actions">
-          <UpdateCheckButton checking={checking || osChecking} disabled={!visible} onCheck={() => void checkUpdates()} />
+          <UpdateCheckButton checking={scanning} disabled={!visible} onCheck={() => void checkUpdates()} />
           <Link className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
             <IconSettings size={18} aria-hidden="true" /> Update settings
           </Link>
         </div>
       </div>
-      <div className="desktop-update-views">
+      {scanning ? (
+        <output className="desktop-update-scanning" aria-live="polite">
+          <strong>Checking for updates…</strong>
+          <RecoveryProgressBar label="Checking for updates" variant="scan" />
+        </output>
+      ) : null}
+      <div
+        className="desktop-update-views"
+        hidden={scanning}
+        inert={scanning}
+        onAnimationEnd={(event) => {
+          if (event.target === event.currentTarget && event.animationName === 'update-view-reveal') setAnimateCheck(false);
+        }}
+      >
         <section
           className="desktop-updates-card desktop-updates-apps"
           id={`${tabsId}-apps-panel`}
@@ -672,7 +705,10 @@ function LocalUpdates() {
             <span className="desktop-updates-card-icon">
               <IconPackage size={20} aria-hidden="true" />
             </span>
-            <h2>Applications</h2>
+            <div className="desktop-app-update-title">
+              <h2>Applications</h2>
+              {available.length > 0 ? <p>{available.length === 1 ? '1 update available' : `${available.length} updates available`}</p> : null}
+            </div>
             <div className="desktop-update-actions">
               <Link className="desktop-update-action secondary" to="/apps">
                 Manage applications
@@ -691,7 +727,7 @@ function LocalUpdates() {
             </div>
           ) : null}
           {appTasksUnresolved && !appTasks.isError && !apps.isPending ? <p>Checking application update activity…</p> : null}
-          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p>No application updates found.</p> : null}
+          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p>Up to date</p> : null}
           <ul className="desktop-updates-app-list">
             <AnimatePresence initial={false}>
               {appRows.map(({ item, status }) => (
@@ -726,7 +762,7 @@ function LocalUpdates() {
                   {build.isError ? <p role="alert">The installed version could not be loaded.</p> : null}
                 </div>
                 <div className="desktop-updates-product-content">
-                  {lastCoreReview?.status === 'error' ? <p role="alert">{lastCoreReview.error?.message}</p> : null}
+                  {lastCoreReview?.status === 'error' ? <p role="alert">Check for updates again to review this release.</p> : null}
                   <div className="desktop-update-summary">
                     <div aria-live="polite">
                       {latest ? (
@@ -736,7 +772,7 @@ function LocalUpdates() {
                               Update available <strong>{formatOrbisVersion(latest.tag)}</strong>
                             </>
                           ) : build.data?.version === latest.tag && !build.isError ? (
-                            'On the latest release'
+                            'Up to date'
                           ) : (
                             <>
                               Latest release <strong>{formatOrbisVersion(latest.tag)}</strong>
@@ -753,11 +789,11 @@ function LocalUpdates() {
                       ) : null}
                     </div>
                     <UpdateDownloadButton
-                      aria-label="Update Orbis"
-                      aria-haspopup="dialog"
+                      aria-label="Update"
+                      aria-expanded={Boolean(reviewing)}
                       available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
                       busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
-                      disabled={!canPlan || checkingCore || coreUpdatePending}
+                      disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
                       ref={section === 'system' ? install?.setButton : undefined}
                       onClick={() => {
                         if (latest && !queryClient.isMutating({ mutationKey: ['orbis-compatibility', 'update', user.id] }))
@@ -820,7 +856,9 @@ function LocalUpdates() {
                 <section className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
                   <strong>{job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}</strong>
                   <span>{job.message || corePhase || (jobBusy ? 'The page will reload automatically when the server is ready.' : job.state)}</span>
-                  {jobBusy && job.download ? <UpdateDownloadProgress value={job.download} /> : null}
+                  {jobBusy && job.download && (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
+                    <UpdateDownloadProgress value={job.download} />
+                  ) : null}
                   {job.state === 'interrupted' ? (
                     <button type="button" disabled={recover.isPending} onClick={() => recover.mutate(job.id)}>
                       {recover.isPending
@@ -837,24 +875,26 @@ function LocalUpdates() {
                   <strong>{coreUpdateTitle(showWatch.phase, showWatch.operation)}</strong>
                   <span>{showWatch.message}</span>
                 </section>
-              ) : initialisingCore ? (
-                <section className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
-                  {(checkingCore || reviewing) && transfer ? (
-                    <UpdateDownloadProgress value={transfer} verified={reviewing} />
-                  ) : (
-                    <strong>{reviewing ? 'Ready to install' : checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
-                  )}
-                </section>
               ) : null}
+              <div className="core-install-card" ref={section === 'system' ? install?.setSlot : undefined}>
+                {!showWatch && initialisingCore ? (
+                  <section aria-label="Orbis update status" aria-live="polite">
+                    {(checkingCore || reviewing) && transfer ? (
+                      <UpdateDownloadProgress value={transfer} verified={reviewing} />
+                    ) : (
+                      <strong>{reviewing ? 'Ready to install' : checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
+                    )}
+                  </section>
+                ) : null}
+              </div>
               {lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
                 <p className="desktop-update-note" role="alert">
-                  {lastCoreUpdate.error instanceof Error ? lastCoreUpdate.error.message : 'The update could not be started.'} Check the update status
-                  before retrying.
+                  Orbis is checking whether the update started. Check the update status before retrying.
                 </p>
               ) : null}
               {recover.isError ? (
                 <p className="desktop-update-note" role="alert">
-                  {recover.error.message}
+                  Check the latest recovery status in Settings under About.
                 </p>
               ) : null}
             </section>
@@ -1025,254 +1065,261 @@ function LocalUpdates() {
                   ) : null}
                 </>
               )}
-            >
-              <div className="desktop-updates-product">
-                <div className="desktop-updates-card-head desktop-updates-product-head">
-                  <div className="os-heading">
-                    <div>
+              renderOverview={(details) => (
+                <>
+                  <div className="desktop-updates-product">
+                    <OperatingSystemArtwork name={osName} />
+                    <div className="desktop-updates-card-head desktop-updates-product-head">
                       <h2 id={`${tabsId}-os-title`}>Operating system</h2>
                       {osName ? <p>{osName}</p> : null}
                     </div>
-                    <UpdateDownloadButton
-                      available={user.operator && (readyPackageCount > 0 || needsTools || installingSystem)}
-                      busy={installingSystem}
-                      aria-label={
-                        needsTools
-                          ? installingSystem
-                            ? 'Installing update tools'
-                            : 'Enable system updates'
-                          : installPackages.isPending
-                            ? packageRequestStage === 'checking'
-                              ? 'Checking updates'
-                              : 'Starting update'
-                            : installingSystem
-                              ? 'Updating system'
-                              : 'Update system'
-                      }
-                      aria-describedby={
-                        needsTools ? `${tabsId}-setup-tools` : packageStatusUnavailable ? undefined : `${tabsId}-package-update-effects`
-                      }
-                      disabled={
-                        (!needsTools && !selectedPackages.length) ||
-                        packageUpdateBlocked ||
-                        reviewRestart.isPending ||
-                        applyRestart.isPending ||
-                        coreWatchIsActive(watch)
-                      }
-                      onClick={() => installPackages.mutate(needsTools ? 'setup' : [...selectedPackages])}
-                    />
-                  </div>
-                </div>
-                <div className="desktop-updates-product-content">
-                  <div className="desktop-update-summary">
-                    {needsTools ? (
-                      <div className="os-setup" id={`${tabsId}-setup-tools`}>
-                        <h3>Enable system updates</h3>
-                        <p>Install {setupPackages?.join(', ')} and their dependencies.</p>
+                    <div className="desktop-updates-product-content">
+                      <div className="desktop-update-summary">
+                        {needsTools ? (
+                          <div className="os-setup" id={`${tabsId}-setup-tools`}>
+                            <h3>Enable system updates</h3>
+                            <p>Install {setupPackages?.join(', ')} and their dependencies.</p>
+                          </div>
+                        ) : null}
+                        {user.operator && !packageStatusUnavailable && systemPackages.data?.available ? (
+                          <div aria-live="polite">
+                            <p>
+                              <strong>
+                                {readinessKnown
+                                  ? readyPackageCount > 0
+                                    ? `${readyPackageCount} update${readyPackageCount === 1 ? '' : 's'} ready`
+                                    : deferredPackageCount
+                                      ? 'Updates deferred'
+                                      : 'Up to date'
+                                  : 'Package readiness unavailable'}
+                              </strong>
+                              {readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
+                                ? ` · ${selectedPackages.length} selected`
+                                : null}
+                              {readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : null}
+                            </p>
+                            {(systemPackages.data.packageCount ?? 0) > 0 && (!readinessKnown || deferredPackageCount > 0) ? (
+                              <p>
+                                {systemPackages.data.packageCount} available
+                                {readinessKnown && deferredPackageCount ? ` · ${deferredPackageCount} deferred by ${manager}` : ''}
+                              </p>
+                            ) : null}
+                            {readinessKnown ? null : (
+                              <p>
+                                {systemPackages.data.readiness === undefined
+                                  ? 'Update the system service to check which packages are ready.'
+                                  : `${manager} could not confirm which packages are ready. Check for updates to try again.`}
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                    {user.operator && !packageStatusUnavailable && systemPackages.data?.available ? (
-                      <div aria-live="polite">
-                        <p>
-                          <strong>
-                            {readinessKnown
-                              ? readyPackageCount > 0
-                                ? `${readyPackageCount} update${readyPackageCount === 1 ? '' : 's'} ready`
-                                : 'No updates ready'
-                              : 'Package readiness unavailable'}
-                          </strong>
+                      {user.operator && packageInventory?.checkedAt ? (
+                        <p className="desktop-os-check-status">
+                          Last checked{' '}
+                          <time dateTime={packageInventory.checkedAt}>
+                            {new Date(packageInventory.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                          </time>
                         </p>
-                        {(systemPackages.data.packageCount ?? 0) > 0 && (!readinessKnown || deferredPackageCount > 0) ? (
-                          <p>
-                            {systemPackages.data.packageCount} available
-                            {readinessKnown && deferredPackageCount ? ` · ${deferredPackageCount} deferred by ${manager}` : ''}
-                          </p>
-                        ) : null}
-                        {readinessKnown ? null : (
-                          <p>
-                            {systemPackages.data.readiness === undefined
-                              ? 'Update the system service to check which packages are ready.'
-                              : `${manager} could not confirm which packages are ready. Check for updates to try again.`}
-                          </p>
-                        )}
-                        {packageRestartRequired(systemPackages.data, restart) ? <p>Restart required</p> : null}
-                      </div>
-                    ) : null}
-                    {user.operator && packageRestartRequired(systemPackages.data, restart) ? (
-                      <div className="desktop-update-actions desktop-host-update-actions">
-                        <button
-                          type="button"
-                          className="desktop-update-action"
-                          aria-haspopup="dialog"
-                          aria-expanded={Boolean(restartPlan)}
-                          aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
-                          disabled={
-                            !restart?.available ||
-                            restartError ||
-                            reviewRestart.isPending ||
-                            applyRestart.isPending ||
-                            restart.job?.state === 'restarting' ||
-                            packageControlsBlocked ||
-                            coreWatchIsActive(watch)
-                          }
-                          onClick={(event) => {
-                            systemActionFocus.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
-                            restartReviewButton.current = event.currentTarget;
-                            setRestartReviewPoint(confirmationPointer(event, event.currentTarget));
-                            reviewRestart.mutate();
-                          }}
-                        >
-                          <IconPower size={17} aria-hidden="true" />
-                          {reviewRestart.isPending ? 'Checking…' : 'Restart'}
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                  {user.operator && !packageStatusUnavailable && readyPackageCount > 0 ? (
-                    <p className="desktop-update-note" id={`${tabsId}-package-update-effects`}>
-                      {selectedPackages.length} selected
-                      {readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : ''}. Services may restart. The server
-                      will not reboot automatically. Package changes have no automatic rollback.
-                    </p>
-                  ) : null}
-                  {user.operator && (packageInventory?.checkedAt || osChecking) ? (
-                    <output className="desktop-os-check-status" data-checking={osChecking} aria-live="polite" aria-atomic="true">
-                      <span className="desktop-os-check-idle" aria-hidden={osChecking}>
-                        {packageInventory?.checkedAt ? (
-                          <>
-                            Last checked <time dateTime={packageInventory.checkedAt}>{new Date(packageInventory.checkedAt).toLocaleString()}</time>
-                          </>
-                        ) : null}
-                      </span>
-                      <span className="desktop-os-check-active" aria-hidden={!osChecking}>
-                        <span className="desktop-os-check-indicator" aria-hidden="true" />
-                        Checking operating system updates…
-                      </span>
-                    </output>
-                  ) : null}
-                </div>
-                <OperatingSystemArtwork name={osName} />
-              </div>
-              <Dialog
-                open={Boolean(packageReview)}
-                onOpenChange={(open) => {
-                  if (!open) installPackages.reset();
-                }}
-              >
-                <DialogContent hideClose className="desktop-update-review-dialog">
-                  <DialogHeader>
-                    <DialogTitle>Include required packages?</DialogTitle>
-                    <DialogDescription>
-                      The system needs these additional changes for your {packageReview?.selectedCount} selected updates.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="modal-body">
-                    {packageReviewExpired ? <output>Review expired. Check for updates again.</output> : null}
-                    <ul className="package-extras">
-                      {packageReview?.extras.map((item) => (
-                        <li key={item.name}>
-                          {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong> · {item.candidateVersion}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <ActionConfirmationChoices
-                    cancelLabel="Cancel"
-                    confirmLabel="Include and update"
-                    onCancel={() => installPackages.reset()}
-                    disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
-                    onConfirm={() => {
-                      if (packageReview) installPackages.mutate(packageReview);
-                    }}
-                  />
-                </DialogContent>
-              </Dialog>
-              {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
-              {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
-              {user.operator && restart?.available === false && !missingHostFeatures.length && !packageStatusUnavailable ? (
-                <p className="desktop-update-note">{restart.reason}</p>
-              ) : null}
-              {restartError && !packageStatusUnavailable ? (
-                <p role="alert">Restart status could not be checked. Reconnecting to the server.</p>
-              ) : null}
-              {restart?.job?.state === 'failed' ? <p role="alert">{restart.job.message}</p> : null}
-              {reviewRestart.isError || applyRestart.isError ? (
-                <p role="alert">Restart could not be started. Check the server status before trying again.</p>
-              ) : null}
-              <Dialog
-                modal={false}
-                open={Boolean(restartPlan)}
-                onOpenChange={(open) => {
-                  if (!open && !applyRestart.isPending) closeRestartReview();
-                }}
-              >
-                <AnchoredDialogContent
-                  action
-                  anchor={restartReviewButton}
-                  point={restartReviewPoint}
-                  data-action-tint="warning"
-                  closeDisabled={applyRestart.isPending}
-                >
-                  <DialogHeader>
-                    <DialogTitle>Restart this server?</DialogTitle>
-                  </DialogHeader>
-                  <DialogDescription>Apps go offline until the server is ready</DialogDescription>
-                  {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
-                    <div className="modal-body">
-                      {restartReviewExpired ? <output>Restart details expired. Reopen this review to continue.</output> : null}
-                      {reviewRestart.isError || applyRestart.isError ? (
-                        <p role="alert">Restart could not be started. Check the server status before trying again.</p>
                       ) : null}
                     </div>
+                    <div className="os-actions">
+                      {details}
+                      <UpdateDownloadButton
+                        available={user.operator && (readyPackageCount > 0 || needsTools || installingSystem)}
+                        busy={installingSystem}
+                        aria-label={
+                          needsTools
+                            ? installingSystem
+                              ? 'Installing update tools'
+                              : 'Enable system updates'
+                            : installPackages.isPending
+                              ? packageRequestStage === 'checking'
+                                ? 'Checking updates'
+                                : 'Starting update'
+                              : installingSystem
+                                ? 'Updating system'
+                                : 'Update system'
+                        }
+                        ref={packageButton}
+                        aria-haspopup={needsTools ? undefined : 'dialog'}
+                        aria-expanded={needsTools ? undefined : confirmPackages}
+                        aria-describedby={needsTools ? `${tabsId}-setup-tools` : undefined}
+                        disabled={packageButtonDisabled}
+                        onClick={() => (needsTools ? installPackages.mutate('setup') : setConfirmPackages(true))}
+                      />
+                    </div>
+                  </div>
+                  {user.operator && packageRestartRequired(systemPackages.data, restart) ? (
+                    <div className="desktop-update-actions desktop-host-update-actions">
+                      <span>Restart to finish installing updates</span>
+                      <button
+                        type="button"
+                        className="desktop-update-action"
+                        aria-haspopup="dialog"
+                        aria-expanded={Boolean(restartPlan)}
+                        aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
+                        disabled={
+                          !restart?.available ||
+                          restartError ||
+                          reviewRestart.isPending ||
+                          applyRestart.isPending ||
+                          restart.job?.state === 'restarting' ||
+                          packageControlsBlocked ||
+                          coreWatchIsActive(watch)
+                        }
+                        onClick={(event) => {
+                          systemActionFocus.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+                          restartReviewButton.current = event.currentTarget;
+                          reviewRestart.mutate();
+                        }}
+                      >
+                        <IconPower size={17} aria-hidden="true" />
+                        {reviewRestart.isPending ? 'Checking…' : 'Restart'}
+                      </button>
+                    </div>
                   ) : null}
-                  <ActionConfirmationChoices
-                    cancelLabel="Cancel"
-                    confirmLabel={applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
-                    pending={applyRestart.isPending || reviewRestart.isPending}
-                    disabled={!restartPlan}
-                    cancelDisabled={applyRestart.isPending}
-                    onCancel={closeRestartReview}
-                    onConfirm={() => {
-                      if (!restartPlan) return;
-                      if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
-                        applyRestart.reset();
-                        reviewRestart.mutate();
-                      } else applyRestart.mutate(restartPlan.planId);
+
+                  <Dialog
+                    open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
+                    onOpenChange={setConfirmPackages}
+                  >
+                    <AnchoredDialogContent action expand={false} anchor={packageButton}>
+                      <DialogHeader>
+                        <DialogTitle>
+                          Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
+                        </DialogTitle>
+                      </DialogHeader>
+                      <DialogDescription>
+                        Services may restart. You choose when to reboot. Package changes can’t be undone automatically.
+                      </DialogDescription>
+                      <ActionConfirmationChoices
+                        cancelLabel="Cancel"
+                        confirmLabel="Install updates"
+                        onCancel={() => setConfirmPackages(false)}
+                        onConfirm={() => {
+                          setConfirmPackages(false);
+                          if (!packageButtonDisabled) installPackages.mutate([...selectedPackages]);
+                        }}
+                      />
+                    </AnchoredDialogContent>
+                  </Dialog>
+                  <Dialog
+                    open={Boolean(packageReview)}
+                    onOpenChange={(open) => {
+                      if (!open) installPackages.reset();
                     }}
-                  />
-                </AnchoredDialogContent>
-              </Dialog>
-              {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
-              {user?.operator === true && systemPackages.isPending ? <p>Reading the host package cache…</p> : null}
-              {needsTools && !packageJob.isError ? null : externalPackages && !packageJob.isError && systemPackages.data?.available === false ? (
-                <p className="desktop-update-note">{systemPackages.data.reason || 'Manage operating system updates on the host.'}</p>
-              ) : packageStatusUnavailable ? (
-                <div className="desktop-host-package-error" role="alert">
-                  <p>
-                    {systemPackages.data?.available === false
-                      ? systemPackages.data.reason || 'This host does not have a supported package manager.'
-                      : 'System updates are unavailable. Check the server connection and try again.'}
-                  </p>
-                </div>
-              ) : null}
-              {packageJobNeedsInspection ? (
-                <p role="alert" className="desktop-update-note">
-                  A previous package installation needs attention. Review its terminal output and check the package manager on the host before
-                  updating or restarting.
-                </p>
-              ) : null}
-              {failedRefresh ? (
-                <output className="desktop-update-note">
-                  The package list check failed. Review the terminal output, then use Check for updates to retry. Installed packages were not changed
-                  by this check.
-                </output>
-              ) : null}
-              {latestPackageJob ? (
-                <div className="desktop-os-operation" data-refreshing={packageJobBusy && latestPackageJob.kind === 'refresh'}>
-                  <SystemUpdateProgress job={latestPackageJob} />
-                </div>
-              ) : null}
-            </PackagePages>
+                  >
+                    <DialogContent hideClose className="desktop-update-review-dialog">
+                      <DialogHeader>
+                        <DialogTitle>Include required packages?</DialogTitle>
+                        <DialogDescription>
+                          The system needs these additional changes for your {packageReview?.selectedCount} selected updates.
+                        </DialogDescription>
+                      </DialogHeader>
+                      <div className="modal-body">
+                        {packageReviewExpired ? <output>Review expired. Check for updates again.</output> : null}
+                        <ul className="package-extras">
+                          {packageReview?.extras.map((item) => (
+                            <li key={item.name}>
+                              {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong> · {item.candidateVersion}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <ActionConfirmationChoices
+                        cancelLabel="Cancel"
+                        confirmLabel="Include and update"
+                        onCancel={() => installPackages.reset()}
+                        disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
+                        onConfirm={() => {
+                          if (packageReview) installPackages.mutate(packageReview);
+                        }}
+                      />
+                    </DialogContent>
+                  </Dialog>
+                  {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
+                  {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
+                  {user.operator && restart?.available === false && !missingHostFeatures.length && !packageStatusUnavailable ? (
+                    <p className="desktop-update-note">{restart.reason}</p>
+                  ) : null}
+                  {restartError && !packageStatusUnavailable ? (
+                    <p role="alert">Restart status could not be checked. Reconnecting to the server.</p>
+                  ) : null}
+                  {restart?.job?.state === 'failed' ? <p role="alert">Restart didn’t start. Try again when the server reconnects.</p> : null}
+                  {reviewRestart.isError || applyRestart.isError ? (
+                    <p role="alert">Restart could not be started. Check the server status before trying again.</p>
+                  ) : null}
+                  <Dialog
+                    modal={false}
+                    open={Boolean(restartPlan)}
+                    onOpenChange={(open) => {
+                      if (!open && !applyRestart.isPending) closeRestartReview();
+                    }}
+                  >
+                    <AnchoredDialogContent
+                      action
+                      anchor={restartReviewButton}
+                      expand={false}
+                      data-action-tint="warning"
+                      closeDisabled={applyRestart.isPending}
+                    >
+                      <DialogHeader>
+                        <DialogTitle>Restart this server?</DialogTitle>
+                      </DialogHeader>
+                      <DialogDescription>Apps go offline until the server is ready</DialogDescription>
+                      {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
+                        <div className="modal-body">
+                          {restartReviewExpired ? <output>Restart details expired. Reopen this review to continue.</output> : null}
+                          {reviewRestart.isError || applyRestart.isError ? (
+                            <p role="alert">Restart could not be started. Check the server status before trying again.</p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <ActionConfirmationChoices
+                        cancelLabel="Cancel"
+                        confirmLabel={applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
+                        pending={applyRestart.isPending || reviewRestart.isPending}
+                        disabled={!restartPlan}
+                        cancelDisabled={applyRestart.isPending}
+                        onCancel={closeRestartReview}
+                        onConfirm={() => {
+                          if (!restartPlan) return;
+                          if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
+                            applyRestart.reset();
+                            reviewRestart.mutate();
+                          } else applyRestart.mutate(restartPlan.planId);
+                        }}
+                      />
+                    </AnchoredDialogContent>
+                  </Dialog>
+                  {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
+                  {user?.operator === true && systemPackages.isPending ? <p>Reading the host package cache…</p> : null}
+                  {needsTools && !packageJob.isError ? null : externalPackages && !packageJob.isError && systemPackages.data?.available === false ? (
+                    <p className="desktop-update-note">{systemPackages.data.reason || 'Manage operating system updates on the host.'}</p>
+                  ) : packageStatusUnavailable ? (
+                    <div className="desktop-host-package-error" role="alert">
+                      <p>Orbis couldn’t check system updates. Use Check for updates to try again.</p>
+                    </div>
+                  ) : null}
+                  {packageJobNeedsInspection ? (
+                    <p role="alert" className="desktop-update-note">
+                      Installation paused. Review the last update before trying again.
+                    </p>
+                  ) : null}
+                  {failedRefresh ? (
+                    <output className="desktop-update-note">
+                      Use Check for updates to refresh the package list. Your installed packages are unchanged.
+                    </output>
+                  ) : null}
+                  {latestPackageJob && latestPackageJob.kind !== 'refresh' ? (
+                    <div className="desktop-os-operation">
+                      <SystemUpdateProgress job={latestPackageJob} />
+                    </div>
+                  ) : null}
+                </>
+              )}
+            />
           </section>
           <SentinelStatus active={visible && section === 'system'} operator={user?.operator === true} updateProgress={sentinelProgress}>
             {user.operator ? (

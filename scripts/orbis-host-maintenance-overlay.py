@@ -45,6 +45,57 @@ class CoreOverlay:
         self.P = self.host.IDENTITY.PUBLICATION
         self.runtime = DRIVER.DockerRestoreRuntime(self)
 
+    def prepare_suspend(self, identifier, target):
+        # Reuse the verified dashboard rules, with no route to a privileged API.
+        source = self.runtime.inspect(target)
+        config = self.runtime.overlay_preflight(source, policy='controller-overlay.v1')
+        proxy = self.runtime.inspect(config['proxyId'])
+        service = 'orbis-sentinel-' + uuid.UUID(identifier).hex
+        network = config['network']
+        labels = {'traefik.enable': 'true', 'traefik.docker.network': network,
+                  'traefik.http.services.' + service + '.loadbalancer.server.port': '3000'}
+        for name, router in config['routers'].items():
+            prefix = 'traefik.http.routers.' + service + '-' + name + '.'
+            labels.update({prefix + 'rule': router['rule'], prefix + 'entrypoints': router['entrypoint'],
+                           prefix + 'service': service, prefix + 'priority': str(router['priority'])})
+            if router['tls']:
+                labels[prefix + 'tls'] = 'true'
+        docker = ['/usr/bin/docker', '--context', self.context]
+        code = Path(__file__).with_name('orbis-host-maintenance-responder.mjs').read_text()
+        command = [*docker, 'run', '-d', '--rm', '--pull=never', '--network', network, '--name', service,
+                   '--user=65534:65534', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only',
+                   '--pids-limit=64', '--memory=128m', '--no-healthcheck', '--log-driver=none',
+                   '-e', 'ORBIS_SENTINEL_SUSPEND=1', '--entrypoint=node']
+        for key, value in labels.items():
+            command.extend(['--label', key + '=' + value])
+        responder = subprocess.check_output([*command, source['Image'], '--input-type=module', '-e', code],
+                                             text=True, timeout=15).strip()
+        if not re.fullmatch('[a-f0-9]{64}', responder):
+            raise ValueError('Unexpected suspension responder')
+        try:
+            for _ in range(30):
+                routes = self.runtime.proxy_routers(target, proxy, network)
+                if all((route := routes.get(service + '-' + name + '@docker'))
+                       and route.get('status') == 'enabled' and route.get('service') == service
+                       and route.get('rule') == router['rule'] and route.get('priority') == router['priority']
+                       and route.get('entryPoints') == [router['entrypoint']]
+                       and isinstance(route.get('tls'), dict) == router['tls']
+                       for name, router in config['routers'].items()):
+                    probe = ("const r=await fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(2000)});"
+                             "if(r.headers.get('x-orbis-suspended')!=='1')process.exit(1)")
+                    subprocess.run([*docker, 'exec', responder, 'node', '--input-type=module', '-e', probe],
+                                   check=True, timeout=5, capture_output=True)
+                    return responder
+                time.sleep(.25)
+            raise ValueError('The suspension page did not become ready')
+        except Exception:
+            self.remove_suspend(responder)
+            raise
+
+    def remove_suspend(self, responder):
+        subprocess.run(['/usr/bin/docker', '--context', self.context, 'rm', '-f', responder],
+                       capture_output=True, timeout=15, check=False)
+
     def directory(self, identifier):
         if str(uuid.UUID(identifier)) != identifier or uuid.UUID(identifier).version != 4:
             raise ValueError('Core maintenance identity is invalid')
@@ -684,3 +735,94 @@ class CoreOverlay:
                 and self.runtime.definition(raw) == plan.get('approvedDefinition')
                 and raw['State'].get('StartedAt') == plan.get('startedAt') and raw['State'].get('Running') is False
                 and raw['HostConfig'].get('RestartPolicy') == {'Name': 'no', 'MaximumRetryCount': 0})
+
+
+def suspension_peers(docker, target):
+    """Only stop the private database and queue of this exact controller."""
+    network = 'runtipi_tipi_core_network'
+    names = ('runtipi-db', 'runtipi-queue')
+    try:
+        controller, *peers = json.loads(subprocess.check_output(
+            [*docker, 'container', 'inspect', target, *names], timeout=10, stderr=subprocess.DEVNULL))
+        root = controller['Config']['Labels']['com.docker.compose.project.working_dir']
+        if controller['Id'] != target or not os.path.isabs(root) or len(peers) != len(names):
+            return ()
+        ids = []
+        for name, peer in zip(names, peers):
+            labels = peer['Config']['Labels']
+            if (peer['Name'] != '/' + name or labels['com.docker.compose.service'] != name
+                    or labels['com.docker.compose.project'] != 'runtipi'
+                    or labels['com.docker.compose.project.working_dir'] != root
+                    or peer['State']['Status'] != 'running' or peer['HostConfig']['PortBindings']
+                    or set(peer['NetworkSettings']['Networks']) != {network}
+                    or not re.fullmatch('[a-f0-9]{64}', peer['Id'])):
+                return ()
+            ids.append(peer['Id'])
+        private, = json.loads(subprocess.check_output(
+            [*docker, 'network', 'inspect', network], timeout=10, stderr=subprocess.DEVNULL))
+        if private['Internal'] is True and set(private['Containers']) == {target, *ids}:
+            return tuple(ids)
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        pass
+    # Custom or shared services must stay available to other workloads.
+    return ()
+
+
+def resume_peers(docker, peers):
+    if not peers:
+        return
+    subprocess.run([*docker, 'start', *peers], timeout=60, check=True)
+    deadline = time.monotonic() + 90
+    for identity, probe in zip(peers, (['pg_isready', '-U', 'tipi', '-d', 'tipi'],
+                                       ['rabbitmq-diagnostics', '-q', 'check_running'])):
+        while time.monotonic() < deadline:
+            if subprocess.run([*docker, 'exec', identity, *probe], timeout=12, capture_output=True).returncode == 0:
+                break
+            time.sleep(1)
+
+
+def suspend_until_wake(context, target, responder):
+    """Keep the independent Sentinel page up until power, CLI resume or responder failure."""
+    if not all(re.fullmatch('[a-f0-9]{64}', value) for value in (target, responder)) or target == responder:
+        raise ValueError('Invalid container identity')
+    docker = ['/usr/bin/docker', '--context', context]
+    try:
+        def running(identity):
+            return subprocess.check_output([*docker, 'inspect', '--format', '{{.State.Running}}', identity],
+                                           timeout=8, text=True).strip() == 'true'
+
+        if not running(responder) or not running(target):
+            return
+        peers = suspension_peers(docker, target)
+        stopped = ()
+        try:
+            subprocess.run([*docker, 'stop', '--time', '45', target], timeout=60, check=True)
+            if peers and running(responder) and not running(target):
+                # A partial stop also needs both services restored on exit.
+                stopped = peers
+                subprocess.run([*docker, 'stop', '--time', '45', *peers], timeout=110, check=True)
+            with subprocess.Popen([*docker, 'wait', responder], stdout=subprocess.DEVNULL) as waiter:
+                try:
+                    while True:
+                        try:
+                            waiter.wait(timeout=30)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if running(target):
+                                return
+                finally:
+                    if waiter.poll() is None:
+                        waiter.terminate()
+        finally:
+            try:
+                resume_peers(docker, stopped)
+            finally:
+                if not running(target):
+                    subprocess.run([*docker, 'start', target], timeout=60, check=True)
+    finally:
+        subprocess.run([*docker, 'rm', '-f', responder], capture_output=True, timeout=15, check=False)
+
+
+if __name__ == '__main__':
+    import sys
+    suspend_until_wake(*sys.argv[1:])

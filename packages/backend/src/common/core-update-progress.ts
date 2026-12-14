@@ -29,7 +29,16 @@ const job = type({
   phase:
     "null | 'preparing' | 'downloading' | 'updating-sentinel' | 'updating-host' | 'installing' | 'restarting' | 'starting' | 'verifying' | 'recovering'",
   'download?': download,
-}).onUndeclaredKey('reject');
+  'component?': type({ completed: count, total: '1 <= number.integer <= 64' }).onUndeclaredKey('reject'),
+})
+  .onUndeclaredKey('reject')
+  .narrow(
+    (job) =>
+      !job.component ||
+      (job.state === 'running' &&
+        (job.phase === 'updating-host' || job.phase === 'updating-sentinel') &&
+        job.component.completed <= job.component.total),
+  );
 const schema = type({ version: '1', job: job.or('null') }).onUndeclaredKey('reject');
 export type CoreUpdateProgress = typeof schema.infer;
 export function parseCoreUpdateProgress(value: unknown): CoreUpdateProgress {

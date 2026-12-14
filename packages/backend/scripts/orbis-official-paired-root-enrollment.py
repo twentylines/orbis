@@ -209,6 +209,7 @@ _CACHE_READER_MODULES = {
     'core_trust_bootstrap.py': 'a3758b8f9337db8bda04cf59a1098500c9ed36addfc16877acd98383641ed08b',
 }
 _CACHE_READER_INITIALIZERS = {
+    '0.1.0-dev.58': '834cb3da397c8e0365779a4a51f33a37051c4cefa862122e19c9f37ee97cfb0d',
     '0.1.0-dev.57': '44feecc81c46c400a2b258a3c60632e7be29bbd9034db3b563c115e491ea775a',
     '0.1.0-dev.56': '8db66dfc7056ecbbf9fcf113152a3854a108589e4f182a3d9061a7845d7771a2',
     '0.1.0-dev.51': '2b2096186b1ccc64433ad9fa012261f23ec332c8ff1714e64e8b9e0e1beb13aa',

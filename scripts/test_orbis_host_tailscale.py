@@ -68,6 +68,20 @@ class Fixture:
 
 
 class TailscaleStatusTests(unittest.TestCase):
+    def test_dashboard_sign_in_uses_only_the_native_login_destination(self):
+        progress = Mock()
+        process = Mock()
+        process.poll.side_effect = [None, None, 0, 0]
+        with (patch.object(TAILSCALE.shutil, 'which', return_value='/usr/bin/tailscale'),
+              patch.object(TAILSCALE.subprocess, 'Popen') as invoke,
+              patch.object(TAILSCALE, 'local_request', side_effect=[
+                  ({'AuthURL': 'https://example.test/a/no'}, None),
+                  ({'AuthURL': 'https://login.tailscale.com/a/yes'}, None)])):
+            invoke.return_value.__enter__.return_value = process
+            TAILSCALE.dashboard_join_tailnet(progress)
+            progress.assert_called_once_with('sign-in', url='https://login.tailscale.com/a/yes')
+            self.assertEqual(invoke.call_args.args[0], ['/usr/bin/tailscale', 'up', '--timeout=2m'])
+
     def test_native_package_missing_and_daemon_unavailable_are_distinct(self):
         failure = Mock(side_effect=FileNotFoundError)
         for installed, state in ((False, "not-installed"), (True, "unavailable")):
@@ -549,6 +563,14 @@ class TailscaleDashboardOriginTests(unittest.TestCase):
                                   "e" * 64: {"Name": "runtipi-db"}, "f" * 64: {"Name": "runtipi-queue"}}}
         with patch.object(TAILSCALE, "docker_read", side_effect=lambda *_: json.dumps(network).encode()):
             self.assertEqual(TAILSCALE.private_controller_address(ROOT, "default", core), address)
+            binding = "com.docker.network.bridge.host_binding_ipv4"
+            for value in ("127.0.0.1", "0.0.0.0"):
+                network["Options"] = {binding: value}
+                self.assertEqual(TAILSCALE.private_controller_address(ROOT, "default", core), address)
+            for options in ({binding: "invalid"}, {binding:"127.0.0.1", "com.docker.network.bridge.gateway_mode_ipv4":"routed"}):
+                network["Options"] = options
+                self.assertIsNone(TAILSCALE.private_controller_address(ROOT, "default", core))
+            network["Options"] = {binding: "127.0.0.1"}
             network["Containers"]["a" * 64] = {"Name": "retained-app"}
             self.assertIsNone(TAILSCALE.private_controller_address(ROOT, "default", core))
             network["Containers"].pop("a" * 64)

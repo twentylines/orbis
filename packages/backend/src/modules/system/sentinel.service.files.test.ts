@@ -88,6 +88,36 @@ describe('SentinelService local status', () => {
     chmodSync(socketPath, 0o600);
   }
 
+  it('allows only update key status and explicit fingerprint replacement through the dashboard', async () => {
+    process.env.ORBIS_HOST_SOCKET = socketPath;
+    const fingerprint = 'a'.repeat(64);
+    const change = { action: 'change', fingerprint, previous: null };
+    await start((req, res) => {
+      expect(req.method).toBe('POST');
+      expect(req.url).toBe('/v1/sentinel/update-key');
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        expect(JSON.parse(body)).toEqual(change);
+        res.end(JSON.stringify({ fingerprint }));
+      });
+    });
+    const service = new TestService();
+    for (const input of [
+      { ...change, privateKey: 'invalid' },
+      { action: 'recover', fingerprint },
+      { ...change, previous: 'broken' },
+      { ...change, fingerprint: 'invalid' },
+      {},
+    ])
+      await expect(service.updateKey(input)).rejects.toThrow();
+    expect(calls).toBe(0);
+    await expect(service.updateKey(change)).resolves.toEqual({ fingerprint });
+    expect(calls).toBe(1);
+  });
+
   it('reads the exact endpoint, accepts null versions and coalesces cached reads', async () => {
     await start((req, res) => {
       expect(req.method).toBe('GET');

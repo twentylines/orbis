@@ -38,7 +38,7 @@ test('sends a paired-server test as a cluster command instead of a read resource
 
 test('shows a useful error when a proxy returns a non-JSON failure', async () => {
   await expect(requestDriveSelfTest(drive, async () => new Response('<html>Unavailable</html>', { status: 502 }))).rejects.toThrow(
-    'The self-test request could not be completed. Try again.',
+    'The self-test request could not be completed. Refresh drive health before trying again.',
   );
 });
 
@@ -53,4 +53,50 @@ test('preserves a device rejection reason and supplies a success fallback', asyn
     requestDriveSelfTest(drive, async () => Response.json({ accepted: false, message: 'This drive already has a test running.' }, { status: 409 })),
   ).rejects.toThrow('This drive already has a test running.');
   expect(await requestDriveSelfTest(drive, async () => Response.json({ accepted: true }))).toBe('Self-test request accepted.');
+});
+
+test('uses the browser session for local and remote drive commands without relying on cookies', async () => {
+  const original = globalThis.fetch;
+  const browser = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const authorization = `OrbisSession ${'a'.repeat(36)}.${'b'.repeat(43)}`;
+  const origin = 'https://drive-test.invalid';
+  const urls: string[] = [];
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { origin }, localStorage: { getItem: () => authorization } },
+    });
+    globalThis.fetch = Object.assign(
+      async (request: RequestInfo | URL) => {
+        if (!(request instanceof Request)) throw new Error('Missing session request');
+        expect(request.headers.get('Authorization')).toBe(authorization);
+        expect(request.redirect).toBe('error');
+        urls.push(request.url);
+        return Response.json({ accepted: true });
+      },
+      { preconnect: original.preconnect },
+    );
+    await requestDriveSelfTest(drive);
+    await requestDriveSelfTest({ ...drive, serverId: 'peer' });
+    expect(urls).toEqual([`${origin}/api/host-updates/drives/test`, `${origin}/api/cluster/servers/peer/command`]);
+  } finally {
+    globalThis.fetch = original;
+    if (browser) Object.defineProperty(globalThis, 'window', browser);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('does not display a raw transport error or repeat an unconfirmed drive command', async () => {
+  let sent = 0;
+  await expect(
+    requestDriveSelfTest(drive, async () => {
+      sent++;
+      throw new TypeError('private network diagnostic');
+    }),
+  ).rejects.toThrow('Refresh drive health');
+  expect(sent).toBe(1);
+  await expect(requestDriveSelfTest(drive, async () => Response.json({ message: 'Unauthorized' }, { status: 401 }))).rejects.toThrow('Sign in again');
+  await expect(requestDriveSelfTest(drive, async () => Response.json({ message: 'private diagnostic' }, { status: 500 }))).rejects.toThrow(
+    'Refresh drive health',
+  );
 });

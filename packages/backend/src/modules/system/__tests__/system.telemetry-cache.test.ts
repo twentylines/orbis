@@ -63,6 +63,28 @@ describe('shared telemetry sampling', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('publishes fresh samples while exactly one filesystem probe remains stuck', async () => {
+    vi.useFakeTimers();
+    const disks = vi.spyOn(si, 'fsSize').mockImplementation(() => new Promise<never>(() => {}));
+    const service = systemService({} as never, {} as never, {} as never);
+    let tick = 0;
+    Reflect.set(service, 'readHostSystem', async () => ({
+      source: 'legacy',
+      sample: { sampledAt: Date.now(), cpu: { totalPercent: tick }, memory: { availableBytes: 900 - tick } },
+    }));
+    Reflect.set(service, 'readRuntimeNetwork', async () => []);
+    for (; tick < 9; tick++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await service.getTelemetry()).toMatchObject({
+        cpu: { totalPercent: tick },
+        memory: { availableBytes: 900 - tick },
+        filesystems: [],
+        filesystemStatus: 'refreshing',
+      });
+    }
+    expect(disks).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a failed disk probe without failing otherwise valid live readings', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-15T00:00:00Z'));

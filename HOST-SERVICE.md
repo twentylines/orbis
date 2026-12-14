@@ -4,6 +4,18 @@ The host service connects Orbis to its Linux host for system readings, reviewed 
 
 Orbis and the host service are separate components. A coordinated Orbis release can update Core, the host service and Sentinel in one reviewed operation. Updates → System reports installed versions and capabilities.
 
+## Sentinel in the browser
+
+Open **Settings → About → Open Sentinel** to reach the recovery page on the dashboard address. Use the arrow keys to move between controls, Enter to review and Escape to go back. Confirming a system action requires an operator session, password and any enabled two-factor code.
+
+- **Suspend Orbis** stops the dashboard and frees memory by stopping its dedicated database and queue on standard installations. Shared services stay online. Apps, the proxy, Host and Sentinel keep running. There is no wake timer. Anyone with access to the dashboard address can use the power button to wake Orbis. Sign-in is still required.
+- **Shut down Orbis** stops Orbis and all apps it manages, including the proxy, Host and Sentinel. The server stays on. Run `orbis` in the server terminal to start them again.
+- **Reset Orbis** clears preferences and saved links and returns to setup. Choose whether to retain sign-in accounts.
+- **Uninstall dashboard** removes the dashboard container. Reinstall the dashboard to manage the server again. Installed apps, mounted data, database, proxy, Host and Sentinel remain.
+- **Restart host** and **Shut down host** affect the whole Linux machine, including services outside Orbis.
+
+These controls require the running dashboard and matching Host service. The separate offline recovery key can only recover an interrupted update. An independently activated portal remains available through **Offline portal**.
+
 ## Local command
 
 From Beta 2, installing or updating Orbis Host places `orbis` in `/usr/local/bin`. The host installer preserves any unrelated command or symbolic link at that path. A dashboard-only image update cannot install a host command. If your shell omits that directory, use `/usr/local/bin/orbis`. Run it on the server with an administrator account. The command uses sudo when necessary.
@@ -11,7 +23,7 @@ From Beta 2, installing or updating Orbis Host places `orbis` in `/usr/local/bin
 | Command | Effect |
 | --- | --- |
 | `orbis` | Start or resume the stack, check readiness and print the dashboard address |
-| `orbis suspend` | Stop just the dashboard, keeping applications and their proxy online |
+| `orbis suspend` | Pause Orbis services while keeping applications and their proxy online |
 | `orbis shutdown` | Stop the dashboard, managed apps, database, queue, proxy, Host and Sentinel |
 | `orbis restart` | Restart the dashboard |
 | `orbis status`, `orbis doctor` | Show health or check the running image against the enrolled installation |
@@ -72,9 +84,9 @@ Do not remove a maintenance record or transaction lock to force another update. 
 
 ## Sentinel recovery
 
-Check **Settings → About → Sentinel recovery**, below **Reset Orbis**. The installed Sentinel collector reports system status and update progress. For interrupted updates, **Console instructions** shows the [administrator console command](INSTALLATION.md#local-recovery-for-an-interrupted-update). The optional browser portal requires trusted HTTPS, an enrolled recovery operator and a confirmed emergency key. The About panel shows the state the host can verify and directs operators to the next step.
+Check **Settings → About → Sentinel recovery**, below **Reset Orbis**. The installed Sentinel collector reports system status and update progress. The operator can review and confirm an interrupted update directly in the browser. The independent account-based portal requires trusted HTTPS, an enrolled recovery operator and a confirmed emergency key.
 
-**Open Sentinel** opens the configured portal. To use **Pause Orbis**, sign in to Orbis as an operator over trusted HTTPS and confirm the handoff. The server and application containers continue running while the Orbis controller is paused.
+**Open Sentinel** opens the enrolled portal when reachable from this browser. Otherwise it opens the standalone recovery page at `/recovery/` with your Orbis operator session. To use **Pause Orbis**, sign in to Orbis as an operator over trusted HTTPS and confirm the handoff. The server and application containers continue running while the Orbis controller is paused.
 
 If Orbis loses the confirmation response, use **Check status** to read that handoff or open the independent portal when Orbis is unavailable. Check the existing handoff before starting another.
 

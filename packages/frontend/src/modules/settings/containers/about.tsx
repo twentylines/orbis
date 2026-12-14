@@ -1,6 +1,4 @@
-import { hostRequest } from '@/desktop/core-update-api';
-import { type CoreUpdateStatus, corePublisherSignatureRequiredFrom } from '@/desktop/core-update-state';
-import { SentinelConsole } from './sentinel-console';
+import { SentinelActivation } from './sentinel-activation';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import type { HostSensors, HostTelemetry } from '@runtipi/common/schemas';
@@ -11,7 +9,6 @@ import { InstalledVersions } from '@/components/installed-versions/installed-ver
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
-import { isTailscaleHostname } from '@/desktop/platform-access';
 import { hasHttpsConnection, secureAccessPath } from '@/desktop/secure-access';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -22,7 +19,6 @@ import {
   localRecoveryPortal,
   recoveryAccessNeedsSignIn,
   secondaryRecoveryUnsupported,
-  type SentinelEnrollmentStage,
   sentinelRecoveryAccessOptions,
   sentinelSecondaryRecoveryStatusOptions,
   sentinelStatusOptions,
@@ -32,113 +28,29 @@ import './about.css';
 const entryOptions = { staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false } as const;
 type HostSoftware = { osName: string | null; osVersion: string | null; dockerVersion: string | null };
 
-const enrollmentGuidance: Record<Exclude<SentinelEnrollmentStage, 'activated'>, string> = {
-  'not-started': 'Set up recovery on the server to enable browser sign-in.',
-  staging: 'Preparing recovery sign-in…',
-  'operator-staged': 'Create your emergency key on the server.',
-  'key-prepared': 'Save your emergency key offline, then confirm the saved file.',
-  'key-expired': 'The emergency key expired. Prepare a new key on the server.',
-  'key-acknowledged': 'Emergency key saved. Finish activation on the server.',
-  'activation-pending': 'Activating recovery…',
-};
-
-function RecoveryFallback({ portalUrl }: { portalUrl: string }) {
-  const { hostname, origin, pathname, port } = new URL(portalUrl);
-  const localhost = portalUrl === localRecoveryPortal;
-  const tailnet = hostname.split('.').length === 4 && isTailscaleHostname(hostname) && Number(port) >= 1024;
-  if (!localhost && !tailnet) return null;
-  const hostAddress = localhost ? '127.0.0.1' : '127.0.0.2';
-  return (
-    <details className="settings-recovery-guidance settings-recovery-fallback">
-      <summary>Recover from the console or over SSH</summary>
-      <p>
-        On the Orbis host,{' '}
-        {tailnet ? (
-          <>
-            temporarily map <code>{hostname}</code> to <code>{hostAddress}</code> in the hosts file, then{' '}
-          </>
-        ) : null}
-        open{' '}
-        <code>
-          {origin}
-          <wbr />
-          {pathname}
-        </code>
-        .
-      </p>
-      <p>
-        On another device, replace <code>USER@ORBIS_LAN_ADDRESS</code> with your existing SSH login and the Orbis host’s LAN address. If Orbis runs in
-        a virtual machine, use that machine’s SSH address.
-      </p>
-      <code>
-        {`ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:`}
-        <wbr />
-        {`${hostAddress}:${port} USER@ORBIS_LAN_ADDRESS`}
-      </code>
-      {tailnet ? (
-        <p>
-          Temporarily map <code>{hostname}</code> to <code>127.0.0.1</code> in the browser device’s hosts file. Remove the temporary hosts entry when
-          Tailscale access returns.
-        </p>
-      ) : (
-        <p>Trust the installation’s recovery certificate authority on the browser device before opening the portal.</p>
-      )}
-      <p>Keep the SSH command running, open the same HTTPS address in your browser and sign in with your emergency key.</p>
-    </details>
-  );
-}
-
-const secondaryRecoveryGuidance = {
-  disconnected: 'The recovery companion is disconnected. Reconnect it to Tailscale on the Orbis host.',
-  'companion-changed': 'The recovery companion identity changed. Review the approved Tailscale companion on the Orbis host.',
-  'device-key-expired': 'The recovery companion’s Tailscale device key expired. Reauthenticate the companion on the Orbis host.',
-  'relay-inactive': 'The Tailscale recovery relay is inactive. Check the recovery relay on the Orbis host.',
-  'check-recovery-setup': 'Tailscale recovery could not be verified. Check the recovery setup on the Orbis host.',
-};
-
 function SecondaryRecoveryAccess({ active }: { active: boolean }) {
   const recovery = useQuery(sentinelSecondaryRecoveryStatusOptions(active));
   if (secondaryRecoveryUnsupported(recovery.error) || recovery.isPending) return null;
   const status = recovery.isError ? undefined : recovery.data;
-  if (status?.state === 'local-only') return null;
+  if (status?.state !== 'available-on-tailnet') return null;
   return (
     <div className="settings-recovery-summary">
       <div>
         <h4>Tailscale recovery</h4>
-        <output>
-          {status?.state === 'available-on-tailnet'
-            ? 'Available to approved administrators on your tailnet.'
-            : recoveryAccessNeedsSignIn(recovery.error)
-              ? 'Sign in again to check Tailscale recovery.'
-              : secondaryRecoveryGuidance[status?.state ?? 'check-recovery-setup']}
-        </output>
+        <output>Available to approved administrators on your tailnet.</output>
       </div>
-      {status?.state === 'available-on-tailnet' ? (
-        <div className="settings-recovery-actions">
-          <Button asChild variant="outline">
-            <a href={status.url} target="_blank" rel="noopener noreferrer">
-              Open Tailscale recovery
-            </a>
-          </Button>
-        </div>
-      ) : null}
+      <div className="settings-recovery-actions">
+        <Button asChild variant="outline">
+          <a href={status.url} target="_blank" rel="noopener noreferrer">
+            Open Tailscale recovery
+          </a>
+        </Button>
+      </div>
     </div>
   );
 }
 
-function RecoveryAccess({
-  local,
-  cli,
-  active,
-  secureConnection,
-  localConnection,
-}: {
-  local: boolean;
-  cli: boolean;
-  active: boolean;
-  secureConnection: boolean;
-  localConnection: boolean;
-}) {
+function RecoveryAccess({ active, secureConnection, localConnection }: { active: boolean; secureConnection: boolean; localConnection: boolean }) {
   const heading = useId();
   const recovery = useQuery(sentinelRecoveryAccessOptions(active));
   const access = recovery.isError ? undefined : recovery.data;
@@ -147,24 +59,12 @@ function RecoveryAccess({
   const localPortal = configured?.portalUrl === localRecoveryPortal;
   const portalReady = configured?.unitState === 'active' && stage === 'activated';
   const canOpenPortal = portalReady && (!localPortal || localConnection);
-  const requiresHttps = !secureConnection && (stage === 'key-prepared' || canOpenPortal);
+  const requiresHttps = !secureConnection && canOpenPortal;
   function recoveryLabel() {
     if (recoveryAccessNeedsSignIn(recovery.error)) return 'Sign in again to check recovery access.';
-    if (recovery.isPending) return 'Checking recovery access…';
-    if (access?.state === 'storage-review') return 'Check the installation folder permissions on the server.';
-    if (access?.state === 'prepared') return 'Finish recovery setup on the server to enable browser sign-in.';
-    if (access?.state === 'missing') return local ? 'Recover an interrupted update from the server or over SSH.' : 'Browser recovery is not enabled.';
-    if (!configured || configured.unitState === 'unknown') return 'Recovery access could not be verified.';
-    if (configured.unitState === 'inactive') return 'The recovery portal is offline.';
-    if (!stage) return 'Could not verify recovery sign-in.';
-    if (cli && localPortal && ['not-started', 'operator-staged', 'key-acknowledged'].includes(stage))
-      return (
-        <>
-          During server maintenance, run <code>orbis recovery enroll</code> to finish setup.
-        </>
-      );
-    if (stage !== 'activated') return enrollmentGuidance[stage];
-    return canOpenPortal ? 'Recovery is available even when Orbis is offline.' : 'Open Sentinel on the server or connect over SSH.';
+    return canOpenPortal
+      ? 'Recovery is available even when Orbis is offline.'
+      : 'Open the recovery page in a new tab to check your server or resume an interrupted update.';
   }
 
   return (
@@ -174,30 +74,42 @@ function RecoveryAccess({
           <h3 id={heading}>Sentinel recovery</h3>
           <output>{recoveryLabel()}</output>
         </div>
-        {local || canOpenPortal ? (
-          <div className="settings-recovery-actions">
-            {configured && canOpenPortal ? (
-              <>
-                <Button asChild variant="outline">
-                  <a href={configured.portalUrl} target="_blank" rel="noopener noreferrer">
-                    Open Sentinel
-                  </a>
-                </Button>
-                {secureConnection ? <SentinelControllerHandoff key={configured.portalUrl} active={active} portalUrl={configured.portalUrl} /> : null}
-              </>
-            ) : null}
-            {local ? <SentinelConsole cli={cli} /> : null}
-          </div>
-        ) : null}
+        <div className="settings-recovery-actions">
+          {!recoveryAccessNeedsSignIn(recovery.error) && configured && canOpenPortal ? (
+            <>
+              <Button asChild variant="outline">
+                <a href={configured.portalUrl} target="_blank" rel="noopener noreferrer">
+                  Offline portal
+                </a>
+              </Button>
+              {secureConnection ? <SentinelControllerHandoff key={configured.portalUrl} active={active} portalUrl={configured.portalUrl} /> : null}
+            </>
+          ) : null}
+          {recoveryAccessNeedsSignIn(recovery.error) ? null : (
+            <Button asChild variant="outline">
+              <a href="/recovery/" target="_blank" rel="noopener noreferrer">
+                Open Sentinel
+              </a>
+            </Button>
+          )}
+        </div>
       </div>
-      {configured && portalReady ? <RecoveryFallback portalUrl={configured.portalUrl} /> : null}
       {requiresHttps ? (
         <div className="settings-recovery-guidance">
-          <p>Sign in to Orbis over HTTPS to {stage === 'key-prepared' ? 'save and confirm the emergency key' : 'pause Orbis for recovery'}.</p>
+          <p>Sign in to Orbis over HTTPS to pause Orbis for recovery.</p>
           <a href={secureAccessPath}>Set up HTTPS</a>
         </div>
       ) : null}
-      {secureConnection && stage === 'key-prepared' ? <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} /> : null}
+      {secureConnection && stage === 'key-prepared' ? (
+        <details>
+          <summary>Continue a separate portal setup</summary>
+          <p>Save your emergency key offline, then confirm the saved file.</p>
+          <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} />
+        </details>
+      ) : null}
+      {recoveryAccessNeedsSignIn(recovery.error) ? null : (
+        <SentinelActivation active={active} secure={secureConnection} portalReady={canOpenPortal} />
+      )}
       <SecondaryRecoveryAccess active={active} />
     </section>
   );
@@ -230,14 +142,6 @@ export function About({
 } = {}) {
   const visible = useWindowVisible();
   const { version, user } = useAppContext();
-  const updateStatus = useQuery({
-    queryKey: ['orbis-host-update-status'],
-    queryFn: ({ signal }) => hostRequest<CoreUpdateStatus>('status', undefined, signal),
-    enabled: visible && user?.operator === true,
-    retry: false,
-    staleTime: 30_000,
-  });
-  const operatorStatus = user?.operator && updateStatus.isSuccess ? updateStatus.data : undefined;
   const build = useQuery({ ...installedOrbisBuildOptions(), ...entryOptions, enabled: visible });
   const sentinel = useQuery({ ...sentinelStatusOptions(visible), refetchInterval: false });
   const installedSoftware = useQuery({
@@ -300,9 +204,6 @@ export function About({
           <h3 id="about-software-title">Installed software</h3>
           <InstalledVersions
             buildNumber={build.data?.internalBuild ? `Internal ${build.data.internalBuild}` : build.data?.buildNumber}
-            commit={build.data?.commit}
-            imageDigest={build.data?.imageDigest}
-            signatureRequiredFrom={corePublisherSignatureRequiredFrom(operatorStatus)}
             orbis={build.isPending ? loading : build.data?.version}
             runtipi={build.data?.runtipiCompatibility || version.current}
             host={hostSoftware}
@@ -349,13 +250,7 @@ export function About({
       {user?.operator === true ? (
         <>
           <SystemResetPanel />
-          <RecoveryAccess
-            local={Boolean(operatorStatus?.available && operatorStatus.capabilities?.includes('sentinel-console.v1'))}
-            cli={Boolean(operatorStatus?.capabilities?.includes('sentinel-cli.v1'))}
-            active={visible}
-            secureConnection={secureConnection}
-            localConnection={localConnection}
-          />
+          <RecoveryAccess active={visible} secureConnection={secureConnection} localConnection={localConnection} />
         </>
       ) : null}
     </div>

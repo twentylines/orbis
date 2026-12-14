@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, verify, timingSafeEqual } from 'node:crypto';
 
 const socketPath = '/run/orbis/host.sock';
 const upgradeProgressPath = '/run/orbis/upgrade-progress';
@@ -121,7 +121,7 @@ export function validateCoreUpdateProgress(value) {
   if (job === null) return value;
   if (
     !object(job) ||
-    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download'].includes(key)) ||
+    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component'].includes(key)) ||
     typeof job.id !== 'string' ||
     !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(job.id) ||
     typeof job.targetTag !== 'string' ||
@@ -129,6 +129,20 @@ export function validateCoreUpdateProgress(value) {
     !/^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(job.targetTag) ||
     !progressStates.has(job.state) ||
     !progressPhases.has(job.phase)
+  )
+    throw new Error('Unavailable');
+  const work = job.component;
+  if (
+    work !== undefined &&
+    (job.state !== 'running' ||
+      !['updating-sentinel', 'updating-host'].includes(job.phase) ||
+      !object(work) ||
+      Object.keys(work).sort().join() !== 'completed,total' ||
+      !count(work.completed) ||
+      !count(work.total) ||
+      work.total < 1 ||
+      work.total > 64 ||
+      work.completed > work.total)
   )
     throw new Error('Unavailable');
   const item = job.download;
@@ -186,7 +200,12 @@ export async function readRootCoreProgress(options = {}) {
   const read = (version) =>
     new Promise((resolve, reject) => {
       const request = http.get(
-        { socketPath: socket, path: options.sentinel ? '/v2/sentinel/core-progress' : `/v${version}/core-operation/progress`, signal },
+        {
+          socketPath: socket,
+          headers: { 'X-Orbis-Progress': 'components' },
+          path: options.sentinel ? '/v2/sentinel/core-progress' : `/v${version}/core-operation/progress`,
+          signal,
+        },
         (response) => {
           const status = response.statusCode;
           if (status !== 200 && !(version === 2 && (status === 404 || (status === 400 && options.legacyObserver)))) {
@@ -294,6 +313,7 @@ export function assetName(raw, accept = '') {
   const pathname = decodeURIComponent(new URL(raw, 'http://localhost').pathname);
   if (pathname.includes('\\') || pathname.includes('\0') || pathname.split('/').some((part) => part === '..' || part === '.'))
     throw new Error('Invalid asset');
+  if (pathname === '/recovery/') return 'recovery/index.html';
   const relative = pathname.replace(/^\/+/, '');
   return !relative || (!path.extname(relative) && accept.includes('text/html')) ? 'index.html' : relative;
 }
@@ -388,28 +408,96 @@ function watchCoreUpdate() {
   const transfer = progress.parentElement;
   const sentinel = document.querySelector('#sentinel');
   const steps = document.querySelector('#steps');
-  const recovery = document.querySelector('#console');
+  const recovery = document.querySelector('#recovery');
   const dialog = document.querySelector('#local-recovery');
-  recovery?.addEventListener('click', () => dialog.showModal());
+  const keyInput = document.querySelector('#key');
+  const confirm = document.querySelector('#confirm');
+  const notice = document.querySelector('#notice');
+  let authorization;
+  let attempt = 0;
+  function resetRecovery() {
+    attempt++;
+    authorization = null;
+    confirm.hidden = true;
+    keyInput.hidden = false;
+    keyInput.value = '';
+    show(notice, 'Choose the Sentinel key saved in Settings to recover this update.');
+  }
+  recovery?.addEventListener('click', () => {
+    resetRecovery();
+    dialog.showModal();
+  });
   document.querySelector('#dismiss')?.addEventListener('click', () => dialog.close());
-  const copy = document.querySelector('#copy');
-  copy?.addEventListener('click', async () => {
-    const command = document.querySelector('#command');
+  dialog?.addEventListener('close', resetRecovery);
+  keyInput?.addEventListener('change', async () => {
+    const file = keyInput.files[0];
+    if (!file) return;
     try {
-      await navigator.clipboard.writeText(command.textContent);
-      show(copy, 'Copied');
+      if (location.protocol !== 'https:' || file.size > 2048) throw new Error();
+      const key = JSON.parse(await file.text());
+      if (key.format !== 'orbis-update-key-v1' || key.origin !== location.origin || typeof key.publicKey !== 'string') throw new Error();
+      const privateKey = await crypto.subtle.importKey(
+        'pkcs8',
+        Uint8Array.from(atob(key.privateKey), (c) => c.charCodeAt(0)),
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['sign'],
+      );
+      if (!dialog.open || keyInput.files[0] !== file) return;
+      authorization = { privateKey, publicKey: key.publicKey };
+      keyInput.value = '';
+      keyInput.hidden = true;
+      show(notice, 'Orbis may restart or return to the previous version. Your apps will stay installed.');
+      confirm.hidden = false;
+      confirm.focus();
     } catch {
-      window.getSelection()?.selectAllChildren(command);
-      show(copy, 'Select and copy');
+      resetRecovery();
+      show(notice, 'Choose the Sentinel key saved for this address.');
+    }
+  });
+  confirm?.addEventListener('click', async () => {
+    if (!authorization || lastProgress?.job?.state !== 'interrupted') return;
+    const pending = ++attempt;
+    const { privateKey, publicKey } = authorization;
+    authorization = null;
+    confirm.hidden = true;
+    show(notice, 'Starting recovery…');
+    async function send(body) {
+      const response = await fetch('/_orbis/sentinel-recovery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error();
+      return response.json();
+    }
+    try {
+      const { nonce } = await send({});
+      if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) throw new Error();
+      const message = ['orbis-update-key-v1', location.origin, jobId, targetTag, nonce].join('\n');
+      const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, new TextEncoder().encode(message));
+      if (attempt !== pending || !dialog.open || lastProgress?.job?.state !== 'interrupted') return;
+      if (!(await send({ nonce, publicKey, signature: btoa(String.fromCharCode(...new Uint8Array(sig))) })).accepted) throw new Error();
+      if (attempt !== pending) return;
+      show(notice, 'Recovery started. Orbis will reopen automatically.');
+    } catch {
+      if (attempt !== pending) return;
+      resetRecovery();
+      show(notice, 'Check the update status. If it is still interrupted, choose your current key and try again.');
     }
   });
   let sentinelAvailable = false;
+  const downgrading = document.title === 'Downgrading Orbis';
   const phaseLabels = {
-    preparing: 'Preparing update',
+    preparing: downgrading ? 'Preparing downgrade' : 'Preparing update',
     downloading: 'Downloading files',
     'updating-sentinel': 'Updating Sentinel',
     'updating-host': 'Updating Orbis Host',
-    installing: 'Installing update',
+    installing: downgrading ? 'Downgrading Orbis' : 'Installing update',
     restarting: 'Restarting Orbis',
     starting: 'Starting Orbis',
     verifying: 'Checking whether Orbis is ready',
@@ -456,7 +544,7 @@ function watchCoreUpdate() {
     const timer = deadline ? setTimeout(() => deadline.abort(), 2500) : undefined;
     try {
       const response = await fetch(url, {
-        ...(probePage ? { method: 'HEAD', headers: { Accept: 'text/html' } } : {}),
+        ...(probePage ? { method: 'HEAD', headers: { Accept: 'text/html' } } : { headers: { 'X-Orbis-Progress': 'components' } }),
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
@@ -493,7 +581,15 @@ function watchCoreUpdate() {
     if (job) {
       const forward = ['queued', 'running'].includes(job.state) && job.phase !== 'recovering';
       const rank = job.state === 'queued' ? 0 : phaseNames.indexOf(job.phase);
-      if (forward && rank < lastPhase) job = lastProgress.job;
+      const previous = lastProgress?.job.component;
+      if (
+        forward &&
+        (rank < lastPhase ||
+          (rank === lastPhase &&
+            previous &&
+            (!job.component || job.component.total !== previous.total || job.component.completed < previous.completed)))
+      )
+        job = lastProgress.job;
       else lastPhase = forward ? rank : job.state === 'complete' ? phaseNames.indexOf('verifying') : -1;
     }
     let message = '';
@@ -512,9 +608,16 @@ function watchCoreUpdate() {
         (job.phase === 'downloading' || (job.phase === 'installing' && job.download?.phase === 'extracting')) &&
         job.download;
       if (download?.schema === 'orbis.download-progress.v1') {
-        if (download.alreadyCached) message = 'Update files are already available locally.';
-        else if (download.phase === 'extracting') {
+        if (download.alreadyCached) {
+          statusText = phaseLabels.preparing;
+          message = 'Update files are already available locally.';
+        } else if (download.phase === 'extracting') {
           statusText = 'Extracting update files';
+          if (download.layersTotal > 0) {
+            progress.max = download.layersTotal;
+            progress.value = download.layersComplete;
+            measured = true;
+          }
           message =
             download.layersTotal > 0
               ? `${download.layersComplete} of ${download.layersTotal} layers ready`
@@ -533,6 +636,11 @@ function watchCoreUpdate() {
           }
         }
       }
+      if (job.component && job.state === 'running' && ['updating-sentinel', 'updating-host'].includes(job.phase)) {
+        progress.max = job.component.total;
+        progress.value = job.component.completed;
+        measured = true;
+      }
       const step =
         job.state === 'complete'
           ? 5
@@ -540,7 +648,6 @@ function watchCoreUpdate() {
             ? 0
             : ({ 'updating-sentinel': 1, 'updating-host': 2, installing: 3, restarting: 4, starting: 4, verifying: 5 }[job.phase] ?? 0);
       if (steps) {
-        if (steps.firstElementChild) show(steps.firstElementChild, job.state === 'queued' || job.phase === 'preparing' ? 'Prepare' : 'Download');
         steps.hidden = ['failed', 'interrupted', 'recovering'].includes(job.state) || job.phase === 'recovering';
         for (const [index, item] of Array.from(steps.children).entries()) {
           item.dataset.state = index < step ? 'done' : index === step ? 'current' : 'next';
@@ -570,7 +677,12 @@ function watchCoreUpdate() {
     if (!job) unavailableSince ??= Date.now();
     const offerRecovery = lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000);
     sentinel.hidden = !offerRecovery || !sentinelAvailable;
-    if (recovery) recovery.hidden = !offerRecovery || sentinelAvailable;
+    if (recovery) {
+      recovery.hidden = sentinelAvailable || job?.state !== 'interrupted' || location.protocol !== 'https:';
+      if (dialog.open && job && job.state !== 'interrupted') dialog.close();
+      if (!sentinelAvailable && job?.state === 'interrupted' && location.protocol !== 'https:')
+        show(detail, 'Open your secure Orbis address to recover this update.');
+    }
     return job?.state === 'complete' || job?.state === 'failed';
   }
 
@@ -632,6 +744,7 @@ const updateStyle = `
     margin: 0;
     display: grid;
     place-items: center;
+    container-type: inline-size;
     grid-template-rows: minmax(1.5rem, 1fr) auto minmax(1.5rem, 1fr) auto;
     grid-template-columns: minmax(0, 1fr);
     padding: clamp(1rem, 5vw, 2rem);
@@ -736,23 +849,57 @@ const updateStyle = `
   }
   .mark { inline-size: clamp(4rem, 12vmin, 6rem); color: var(--light); }
   h1 { margin: 0; font-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem); font-weight: 600; letter-spacing: -.025em; line-height: 1.2; }
+#steps {
+  display: grid;
+  grid-row: 4;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1.1rem 0.75rem;
+  width: min(100%, 42rem);
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  color: #aeb7c9;
+  font: 0.875rem/1.5 system-ui, sans-serif;
+  list-style: none;
+}
+#steps {
+  position: relative;
+  isolation: isolate;
+}
+#steps::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -2rem 0 -1.5rem;
+  background: linear-gradient(transparent, rgb(0 0 0 / 80%) 2rem, rgb(0 0 0 / 80%) calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(90deg, transparent, black 6%, black 94%, transparent);
+  pointer-events: none;
+}
+#steps li {
+  border-top: 2px solid #62728a73;
+  padding-block-start: 0.75rem;
+}
+#steps [data-state=done] {
+  border-color: var(--tint);
+}
+#steps [data-state=current] {
+  color: #f4f7ff;
+  font-weight: 650;
+  border-color: color-mix(in srgb, var(--tint) 35%, white);
+}
+@container (max-width: 36rem) {
   #steps {
-    display: flex; justify-content: space-between; width: min(100%, 36rem); grid-row: 4; text-align: center; margin: 0; padding: 0;
-    gap: .45rem; list-style: none; font-size: .8125rem; color: #aeb7c9;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  #steps li { flex: 1 1 0; padding-block-start: .65rem; border-top: 2px solid #62728a73; transition: border-color .4s; }
-  #steps [data-state=done] { border-color: var(--tint); }
-  #steps [data-state=current] { border-color: var(--light); color: #f4f7ff; font-weight: 600; }
-  @media (max-width: 34rem) {
-    #steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: .85rem; }
+}
+@container (max-width: 18rem) {
+  #steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @media (max-width: 19rem) {
-    #steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
+}
   :root[data-still] .orbit-sky::before, :root[data-still] .orbit-sky::after, :root[data-still] .orbit-limb, :root[data-still] .orbit-limb::before { animation: none; }
   @media (prefers-reduced-motion: reduce) {
     .orbit-limb, .orbit-limb::before, .orbit-sky::before, .orbit-sky::after { animation: none; }
-    #steps li { transition: none; }
   }
   .readout {
     display: grid;
@@ -785,18 +932,29 @@ const updateStyle = `
   .transfer[data-measured="false"]::after {
     content: "";
     position: absolute;
-    inset: 0 auto 0 0;
+    inset: 0 auto 0 29%;
     inline-size: 42%;
-    background:
-      radial-gradient(ellipse at 64% 50%, #ecfff2 1%, transparent 8%),
-      radial-gradient(ellipse 48% 24% at 64% 50%, color-mix(in srgb, var(--tint) 50%, transparent), transparent 85%),
-      radial-gradient(ellipse 60% 10% at 59% 50%, var(--light), transparent 90%);
-    animation: update-scan 2500ms linear infinite;
-    pointer-events: none;
+    color: var(--light);
+    background: radial-gradient(ellipse 7% 10% at center, white, transparent),
+    radial-gradient(ellipse 48% 8% at center, currentColor, transparent),
+    radial-gradient(ellipse 34% 23% at center, color-mix(in srgb,currentColor 52%,transparent), transparent),
+    radial-gradient(ellipse 48% 48% at center, color-mix(in srgb,var(--tint) 28%,transparent),transparent);
+    animation: update-scan 2100ms linear infinite;
+    pointer-events:none;
   }
   @keyframes update-scan {
-    from { transform: translateX(-102%); }
-    to { transform: translateX(244%); }
+    0% {
+      transform: translateX(-119.0476%) scale(0, 1);
+    }
+    21% {
+      transform: translateX(-69.0476%) scale(1);
+    }
+    79% {
+      transform: translateX(69.0476%) scale(1);
+    }
+    100% {
+      transform: translateX(119.0476%) scale(0, 1);
+    }
   }
   progress {
     appearance: none;
@@ -827,8 +985,8 @@ const updateStyle = `
   }
   button:hover, #sentinel:hover { background: #b4c8f026; }
   :is(button, a):focus-visible { outline: 2px solid #d2e7ff; outline-offset: 4px; }
-  :is(#sentinel, #console, #copy) { color: #101929; background: var(--light); border-color: transparent; }
-  :is(#sentinel, #console, #copy):hover { background: #edf4ff; }
+  :is(#sentinel, #recovery, #confirm) { color: #101929; background: var(--light); border-color: transparent; }
+  :is(#sentinel, #recovery, #confirm):hover { background: #edf4ff; }
   dialog {
     width: min(26rem, calc(100% - 2rem)); box-sizing: border-box; padding: clamp(1rem, 5vw, 1.6rem);
     background: color-mix(in srgb, var(--tint) 14%, #090b0f); border: 1px solid #ffffff21; color: #f0f5ff; border-radius: 1.25rem;
@@ -836,10 +994,11 @@ const updateStyle = `
   }
   dialog::backdrop { background: #040812b8; backdrop-filter: blur(10px); }
   dialog h2 { font-size: 1.25rem; margin: 0 0 .65rem; }
-  dialog p { color: #c6d2e4; }
-  dialog code { display: block; margin-block: 1rem; padding: 1rem; background: #0006; text-align: start; border-radius: .75rem; user-select: all; overflow-wrap: anywhere; }
+  dialog p { color: #c6d2e4; margin-block: 1rem 1.5rem; text-wrap: balance; }
+  dialog input { max-width: 100%; margin-bottom: 1.2rem; font: inherit; }
+  dialog input::file-selector-button { border: none; border-radius: .75rem; padding: .7rem; cursor: pointer; }
   dialog footer { display: flex; flex-wrap: wrap; gap: .65rem; }
-  dialog button { flex: 1 1 8rem; padding-inline: .5rem; }
+  dialog button { flex: 1 1 10rem; padding-inline: .75rem; text-wrap: balance; }
   @media (forced-colors: active) {
     .sky { display: none; }
     progress, .transfer[data-measured="false"] progress { appearance: auto; opacity: 1; }
@@ -853,7 +1012,7 @@ const updatePolicy = `default-src 'none'; img-src 'self'; script-src ${cspHash(u
 
 function updateDocument(request, response, binding, state) {
   const heading = state === 'downgrading' ? 'Downgrading Orbis' : 'Updating Orbis';
-  const version = binding.targetTag.slice(1).replace(/-(beta|rc)\.(\d+)$/, ' $1 $2');
+  const version = /^v(\d+\.\d+\.\d+)/.exec(binding.targetTag)?.[1];
   const body = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${heading}</title><style>${updateStyle}</style></head><body>
@@ -873,16 +1032,16 @@ function updateDocument(request, response, binding, state) {
   <div class="transfer" data-active="true" data-measured="false"><progress aria-label="Checking update progress"></progress></div>
 </div>
 <a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a>
-<button id="console" type="button" aria-haspopup="dialog" hidden>Open recovery</button>
+<button id="recovery" type="button" aria-haspopup="dialog" hidden>Open Sentinel</button>
 <dialog id="local-recovery" aria-labelledby="recovery-title">
-  <h2 id="recovery-title">Recover Orbis</h2>
-  <p>Run this command on the server or over SSH. Review the interrupted update before confirming recovery.</p>
-  <code id="command">sudo /usr/bin/python3 -I -B /opt/orbis/host-service/orbis-host-service.py --sentinel</code>
-  <footer><button type="button" id="dismiss">Close</button><button type="button" id="copy">Copy command</button></footer>
+  <h2 id="recovery-title">Sentinel recovery</h2>
+  <p id="notice" role="status"></p>
+  <input type="file" id="key" aria-label="Saved Sentinel key">
+  <footer><button type="button" id="dismiss">Cancel</button><button type="button" id="confirm" hidden>Confirm recovery</button></footer>
 </dialog>
 <noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>
 </main>
-<ol id="steps" aria-label="Update stages" hidden><li>Download</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
+<ol id="steps" aria-label="Update stages"><li>Prepare</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
 <script>${updateScript}</script></body></html>`;
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
@@ -944,10 +1103,93 @@ export function proxyToOrbis(request, response, options = {}) {
   request.pipe(upstream);
 }
 
+// A recovery key authorizes only the interrupted update pinned to this responder.
+// The Host compares the active fingerprint again under the revocation lock.
+async function recoverBoundUpdate(payload) {
+  const before = await coreProgressSocketIdentity(socketPath);
+  const body = JSON.stringify(payload);
+  const accepted = await new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        socketPath,
+        path: '/v1/sentinel/update-key',
+        method: 'POST',
+        agent: false,
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode === 202);
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+  return accepted && (await coreProgressSocketIdentity(socketPath)) === before;
+}
+
+function recoveryRequests(binding, recover) {
+  const challenges = new Map();
+  return async (request, response) => {
+    const deny = () => json(response, 403, { accepted: false });
+    const origin = request.headers.origin;
+    if (
+      !binding ||
+      request.method !== 'POST' ||
+      request.headers['content-type'] !== 'application/json' ||
+      !origin ||
+      origin !== `https://${request.headers.host}` ||
+      request.headers['transfer-encoding'] ||
+      !/^[1-9][0-9]{0,2}$/.test(request.headers['content-length'] ?? '')
+    )
+      return deny();
+    request.setTimeout(5000, () => request.destroy());
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    if (body === '{}') {
+      const nonce = randomBytes(32).toString('hex');
+      if (challenges.size >= 64) challenges.delete(challenges.keys().next().value);
+      challenges.set(nonce, Date.now() + 60000);
+      return json(response, 200, { nonce });
+    }
+    try {
+      const payload = JSON.parse(body);
+      const { nonce, publicKey, signature } = payload;
+      if (
+        Object.keys(payload).sort().join() !== 'nonce,publicKey,signature' ||
+        !(challenges.get(nonce) > Date.now()) ||
+        typeof publicKey !== 'string' ||
+        typeof signature !== 'string'
+      )
+        return deny();
+      const spki = Buffer.from(publicKey, 'base64');
+      const sig = Buffer.from(signature, 'base64');
+      if (spki.length !== 91 || sig.length !== 64 || spki.toString('base64') !== publicKey || sig.toString('base64') !== signature) return deny();
+      const key = createPublicKey({ key: spki, type: 'spki', format: 'der' });
+      const message = ['orbis-update-key-v1', origin, binding.id, binding.targetTag, nonce].join('\n');
+      if (
+        key.asymmetricKeyType !== 'ec' ||
+        key.asymmetricKeyDetails.namedCurve !== 'prime256v1' ||
+        !verify('sha256', Buffer.from(message), { key, dsaEncoding: 'ieee-p1363' }, sig)
+      )
+        return deny();
+      challenges.delete(nonce);
+      const fingerprint = createHash('sha256').update(spki).digest('hex');
+      if (await recover({ action: 'recover', fingerprint, jobId: binding.id, targetTag: binding.targetTag }))
+        return json(response, 202, { accepted: true });
+    } catch {
+      // No details about the key, Host or operation leave this process.
+    }
+    return deny();
+  };
+}
+
 export function createMaintenanceServer(options = {}) {
   const read = options.readState ?? maintenanceState;
   const directory = options.assets ?? assets;
   const binding = progressBinding(options.coreProgressBinding);
+  const recoveryRequest = recoveryRequests(binding, options.recoverBoundUpdate ?? recoverBoundUpdate);
   const privateProbe = binding && /^[a-f0-9]{64}$/.test(options.privateProbe ?? '') ? Buffer.from(options.privateProbe) : null;
   const hostProgress = options.readProgress ?? readRootCoreProgress;
   const sentinelProgress = options.readSentinelProgress ?? (options.readProgress ? null : readRootCoreProgress);
@@ -967,6 +1209,7 @@ export function createMaintenanceServer(options = {}) {
     try {
       const url = new URL(request.url, 'http://localhost');
       const pathname = url.pathname;
+      if (request.url === '/_orbis/sentinel-recovery') return await recoveryRequest(request, response);
       if (pathname === '/_orbis/private-update-readiness') {
         const supplied = request.headers['x-orbis-private-update-probe'];
         const authorized =
@@ -1011,6 +1254,9 @@ export function createMaintenanceServer(options = {}) {
           const progress = binding
             ? await readBoundCoreProgress(binding, hostProgress, workerProgress, sentinelProgress, response)
             : validateCoreUpdateProgress(await hostProgress());
+          if (progress.job?.component && request.headers['x-orbis-progress'] !== 'components') {
+            return json(response, 200, { ...progress, job: { ...progress.job, component: undefined } });
+          }
           return json(response, 200, progress);
         } catch {
           return json(response, 503, { code: 'CORE_UPDATE_PROGRESS_UNAVAILABLE' });
@@ -1109,5 +1355,71 @@ if (process.env.ORBIS_MAINTENANCE_RESPONDER === '1') {
   server.requestTimeout = 0;
   server.headersTimeout = 5000;
   server.maxHeadersCount = 64;
+  server.listen(3000, '0.0.0.0');
+}
+
+// The suspension responder has no mounts, controller session, Host socket or
+// Docker access. Its only signal to the Sentinel wake service is its own exit.
+export function createSuspensionServer(wake) {
+  const key = randomBytes(32).toString('hex');
+  let starting = false;
+  return http.createServer({ headersTimeout: 5000, requestTimeout: 8000 }, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Orbis-Suspended', '1');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.method === 'POST' && req.url === '/_orbis/wake') {
+      if (starting || req.headers['x-orbis-wake'] !== key || !['same-origin', undefined].includes(req.headers['sec-fetch-site'])) {
+        res.writeHead(403).end();
+        return;
+      }
+      starting = true;
+      res.once('finish', wake);
+      res.writeHead(202).end();
+      return;
+    }
+    if (!['GET', 'HEAD'].includes(req.method) || req.url.startsWith('/api/')) {
+      res.writeHead(503).end();
+      return;
+    }
+    const nonce = randomBytes(18).toString('base64');
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+    );
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbis is suspended</title><style nonce="${nonce}">
+body{margin:0;display:grid;place-items:center;min-height:100svh;background:#000;color:#f5f5f7;text-align:center;font:500 1.125rem/1.45 system-ui,sans-serif}
+main{padding:2rem 1rem}button{display:grid;place-items:center;width:6rem;height:6rem;margin:auto;border:1px solid #ffffff38;border-radius:50%;color:inherit;background:#ffffff0d;cursor:pointer}
+button:hover{background:#ffffff19}button:focus-visible{outline:2px solid;outline-offset:6px}h1{font:inherit;margin:1.6rem 0 0}
+button:disabled{background:transparent;border-color:#333;border-top-color:currentColor;cursor:wait;animation:spin 1s linear infinite}
+button:disabled svg{visibility:hidden}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){button:disabled{animation:none}}
+</style><main><button type="button" aria-label="Start Orbis"><svg viewBox="0 0 24 24" width="44" height="44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M12 2v9M6.4 5.3a9 9 0 1 0 11.2 0"/></svg></button><h1 role="status">Orbis is suspended</h1></main>
+<script nonce="${nonce}">
+const button=document.querySelector('button'),title=document.querySelector('h1');
+async function check(){
+  try {
+    const res=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(4000)});
+    if(res.ok && (await res.json()).status==='ok'){location.replace('/');return}
+  } catch {}
+  setTimeout(check,button.disabled?1000:15000);
+}
+button.onclick=async()=>{
+  button.disabled=true;title.textContent='Starting Orbis';
+  try {
+    const res=await fetch('/_orbis/wake',{method:'POST',headers:{'X-Orbis-Wake':'${key}'},signal:AbortSignal.timeout(6000)});
+    if(res.status===403){location.reload();return}
+    if(res.status!==202)throw Error();
+  } catch {button.disabled=false;title.textContent='Press power to try again'}
+  check();
+};
+setTimeout(check,15000);
+</script></html>`);
+  });
+}
+
+if (process.env.ORBIS_SENTINEL_SUSPEND === '1') {
+  const server = createSuspensionServer(() => setTimeout(() => process.exit(0), 300));
   server.listen(3000, '0.0.0.0');
 }

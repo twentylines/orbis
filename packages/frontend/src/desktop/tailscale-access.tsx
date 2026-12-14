@@ -1,3 +1,4 @@
+import { TailscaleSetup } from './tailscale-setup';
 import { IconBrowser, IconExclamationMark, IconLoader2, IconSettings } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/Button';
@@ -136,7 +137,7 @@ export function TailscaleAccessControl() {
   );
 }
 
-export function TailscaleAccessSettings() {
+export function TailscaleAccessSettings({ operator = false }: { operator?: boolean } = {}) {
   const { access, mode, status, waitingForStatus, privateDashboardOpen, choices } = useAccessChoices();
   const node = access.status?.nativeNode;
   const hybrid = tailscaleHybridCapability(node?.version);
@@ -223,6 +224,7 @@ export function TailscaleAccessSettings() {
         <Button type="button" onClick={access.refresh} disabled={access.checking} aria-busy={access.checking || undefined}>
           {access.checking ? 'Refreshing…' : 'Refresh status'}
         </Button>
+        {operator && !privateDashboard && !waitingForStatus ? <TailscaleSetup /> : null}
       </div>
     </section>
   );

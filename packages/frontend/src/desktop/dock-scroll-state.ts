@@ -1,3 +1,17 @@
+// Only the document and the panes that own page navigation move the menu bar.
+export const pageScrollSelector = [
+  '#desktop-content',
+  '.desktop-window-content',
+  '.store-catalogue-pane',
+  '.store-preview-content',
+  '.monitor-section-panels',
+  '.monitor-section-navigation',
+  '.monitor-sections',
+  '.settings-category-panel',
+  '.settings-sidebar',
+  '.task-centre-scroll',
+].join(', ');
+
 export const dockModes = [
   { value: 'scroll', label: 'Compact on scroll' },
   { value: 'expanded', label: 'Always expanded' },

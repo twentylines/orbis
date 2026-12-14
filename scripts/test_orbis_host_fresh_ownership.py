@@ -25,7 +25,7 @@ class FreshPermitTests(unittest.TestCase):
     as acceptance; Docker/owner/review-validator inputs remain explicit fixtures.
     """
     def setUp(self):
-        self.f = legacy_tests.LegacyOwnershipTests('test_helper_is_required_by_both_producers_and_present_in_host_copy')
+        self.f = legacy_tests.LegacyOwnershipTests()
         self.addCleanup(self.f.doCleanups); self.f.setUp()
         for name, value in (('L', legacy_tests.L), ('OWNER', os.geteuid())):
             patch = mock.patch.object(M, name, value); patch.start(); self.addCleanup(patch.stop)

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
+  pageScrollSelector,
   dockCollapseForMonitorChart,
   dockScrollMinExtent,
   dockScrollNearEnd,
@@ -96,6 +97,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     const scrollSurface = (element: Element) =>
       element === scrolling ||
       (element instanceof HTMLElement &&
+        element.matches(pageScrollSelector) &&
         !element.closest('[hidden], [inert]') &&
         !element.closest('[data-dock-scroll-ignore]') &&
         /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY));
@@ -157,7 +159,15 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       // A terminal or embedded surface cannot contribute to dock scroll state.
       if (element.closest('[data-dock-scroll-ignore]')) return;
       register(element);
-      for (const child of element.querySelectorAll('*')) register(child);
+      for (const child of element.querySelectorAll(pageScrollSelector)) register(child);
+    };
+    const insideBox = (target: Element) => {
+      if (target.closest('[data-dock-scroll-ignore]')) return true;
+      for (let node: Element | null = target; node && node !== scrolling && node !== content; node = node.parentElement) {
+        if (node.matches(pageScrollSelector)) break;
+        if (node.scrollHeight > node.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)) return true;
+      }
+      return false;
     };
     const splitPaneFor = (target: EventTarget | null) => {
       if (!(target instanceof Element)) return null;
@@ -242,7 +252,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     for (const element of states.keys()) sizes.observe(element);
     const noteWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || !(event.target instanceof Element)) return;
-      if (event.target.closest('[data-dock-scroll-ignore]')) {
+      if (insideBox(event.target)) {
         wheel = undefined;
         return;
       }
@@ -333,7 +343,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     const focusScrollSurface = (event: Event) => {
       focusedSource = null;
       if (!(event.target instanceof Element) || !content.contains(event.target)) return;
-      if (event.target.closest('[data-dock-scroll-ignore]')) return;
+      if (insideBox(event.target)) return;
       if (selectPane(event.target) || selectedPane) return;
       for (let node: Element | null = event.target; node; node = node.parentElement) {
         if ((node !== scrolling && !content.contains(node)) || !scrollable(node)) continue;
@@ -355,7 +365,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     // Chart alignment is programmatic. Subsequent pointer/keyboard gestures
     // can establish a new scroll baseline on this same destination.
     const manualScroll = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('[data-dock-scroll-ignore]')) return;
+      if (event.target instanceof Element && insideBox(event.target)) return;
       clearWheel();
       if (event instanceof PointerEvent && event.target instanceof Node && content.contains(event.target)) {
         focusedSource = null;
@@ -369,7 +379,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     };
     const activatePane = (event: MouseEvent) => {
       // Keyboard and assistive-technology clicks can arrive without a pointerdown.
-      if (event.detail === 0) selectPane(event.target);
+      if (event.detail === 0 && event.target instanceof Element && !insideBox(event.target)) selectPane(event.target);
     };
     // Pane creation gets a baseline without changing visibility. In particular,
     // Store's selected app can mount/resize beside an already scrolled catalogue.

@@ -287,43 +287,50 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned :is(.orbis-interstellar
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  color: color-mix(in srgb, var(--desktop-preset-tint, #98a6b8) 18%, #abb7c8);
-  transition: opacity 220ms ease-in;
+  background:
+    radial-gradient(ellipse 60% 27% at 38% 44%, #a1b5d222, transparent), radial-gradient(ellipse 45% 50% at 64% 61%, #998bb215, transparent);
+  animation: reset-darken 9s ease-in-out both;
 }
 .reset-haze::before,
 .reset-haze::after {
   content: "";
   position: absolute;
-  inset: -12% 0 40% -28%;
+  inset: -25%;
   background:
-    radial-gradient(ellipse 57% 13% at 40% 48%, currentColor, transparent 95%),
-    radial-gradient(ellipse 62% 42% at 37% 61%, currentColor, transparent 100%);
-  mask-image: radial-gradient(ellipse closest-side, black 46%, transparent);
-  opacity: 0.16;
-  transform: rotate(-21deg);
+    radial-gradient(ellipse 32% 4% at 54% 34%, #ebf4ff24, transparent), radial-gradient(ellipse 40% 9% at 46% 37%, #a3adca26, transparent),
+    radial-gradient(ellipse 34% 18% at 50% 38%, #8799b221, transparent);
+  transform: rotate(-18deg);
 }
 .reset-haze::after {
-  inset: 45% -42% -12% -4%;
-  opacity: 0.09;
-  transform: rotate(-32deg);
+  transform: rotate(162deg);
+  opacity: 0.65;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::before,
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::after {
-    animation: reset-dissolve 8s ease-in-out infinite alternate;
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::before {
+    animation: reset-dissolve 9s ease-out both;
   }
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::after {
-    animation-delay: -6s;
-    animation-direction: alternate-reverse;
-    animation-duration: 11s;
+    animation: reset-dissolve 8s ease-out both;
+    --drift: 12%;
   }
 }
 @keyframes reset-dissolve {
   to {
-    opacity: 0.025;
-    translate: 7% -14%;
-    scale: 1.18;
+    translate: var(--drift, -12%) 0;
+    scale: 1.28;
+    opacity: 0;
   }
+}
+@keyframes reset-darken {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+html[data-orbis-reset-phase="handoff"] .reset-haze {
+  display: none;
 }
 html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy,
 .orbis-startup-redesigned[data-text-only][data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy {

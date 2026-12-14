@@ -1,6 +1,7 @@
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { defaultDesktopPreferences, useDesktopPreferences, type WidgetId, type WorkspacePreferences } from '@/desktop/preferences';
+import { containerHealthView } from '@/desktop/container-health';
 import { useContainerTelemetry } from '@/desktop/containers';
 import { DockerHealth } from '@/components/docker-health/docker-health';
 import { useAppLauncher } from '@/desktop/app-launcher';
@@ -132,7 +133,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const { workspace } = preferences;
   const statusVisible = !workspace.hidden.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
-  const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health');
+  const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health', true, containerHealthView);
   const tasks = useTasks();
 
   const { installed, visibleInstalled, running, attentionApps } = useMemo(() => {

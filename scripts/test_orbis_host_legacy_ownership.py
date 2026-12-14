@@ -324,9 +324,10 @@ class LegacyOwnershipTests(unittest.TestCase):
             path.write_bytes(b''); path.chmod(0o600)
             with self.assertRaises(ValueError): L.review(self.host, self.root, self.reader, self.manifest)
 
-    def test_helper_is_required_by_both_producers_and_present_in_host_copy(self):
+    def test_legacy_review_remains_in_the_installer_only(self):
         self.assertIn('scripts/orbis-host-legacy-ownership.py', BUILD.REQUIRED)
-        self.assertIn('orbis-host-legacy-ownership.py', SETUP.SCRIPTS)
+        self.assertNotIn('orbis-host-legacy-ownership.py', SETUP.SCRIPTS)
+        self.assertIn('orbis-install-prerequisites.py', SETUP.SCRIPTS)
 
     def cli(self, replacement):
         manifest = self.folder / 'manifest.json'; manifest.write_text(json.dumps(self.manifest))

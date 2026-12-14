@@ -783,6 +783,7 @@ def http(method, path, *, body=None, cookie=None, expect=(200,), timeout=8, maxi
               '/api/system-reset': 'dashboard-reset', '/api/system/operation-status?client=1': 'operation-status',
               '/api/host-updates/channel': 'update-channel', '/api/system/orbis-release-channels': 'update-channels',
               '/api/host-updates/plan': 'update-plan', '/api/host-updates/apply': 'update-apply',
+              '/api/host-updates/download': 'update-download',
               '/api/host-updates/channel/stable/plan': 'update-plan',
               '/api/host-updates/channel/stable/apply': 'update-apply',
               '/api/marketplace/pull': 'catalogue-refresh', '/api/marketplace/create': 'catalogue-create'}

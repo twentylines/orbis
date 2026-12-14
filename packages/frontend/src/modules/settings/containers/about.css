@@ -70,19 +70,6 @@
 .settings-recovery-guidance > output {
   color: var(--desktop-ink);
 }
-.settings-recovery-guidance code {
-  overflow-wrap: anywhere;
-}
-.settings-recovery-fallback summary {
-  width: fit-content;
-  max-width: 100%;
-  cursor: pointer;
-  color: var(--desktop-ink);
-}
-.settings-recovery-fallback > :not(summary) {
-  display: block;
-  margin-block-start: 0.5rem;
-}
 .settings-recovery-key-handoff {
   min-width: 0;
 }
@@ -185,5 +172,42 @@
   .settings-about .installed-versions > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+  }
+}
+
+.sentinel-activation {
+  margin-block-start: 0.5rem;
+}
+.sentinel-activation > div:first-child {
+  flex: 1 1 24rem;
+  max-inline-size: 64ch;
+}
+
+.sentinel-activation .settings-recovery-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  max-inline-size: 100%;
+}
+.sentinel-activation .settings-recovery-actions .btn {
+  min-block-size: max(44px, 2.875rem);
+  padding: 0.625rem 1.25rem;
+  line-height: 1.25;
+  font-weight: 600;
+  text-wrap: balance;
+}
+.sentinel-activation .btn > span {
+  text-box: trim-both cap alphabetic;
+  padding-block-end: 0.08em;
+}
+@container (max-width: 32rem) {
+  .sentinel-activation .settings-recovery-actions {
+    inline-size: 100%;
+  }
+}
+@container (max-width: 16rem) {
+  .sentinel-activation .settings-recovery-actions {
+    grid-auto-flow: row;
   }
 }

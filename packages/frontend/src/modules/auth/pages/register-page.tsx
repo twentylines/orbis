@@ -1,4 +1,4 @@
-import { userContext } from '@/api-client';
+import { routeSession } from '@/lib/route-session';
 import { registerMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useStartupSession } from '@/components/startup/startup-boundary';
 import { useUserContext } from '@/context/user-context';
@@ -11,8 +11,8 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, redirect } from 'react-router';
 import { RegisterForm } from '../components/register-form';
 
-export async function clientLoader() {
-  const user = await userContext();
+export async function clientLoader({ request }: { request: Request }) {
+  const user = await routeSession(request);
 
   if (user.data?.isConfigured) {
     return redirect('/login');

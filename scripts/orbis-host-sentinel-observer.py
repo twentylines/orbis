@@ -292,7 +292,7 @@ def validate_progress(value):
     job = value['job']
     if job is None:
         return {'version': 1, 'job': None}
-    if type(job) is not dict or not {'id', 'state', 'targetTag', 'phase'} <= set(job) or set(job) - {'id', 'state', 'targetTag', 'phase', 'download'}:
+    if type(job) is not dict or not {'id', 'state', 'targetTag', 'phase'} <= set(job) or set(job) - {'id', 'state', 'targetTag', 'phase', 'download', 'component'}:
         invalid()
     if (type(job['id']) is not str or not _UUID.fullmatch(job['id']) or
         type(job['targetTag']) is not str or len(job['targetTag']) > 100 or not _TAG.fullmatch(job['targetTag']) or
@@ -301,6 +301,14 @@ def validate_progress(value):
                              'installing', 'restarting', 'starting', 'verifying', 'recovering')):
         invalid()
     result = {key: job[key] for key in ('id', 'state', 'targetTag', 'phase')}
+    if 'component' in job:
+        work = job['component']
+        if (job['state'] != 'running' or job['phase'] not in ('updating-host', 'updating-sentinel')
+                or type(work) is not dict or set(work) != {'completed', 'total'}
+                or not count(work['completed']) or not count(work['total'])
+                or not 0 < work['total'] <= 64 or work['completed'] > work['total']):
+            invalid()
+        result['component'] = dict(work)
     if 'download' in job:
         d = job['download']
         keys = {'schema', 'phase', 'currentBytes', 'totalBytes', 'totalKnown', 'alreadyCached', 'layersComplete', 'layersTotal', 'updatedAt'}
@@ -320,7 +328,15 @@ def validate_progress(value):
     return {'version': 1, 'job': result}
 
 
+def phase_progress(value):
+    job = value['job']
+    if not job or 'component' not in job:
+        return value
+    return {**value, 'job': {key: item for key, item in job.items() if key != 'component'}}
+
+
 def legacy_progress(value):
+    value = phase_progress(value)
     job = value['job']
     if job is None:
         return value
@@ -446,6 +462,7 @@ class ObserverServer:
             if parts[1] not in (b'/v1/capability', _CORE_PROGRESS_V1, _CORE_PROGRESS_V2) and not any((
                     capture, capture_capability, component, component_capability, handoff, sentinel)):
                 raise ValueError('Unavailable')
+            component_counts = False
             seen_length = False
             for line in lines[1:]:
                 if b':' not in line:
@@ -454,6 +471,8 @@ class ObserverServer:
                 if not re.fullmatch(rb'[!#$%&\'*+.^_`|~0-9A-Za-z-]+', key) or any(c < 32 and c != 9 or c == 127 for c in val):
                     raise ValueError('Unavailable')
                 key = key.lower()
+                if key == b'x-orbis-progress' and val.strip() == b'components':
+                    component_counts = True
                 if key == b'transfer-encoding':
                     raise ValueError('Unavailable')
                 if key == b'content-length':
@@ -468,9 +487,12 @@ class ObserverServer:
             elif sentinel:
                 # A delayed collector must never move the page back a phase or certify completion.
                 extended_progress = True
-                payload = validate_progress(self.sentinel_provider())
-                if (not payload['job'] or payload['job']['state'] not in ('queued', 'running', 'recovering')
-                        or payload != self.provider()):
+                sample = validate_progress(self.sentinel_provider())
+                payload = validate_progress(self.provider())
+                # A phase-only collector can confirm the exact worker observation
+                # without the optional counts. Only the current worker supplies them.
+                if (not sample['job'] or sample['job']['state'] not in ('queued', 'running', 'recovering')
+                        or sample not in (payload, phase_progress(payload))):
                     raise ValueError('Unavailable')
             elif capture_capability:
                 payload = CAPTURE_CAPABILITY
@@ -487,6 +509,8 @@ class ObserverServer:
                 payload = validate_progress(self.provider())
                 if not extended_progress:
                     payload = legacy_progress(payload)
+            if extended_progress and not component_counts:
+                payload = phase_progress(payload)
             if self._identity(self.path) != self.identity:
                 raise ValueError('Unavailable')
             body = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode('utf-8')

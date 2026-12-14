@@ -1536,11 +1536,23 @@ def private_controller_address(root, context, core):
     network = json.loads(docker_read(root, context, ["network", "inspect", "--format", "{{json .}}", member[0]]))
     labels = settings_map(network, "Labels")
     audited_root = labels.get("orbis.managed") == "true" and labels.get("io.orbis.root.sha256") == hashlib.sha256(os.fsencode(root)).hexdigest()
+    # Docker may record the default bind address even on an internal bridge.
+    # It applies to published ports only. This route uses the verified private
+    # controller IP, never a published port or this address.
+    options = settings_map(network, "Options")
+    binding = "com.docker.network.bridge.host_binding_ipv4"
+    if options:
+        if set(options) != {binding} or not isinstance(options[binding], str):
+            return None
+        try:
+            ipaddress.IPv4Address(options[binding])
+        except ValueError:
+            return None
     stock_compose = (labels.get("com.docker.compose.project") == "runtipi"
                      and labels.get("com.docker.compose.network") == "tipi_core_network")
     if (network.get("Id") != member[0] or network.get("Name") != CORE_BRIDGE
             or network.get("Scope") != "local" or network.get("Driver") != "bridge"
-            or network.get("Internal") is not True or network.get("Ingress") is not False or network.get("Options")
+            or network.get("Internal") is not True or network.get("Ingress") is not False
             or not (audited_root or stock_compose)):
         return None
     endpoints = settings_map(network, "Containers")
@@ -4819,6 +4831,33 @@ def tailscale_guided_setup(root, context, *, requested=False, ask=None, enroll_a
             result["pendingTcpServices"] = tcp
         return result
     return {**dashboard, **consent}
+
+
+def dashboard_join_tailnet(progress):
+    """Only the operator setup response can carry the short-lived sign-in URL."""
+    client = shutil.which("tailscale", path=NATIVE_PATH)
+    if not client:
+        raise ValueError("Tailscale is not available")
+    with subprocess.Popen([client, "up", "--timeout=2m"], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          env={"PATH": NATIVE_PATH}) as process:
+        deadline = time.monotonic() + 125
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    data, _ = local_request("/status?peers=false")
+                    url = data.get("AuthURL") if isinstance(data, dict) else None
+                    if isinstance(url, str) and re.fullmatch(r"https://login\.tailscale\.com/a/[a-zA-Z0-9_-]{1,256}", url):
+                        progress("sign-in", url=url)
+                except (ValueError, OSError, http.client.HTTPException):
+                    pass
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                process.kill()
 
 
 def join_tailnet():

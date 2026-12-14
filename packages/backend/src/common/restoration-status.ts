@@ -123,7 +123,13 @@ export function createRestorationMiddleware(
       if (request.method !== 'GET') return response.status(405).json({ code: 'CORE_UPDATE_PROGRESS_UNAVAILABLE' });
       try {
         const progress = await readProgress();
-        if (progress) return response.json(parseCoreUpdateProgress(progress));
+        if (progress) {
+          const parsed = parseCoreUpdateProgress(progress);
+          if (parsed.job?.component && request.headers['x-orbis-progress'] !== 'components') {
+            return response.json({ ...parsed, job: { ...parsed.job, component: undefined } });
+          }
+          return response.json(parsed);
+        }
       } catch {
         /* Unavailable authority must never look idle. */
       }

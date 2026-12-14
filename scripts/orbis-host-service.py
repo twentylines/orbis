@@ -462,12 +462,42 @@ def installed_manifest(root: Path, context: str) -> dict[str, str]:
     return current
 
 
+def prioritize_boot(root, context):
+    """Boost only this installation's Docker scopes during systemd startup."""
+    def systemctl(*arguments):
+        return subprocess.run(['/usr/bin/systemctl', *arguments], timeout=3, capture_output=True, text=True)
+
+    try:
+        if systemctl('is-system-running').stdout.strip() != 'starting' or not DISCOVERY.local_docker(root, context):
+            return
+        members = HOST._core_service_members(root, context)
+        if HOST._ambiguous_core_compose(members):
+            return
+        for name in ('runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'):
+            if not members[name]:
+                continue
+            row = members[name][0]
+            labels = row['Config']['Labels']
+            if (labels.get('com.docker.compose.project.working_dir') != str(root)
+                    or not HOST.CONTAINER_ID.fullmatch(row['Id']) or row['State']['Status'] != 'running'
+                    or row['HostConfig'].get('CpuShares') or row['HostConfig'].get('BlkioWeight')):
+                continue
+            # Startup weights stop applying when boot finishes. Never change
+            # container config, restart stopped services or write persistent units.
+            systemctl('set-property', '--runtime', 'docker-' + row['Id'] + '.scope',
+                      'StartupCPUWeight=500', 'StartupIOWeight=500')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        # The Host socket must also start on non-systemd Docker installations.
+        return
+
+
 class HostService:
     def __init__(self, root: Path, context: str, snapshots: Path, state_dir: Path, *, recover_interrupted_job: bool = True,
                  credentials_only: bool = False):
         if type(recover_interrupted_job) is not bool or type(credentials_only) is not bool:
             raise ValueError("host recovery mode must be explicit")
         self.credentials_only = credentials_only
+        self.sentinel_access_lock = threading.Lock()
         self.HOST = HOST
         self.retained_restore_manager = None
         self.retained_restore_manager_type = None
@@ -491,6 +521,8 @@ class HostService:
         self.prepared_capture = None
         self.lock = threading.Lock()
         self._download = None
+        self.tailnet_setup = {"phase": "idle"}
+        self.tailnet_setup_lock = threading.Lock()
         self.tailscale_probes = None if credentials_only else DISCOVERY.TailscaleAppProbes()
         self.tailscale_tcp = None if credentials_only else DISCOVERY.NativeAppTCPRelay(
             udp=DISCOVERY.NativeAppUDPRelay(self.root, context, self.state_dir))
@@ -1748,20 +1780,94 @@ class HostService:
         if not state["available"]:
             raise ValueError(state["reason"])
 
-    def restart_plan(self) -> dict:
+    def recovery_controller_id(self) -> str:
+        if not DISCOVERY.local_docker(self.root, self.context):
+            raise ValueError("The dashboard must be on this host.")
+        members = HOST._core_service_members(self.root, self.context)
+        if not HOST._ambiguous_core_compose(members) and len(members["runtipi"]) == 1:
+            row = members["runtipi"][0]
+            if (row["Config"]["Labels"].get("com.docker.compose.project.working_dir") == str(self.root)
+                    and HOST.CONTAINER_ID.fullmatch(row["Id"]) and row.get("State", {}).get("Status") == "running"):
+                return row["Id"]
+        raise ValueError("Could not identify this Orbis dashboard.")
+
+    def recovery_control(self, action: str) -> tuple[dict, Callable[[], None]]:
+        if action in ("restart", "shutdown"):
+            plan = self.restart_plan(action)
+            return self.restart_apply(plan["planId"], action)
+        if action not in ("suspend", "stop-orbis", "uninstall"):
+            raise ValueError("Choose one recovery action.")
+        with self.lock, HOST.host_lock(self.root), package_locks():
+            self.require_restart_ready()
+            target = self.recovery_controller_id()
+            identifier = str(uuid.uuid4())
+            if action == "stop-orbis":
+                # The existing CLI records the running apps and units for a later
+                # bare "orbis" invocation. It must outlive this Host process.
+                command = Path("/usr/local/bin/orbis")
+                if not command.is_file() or command.is_symlink() or command.stat().st_uid or command.stat().st_mode & 0o022:
+                    raise ValueError("Orbis could not verify the shutdown command.")
+                subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-stop-" + identifier, "--collect",
+                                "--on-active=2s", "--timer-property=AccuracySec=1s", str(command), "shutdown"],
+                               capture_output=True, timeout=6, check=True)
+                return {"jobId": identifier, "state": "accepted"}, lambda: None
+            responder = None
+            if action == "suspend":
+                if not sentinel_component_status()["available"]:
+                    raise ValueError("Sentinel must be available before suspending.")
+                responder = self.core_overlays().prepare_suspend(identifier, target)
+            self.busy = True
+
+        def run():
+            # Allow the dashboard to relay acceptance to the browser.
+            time.sleep(1)
+            with self.lock:
+                self.busy = False
+                try:
+                    with HOST.host_lock(self.root), package_locks():
+                        self.require_restart_ready()
+                        if self.recovery_controller_id() != target:
+                            raise ValueError("The dashboard changed.")
+                        self.busy = True
+                        docker = ["/usr/bin/docker", "--context", self.context]
+                        if responder:
+                            # A separate service waits on just this responder. It can
+                            # wake just this controller, even if Host is restarted.
+                            subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-sentinel-wake-" + identifier,
+                                            "--collect", "--property=Type=exec", "--property=After=docker.service",
+                                            "/usr/bin/python3", "-I", "-B", str(Path(__file__).with_name("orbis-host-maintenance-overlay.py")),
+                                            self.context, target, responder], capture_output=True, timeout=8, check=True)
+                        else:
+                            subprocess.run([*docker, "stop", "--time", "45", target], capture_output=True, timeout=60, check=True)
+                        if action == "uninstall":
+                            # Only the dashboard. Keep app containers, mounts, database,
+                            # proxy, Host and Sentinel for independent recovery.
+                            subprocess.run([*docker, "rm", target], capture_output=True, timeout=15, check=True)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    if responder:
+                        self.core_overlays().remove_suspend(responder)
+                    print("Dashboard maintenance did not complete.", file=sys.stderr)
+                finally:
+                    self.busy = False
+
+        return {"jobId": identifier, "state": "accepted"}, lambda: threading.Thread(target=run, daemon=True).start()
+
+    def restart_plan(self, action="restart") -> dict:
+        if action not in ("restart", "shutdown"):
+            raise ValueError("Invalid power action.")
         with self.lock, HOST.host_lock(self.root), package_locks():
             self.require_restart_ready()
             identifier = str(uuid.uuid4())
             created = time.time()
             record = {
-                "schema": "orbis.restart-plan.v1", "id": identifier,
+                "schema": "orbis.restart-plan.v1", "id": identifier, "action": action,
                 "root": str(self.root), "dockerContext": self.context,
                 "bootId": boot_id(), "createdAt": created,
             }
             write_private(self.state_dir / f"restart-plan-{identifier}.json", record)
             return {"planId": identifier, "expiresAt": created + RESTART_PLAN_TTL_SECONDS, "rebootRequired": PACKAGES.reboot_required()}
 
-    def restart_apply(self, plan_id: str) -> tuple[dict, Callable[[], None]]:
+    def restart_apply(self, plan_id: str, action="restart") -> tuple[dict, Callable[[], None]]:
         try:
             uuid.UUID(plan_id)
         except (TypeError, ValueError) as error:
@@ -1772,6 +1878,7 @@ class HostService:
             plan = read_private(file)
             if (
                 not plan or plan.get("schema") != "orbis.restart-plan.v1" or plan.get("id") != plan_id
+                or action not in ("restart", "shutdown") or plan.get("action", "restart") != action
                 or plan.get("root") != str(self.root) or plan.get("dockerContext") != self.context
                 or plan.get("bootId") != boot_id() or "consumedAt" in plan
                 or not plan_is_current(plan.get("createdAt"), RESTART_PLAN_TTL_SECONDS)
@@ -1784,6 +1891,8 @@ class HostService:
                 "dockerContext": self.context, "bootId": plan["bootId"], "state": "restarting",
                 "createdAt": time.time(), "message": "The server is restarting. Orbis will reconnect when it returns.",
             }
+            if action == "shutdown":
+                job["message"] = "The server is shutting down."
             write_private(self.restart_job_file, job)
 
         def run() -> None:
@@ -1800,7 +1909,7 @@ class HostService:
                     core_job = read_private(self.job_file)
                     if core_job and core_job.get("state") in {"running", "recovering", "interrupted"}:
                         raise ValueError("an Orbis core update is in progress")
-                    result = subprocess.run(["/usr/bin/systemctl", "reboot", "--no-block"], capture_output=True, text=True, timeout=10, check=False)
+                    result = subprocess.run(["/usr/bin/systemctl", "poweroff" if action == "shutdown" else "reboot", "--no-block"], capture_output=True, text=True, timeout=10, check=False)
                     if result.returncode:
                         raise RuntimeError("systemd rejected the restart")
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -2007,6 +2116,68 @@ class HostService:
                     "state": "queued", "createdAt": time.time(), "message": "Installing smartmontools.",
                 })
             return self.launch_package_worker(plan_id)
+
+    def start_tailnet_setup(self):
+        with self.tailnet_setup_lock:
+            if self.tailnet_setup['phase'] in ('starting', 'installing', 'sign-in', 'connecting'):
+                return self.tailnet_setup
+            self.tailnet_setup = {'phase': 'starting'}
+            worker = threading.Thread(target=self._setup_tailnet, name='orbis-private-access', daemon=True)
+            try:
+                worker.start()
+            except RuntimeError:
+                self.tailnet_setup = {'phase': 'retry'}
+            return self.tailnet_setup
+
+    def _setup_tailnet(self):
+        def progress(phase, **fields):
+            with self.tailnet_setup_lock:
+                self.tailnet_setup = {'phase': phase, **fields}
+
+        try:
+            with self.lock:
+                self.require_package_ready()
+                self.require_core_overlay_clear(read_private(self.job_file))
+                if not DISCOVERY.local_docker(self.root, self.context):
+                    raise ValueError('Private access requires a local Docker host')
+                current = DISCOVERY.tailscale_status(self.root, self.context)
+                if current['state'] == 'not-installed':
+                    progress('installing')
+                    installer = load_script('orbis-install-prerequisites.py', 'orbis_private_access_package')
+                    installer.install_tailscale(self.context)
+                elif current['state'] == 'unavailable' and current.get('nativeInstalled'):
+                    subprocess.run(['/usr/bin/systemctl', 'start', 'tailscaled.service'], check=True,
+                                   timeout=45, capture_output=True)
+            # Never hold the Host transaction lock while waiting for a human.
+            progress('connecting')
+            current = DISCOVERY.tailscale_status(self.root, self.context)
+            if current['state'] in ('needs-login', 'disconnected', 'key-expired'):
+                DISCOVERY.dashboard_join_tailnet(progress)
+            progress('connecting')
+            with self.lock:
+                self.require_package_ready()
+                self.require_core_overlay_clear(read_private(self.job_file))
+                result = DISCOVERY.tailscale_guided_setup(
+                    self.root, self.context, requested=True,
+                    enroll_apps=lambda *_: self.tailscale_enrollment.reconcile(requested=True))
+            # Gateway publication, DNS and certificate provisioning can settle
+            # independently. Finish the approved setup without another click.
+            identity = DISCOVERY.native_node_identity(DISCOVERY.local_request) if not result.get('dashboardUrl') else None
+            for delay in (2, 5, 10, 20, 30):
+                if result.get('dashboardUrl') or result.get('dashboard') == 'conflict' or not identity:
+                    break
+                time.sleep(delay)
+                with self.lock:
+                    self.require_package_ready()
+                    self.require_core_overlay_clear(read_private(self.job_file))
+                    if DISCOVERY.native_node_identity(DISCOVERY.local_request) != identity:
+                        break
+                    result = DISCOVERY.tailscale_guided_setup(
+                        self.root, self.context, requested=True,
+                        enroll_apps=lambda *_: self.tailscale_enrollment.reconcile(requested=True))
+            progress('ready' if result.get('dashboardUrl') else 'retry')
+        except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException):
+            progress('retry')
 
     def package_setup(self) -> dict:
         with self.lock:
@@ -2448,6 +2619,8 @@ class HostService:
                 phase = public["phase"] or phase
                 if "download" in public:
                     download = {"download": public["download"]}
+                if "component" in public:
+                    download["component"] = public["component"]
         return {
             "available": True,
             "serviceRole": "administration", "credentialProtocol": 1,
@@ -2765,6 +2938,43 @@ class HostService:
             self.busy = False
         self.core_operation_maintenance()
         DISCOVERY.refresh_existing_tailnet(self.root, self.context)
+
+    def sentinel_update_access(self, body):
+        """One revocable key per installation. Only the job-bound responder verifies signatures."""
+        request = DISCOVERY.unique_json(body)
+        if self.credentials_only or type(request) is not dict:
+            raise ValueError('Invalid recovery request')
+        path = self.state_dir / 'sentinel-update-key.json'
+        info = self.root.stat()
+        installation = [str(self.root), self.context, info.st_dev, info.st_ino]
+
+        def fingerprint(value):
+            return type(value) is str and re.fullmatch('[0-9a-f]{64}', value)
+
+        with self.sentinel_access_lock:
+            stored = read_private(path)
+            current = None
+            if stored is not None and stored.get('installation') == installation:
+                current = stored.get('fingerprint')
+                if current is not None and not fingerprint(current):
+                    raise ValueError('Invalid recovery key')
+            if request == {'action': 'status'}:
+                return {'fingerprint': current}, None
+            if set(request) == {'action', 'previous', 'fingerprint'} and request['action'] == 'change':
+                new = request['fingerprint']
+                if request['previous'] != current or (new is not None and not fingerprint(new)):
+                    raise ValueError('Recovery key has changed')
+                write_private(path, {'installation': installation, 'fingerprint': new})
+                return {'fingerprint': new}, None
+            if (set(request) != {'action', 'fingerprint', 'jobId', 'targetTag'} or request['action'] != 'recover'
+                    or not current or not fingerprint(request['fingerprint'])
+                    or not secrets.compare_digest(current, request['fingerprint'])):
+                raise ValueError('Recovery key is not active')
+            job = self.core_operation_progress()['job']
+            if (not job or job['state'] != 'interrupted' or job['id'] != request['jobId']
+                    or job['targetTag'] != request['targetTag']):
+                raise ValueError('Interrupted update has changed')
+            return self.recover(job['id'])
 
     def recover(self, job_id: str) -> tuple[dict, Callable[[], None]]:
         if self.status_observation == job_id:
@@ -3534,6 +3744,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.startswith('/v1/credentials'):
             self.credential_route('GET')
             return
+        if self.path == '/v1/tailscale/setup':
+            self.send_json(200, self.server.service.tailnet_setup)
+            return
         if self.path in ('/v1/tailscale/status', '/v1/tailscale/routes', '/v1/tailscale/auth-routes'):
             if not _accept_observation(self, 'Tailscale status'):
                 return
@@ -3656,6 +3869,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 progress = self.server.service.core_operation_progress()
                 if self.path == "/v1/core-operation/progress":
                     progress = component_runner().progress_protocol().legacy_progress(progress)
+                elif self.headers.get("X-Orbis-Progress") != "components":
+                    progress = component_runner().progress_protocol().phase_progress(progress)
                 self.send_json(200, progress)
             except (OSError, ValueError, RuntimeError, TypeError, KeyError):
                 self.send_json(503, {"error": "Core progress is unavailable"})
@@ -3878,7 +4093,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
                 self.send_json(409, {'error': 'The app storage binding could not be verified.'})
             return
-        if self.path in _BROWSER_KEY_ROUTES:
+        if self.path in _BROWSER_KEY_ROUTES or self.path == '/v1/sentinel/update-key':
             self.close_connection = True
             try:
                 if not trusted_capture_peer(self.connection):
@@ -3894,6 +4109,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.rfile.read(int(lengths[0]))
                 if len(body) != int(lengths[0]):
                     raise ValueError('Recovery handoff body is incomplete.')
+                if self.path == '/v1/sentinel/update-key':
+                    result, launch = self.server.service.sentinel_update_access(body)
+                    try:
+                        self.send_json(202 if launch else 200, result)
+                    finally:
+                        if launch:
+                            launch()
+                    return
                 self.send_json(200, sentinel_browser_key(self.path, body))
             except (OSError, ValueError, RuntimeError):
                 self.send_json(409, {'error': 'Recovery handoff could not be completed.'})
@@ -4592,12 +4815,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 self.send_json(409, {"error": str(error) if isinstance(error, ValueError) else "Could not prepare the smartmontools installation."})
             return
-        if self.path not in {"/v1/channel", "/v1/plan", "/v1/download", "/v1/apply", "/v1/recover", "/v1/packages/plan", "/v1/packages/apply", "/v1/packages/refresh", "/v1/packages/setup", "/v1/restart/plan", "/v1/restart/apply", "/v1/drives/test"}:
+        if self.path == "/v1/recovery/control":
+            if not trusted_capture_peer(self.connection):
+                self.send_json(403, {"error": "A trusted Orbis host connection is required."})
+                return
+            try:
+                data = self.body(1024)
+                if set(data) != {"action"} or not isinstance(data["action"], str):
+                    raise ValueError("Choose one recovery action.")
+                result, launch = self.server.service.recovery_control(data["action"])
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                self.send_json(409, {"error": "This server is not ready for maintenance."})
+                return
+            try:
+                self.send_json(202, result)
+            finally:
+                launch()
+            return
+        if self.path not in {"/v1/channel", "/v1/plan", "/v1/download", "/v1/apply", "/v1/recover", "/v1/packages/plan", "/v1/packages/apply", "/v1/packages/refresh", "/v1/packages/setup", "/v1/restart/plan", "/v1/restart/apply", "/v1/drives/test", "/v1/tailscale/setup"}:
             self.send_json(404, {"error": "not found"})
             return
         try:
             data = self.body()
-            if self.path == "/v1/drives/test":
+            if self.path == "/v1/tailscale/setup":
+                if data:
+                    raise ValueError("Private access setup takes no options.")
+                self.send_json(202, self.server.service.start_tailnet_setup())
+            elif self.path == "/v1/drives/test":
                 if set(data) != {"id", "kind"}:
                     raise ValueError("Choose one drive and self-test.")
                 self.server.service.require_restart_clear()
@@ -4714,6 +4958,8 @@ def serve(socket_path: Path, service: HostService) -> None:
     try:
         os.chmod(socket_path, 0o600)
         if not service.credentials_only:
+            threading.Thread(target=prioritize_boot, args=(service.root, service.context),
+                             name='orbis-boot-priority', daemon=True).start()
             service.resume_pending_retained_restore()
             socket_recovery = load_script("orbis-host-docker-socket-recovery.py", "orbis_docker_socket_recovery")
             docker_runtime = load_script("orbis-host-retained-restore-runtime.py", "orbis_socket_recovery_proc")

@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { afterEach, test } from 'node:test';
 import http from 'node:http';
 import { runInNewContext } from 'node:vm';
-import { createMaintenanceServer, proxyToOrbis } from './orbis-host-maintenance-responder.mjs';
+import { createSuspensionServer, createMaintenanceServer, proxyToOrbis } from './orbis-host-maintenance-responder.mjs';
 
 const servers = [];
 afterEach(async () => {
@@ -129,12 +129,17 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     assert(policy.includes(`${directive}-src 'sha256-${createHash('sha256').update(source).digest('base64')}'`));
   }
   assert.match(html, /Checking update progress/);
-  assert.match(html, /<h1>Orbis 0\.9\.2 beta 19<\/h1>/);
+  assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
   assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.doesNotMatch(html, /Live from Sentinel|<summary|<select/);
-  assert.match(html, /id="console"[^>]*>Open recovery<\/button>/);
+  assert.match(html, /id="recovery"[^>]*>Open Sentinel<\/button>/);
   assert.doesNotMatch(html, /interstellar-v1/);
   assert.match(html, /class="orbit-limb"/);
+  assert.ok(
+    html.includes(
+      '<ol id="steps" aria-label="Update stages"><li>Prepare</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>',
+    ),
+  );
   assert.match(html, /<\/main>\s*<ol id="steps"/);
   assert.match(html, /id="sentinel"[^>]*>Open Sentinel<\/a>/);
   assert.match(html, /class="transfer" data-active="true" data-measured="false"/);
@@ -295,9 +300,9 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance();
   assert.equal(elements['#status'].textContent, 'Extracting update files');
   assert.equal(elements['#detail'].textContent, '1 of 2 layers ready');
-  assert.equal(transfer.dataset.measured, 'false');
+  assert.equal(elements.progress.value, 1);
   assert.equal(elements.progress.hidden, false);
-  assert.equal(progressAttributes.has('value'), false);
+  assert.equal(elements.progress.max, 2);
   assert.equal(elements['#sentinel'].hidden, true);
   job.download = { ...job.download, phase: 'complete' };
   await advance();
@@ -317,12 +322,20 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(elements['#steps'].children[1].dataset.state, 'current');
   assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
   assert.equal(elements.progress.hidden, false);
+  job.component = { completed: 1, total: 4 };
+  await advance();
+  assert.equal(elements.progress.value, 1);
+  assert.equal(elements.progress.max, 4);
   job = { id, targetTag, state: 'running', phase: 'updating-host' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Updating Orbis Host');
   assert.equal(elements['#steps'].children[2].dataset.state, 'current');
   assert.equal(transfer.dataset.measured, 'false');
   assert.equal(elements.progress.hidden, false);
+  job.component = { completed: 4, total: 6 };
+  await advance();
+  assert.equal(elements.progress.value, 4);
+  assert.equal(elements.progress.max, 6);
   job = { id, targetTag, state: 'running', phase: 'restarting' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Restarting Orbis');
@@ -540,4 +553,62 @@ test('Sentinel observes only the bound active release and Host certifies complet
     assert.equal((await fallback.json()).job.state, 'complete');
   }
   assert.equal((await fetch(`${base}/updates`)).headers.get('x-orbis-update-job'), job.id);
+});
+
+test('an offline recovery proof is single-use and covers the origin, interrupted job and release', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const tag = 'v0.9.14-beta.3';
+  const recovered = [];
+  const port = await listen(
+    createMaintenanceServer({
+      coreProgressBinding: `${id}:${tag}:${'c'.repeat(64)}`,
+      recoverBoundUpdate: async (request) => {
+        recovered.push(request);
+        return true;
+      },
+    }),
+  );
+  const origin = `https://127.0.0.1:${port}`;
+  const send = (body, address = origin) =>
+    fetch(`http://127.0.0.1:${port}/_orbis/sentinel-recovery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: address },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await send({}, 'https://other.example')).status, 403);
+  assert.equal((await send({}, origin.replace('https', 'http'))).status, 403);
+  const { nonce } = await (await send({})).json();
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const spki = Buffer.from(await crypto.subtle.exportKey('spki', pair.publicKey));
+  async function proof(target) {
+    const bytes = Buffer.from(['orbis-update-key-v1', origin, id, target, nonce].join('\n'));
+    const signature = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, bytes)).toString('base64');
+    return { nonce, signature, publicKey: spki.toString('base64') };
+  }
+  assert.equal((await send(await proof('v0.9.14-beta.1'))).status, 403);
+  const payload = await proof(tag);
+  assert.equal((await send({ ...payload, jobId: id })).status, 403);
+  assert.equal((await send(payload)).status, 202);
+  assert.equal((await send(payload)).status, 403);
+  assert.deepEqual(recovered, [{ action: 'recover', jobId: id, targetTag: tag, fingerprint: createHash('sha256').update(spki).digest('hex') }]);
+});
+
+test('suspension serves a black screen and only an explicit same-origin power press can wake the dashboard', async () => {
+  let wakes = 0;
+  const port = await listen(createSuspensionServer(() => wakes++));
+  const url = `http://127.0.0.1:${port}`;
+  const response = await fetch(`${url}/recovery/`);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const page = await response.text();
+  assert.match(page, /background:#000/);
+  assert.match(page, /aria-label="Start Orbis"/);
+  assert.match(page, /Orbis is suspended/);
+  const token = page.match(/'X-Orbis-Wake':'([a-f0-9]{64})'/)[1];
+  assert.equal((await fetch(`${url}/api/health`)).status, 503);
+  const press = (headers) => fetch(`${url}/_orbis/wake`, { method: 'POST', headers });
+  assert.equal((await press({})).status, 403);
+  assert.equal(wakes, 0);
+  assert.equal((await press({ 'X-Orbis-Wake': token })).status, 202);
+  assert.equal((await press({ 'X-Orbis-Wake': token })).status, 403);
+  assert.equal(wakes, 1);
 });

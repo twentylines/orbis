@@ -29,8 +29,7 @@ import { useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { InstallDialog } from '../../components/dialogs/install-dialog/install-dialog';
 import { ResetDialog } from '../../components/dialogs/reset-dialog/reset-dialog';
-import { RestartDialog } from '../../components/dialogs/restart-dialog/restart-dialog';
-import { StopDialog } from '../../components/dialogs/stop-dialog/stop-dialog';
+import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialog';
 import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/uninstall-dialog';
 import { UpdateSettingsDialog } from '../../components/dialogs/update-settings-dialog/update-settings-dialog';
 import { TemplateSyncDialog } from '../../components/template-sync-dialog/template-sync-dialog';
@@ -177,14 +176,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     <DropdownMenuItem
       onClick={(event) => {
         confirmationMenuItem.current = event.currentTarget;
-        captureConfirmationOpener(event.currentTarget);
       }}
       onSelect={(event) => {
         event.preventDefault();
         uninstallDisclosure.open();
       }}
       key="remove"
-      className="text-danger"
+      className="app-uninstall-item"
     >
       <IconTrash className="me-2" size={16} />
       {t('APP_ACTION_REMOVE')}
@@ -455,7 +453,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   return (
     <>
       <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
-      <StopDialog
+      <AppLifecycleDialog
+        action="stop"
         anchor={stopReviewAnchor}
         point={confirmationPoint}
         menuItem={confirmationMenuItem}
@@ -463,7 +462,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         onClose={stopDisclosure.close}
         info={info}
       />
-      <RestartDialog
+      <AppLifecycleDialog
+        action="restart"
         anchor={moreAnchor}
         point={confirmationPoint}
         menuItem={confirmationMenuItem}

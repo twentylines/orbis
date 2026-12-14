@@ -1,0 +1,423 @@
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("../public/fonts/source-sans-3-variable.woff2") format("woff2");
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  font:
+    100% / 1.45 "Source Sans 3",
+    system-ui,
+    sans-serif;
+  --text: #edf3fc;
+  --muted: #b2c1d3;
+  --surface: rgba(25, 37, 53, 0.93);
+  --field: rgba(7, 16, 29, 0.55);
+  --line: #d8e8ff26;
+  --hover: #b7d7ff14;
+  --accent: #c2dcff;
+  --mono: ui-monospace, monospace;
+  --stage-current: var(--text);
+  --stage-muted: var(--muted);
+  --stage-done: var(--accent);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+fieldset {
+  margin: 0;
+}
+body {
+  min-height: 100svh;
+  background: #0a111c;
+  color: var(--text);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(115deg, #0a1423b8, #101a2894),
+    url("../public/wallpapers/orbis-horizon.webp") center / cover;
+}
+.skip:not(:focus) {
+  position: absolute;
+  clip-path: inset(50%);
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--field);
+}
+button {
+  background: var(--accent);
+  border-color: transparent;
+  color: #101b2c;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+button:not(:disabled):hover {
+  filter: brightness(1.09);
+}
+button.quiet {
+  border-color: var(--line);
+  background: var(--field);
+  color: var(--text);
+}
+button.quiet:hover {
+  background: var(--hover);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.topbar,
+.brand,
+.page-heading,
+.shortcuts,
+.shortcuts span,
+.operation-heading,
+.service,
+.return-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  flex-wrap: wrap;
+}
+.topbar,
+.page-heading,
+.operation-heading,
+.service {
+  justify-content: space-between;
+}
+.topbar {
+  margin: clamp(0.75rem, 1.8vw, 1.6rem);
+  padding: 0.65rem 1rem 0.65rem 1.3rem;
+  background: #172436cc;
+  backdrop-filter: blur(22px);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+}
+.topbar a {
+  color: var(--text);
+  padding: 0.55rem 1rem;
+  border-radius: 0.75rem;
+  background: #c6deff0e;
+  border: 1px solid var(--line);
+}
+.topbar a:hover {
+  background: var(--hover);
+}
+.brand {
+  gap: 0.7rem;
+  font-weight: 630;
+  font-size: 1.22rem;
+}
+.galaxy {
+  color: var(--accent);
+}
+main {
+  width: min(72rem, 92%);
+  margin: clamp(2.25rem, 7vh, 5.75rem) auto 0;
+  padding-bottom: 3rem;
+}
+.firmware {
+  display: grid;
+  grid-template-columns: 1.04fr 1fr;
+  gap: 2rem clamp(1.75rem, 4vw, 4rem);
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.page-heading {
+  grid-column: 1 / -1;
+}
+h1 {
+  font-size: clamp(2.15rem, 4vw, 3.35rem);
+  font-weight: 620;
+  line-height: 1.1;
+  letter-spacing: -0.032em;
+}
+h2 {
+  font-size: 1.28rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+h3,
+strong {
+  font-size: 1.09rem;
+  font-weight: 600;
+}
+.shortcuts,
+.version,
+.description,
+small,
+p,
+.settings-recovery-summary output {
+  color: var(--muted);
+}
+.shortcuts {
+  gap: 1.4rem;
+  font-size: 0.92rem;
+}
+.shortcuts span {
+  gap: 0.45rem;
+}
+kbd {
+  font: 0.78rem var(--mono);
+  padding: 0.28rem 0.48rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+nav,
+.workspace {
+  min-width: 0;
+  container-type: inline-size;
+}
+nav section + section {
+  margin-top: 2rem;
+}
+.workspace {
+  scroll-margin-top: 1.5rem;
+  outline: none;
+}
+.commands,
+.status-panel,
+.availability,
+.control-review,
+.receipt,
+.sign-in {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1.35rem;
+}
+.commands {
+  display: grid;
+  padding: 0.55rem;
+  gap: 0.25rem;
+}
+.commands button {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  position: relative;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  border: 0;
+  border-radius: 0.95rem;
+  padding: 1rem;
+  font-weight: 400;
+  transition: background 0.16s;
+}
+.commands button:hover {
+  background: var(--hover);
+}
+.commands button[aria-current],
+.commands button:focus-visible {
+  background: #97c3fa24;
+}
+.commands svg {
+  color: var(--accent);
+  flex: none;
+}
+.commands small,
+.version {
+  display: block;
+  margin-top: 0.18rem;
+  font-size: 0.95rem;
+}
+.power {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.power button {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.power button:hover {
+  background: var(--hover);
+}
+.status-panel,
+.availability,
+.control-review,
+.receipt,
+.sign-in {
+  padding: 1.5rem;
+}
+.status-panel {
+  display: grid;
+  gap: 1.5rem;
+}
+.components {
+  display: grid;
+  gap: 1.35rem;
+}
+.version {
+  font: 0.9rem / 1.55 var(--mono);
+  overflow-wrap: anywhere;
+}
+.service-state,
+.operation-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.98rem;
+  color: var(--muted);
+}
+.service-state::before {
+  flex: none;
+  content: "";
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.service-state[data-online="true"]::before {
+  width: 0.85em;
+  height: 0.32em;
+  border-radius: 1em;
+  background: #8adbc0;
+  box-shadow: 0 0 0 2px #0e1928;
+}
+.operation {
+  container-type: inline-size;
+  min-width: 0;
+}
+.operation-heading,
+.service {
+  gap: 0.45rem 1rem;
+}
+[data-attention="true"] .operation-phase {
+  color: #f1cc95;
+}
+.description,
+.receipt output {
+  display: block;
+  margin-top: 0.55rem;
+}
+.description a.btn {
+  display: flex;
+  margin-top: 1rem;
+}
+.workspace .commands,
+.back {
+  margin-top: 1.25rem;
+}
+.operation .recovery-update-stages,
+progress {
+  margin: 1.5rem auto 0.5rem;
+}
+progress {
+  display: block;
+  max-width: 100%;
+  accent-color: var(--accent);
+}
+.control-review {
+  display: grid;
+  gap: 1.3rem;
+}
+.terminal-instruction {
+  display: block;
+  margin-top: 0.85rem;
+}
+.terminal-instruction code {
+  padding: 0.08em 0.38em;
+  border-radius: 0.35em;
+  background: var(--field);
+  color: var(--text);
+  font: 0.9em / 1 var(--mono);
+  vertical-align: baseline;
+}
+.control-review h2,
+.receipt h2 {
+  font-size: 1.5rem;
+  margin-bottom: 0;
+}
+.control-review label,
+.credentials {
+  display: grid;
+  gap: 0.55rem;
+}
+.credentials {
+  gap: 1.15rem;
+}
+.return-actions {
+  justify-content: flex-end;
+}
+.return-actions button {
+  flex: 1 1 9rem;
+}
+@container (max-width: 27rem) {
+  .power {
+    grid-template-columns: 1fr;
+  }
+  .power button {
+    flex-direction: row;
+    align-items: center;
+    gap: 1.1rem;
+  }
+  .commands button {
+    padding: 0.85rem 0.7rem;
+    gap: 0.8rem;
+  }
+  .status-panel,
+  .availability,
+  .control-review {
+    padding: 1.15rem;
+  }
+}
+@media (max-width: 52rem) {
+  .firmware {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace:has(.control-review, form, .availability, .controller-return) {
+    grid-row: 2;
+  }
+  .shortcuts {
+    display: none;
+  }
+  .topbar {
+    padding: 0.65rem 0.75rem;
+    gap: 0.5rem;
+  }
+  .topbar a {
+    padding: 0.5rem 0.75rem;
+  }
+  .brand {
+    font-size: 1.08rem;
+    gap: 0.5rem;
+  }
+  .galaxy {
+    width: 1.7rem;
+  }
+  main {
+    margin-top: 2rem;
+  }
+}
+@media (max-width: 25rem) {
+  .topbar {
+    justify-content: center;
+    column-gap: 1.25rem;
+  }
+}

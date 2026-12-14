@@ -306,7 +306,15 @@ def main(args):
         stack, units = inventory(), active_units()
         path = STATE / 'resume.json'
         saved = json.loads(path.read_text()) if path.exists() else {}
-        if command in ('shutdown', 'suspend', 'restart'):
+        if command == 'suspend':
+            receipt = json.loads(run('curl', '-fsS', '--max-time', '60', '--unix-socket', '/run/orbis/host.sock',
+                                     '-H', 'Content-Type: application/json', '--data', '{"action":"suspend"}',
+                                     'http://localhost/v1/recovery/control', timeout=65))
+            if receipt.get('state') != 'accepted':
+                raise RuntimeError('The suspension page could not be prepared.')
+            print('Suspending Orbis. Press power in your browser to wake it.')
+            return 0
+        if command in ('shutdown', 'restart'):
             stop(command == 'shutdown', stack, units, saved)
             if command != 'restart':
                 return 0

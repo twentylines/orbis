@@ -88,6 +88,8 @@ def downgrade_allowed_on_channel(target: object, installed: object, channel: obj
     candidate = parse_version(target)
     if current is None or candidate is None or version_order(target, installed) != -1:
         return False
+    if candidate["numbers"] < [0, 9, 14] <= current["numbers"]:
+        return False
     return candidate["prerelease"] is None or (channel == "nightly" and candidate["base"] == current["base"])
 
 

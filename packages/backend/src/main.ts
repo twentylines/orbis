@@ -9,6 +9,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
+import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
 import { installVerifiedIngress } from './common/verified-ingress';
 import { ConfigurationService } from './core/config/configuration.service';
@@ -134,6 +135,7 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe());
   app.enableCors();
   app.use(cookieParser());
+  if (process.env.NODE_ENV === 'production') app.use(compressedAssets(path.join(APP_DIR, 'assets', 'frontend')));
 
   await setupSwagger(app);
 

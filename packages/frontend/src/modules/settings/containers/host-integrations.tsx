@@ -117,7 +117,7 @@ function DockerIntegration() {
 export function HostIntegrations({ operator }: { operator: boolean }) {
   return (
     <div className="host-integrations">
-      <TailscaleAccessSettings />
+      <TailscaleAccessSettings operator={operator} />
       {operator ? <DockerIntegration /> : null}
     </div>
   );

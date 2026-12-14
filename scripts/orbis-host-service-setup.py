@@ -52,8 +52,9 @@ SCRIPTS = (
     "orbis-host-ownership-authority.py",
     "orbis-host-ownership-bootstrap.py",
     "orbis-host-existing-ownership.py",
-    "orbis-host-legacy-ownership.py",
-    # Fresh ownership is installer-only. Keep the Beta 1 Host inventory bound.
+    # Legacy and fresh ownership reviews run only from the verified installer.
+    # Keep the 128-member limit understood by prior OTA workers.
+    "orbis-install-prerequisites.py",
     "orbis-host-cli.py",
     "orbis-host-controller-handoff.py",
     "orbis-host-recovery-admission.py", "orbis-host-recovery-source.py",

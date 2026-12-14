@@ -10,6 +10,20 @@ import { HostUpdatesService } from './host-updates.service';
 import * as rootStatus from '@/common/restoration-root-status';
 
 describe('host update Unix socket transport', () => {
+  it('only returns a Tailscale login link while sign-in is pending', async () => {
+    const candidate = new HostUpdatesService({} as never, mock<DriveHealthService>());
+    const call = vi.spyOn(candidate as unknown as { call: (endpoint: string, body?: object) => Promise<unknown> }, 'call');
+    const url = 'https://login.tailscale.com/a/test';
+    call.mockResolvedValueOnce({ phase: 'sign-in', url }).mockResolvedValueOnce({ phase: 'ready', url });
+    expect(await candidate.tailscaleSetup(true)).toEqual({ phase: 'sign-in', url });
+    expect(call).toHaveBeenCalledWith('/v1/tailscale/setup', {});
+    expect(await candidate.tailscaleSetup(false)).toEqual({ phase: 'ready' });
+    for (const bad of ['https://elsewhere.test/a/test', `${url}?redirect=1`, `${url}/more`, undefined]) {
+      call.mockResolvedValueOnce({ phase: 'sign-in', url: bad });
+      await expect(candidate.tailscaleSetup(false)).rejects.toThrow();
+    }
+  });
+
   it('rejects SMART installation on old helpers before dispatching an install or review', async () => {
     const candidate = new HostUpdatesService({} as never, mock<DriveHealthService>());
     const status = vi.spyOn(candidate, 'status').mockResolvedValue({ available: true, capabilities: [] });

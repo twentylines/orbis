@@ -1,0 +1,36 @@
+.recovery-update-stages {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1.1rem 0.75rem;
+  width: min(100%, 42rem);
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  color: var(--stage-muted, #aeb7c9);
+  font:
+    0.875rem / 1.5 system-ui,
+    sans-serif;
+  list-style: none;
+}
+.recovery-update-stages li {
+  border-top: 2px solid #62728a73;
+  padding-block-start: 0.75rem;
+}
+.recovery-update-stages [data-done="true"] {
+  border-color: var(--stage-done, var(--desktop-preset-tint, #85ada9));
+}
+.recovery-update-stages [aria-current="step"] {
+  color: var(--stage-current, #f4f7ff);
+  font-weight: 650;
+  border-color: var(--stage-current, color-mix(in srgb, var(--desktop-preset-tint, #8ba6ce) 35%, white));
+}
+@container (max-width: 36rem) {
+  .recovery-update-stages {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width: 18rem) {
+  .recovery-update-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

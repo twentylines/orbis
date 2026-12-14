@@ -322,34 +322,27 @@ def published_installation_fingerprint(root: Path, manifest: dict[str, str], con
 
 
 def current_core(root: Path, context: str) -> dict[str, object]:
-    probe = docker(context, ["inspect", "--format", "{{json .Config.Image}}", "runtipi"], root)
+    # One observation keeps identity, health and image on the same container.
+    # Avoid fetching Config.Env (credentials) or the health check output.
+    template = '[{{json .Config.Image}},{{json .Config.Labels}},{{json .State.Status}},{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}]'
+    probe = docker(context, ["inspect", "--format", template, "runtipi"], root)
     if probe.returncode:
         return {"state": "absent"}
-    fields = {}
-    for field, template in (
-        ("image", "{{json .Config.Image}}"),
-        ("labels", "{{json .Config.Labels}}"),
-        ("runtime", "{{json .State}}"),
-    ):
-        result = docker(context, ["inspect", "--format", template, "runtipi"], root)
-        if result.returncode:
-            raise RuntimeError("could not inspect the Orbis core container")
-        try:
-            fields[field] = json.loads(result.stdout)
-        except json.JSONDecodeError as error:
-            raise RuntimeError("Docker returned invalid container metadata") from error
-    labels = fields["labels"] or {}
+    try:
+        fields = json.loads(probe.stdout)
+        if not isinstance(fields, list) or len(fields) != 4:
+            raise ValueError
+        image, labels, state, health = fields
+        if not isinstance(labels, dict) or not all(isinstance(item, str) for item in (image, state, health)):
+            raise ValueError
+    except ValueError as error:
+        raise RuntimeError("Docker returned invalid container metadata") from error
     if labels.get("com.docker.compose.project") != "runtipi":
         raise ValueError("the runtipi container belongs to another Compose project")
     working_dir = labels.get("com.docker.compose.project.working_dir")
     if not working_dir or Path(working_dir).resolve(strict=False) != root:
         raise ValueError("the runtipi container belongs to another installation root")
-    runtime = fields["runtime"] or {}
-    return {
-        "state": runtime.get("Status", "unknown"),
-        "health": (runtime.get("Health") or {}).get("Status", "none"),
-        "image": fields["image"],
-    }
+    return {"state": state, "health": health, "image": image}
 
 
 def saved_state(root: Path) -> dict[str, object] | None:

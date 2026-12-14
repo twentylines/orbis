@@ -20,7 +20,7 @@ import { useAppStoreState } from '@/stores/app-store';
 import type { AppCategory, AppInfo, AppInfoSimple } from '@/types/app.types';
 import { IconSearch, IconX } from '@tabler/icons-react';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { storeView } from '../components/store-discover/store-curation';
 import { useTranslation } from 'react-i18next';
@@ -60,14 +60,19 @@ function LocalStore() {
   const visible = useWindowVisible();
   const { user } = useAppContext();
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: visible && browsing && user.operator, staleTime: 5000 });
-  const installedApps = new Set(
-    installed.data?.installed.filter((entry) => !['missing', 'installing'].includes(entry.app.status)).map((entry) => entry.info.urn) ?? [],
-  );
   const tasks = useTasks();
-  const pendingApps = new Set(installed.data?.installed.filter((entry) => entry.app.status === 'installing').map((entry) => entry.info.urn) ?? []);
-  for (const task of tasks.data?.tasks ?? []) {
-    if (['queued', 'running', 'unconfirmed'].includes(task.status)) pendingApps.add(task.appUrn);
-  }
+  const { installedApps, pendingApps } = useMemo(() => {
+    const installedApps = new Set<string>();
+    const pendingApps = new Set<string>();
+    for (const { app, info } of installed.data?.installed ?? []) {
+      if (app.status === 'installing') pendingApps.add(info.urn);
+      else if (app.status !== 'missing') installedApps.add(info.urn);
+    }
+    for (const task of tasks.data?.tasks ?? []) {
+      if (['queued', 'running', 'unconfirmed'].includes(task.status)) pendingApps.add(task.appUrn);
+    }
+    return { installedApps, pendingApps };
+  }, [installed.data, tasks.data]);
   const queryClient = useQueryClient();
   const [install, setInstall] = useState<{ info: AppInfo; open: boolean } | null>(null);
   const [installLoadingUrn, setInstallLoadingUrn] = useState<string | null>(null);
@@ -89,38 +94,43 @@ function LocalStore() {
     },
     [],
   );
-  const openInstall = async (app: AppInfoSimple) => {
-    if (!user.operator || !visible || installLoadingUrn) return;
-    const scope = installScope;
-    const generation = ++installGeneration.current;
-    setInstallLoadingUrn(app.urn);
-    try {
-      const [details, freshTasks] = await Promise.all([
-        queryClient.fetchQuery({ ...getAppOptions({ path: { urn: app.urn } }), staleTime: 0 }),
-        tasks.refetch(),
-      ]);
-      if (generation !== installGeneration.current || scopeNow.current !== scope) return;
-      if (freshTasks.isError || !freshTasks.data) throw new Error('Task status unavailable');
-      if (freshTasks.data.tasks.some((task) => task.appUrn === app.urn && ['queued', 'running', 'unconfirmed'].includes(task.status))) {
-        toast.error('An operation is already in progress for this app.');
-        return;
+  const { refetch: refreshTasks } = tasks;
+  const openInstall = useCallback(
+    async (app: AppInfoSimple) => {
+      if (!user.operator || !visible || installLoadingUrn) return;
+      const scope = installScope;
+      const generation = ++installGeneration.current;
+      setInstallLoadingUrn(app.urn);
+      try {
+        const [details, freshTasks] = await Promise.all([
+          queryClient.fetchQuery({ ...getAppOptions({ path: { urn: app.urn } }), staleTime: 0 }),
+          refreshTasks(),
+        ]);
+        if (generation !== installGeneration.current || scopeNow.current !== scope) return;
+        if (freshTasks.isError || !freshTasks.data) throw new Error('Task status unavailable');
+        if (freshTasks.data.tasks.some((task) => task.appUrn === app.urn && ['queued', 'running', 'unconfirmed'].includes(task.status))) {
+          toast.error('An operation is already in progress for this app.');
+          return;
+        }
+        if (details.app && details.app.status !== 'missing') {
+          toast.error(details.app.status === 'installing' ? 'Installation is already in progress.' : 'This app is already installed.');
+          void queryClient.invalidateQueries({ queryKey: getInstalledAppsOptions().queryKey });
+          return;
+        }
+        if (!catalogueInstallAllowed(details.info)) {
+          toast.error('This app is unavailable for installation.');
+          return;
+        }
+        setInstall({ info: details.info, open: true });
+      } catch {
+        if (generation === installGeneration.current && scopeNow.current === scope)
+          toast.error('Installation options could not be loaded. Try again.');
+      } finally {
+        if (generation === installGeneration.current && scopeNow.current === scope) setInstallLoadingUrn(null);
       }
-      if (details.app && details.app.status !== 'missing') {
-        toast.error(details.app.status === 'installing' ? 'Installation is already in progress.' : 'This app is already installed.');
-        void queryClient.invalidateQueries({ queryKey: getInstalledAppsOptions().queryKey });
-        return;
-      }
-      if (!catalogueInstallAllowed(details.info)) {
-        toast.error('This app is unavailable for installation.');
-        return;
-      }
-      setInstall({ info: details.info, open: true });
-    } catch {
-      if (generation === installGeneration.current && scopeNow.current === scope) toast.error('Installation options could not be loaded. Try again.');
-    } finally {
-      if (generation === installGeneration.current && scopeNow.current === scope) setInstallLoadingUrn(null);
-    }
-  };
+    },
+    [user.operator, visible, installLoadingUrn, installScope, queryClient, refreshTasks],
+  );
   const visibleSearch = themes ? themeSearch : search;
   const reduced = useReducedMotion();
   const { t } = useTranslation();
@@ -172,7 +182,7 @@ function LocalStore() {
   }, [data, isPlaceholderData]);
   const showingPreviousResults = !data && Boolean(lastResults.current?.pages.some((page) => page.data.length));
   const displayedResults = data ?? (showingPreviousResults ? lastResults.current : undefined);
-  const apps = displayedResults?.pages.flatMap((page) => page.data) ?? [];
+  const apps = useMemo(() => displayedResults?.pages.flatMap((page) => page.data) ?? [], [displayedResults]);
   const total = data?.pages[0]?.total ?? 0;
   const updating = isPlaceholderData || search !== querySearch || (isFetching && !isFetchingNextPage);
   const moreAllowed = useRef(false);

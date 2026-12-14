@@ -47,6 +47,7 @@ test('the exact capture interlock gets a recovery destination while other failur
       <UpdateRequestError error={new Error('APT candidate changed')} />
     </MemoryRouter>,
   );
-  expect(other).toContain('APT candidate changed');
+  expect(other).not.toContain('APT candidate changed');
+  expect(other).toContain('Check for updates again before continuing.');
   expect(other).not.toContain('Time Machine');
 });

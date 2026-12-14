@@ -1,3 +1,4 @@
+import { linksChanged } from '@/desktop/app-event-cache';
 import { editLink, type GetLinksResponse } from '@/api-client';
 import { createLinkMutation, editLinkMutation, getGuestLinksQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
@@ -76,6 +77,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ isOpen, onClose, l
   });
 
   const addLink = useMutation({
+    meta: { invalidates: linksChanged },
     ...createLinkMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));
@@ -87,6 +89,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ isOpen, onClose, l
   });
 
   const saveLink = useMutation({
+    meta: { invalidates: linksChanged },
     ...editLinkMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));

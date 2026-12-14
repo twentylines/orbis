@@ -109,18 +109,18 @@ test('About reports installed Sentinel, OS and Docker alongside the Orbis versio
   expect(markup).toContain('<dt>Docker</dt><dd>29.2.1</dd>');
 });
 
-test('About keeps build diagnostics and only shows a valid signature policy to the operator', () => {
+test('About keeps the build number and omits technical release identifiers', () => {
   const status = { consoleReady: true, signatureRequiredFrom: 'v0.9.14-beta.1' };
   const markup = render({ ...status, operator: true });
   expect(markup).toContain('<dt>Build</dt><dd>261212b</dd>');
-  expect(markup).toContain('<dt>Commit</dt><dd>0123456789ab</dd>');
-  expect(markup).toContain('<dt>Image digest</dt><dd>sha256:');
-  expect(markup).toContain('<dt>Publisher signatures</dt><dd>Required from 0.9.14 beta 1</dd>');
+  expect(markup).not.toContain('<dt>Commit</dt>');
+  expect(markup).not.toContain('<dt>Image digest</dt>');
+  expect(markup).not.toContain('<dt>Publisher signatures</dt>');
   expect(render(status)).not.toContain('Publisher signatures');
   expect(render({ ...status, operator: true, signatureRequiredFrom: '/private/diagnostic' })).not.toContain('Publisher signatures');
 });
 
-test('About offers only the remote recovery link on authorized LAN, separately from local SSH instructions', () => {
+test('About offers approved Tailscale and the standalone recovery page on LAN', () => {
   const url = 'https://recovery.example.ts.net:9443/sentinel/recovery/';
   const secondary = { state: 'available-on-tailnet', url } as const;
   const access = {
@@ -132,49 +132,41 @@ test('About offers only the remote recovery link on authorized LAN, separately f
   const markup = render({ operator: true, secureConnection: false, localConnection: false, access, secondary });
   expect(markup).toContain(`href="${url}"`);
   expect(markup).toContain('>Open Tailscale recovery</a>');
-  expect(markup).toContain('Recover from the console or over SSH');
-  expect(markup).not.toContain('>Open Sentinel</a>');
+  expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
+  expect(markup).not.toContain('>Open Sentinel</button>');
   expect(render({ access, secondary })).not.toContain(url);
 });
 
-test('About omits the unconfigured Tailscale action and gives the operator specific recovery guidance', () => {
-  expect(render({ operator: true, secondary: { state: 'local-only', url: null } })).not.toContain('Tailscale recovery');
-  for (const [state, guidance] of [
-    ['disconnected', 'Reconnect it to Tailscale'],
-    ['companion-changed', 'Review the approved Tailscale companion'],
-    ['device-key-expired', 'Reauthenticate the companion'],
-    ['relay-inactive', 'Check the recovery relay'],
-    ['check-recovery-setup', 'Check the recovery setup'],
-  ] as const) {
+test('unavailable Tailscale recovery leaves the standalone recovery page usable without server instructions', () => {
+  for (const state of ['local-only', 'disconnected', 'companion-changed', 'device-key-expired', 'relay-inactive', 'check-recovery-setup'] as const) {
     const markup = render({ operator: true, secondary: { state, url: null } });
-    expect(markup).toContain(guidance);
-    expect(markup).not.toContain('Open Tailscale recovery');
+    expect(markup).not.toContain('Tailscale recovery');
+    expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   }
 });
 
 const portalUrl = 'https://independent.example:8443/sentinel/recovery/';
 
-test('shows the required host storage review without a broken recovery link', () => {
+test('opens the standalone recovery page during storage review without a broken recovery link', () => {
   const markup = render({ operator: true, access: { state: 'storage-review', portalUrl: null, unitState: null } });
-  expect(markup).toContain('Check the installation folder permissions on the server.');
-  expect(markup).not.toContain('Open Sentinel');
+  expect(markup).not.toContain('folder permissions');
+  expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
 });
 
 test('distinguishes the prepared local HTTPS route from recovery sign-in', () => {
   const markup = render({ operator: true, access: { state: 'prepared', portalUrl: 'https://localhost:9443/sentinel/recovery/', unitState: null } });
-  expect(markup).toContain('Finish recovery setup on the server');
-  expect(markup).not.toContain('Recover from the console or over SSH');
-  expect(markup).not.toContain('Open Sentinel');
+  expect(markup).not.toContain('Finish recovery setup on the server');
+  expect(markup).not.toContain('over SSH');
+  expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   expect(markup).not.toContain('Pause Orbis');
 });
 
-test('shows safe localhost recovery guidance on LAN and the link in a local session', () => {
+test('shows the standalone recovery page on LAN and the link in a local session', () => {
   const url = 'https://localhost:9443/sentinel/recovery/';
   const access = { state: 'configured', portalUrl: url, unitState: 'active', enrollment: 'activated' } as const;
   const lan = render({ operator: true, access });
-  expect(lan.replaceAll('<wbr/>', '')).toContain(url);
-  expect(lan.replaceAll('<wbr/>', '')).toContain('ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9443:127.0.0.1:9443 USER@ORBIS_LAN_ADDRESS');
-  expect(lan).toContain('Trust the installation’s recovery certificate authority');
+  expect(lan).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
+  expect(lan).not.toContain('ssh -N');
   expect(lan).not.toContain(`href="${url}"`);
   expect(lan).not.toContain('Pause Orbis');
   const local = render({ operator: true, access, localConnection: true });
@@ -182,7 +174,7 @@ test('shows safe localhost recovery guidance on LAN and the link in a local sess
   expect(local).toContain('Pause Orbis');
 });
 
-test('guided enrollment is only offered for the local listener with a compatible host command', () => {
+test('a local listener awaiting enrollment needs no console command for browser access', () => {
   const access = {
     state: 'configured',
     portalUrl: 'https://localhost:9443/sentinel/recovery/',
@@ -190,31 +182,30 @@ test('guided enrollment is only offered for the local listener with a compatible
     enrollment: 'not-started',
   } as const;
   const operator = render({ operator: true, access, consoleReady: true });
-  expect(operator).toContain('orbis recovery enroll');
-  expect(operator).not.toContain('Open Sentinel');
+  expect(operator).not.toContain('orbis recovery enroll');
+  expect(operator).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   expect(render({ operator: true, access })).not.toContain('orbis recovery enroll');
   expect(render({ operator: true, access: { ...access, portalUrl }, consoleReady: true })).not.toContain('orbis recovery enroll');
   expect(render({ access, consoleReady: true })).not.toContain('orbis recovery enroll');
 });
 
-test('the dedicated Tailscale portal keeps its TLS name and the approved loopback port for SSH fallback', () => {
+test('the dedicated Tailscale portal uses its approved TLS name without SSH instructions', () => {
   const portalUrl = 'https://recovery.example.ts.net:5443/sentinel/recovery/';
   const markup = render({ operator: true, access: { state: 'configured', portalUrl, unitState: 'active', enrollment: 'activated' } });
   expect(markup).toContain(portalUrl);
-  expect(markup.replaceAll('<wbr/>', '')).toContain('ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:5443:127.0.0.2:5443 USER@ORBIS_LAN_ADDRESS');
-  expect(markup).toContain('map <code>recovery.example.ts.net</code> to <code>127.0.0.1</code>');
+  expect(markup).not.toContain('ssh -N');
   const legacy = render({
     operator: true,
     access: { state: 'configured', portalUrl: 'https://sentinel.example:8443/sentinel/recovery/', unitState: 'active' },
   });
-  expect(legacy).not.toContain('Recover from the console or over SSH');
+  expect(legacy).not.toContain('over SSH');
 });
 test('shows the staged operator the next human step without claiming emergency key confirmation', () => {
   const access = { state: 'configured', portalUrl, unitState: 'active', enrollment: 'key-prepared' } as const;
   const operator = render({ operator: true, access });
   expect(operator).toContain('Save your emergency key offline');
   expect(operator).toContain('confirm the saved file');
-  expect(operator).not.toContain('Open Sentinel');
+  expect(operator).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   expect(operator).not.toContain('Host recorded a key acknowledgment.');
   expect(render({ access })).not.toContain('Save your emergency key offline');
 });
@@ -233,7 +224,7 @@ test('only operators see recovery and only an active, enrolled portal gets a lin
   expect(markup).toContain('>Open Sentinel</a>');
   for (const unitState of ['active', 'inactive', 'unknown'] as const) {
     const unverified = render({ operator: true, access: { state: 'configured', portalUrl, unitState } });
-    expect(unverified).not.toContain('Open Sentinel');
+    expect(unverified).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
     expect(unverified).not.toContain(portalUrl);
     expect(unverified).not.toContain('Pause Orbis');
   }
@@ -241,8 +232,8 @@ test('only operators see recovery and only an active, enrolled portal gets a lin
 
 test('healthy Sentinel and stale access after authentication failure cannot fabricate recovery access', () => {
   const missing = render({ operator: true, status: sentinel, access: { state: 'missing', portalUrl: null, unitState: null } });
-  expect(missing).toContain('Browser recovery is not enabled.');
-  expect(missing).not.toContain('Open Sentinel');
+  expect(missing).not.toContain('Console instructions');
+  expect(missing).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   const stale = render({
     status: sentinel,
     operator: true,
@@ -251,14 +242,15 @@ test('healthy Sentinel and stale access after authentication failure cannot fabr
   });
   expect(stale).toContain('Sign in again to check recovery access.');
   expect(stale).not.toContain(portalUrl);
+  expect(stale).not.toContain('Open Sentinel');
   expect(stale).not.toContain('Recovery service active.');
   expect(stale).not.toContain('Pause Orbis');
   const unknownEnrollment = render({ operator: true, access: { state: 'configured', portalUrl, unitState: 'active' } });
-  expect(unknownEnrollment).toContain('Could not verify recovery sign-in.');
+  expect(unknownEnrollment).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   expect(unknownEnrollment).not.toContain('Pause Orbis');
   const unavailable = render({ operator: true, status: sentinel, access: { state: 'unavailable', portalUrl: null, unitState: null } });
-  expect(unavailable).toContain('Recovery access could not be verified.');
-  expect(unavailable).not.toContain('Open Sentinel');
+  expect(unavailable).not.toContain('>Open Sentinel</button>');
+  expect(unavailable).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
 });
 
 test('recovery entry is offered only to an active, activated operator and cannot run from a hidden section', () => {
@@ -280,7 +272,7 @@ test('an operator on HTTP can open Sentinel separately and sees how to sign in t
   expect(browser).toContain('secure_setup=1');
   expect(browser).not.toContain('Pause Orbis');
   const prepared = render({ operator: true, access: { ...access, enrollment: 'key-prepared' }, secureConnection: false });
-  expect(prepared).toContain('Sign in to Orbis over HTTPS to save and confirm the emergency key.');
+  expect(prepared).toContain('Set up secure access');
   expect(render({ access, secureConnection: false })).not.toContain('Set up HTTPS');
 });
 
@@ -288,17 +280,17 @@ test('operators can recover on the host without enrolling a browser or configuri
   const access = { state: 'missing', portalUrl: null, unitState: null } as const;
   const markup = render({ operator: true, access, consoleReady: true, secureConnection: false });
   expect(markup).toContain('id="setting-sentinel-recovery"');
-  expect(markup).toContain('Recover an interrupted update from the server or over SSH.');
-  expect(markup).not.toContain('Open Sentinel');
+  expect(markup).not.toContain('over SSH');
+  expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
   expect(markup).not.toContain('Recovery is ready on this host.');
-  expect(markup).toContain('Console instructions');
+  expect(markup).not.toContain('Console instructions');
   expect(markup).not.toContain('Set up HTTPS');
   expect(render({ access, consoleReady: true })).not.toContain('Console instructions');
 });
 
 test('missing portal guides the operator without offering to start recovery', () => {
   const access = { state: 'missing', portalUrl: null, unitState: null } as const;
-  const guidance = 'Browser recovery is not enabled.';
+  const guidance = 'Open the recovery page in a new tab to check your server or resume an interrupted update.';
   const markup = render({ operator: true, access });
   expect(markup).toContain(guidance);
   expect(markup).not.toContain('Pause Orbis');
@@ -342,5 +334,15 @@ test('a partial hardware response leaves recovery fallback usable', () => {
   const markup = render({ operator: true, access, telemetry: { available: false } });
   expect(markup).toContain('<dt>CPU</dt><dd>Not reported</dd>');
   expect(markup).toContain('<dt>Memory</dt><dd>Not reported</dd>');
-  expect(markup).toContain('Recover from the console or over SSH');
+  expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
+});
+
+test('offline activation is reserved for secure operator sessions with no usable portal', () => {
+  const access = { state: 'storage-review', portalUrl: null, unitState: null } as const;
+  expect(render({ operator: true, access })).toContain('Save recovery key');
+  expect(render({ operator: true, access, secureConnection: false })).toContain('Set up secure access');
+  expect(render({ access })).not.toContain('Save recovery key');
+  expect(render({ operator: true, access: { state: 'configured', unitState: 'active', portalUrl, enrollment: 'activated' } })).not.toContain(
+    'Save recovery key',
+  );
 });

@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { desktopNavigation } from '@/desktop/navigation';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopPreferences, useDesktopDisplay } from '@/desktop/preferences';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { FrameworkNode, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import type { FrameworkSettingValue } from '@runtipi/common/schemas/theme-framework-preferences';
@@ -118,7 +118,7 @@ export default function FrameworkWorkspace({
 }
 
 function AppliedWorkspace({ theme, accountId, pending, onDefault, onLogout, onSetting, onReady, onPresentation }: Props & { accountId: number }) {
-  const { preferences, resolvedMode } = useDesktopPreferences();
+  const { preferences, resolvedMode } = useDesktopDisplay();
   const reduced = useReducedMotion();
   const navigate = useNavigate();
   const [panel, setPanel] = useState<'navigation' | 'session' | 'recovery' | 'logout' | null>(null);

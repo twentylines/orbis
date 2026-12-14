@@ -7,85 +7,58 @@ import { appContextQueryKey, getInstalledAppsOptions, userContextQueryKey } from
 import { AppContextProvider } from '@/context/app-context';
 import { UserContextProvider } from '@/context/user-context';
 import { ClusterContext } from '@/desktop/cluster-context';
-import { installedOrbisBuildOptions, orbisPublishedReleasesOptions, orbisReleasesOptions } from '@/desktop/orbis-release';
+import { installedOrbisBuildOptions, orbisReleasesOptions } from '@/desktop/orbis-release';
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
-import { OrbisDowngrade } from './orbis-downgrade';
+import { SentinelVersions, versionQueryKey } from '@/modules/settings/containers/sentinel-versions';
 import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
 import Updates, { checkUpdateSources } from './updates';
 
-function renderDowngrade({ enabled = true, failed = false, active = true } = {}) {
+function renderVersions(blocked = false, failed = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Number.POSITIVE_INFINITY } } });
-  client.setQueryData(appContextQueryKey(), { user: { id: 7, operator: true } });
-  const options = orbisPublishedReleasesOptions('nightly');
-  if (failed) {
+  if (failed)
     client
       .getQueryCache()
-      .build(client, { queryKey: options.queryKey })
-      .setState({ status: 'error', error: new Error('Private diagnostic must not render') });
-  } else {
-    client.setQueryData(options.queryKey, {
+      .build(client, { queryKey: versionQueryKey })
+      .setState({ status: 'error', error: new Error('Private diagnostic') });
+  else
+    client.setQueryData(versionQueryKey, {
+      installed: 'v0.9.14-beta.3',
+      channel: 'nightly',
+      minimum: '0.9.14',
       complete: true,
-      releases: [
-        {
-          tag: 'v0.1.0-beta.125',
-          imageManifestUrl: 'https://example.test/manifest.json',
-          publishedAt: null,
-          body: '',
-          url: 'https://example.test/release',
-        },
+      versions: [
+        { tag: 'v0.9.14-beta.2', operation: 'downgrade' },
+        { tag: 'v0.9.13-beta.1', operation: 'downgrade' },
+        { tag: 'v0.9.14-beta.4', operation: 'update' },
       ],
     });
-  }
-  let requests = 0;
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <AppContextProvider>
-        <OrbisDowngrade
-          installed="v0.1.0-beta.126"
-          channel="nightly"
-          active={active}
-          enabled={enabled}
-          request={async () => {
-            requests += 1;
-            throw new Error('Rendering must not dispatch a host operation');
-          }}
-        />
-      </AppContextProvider>
+      <SentinelVersions blocked={blocked} onSubmitting={() => {}} onBack={() => {}} />
     </QueryClientProvider>,
   );
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
   client.clear();
-  return { markup, requests };
+  return markup;
 }
 
-test('downgrade is a permanent labelled section with the primary Downgrade action', () => {
-  const { markup, requests } = renderDowngrade();
-  expect(markup).toContain('<section class="desktop-downgrade" aria-label="Downgrade">');
-  expect(markup).toContain('<h3>Downgrade</h3>');
-  expect(markup).not.toContain('<details');
-  expect(markup).not.toContain('<summary');
-  expect(markup).toContain('>Downgrade</button>');
-  expect(markup).not.toContain('Open last downgrade plan');
-  expect(markup).toContain('A downgrade removes newer features and security fixes.');
+test('Sentinel offers only eligible versions and requires an explicit review', () => {
+  const markup = renderVersions();
+  expect(markup).toContain('0.9.14 beta 2 · Downgrade');
+  expect(markup).toContain('0.9.14 beta 4 · Update');
+  expect(markup).not.toContain('0.9.13');
+  expect(markup).toContain('Review version');
   expect(markup).not.toContain('Force downgrade');
-  expect(requests).toBe(0);
 });
-
-test('unhealthy hosts retain the idle safeguard and cannot start a downgrade', () => {
-  const { markup, requests } = renderDowngrade({ enabled: false });
-  expect(markup).toContain('The server must be healthy and idle to downgrade.');
-  expect(markup).not.toContain('>Downgrade</button>');
-  expect(requests).toBe(0);
+test('unhealthy hosts cannot open version reviews', () => {
+  expect(renderVersions(true)).toContain('healthy and idle');
+  expect(renderVersions(true)).not.toContain('Review version');
 });
-
-test('release failure exposes an explicit Retry without raw diagnostics or disclosure instructions', () => {
-  const { markup, requests } = renderDowngrade({ failed: true });
-  expect(markup).toContain('role="alert">Previous releases could not be loaded.');
+test('a catalog failure offers retry without disclosing diagnostics', () => {
+  const markup = renderVersions(false, true);
   expect(markup).toContain('>Retry</button>');
-  expect(markup).not.toContain('Close and reopen');
   expect(markup).not.toContain('Private diagnostic');
-  expect(requests).toBe(0);
-  expect(renderDowngrade({ failed: true, active: false }).markup).toMatch(/<button[^>]*disabled=""[^>]*>Retry<\/button>/);
 });
 
 function renderLocalUpdates({
@@ -274,17 +247,21 @@ function renderLocalUpdates({
 
 test('default System view brings the Orbis, OS and service statuses together while Applications stays separate', () => {
   const markup = renderLocalUpdates();
-  expect(markup).toMatch(/<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*>.*?<span>System<\/span><\/button>/);
+  expect(markup).toMatch(
+    /<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*>.*?<span>System<\/span><span class="desktop-updates-tab-count" aria-hidden="true">2<\/span><\/button>/,
+  );
   expect(markup).toMatch(/<section[^>]*desktop-updates-apps[^>]*role="tabpanel"[^>]*hidden=""/);
   for (const heading of ['Orbis', 'Operating system', 'Sentinel']) {
     expect(markup).toMatch(new RegExp(`<h2[^>]*>${heading}</h2>`));
   }
   expect(markup).toMatch(/desktop-updates-sentinel[^>]*>[\s\S]*<h3>System connection<\/h3>/);
   expect(markup).not.toMatch(/<h2[^>]*>Host service<\/h2>/);
-  expect(markup).toContain('Update Orbis');
+  expect(markup).toContain('aria-label="Update"');
   expect(markup).toContain('Update system');
   expect(markup).toContain('1 update ready');
-  expect(markup).toMatch(/Operating system<\/h2>(?:<p>[^<]+<\/p>)?<\/div><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/);
+  expect(markup).toMatch(
+    /class="os-actions"><button[^>]*package-open[^>]*>.*?Package details<\/button><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/,
+  );
   expect(markup).toContain('Package details and exclusions');
   expect(markup).not.toContain('Installed build details');
   expect(markup).toMatch(/Installed <strong>[^<]+<\/strong><\/p><p class="desktop-build-number">Build 261212b<\/p>/);
@@ -297,16 +274,14 @@ test('default System view brings the Orbis, OS and service statuses together whi
 
 test('the Orbis action follows the release status without labelling the release by the selected channel', () => {
   const markup = renderLocalUpdates({ releaseChannel: 'nightly' });
-  expect(markup).toMatch(
-    /Update available <strong>0\.2\.0<\/strong><\/p><\/div><div class="update-download"[^>]*><button[^>]*aria-label="Update Orbis"/,
-  );
+  expect(markup).toMatch(/Update available <strong>0\.2\.0<\/strong><\/p><\/div><div class="update-download"[^>]*><button[^>]*aria-label="Update"/);
 });
 
 test('an unsupported Nightly is listed without an install action or availability claim', () => {
   const markup = renderLocalUpdates({ releaseChannel: 'nightly', releaseEligible: false });
   expect(markup).toContain('Latest release <strong>0.2.0</strong>');
   expect(markup).toContain('This release requires a supported Orbis Host updater.');
-  expect(markup).not.toContain('aria-label="Update Orbis"');
+  expect(markup).not.toContain('aria-label="Update"');
   expect(markup).not.toContain('Update available <strong>0.2.0</strong>');
 });
 
@@ -320,7 +295,7 @@ test('legacy helper capabilities and operator permissions still control system a
   expect(member).not.toContain('Filter package details');
   expect(member).toMatch(/<button[^>]*desktop-update-check[^>]*aria-disabled="false"[^>]*>/);
   expect(member).not.toContain('Update system');
-  expect(member).toMatch(/<button[^>]*aria-label="Update Orbis"[^>]*disabled=""[^>]*>/);
+  expect(member).toMatch(/<button[^>]*aria-label="Update"[^>]*disabled=""[^>]*>/);
 });
 
 test('the global check runs both admitted sources independently even if one fails', async () => {
@@ -359,12 +334,12 @@ test('the global check runs both admitted sources independently even if one fail
   ]);
 });
 
-test('an active OS check updates the status line without removing the inventory or its guarded actions', () => {
+test('an active check replaces the inventory and keeps the toolbar in place', () => {
   const markup = renderLocalUpdates({ jobState: 'running', packageRefresh: true });
   expect(markup).toMatch(/desktop-update-check[^>]*aria-disabled="true"[^>]*aria-busy="true"/);
-  expect(markup).toMatch(/desktop-os-check-status[^>]*data-checking="true"/);
-  expect(markup).toMatch(/desktop-os-check-active[^>]*aria-hidden="false"[^>]*>.*Checking operating system updates…/);
-  expect(markup).toMatch(/desktop-os-check-idle[^>]*aria-hidden="true"[^>]*>Last checked/);
+  expect(markup).toContain('Checking for updates…');
+  expect(markup.slice(markup.indexOf('desktop-update-scanning'), markup.indexOf('desktop-update-views'))).not.toContain('orbis-logo');
+  expect(markup).toMatch(/desktop-update-views" hidden="" inert=""/);
   expect(markup).toContain('1 update ready');
   expect(markup).toContain('Package details and exclusions');
   expect(markup).toMatch(/<button[^>]*aria-label="Update system"[^>]*disabled=""/);
@@ -420,6 +395,7 @@ test('new releases show their full changelog even when the notes are long', () =
   expect(markup).toMatch(/<article class="desktop-release-note"><header>/);
   expect(markup).toContain('View release on GitHub');
   expect(markup).toContain('Long release notes.');
+  expect(markup).toMatch(/<\/header><div class="desktop-release-note-content" role="region" aria-label="Release notes" tabindex="0">/i);
 });
 
 test('Orbis status covers unresolved preflight, transfers to the host job, and clears on failure', async () => {
@@ -445,7 +421,8 @@ test('Orbis status covers unresolved preflight, transfers to the host job, and c
     reject(new Error('Could not verify backup storage.'));
     await expect(applying).rejects.toThrow('Could not verify backup storage.');
     const failed = renderLocalUpdates({ queryClient });
-    expect(failed).toContain('Could not verify backup storage.');
+    expect(failed).not.toContain('Could not verify backup storage.');
+    expect(failed).toContain('Orbis is checking whether the update started.');
     expect(failed).not.toContain('Suspending Orbis');
   } finally {
     queryClient.clear();
@@ -455,7 +432,7 @@ test('Orbis status covers unresolved preflight, transfers to the host job, and c
 test('the release overview keeps its changelog beside Orbis, with local recovery in About', () => {
   const markup = renderLocalUpdates();
   expect(markup).toMatch(
-    /desktop-updates-card-orbis[\s\S]*aria-label="Update Orbis"[\s\S]*desktop-updates-release[\s\S]*>Changelog<\/h3>[\s\S]*desktop-updates-host[\s\S]*desktop-updates-sentinel/,
+    /desktop-updates-card-orbis[\s\S]*aria-label="Update"[\s\S]*desktop-updates-release[\s\S]*>Changelog<\/h3>[\s\S]*desktop-updates-host[\s\S]*desktop-updates-sentinel/,
   );
   expect(markup).not.toContain('Local recovery');
 });
@@ -471,7 +448,7 @@ test('package readiness counts deferred packages without building the package li
 
 test('zero ready is distinct from unreadable or legacy readiness, with no install action', () => {
   const deferred = renderLocalUpdates({ readyCount: 0, deferredCount: 2 });
-  expect(deferred).toContain('No updates ready');
+  expect(deferred).toContain('Updates deferred');
   expect(deferred).toContain('2 available · 2 deferred by APT');
   expect(deferred).not.toContain('aria-label="Update system"');
   const unavailable = renderLocalUpdates({ packagesReady: 'unavailable' });
@@ -510,7 +487,7 @@ test('externally managed packages keep Core updates available without a legacy s
   const markup = renderLocalUpdates({ externalPackages: true });
   expect(markup).toContain('data-brand="archlinux"');
   expect(markup.match(/Manage packages using pacman[.]/g)).toHaveLength(1);
-  expect(markup).toContain('Update Orbis');
+  expect(markup).toContain('aria-label="Update"');
   expect(markup).not.toContain('checking for system updates');
   expect(markup).not.toContain('desktop-host-package-error');
 });

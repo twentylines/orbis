@@ -71,11 +71,11 @@ export class SystemService {
     return this.telemetryInFlight;
   }
 
-  private getDisks() {
-    if (this.disksCache && Date.now() < this.disksCache.expiresAt) return Promise.resolve(this.disksCache.result);
+  private refreshDisks() {
+    if (this.disksCache && Date.now() < this.disksCache.expiresAt) return;
     if (!this.disksInFlight) {
-      this.disksInFlight = si
-        .fsSize()
+      this.disksInFlight = Promise.resolve()
+        .then(() => si.fsSize())
         .then(
           (result) => {
             this.disksCache = { expiresAt: Date.now() + 10000, result };
@@ -90,7 +90,6 @@ export class SystemService {
           this.disksInFlight = null;
         });
     }
-    return this.disksInFlight;
   }
 
   private async readRuntimeNetwork() {
@@ -171,11 +170,11 @@ export class SystemService {
   }
 
   private async readTelemetry() {
-    const [host, diskResult, networkResult] = await Promise.all([
-      this.readHostSystem(),
-      this.getDisks().catch(() => []),
-      this.readRuntimeNetwork().catch(() => []),
-    ]);
+    // A blocked filesystem must never hold the CPU/memory sample or start a second probe.
+    this.refreshDisks();
+    const [host, networkResult] = await Promise.all([this.readHostSystem(), this.readRuntimeNetwork().catch(() => [])]);
+    const fresh = this.disksCache && Date.now() < this.disksCache.expiresAt ? this.disksCache : null;
+    const diskResult = fresh?.result ?? [];
     const preferred = host.source === 'sentinel' && freshSentinelSample(host.sample.sampledAt);
     const system = host.source === 'sentinel' && !preferred ? await this.readLegacyHostSystem() : host.sample;
     if (preferred) {
@@ -187,6 +186,7 @@ export class SystemService {
       sampledAt: new Date(system.sampledAt).toISOString(),
       cpu: system.cpu,
       memory: system.memory,
+      filesystemStatus: diskResult.length ? 'current' : this.disksInFlight ? 'refreshing' : 'unavailable',
       filesystems: diskResult
         .filter((disk) => safe(disk.size) !== null)
         .map((disk) => ({

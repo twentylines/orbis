@@ -9,7 +9,7 @@ import {
   signInDestination,
 } from '@/components/startup/auth-session-navigation';
 import { clearNavigation } from '@/components/startup/navigation-recovery';
-import { userContext } from '@/api-client';
+import { routeSession } from '@/lib/route-session';
 import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/api-client/@tanstack/react-query.gen';
 import { preloadAppLogos } from '@/components/app-logo/app-logo';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
@@ -79,8 +79,8 @@ const createForwardAuthSession = async (redirectUrl: string) => {
   return body.redirectUrl;
 };
 
-export async function clientLoader() {
-  const user = await userContext();
+export async function clientLoader({ request }: { request: Request }) {
+  const user = await routeSession(request);
 
   if (!user.data?.isConfigured) {
     return redirect('/register');

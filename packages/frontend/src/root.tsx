@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { OrbisToaster } from './components/notifications/orbis-toaster';
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, isRouteErrorResponse, redirect } from 'react-router';
 import type { Route } from './+types/root';
-import { userContext } from './api-client';
+import { prepareAuthRedirect, routeSession, type SessionSeed } from './lib/route-session';
 import './api-client-config';
 import stylesheet from './app.css?url';
 import { Providers } from './components/providers/providers';
@@ -33,9 +33,13 @@ export const links: Route.LinksFunction = () => [
 
 let navigationRecoveryChecked = false;
 let reloadDestinationChecked = false;
+// Only a cold redirect to Home skips the loader's normal auth read.
+let homeSeed: SessionSeed | undefined;
 let recoveredModuleNavigation = false;
 export async function clientLoader({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
+  const redirected = homeSeed;
+  homeSeed = undefined;
   const restoration = await loadOperationStatus();
   if (restoration.state !== 'idle' && !['/login', '/reset-password'].includes(url.pathname)) return { restoration };
   if (!navigationRecoveryChecked) {
@@ -54,9 +58,11 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   // Once the initial destination is settled, Providers owns the desktop's
   // session query. Keep checking operation status without a second auth read.
   if (reloadDestinationChecked && url.pathname !== '/' && !['/login', '/register', '/reset-password'].includes(url.pathname)) {
-    return { restoration };
+    return { restoration, initialSession: url.pathname === '/dashboard' ? redirected : undefined };
   }
-  const user = await userContext();
+  const user = await routeSession(request);
+  request.signal.throwIfAborted();
+  const initialSession = restoration.state === 'idle' && user.data ? { data: user.data, at: Date.now() } : undefined;
   if (restoration.state === 'idle' && !reloadDestinationChecked) {
     reloadDestinationChecked = true;
     const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
@@ -67,10 +73,13 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       restorationIdle: true,
       authHandoff: recoveredModuleNavigation || url.searchParams.has('redirect_url') || url.searchParams.has('return_to'),
     });
-    if (destination) return redirect(destination);
+    if (destination) {
+      homeSeed = initialSession;
+      return redirect(destination);
+    }
   }
   if (url.pathname !== '/') {
-    return user;
+    return { restoration, initialSession };
   }
 
   if (!user.data) {
@@ -78,10 +87,11 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   }
 
   if (user.data?.isLoggedIn || user.data?.isGuestDashboardEnabled) {
+    homeSeed = initialSession;
     return redirect('/dashboard');
   }
 
-  return redirect('/login');
+  return redirect(prepareAuthRedirect(user.data));
 }
 
 export function HydrateFallback() {
@@ -137,7 +147,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-appearance suppressHydrationWarning dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code reads only a timestamp from this tab's session storage. */}
         <script data-orbis-session dangerouslySetInnerHTML={{ __html: sessionExitBootstrap }} />
-        <script src="/js/tabler.min.js" async />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <Meta />
         <Links />
@@ -168,9 +177,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 }
 
-export default function App() {
+export default function App({ loaderData }: Route.ComponentProps) {
   return (
-    <Providers>
+    <Providers initialSession={loaderData && 'initialSession' in loaderData ? loaderData.initialSession : undefined}>
       <Outlet />
       <OrbisToaster />
       <ConfirmationDialog />

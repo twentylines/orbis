@@ -1,6 +1,6 @@
 import { SystemToolbar } from '@/desktop/system-toolbar';
 import { workspaceEditingEvent } from '@/desktop/workspace-layout';
-import { StartupSurface } from '@/components/startup/startup-surface';
+import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
 import { useStartupComplete, useStartupSession } from '@/components/startup/startup-boundary';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { animateSessionExit, rememberLogout } from '@/desktop/session-motion';
@@ -433,7 +433,6 @@ function DesktopLogoutButton({ disabled, onClick }: { disabled: boolean; onClick
 
 function RestartUpdateCover() {
   const { packageJob, unavailable, restart } = useHostUpdateWatch();
-  const { preferences } = useDesktopPreferences();
   const [restartId, setRestartId] = useState<string | null>(null);
   const restartActive = restart?.job?.state === 'restarting';
   const pendingRestartId = restartActive ? restart?.job?.id : null;
@@ -450,26 +449,24 @@ function RestartUpdateCover() {
   if (restartActive || restartId) {
     const finished = !restartActive && restart?.available;
     return (
-      <StartupSurface
-        appearance={preferences}
-        status={{
-          title: finished ? (restart?.job?.state === 'failed' ? 'Restart could not start' : 'Server reconnected') : 'Restarting the server',
-          message: finished ? restart?.job?.message || 'The server is ready.' : 'The page will reload automatically when the server is ready.',
-        }}
-        completing={finished}
-        revealing={finished}
-        overlay
+      <RecoveryScene
+        variant="restart"
+        indicator="restart"
+        active={!finished}
+        departing={finished}
+        title={finished ? (restart?.job?.state === 'failed' ? 'Restart paused' : 'Server reconnected') : 'Restarting your server'}
+        detail={
+          finished
+            ? restart?.job?.state === 'failed'
+              ? 'Try restarting again from Updates.'
+              : 'Orbis is ready.'
+            : 'Orbis will reconnect automatically.'
+        }
       />
     );
   }
   if (unavailable && packageJob && ['queued', 'running'].includes(packageJob.state)) {
-    return (
-      <StartupSurface
-        appearance={preferences}
-        status={{ title: 'Restarting the server', message: 'Services are restarting. The page will reload automatically when they are ready.' }}
-        overlay
-      />
-    );
+    return <RecoveryScene variant="restart" indicator="restart" active title="Restarting services" detail="Orbis will reconnect automatically." />;
   }
   return null;
 }

@@ -10,7 +10,6 @@ import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { containerTelemetryKey } from '@/desktop/containers';
 import './docker-apps.css';
@@ -18,8 +17,8 @@ import { selectLibraryApps, type LibraryFilters } from '@/desktop/app-library';
 
 const inventoryKey = ['docker-apps'] as const;
 const uninstallKey = ['docker-app-uninstall'] as const;
-async function read<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await dashboardFetch(url, { credentials: 'include', signal, cache: 'no-store' });
+async function read<T>(url: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
+  const response = await dashboardFetch(url, { ...init, credentials: 'include', signal, cache: 'no-store' });
   if (!response.ok) throw new Error('Docker apps could not be loaded. Refresh to try again.');
   return response.json();
 }
@@ -58,13 +57,29 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   });
   const review = useQuery({
     queryKey: ['docker-app-removal', ...reviewTargets.map(({ id }) => id)],
-    queryFn: ({ signal }) => Promise.all(reviewTargets.map(({ id }) => read<DockerAppRemoval>(`/api/docker-apps/${id}/uninstall`, signal))),
+    queryFn: async ({ signal }) => {
+      const ids = reviewTargets.map(({ id }) => id);
+      if (ids.length === 1 && ids[0]) return [await read<DockerAppRemoval>(`/api/docker-apps/${encodeURIComponent(ids[0])}/uninstall`, signal)];
+      const plans: DockerAppRemoval[] = [];
+      for (let start = 0; start < ids.length; start += 512) {
+        const batch = ids.slice(start, start + 512);
+        const reviews = await read<DockerAppRemoval[]>('/api/docker-apps/removal-reviews', signal, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: batch }),
+        });
+        if (reviews.length !== batch.length || reviews.some((review, index) => review.app.id !== batch[index])) throw new Error('Review changed');
+        plans.push(...reviews);
+      }
+      return plans;
+    },
     enabled: visible && reviewTargets.length > 0,
     networkMode: 'always',
     staleTime: 0,
     retry: false,
   });
   const uninstall = useMutation({
+    meta: { invalidates: false },
     mutationKey: uninstallKey,
     mutationFn: async (plans: DockerAppRemoval[]) => {
       const removed = new Set<string>();
@@ -116,7 +131,6 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   const selectedApps = (inventory.data?.apps ?? []).filter((app) => checkedApps.has(app.id) && app.removable && !pendingUninstalls.has(app.id));
   const openReview = (apps: DockerApp[], opener: HTMLButtonElement, anchored = false) => {
     reviewOpener.current = opener;
-    if (anchored) captureConfirmationOpener(opener);
     completedAppIds.current = new Set();
     setAnchoredReview(anchored);
     setReviewTargets(apps);
@@ -242,7 +256,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         </div>
         <div className="docker-apps-heading-actions">
           {inventory.data?.apps.length ? (
-            <Button intent="danger" onClick={(event) => openReview(selectedApps, event.currentTarget)} disabled={!selectedApps.length}>
+            <Button className="docker-uninstall" onClick={(event) => openReview(selectedApps, event.currentTarget)} disabled={!selectedApps.length}>
               <IconTrash size={18} aria-hidden="true" /> Uninstall selected{selectedApps.length ? ` (${selectedApps.length})` : ''}
             </Button>
           ) : null}
@@ -305,6 +319,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                         aria-label={`Uninstall ${app.name}`}
                         aria-haspopup="dialog"
                         aria-expanded={showReview && anchoredReview && reviewTargets[0]?.id === app.id}
+                        className="docker-uninstall"
                         data-docker-app-id={app.id}
                       >
                         <IconTrash size={18} aria-hidden="true" /> Uninstall
@@ -325,7 +340,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         }}
       >
         {anchoredReview ? (
-          <AnchoredDialogContent {...reviewContentProps} expand anchor={reviewOpener} hideClose>
+          <AnchoredDialogContent {...reviewContentProps} anchor={reviewOpener} hideClose>
             {reviewContent}
           </AnchoredDialogContent>
         ) : (

@@ -1,3 +1,6 @@
+:root {
+  --orbis-confirmation-radius: 28px;
+}
 .orbis-dialog-overlay {
   position: fixed;
   inset: 0;
@@ -398,7 +401,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-confirmation-mor
 .modal-content.orbis-dialog-content[data-action-pill],
 body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   --orbis-dialog-gutter: 0px;
-  --orbis-confirmation-radius: 28px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 12px;

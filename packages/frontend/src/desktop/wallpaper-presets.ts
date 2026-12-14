@@ -59,6 +59,11 @@ export const presetWallpaperSources: Record<ThemePreset, string> = {
   rose: '/wallpapers/rose-v1.webp',
   orange: '/wallpapers/orange-v2.webp',
 };
+export function presetWidth(source: string) {
+  if (source === presetWallpaperSources.forest) return 3000;
+  if (source === presetWallpaperSources.orange) return 2691;
+  return 3840;
+}
 export const presetWallpaperPreviews = Object.fromEntries(
   themePresets.map((preset) => [preset, presetWallpaperSources[preset].replace('.webp', '-preview.webp')]),
 ) as Record<ThemePreset, string>;

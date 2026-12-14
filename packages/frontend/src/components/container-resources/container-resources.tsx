@@ -7,7 +7,7 @@ import { useContainerTelemetry } from '@/desktop/containers';
 import { appDockerHealth, containerHealthReason } from '@/desktop/container-health';
 import { useAppContext } from '@/context/app-context';
 import { useServerPath } from '@/desktop/cluster-data';
-import { RestartDialog } from '@/modules/app/components/dialogs/restart-dialog/restart-dialog';
+import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecycle-dialog';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { IconBrandDocker, IconFileText, IconRefresh } from '@tabler/icons-react';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
@@ -398,7 +398,8 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
         </button>
       ) : null}
       {restartApp ? (
-        <RestartDialog
+        <AppLifecycleDialog
+          action="restart"
           anchor={restartAnchor}
           point={restartReview?.point}
           info={restartApp.info}

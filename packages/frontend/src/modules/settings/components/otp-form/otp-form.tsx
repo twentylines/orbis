@@ -30,6 +30,7 @@ export const OtpForm = (props: { totpEnabled: boolean }) => {
   const { refreshAppContext } = useAppContext();
 
   const getTotpUri = useMutation({
+    meta: { invalidates: false },
     ...getTotpUriMutation(),
     onMutate: () => {
       setupOtpDisclosure.close();

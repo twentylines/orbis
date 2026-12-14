@@ -1,3 +1,4 @@
+import { installationInvalidation } from '@/desktop/app-event-cache';
 import { installAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -39,6 +40,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
   const formId = useId();
 
   const installMutation = useMutation({
+    meta: { invalidates: installationInvalidation(info.urn) },
     ...installAppMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));

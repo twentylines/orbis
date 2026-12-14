@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { clusterRequest, useCluster } from '@/desktop/cluster';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
 import { copyText } from '@/lib/clipboard';
@@ -174,7 +174,7 @@ export function ClusterSettings() {
   const visible = useWindowVisible();
   const { user, sessionIdentity } = useAppContext();
   const cluster = useCluster();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const pairingAccess = useQuery({
     queryKey: ['cluster-pairing-access', user.id, user.username, cluster.data?.localId],
     queryFn: clusterPairingAccess,

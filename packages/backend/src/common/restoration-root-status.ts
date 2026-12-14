@@ -67,24 +67,27 @@ export async function readRootCoreProgress(socket = process.env.ORBIS_HOST_SOCKE
     const signal = AbortSignal.timeout(2000);
     const read = (version: 1 | 2) =>
       new Promise<Buffer | null>((resolve, reject) => {
-        const request = http.get({ socketPath: socket, path: `/v${version}/core-operation/progress`, signal }, (response) => {
-          if (response.statusCode !== 200) {
-            response.resume();
-            if (version === 2 && response.statusCode === 404) resolve(null);
-            else reject(new Error('unavailable'));
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let size = 0;
-          response.on('data', (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > 16384) response.destroy(new Error('invalid'));
-            else chunks.push(Buffer.from(chunk));
-          });
-          response.on('error', reject);
-          response.on('aborted', () => reject(new Error('aborted')));
-          response.on('end', () => resolve(Buffer.concat(chunks)));
-        });
+        const request = http.get(
+          { socketPath: socket, path: `/v${version}/core-operation/progress`, headers: { 'X-Orbis-Progress': 'components' }, signal },
+          (response) => {
+            if (response.statusCode !== 200) {
+              response.resume();
+              if (version === 2 && response.statusCode === 404) resolve(null);
+              else reject(new Error('unavailable'));
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let size = 0;
+            response.on('data', (chunk: Buffer) => {
+              size += chunk.length;
+              if (size > 16384) response.destroy(new Error('invalid'));
+              else chunks.push(Buffer.from(chunk));
+            });
+            response.on('error', reject);
+            response.on('aborted', () => reject(new Error('aborted')));
+            response.on('end', () => resolve(Buffer.concat(chunks)));
+          },
+        );
         request.on('error', reject);
       });
     const bytes = (await read(2)) ?? (await read(1));

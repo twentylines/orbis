@@ -4,12 +4,12 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import toast, { resolveValue, useToaster, type Toast } from 'react-hot-toast';
 import { IconCheck, IconInfoCircle, IconLoader2, IconX } from '@tabler/icons-react';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import './orbis-toaster.css';
 
 export function OrbisToaster() {
-  const { preferences, resolvedMode } = useDesktopPreferences();
+  const { preferences, resolvedMode } = useDesktopDisplay();
   const { toasts, handlers } = useToaster({
     duration: 5000,
     error: { duration: 8000 },

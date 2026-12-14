@@ -12,7 +12,7 @@ import { disableUserConfig, enableUserConfig, getUserConfig } from '@/api-client
 import { getUserConfigOptions, getUserConfigQueryKey, updateUserConfigMutation } from '@/api-client/@tanstack/react-query.gen';
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
-import { appMutationInvalidation } from '@/desktop/app-event-cache';
+import { appDetailsChanged, appMutationInvalidation } from '@/desktop/app-event-cache';
 import toast from 'react-hot-toast';
 import type { TranslatableError } from '@/types/error.types';
 import './app-user-config.css';
@@ -65,6 +65,7 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
   const appEnv = initialAppEnv ?? '';
 
   const updateMutation = useMutation({
+    meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateUserConfigMutation(),
     onSuccess: () => {
       toast.success(t('USER_CONFIG_UPDATE_SUCCESS'));

@@ -4,9 +4,9 @@
   "version": "0.0.5",
   "type": "module",
   "scripts": {
-    "postinstall": "./scripts/postinstall.sh",
     "dev": "react-router dev",
-    "bundle": "react-router build",
+    "bundle": "react-router build && bun run bundle:recovery && bun scripts/prepare-static.ts",
+    "bundle:recovery": "bun build recovery/index.html --production --minify --outdir dist/client/recovery",
     "preview": "vite preview",
     "tsc": "react-router typegen && npx tsgo --noEmit",
     "test": "bun scripts/test.ts"

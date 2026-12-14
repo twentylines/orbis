@@ -5,7 +5,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { IconPlus, IconSwitchHorizontal, IconX } from '@tabler/icons-react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useDesktopPreferences } from './preferences';
+import { useDesktopDisplay } from './preferences';
 import { hostCpuPercent, type Telemetry } from './telemetry';
 import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
@@ -185,7 +185,7 @@ export function ClusterConnection() {
 
 export function ClusterServerLabel() {
   const cluster = useCluster();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const name = cluster.merged
     ? (cluster.data?.name ?? preferences.serverName)
     : cluster.selectedServer && !cluster.selectedServer.local
@@ -253,7 +253,7 @@ export function ServerSelector({
   purpose?: 'switch' | 'install';
 }) {
   const cluster = useCluster();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const readings = useRackReadings(open);
   const reduceMotion = useReducedMotion();
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -371,7 +371,7 @@ export function ServerRack({
   online?: boolean;
 }) {
   const cluster = useCluster();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const [engaged, setEngaged] = useState(false);
   const currentReadings =
     cluster.selectedId && (cpu !== undefined || memory !== undefined)

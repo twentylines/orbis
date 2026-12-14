@@ -26,11 +26,13 @@ const doc = {
   },
   documentElement: { dataset: {}, getAttribute: () => null },
 };
+let refocus: (() => void) | undefined;
 const win = {
   document: doc,
   HTMLIFrameElement: class {},
   HTMLElement: class {},
-  addEventListener() {
+  addEventListener(name: string, listener: () => void) {
+    if (name === 'focus') refocus = listener;
     return undefined;
   },
   removeEventListener() {
@@ -116,6 +118,49 @@ const container = () => ({
 function Child() {
   childRenders++;
   return null;
+}
+// Once the new dashboard has verified its boot, a later Host outage
+// must not resurrect the previous install or keep polling its progress.
+{
+  const previousFetch = globalThis.fetch;
+  const targetTag = 'v0.9.2';
+  let hostReads = 0;
+  const marker = { version: 1, jobId: id, operation: 'update', savedAt: Date.now(), phase: 'booting', targetTag, corePhase: 'ready' };
+  storage.setItem(operationContinuityStorageName, JSON.stringify(marker));
+  Object.assign(globalThis, {
+    fetch: async (path: string) => {
+      if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'idle' });
+      if (path === '/api/system/build') return Response.json({ version: targetTag });
+      if (path !== '/api/host-updates/status' || ++hostReads > 1) return new Response(null, { status: 503 });
+      return Response.json({
+        available: true,
+        enrolled: true,
+        imageMatches: true,
+        coreState: 'running',
+        coreHealth: 'healthy',
+        currentTag: targetTag,
+        job: { id, targetTag, state: 'complete', phase: null },
+      });
+    },
+  });
+  const boot = createRoot(container() as unknown as HTMLElement);
+  await act(async () => {
+    boot.render(
+      <OperationBoundary>
+        <Child />
+      </OperationBoundary>,
+    );
+  });
+  expect(childRenders).toBeGreaterThan(0);
+  expect(refocus).toBeDefined();
+  await act(async () => refocus?.());
+  expect(hostReads).toBe(1);
+  expect(scenes.at(-1)?.open).toBe(false);
+  expect(storage.getItem(operationContinuityStorageName)).toBeNull();
+  await act(async () => boot.unmount());
+  globalThis.fetch = previousFetch;
+  const { loadOperationStatus } = await import('./operation-status');
+  void loadOperationStatus(true);
 }
 const results = [];
 for (const kind of ['active', 'terminal-hint', 'reported', 'expired', 'unrelated-restore'] as const) {

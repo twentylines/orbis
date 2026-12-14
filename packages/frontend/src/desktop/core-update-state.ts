@@ -1,6 +1,13 @@
 import { lt, valid } from 'semver';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
 
+export type ComponentProgress = { completed: number; total: number };
+export function validComponent(value: unknown): value is ComponentProgress {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join() !== 'completed,total') return false;
+  const { completed, total } = value as ComponentProgress;
+  return Number.isInteger(completed) && Number.isInteger(total) && total > 0 && total <= 64 && completed >= 0 && completed <= total;
+}
+
 export type CoreUpdateOperation = 'update' | 'downgrade';
 
 export type CoreUpdateJob = {
@@ -11,6 +18,7 @@ export type CoreUpdateJob = {
   message?: string;
   phase?: string | null;
   download?: DownloadProgress;
+  component?: ComponentProgress;
   backupPolicy?: 'none' | 'automatic';
 };
 export type CoreUpdateStatus = {
@@ -46,6 +54,7 @@ export type CoreUpdateWatch = {
   message: string;
   refreshIssued: boolean;
   download?: DownloadProgress;
+  component?: ComponentProgress;
   operation?: CoreUpdateOperation;
   progressUnavailable?: true;
 };
@@ -82,12 +91,12 @@ export function coreUpdateTitle(phase: CoreUpdateWatch['phase'], operation: Core
     downloading: 'Downloading Orbis',
     'updating-sentinel': 'Updating Sentinel',
     'updating-host': 'Updating Orbis Host',
-    updating: 'Installing Orbis',
+    updating: operation === 'downgrade' ? 'Downgrading Orbis' : 'Installing Orbis',
     offline: 'Restarting Orbis',
     starting: 'Starting Orbis',
     checking: 'Verifying Orbis',
     recovering: 'Restoring the previous release',
-    failed: 'Update needs attention',
+    failed: operation === 'downgrade' ? 'Downgrade needs attention' : 'Update needs attention',
     ready: 'Orbis is ready',
     returned: 'Orbis is ready',
   };
@@ -95,7 +104,7 @@ export function coreUpdateTitle(phase: CoreUpdateWatch['phase'], operation: Core
 }
 
 const restartingMessage = 'The page will reload automatically when Orbis is ready.';
-const recoveryRequiredMessage = 'The update was interrupted. Local recovery review is required.';
+const recoveryRequiredMessage = 'The update stopped. Open Sentinel to review recovery.';
 
 export function coreUpdatePhaseMessage(phase?: string | null): string | undefined {
   const messages: Record<string, string> = {
@@ -126,6 +135,13 @@ export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpda
   const next = applyObservation(watch, event);
   if (watch && next && event.type === 'status' && event.status.job?.id === watch.id && event.status.job.targetTag === watch.targetTag) {
     const incoming = forwardPhases.indexOf(next.phase);
+    if (
+      next.phase === watch.phase &&
+      watch.component &&
+      (!next.component || next.component.total !== watch.component.total || next.component.completed < watch.component.completed)
+    ) {
+      return { ...next, component: watch.component };
+    }
     if (incoming >= 0 && incoming < forwardPhases.indexOf(watch.phase) && !next.progressUnavailable)
       return watch.progressUnavailable ? { ...watch, progressUnavailable: undefined } : watch;
   }
@@ -170,9 +186,16 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
       ? { ...next, phase: 'checking', message: 'Checking the requested Orbis update.' }
       : next;
   if (job.targetTag !== next.targetTag) return { ...next, phase: 'checking', message: 'Checking the requested Orbis release.' };
-  next = { ...next, returnedTag: undefined, outcome: undefined, download: readDownloadProgress(job.download), progressUnavailable: undefined };
-  if (job.phase === 'recovery-required') return { ...next, phase: 'failed', message: recoveryRequiredMessage };
-  if (['failed', 'interrupted', 'rolled-back'].includes(job.state)) {
+  next = {
+    ...next,
+    returnedTag: undefined,
+    outcome: undefined,
+    component: undefined,
+    download: readDownloadProgress(job.download),
+    progressUnavailable: undefined,
+  };
+  if (job.phase === 'recovery-required' || job.state === 'interrupted') return { ...next, phase: 'failed', message: recoveryRequiredMessage };
+  if (['failed', 'rolled-back'].includes(job.state)) {
     const outcome = job.state === 'rolled-back' ? 'rolled-back' : job.state === 'failed' && job.phase === 'aborted' ? 'aborted' : undefined;
     const currentTag = typeof status.currentTag === 'string' ? status.currentTag : '';
     const healthyCurrent =
@@ -208,7 +231,12 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
   if (job.state === 'queued' || job.phase === 'preparing')
     return { ...next, phase: 'preparing', message: coreUpdatePhaseMessage('preparing') ?? next.message };
   if (job.state !== 'complete' && (job.phase === 'updating-sentinel' || job.phase === 'updating-host'))
-    return { ...next, phase: job.phase, message: coreUpdatePhaseMessage(job.phase) ?? next.message };
+    return {
+      ...next,
+      component: validComponent(job.component) ? job.component : undefined,
+      phase: job.phase,
+      message: coreUpdatePhaseMessage(job.phase) ?? next.message,
+    };
   if (
     job.state === 'running' &&
     ['pulled', 'stopping', 'stopped', 'snapshotting', 'snapshot-ready', 'handoff-ready', 'installing'].includes(job.phase ?? '')

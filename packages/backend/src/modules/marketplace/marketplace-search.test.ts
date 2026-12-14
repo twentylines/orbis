@@ -5,6 +5,25 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import { MarketplaceService } from './marketplace.service';
 
 describe('marketplace search used by Store, global search and cluster installation', () => {
+  it('keeps detail fields off the wire without changing the cached catalogue', async () => {
+    const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
+    const info = {
+      urn: 'notes:tools',
+      name: 'Notes',
+      short_desc: 'Write',
+      categories: ['utilities'],
+      gallery: ['screen.png'],
+      release_notes: 'New',
+      form_fields: ['token'],
+      compatibility: { supported: false },
+    };
+    vi.spyOn(service, 'getAvailableApps').mockResolvedValue([info] as never);
+    expect(JSON.parse(JSON.stringify(await service.searchApps({}))).data).toEqual([
+      { urn: info.urn, name: info.name, short_desc: info.short_desc, categories: info.categories, compatibility: info.compatibility },
+    ]);
+    expect(info.gallery).toEqual(['screen.png']);
+  });
+
   it('matches punctuation, typos and fragments while preserving ranking, filters and cursors', async () => {
     const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
     const apps = [

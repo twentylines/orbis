@@ -340,6 +340,73 @@ class HostServiceTests(unittest.TestCase):
         self.healthy.start()
         self.addCleanup(self.healthy.stop)
 
+    def test_boot_priority_is_transient_and_skips_other_roots_and_custom_limits(self):
+        members = {name: [] for name in SERVICE.HOST.CORE_SERVICES}
+        for i, name in enumerate(members):
+            members[name].append({'Name': '/' + name, 'Id': str(i) * 64,
+                'Config': {'Labels': {'com.docker.compose.project.working_dir': str(self.root) if i else '/other'}},
+                'State': {'Status': 'running' if i != 3 else 'exited'}, 'HostConfig': {'CpuShares': 500 if i == 1 else 0}})
+        with (mock.patch.object(SERVICE.DISCOVERY, 'local_docker', return_value=True),
+              mock.patch.object(SERVICE.HOST, '_core_service_members', return_value=members),
+              mock.patch.object(SERVICE.subprocess, 'run') as run):
+            run.return_value.stdout = 'starting\n'
+            SERVICE.prioritize_boot(self.root, 'default')
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][1:], ['set-property', '--runtime', 'docker-' + '2'*64 + '.scope',
+                                                        'StartupCPUWeight=500', 'StartupIOWeight=500'])
+            run.return_value.stdout = 'running\n'
+            SERVICE.prioritize_boot(self.root, 'default')
+            self.assertEqual(run.call_count, 3)
+
+    def test_private_access_setup_installs_then_joins_without_holding_transaction_lock(self):
+        service = self.service
+        installer = mock.Mock()
+        def join(progress):
+            self.assertFalse(service.lock.locked())
+            progress('sign-in', url='https://login.tailscale.com/a/test')
+            self.assertEqual(service.start_tailnet_setup()['phase'], 'sign-in')
+
+        with (mock.patch.object(service, 'require_package_ready'),
+              mock.patch.object(service, 'require_core_overlay_clear'),
+              mock.patch.object(SERVICE, 'load_script', return_value=installer),
+              mock.patch.object(SERVICE.DISCOVERY, 'local_docker', return_value=True),
+              mock.patch.object(SERVICE.DISCOVERY, 'tailscale_status',
+                                side_effect=[{'state': 'not-installed'}, {'state': 'needs-login'}]),
+              mock.patch.object(SERVICE.DISCOVERY, 'dashboard_join_tailnet', side_effect=join) as login,
+              mock.patch.object(SERVICE.DISCOVERY, 'tailscale_guided_setup',
+                                return_value={'dashboardUrl': 'https://server.test'}) as configure):
+            service._setup_tailnet()
+            installer.install_tailscale.assert_called_once_with(service.context)
+            login.assert_called_once()
+            self.assertTrue(configure.call_args.kwargs['requested'])
+            self.assertEqual(service.tailnet_setup, {'phase': 'ready'})
+
+    def test_approved_private_setup_retries_on_same_node_only(self):
+        service = self.service
+        pending = {'state': 'connected', 'dashboard': 'not-configured'}
+        with (mock.patch.object(service, 'require_package_ready'),
+              mock.patch.object(service, 'require_core_overlay_clear'),
+              mock.patch.object(SERVICE.DISCOVERY, 'local_docker', return_value=True),
+              mock.patch.object(SERVICE.DISCOVERY, 'tailscale_status', return_value=pending),
+              mock.patch.object(SERVICE.time, 'sleep'),
+              mock.patch.object(SERVICE.DISCOVERY, 'native_node_identity', side_effect=['first','first','first','other']),
+              mock.patch.object(SERVICE.DISCOVERY, 'tailscale_guided_setup',
+                                side_effect=[pending, {'dashboardUrl':'https://example.test'},pending]) as setup):
+            service._setup_tailnet()
+            self.assertEqual(service.tailnet_setup, {'phase':'ready'})
+            self.assertEqual(setup.call_count, 2)
+            service._setup_tailnet()
+            self.assertEqual(setup.call_count, 3)
+            self.assertEqual(service.tailnet_setup, {'phase':'retry'})
+
+    def test_private_access_setup_clears_sign_in_on_host_interlock(self):
+        self.service.tailnet_setup = {'phase': 'sign-in', 'url': 'https://login.tailscale.com/a/test'}
+        with (mock.patch.object(self.service, 'require_package_ready', side_effect=ValueError('busy')),
+              mock.patch.object(SERVICE.DISCOVERY, 'dashboard_join_tailnet') as join):
+            self.service._setup_tailnet()
+            join.assert_not_called()
+            self.assertEqual(self.service.tailnet_setup, {'phase': 'retry'})
+
     def test_download_is_scoped_to_a_valid_plan_and_never_starts_an_install(self):
         plan = self.service.plan(TARGET["tag"])
         self.assertTrue(plan["canDownload"])
@@ -662,7 +729,9 @@ class HostServiceTests(unittest.TestCase):
     def wait_for_job(self):
         for _ in range(100):
             record = SERVICE.read_private(self.service.job_file)
-            if record and record["state"] not in {"running", "recovering"}:
+            # Atomic rename makes the record visible before the worker has
+            # synced the directory and released the maintenance lock.
+            if record and record["state"] not in {"running", "recovering"} and not self.service.busy:
                 return record
             time.sleep(0.01)
         self.fail("background update did not finish")
@@ -746,6 +815,63 @@ class HostServiceTests(unittest.TestCase):
         stack.enter_context(mock.patch.object(SERVICE, "boot_id", return_value="00000000-0000-4000-8000-000000000001"))
         stack.enter_context(mock.patch.object(SERVICE, "package_locks", side_effect=nullcontext))
         return stack
+
+    def test_shutdown_cannot_be_substituted_for_restart_and_uses_only_poweroff(self):
+        event = threading.Event()
+        def request(*args, **kwargs):
+            event.set()
+            return mock.Mock(returncode=0)
+        with self.restart_host(), mock.patch.object(SERVICE.subprocess, "run", side_effect=request) as command:
+            plan = self.service.restart_plan()
+            with self.assertRaises(ValueError):
+                self.service.restart_apply(plan["planId"], "shutdown")
+            with self.assertRaises(ValueError):
+                self.service.recovery_control("shell")
+            _, launch = self.service.recovery_control("shutdown")
+            command.assert_not_called()
+            launch()
+            self.assertTrue(event.wait(2))
+            self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "poweroff", "--no-block"])
+
+    def test_dashboard_controls_use_only_verified_id_and_prepare_sentinel_first(self):
+        target = 'b' * 64
+        with (self.restart_host(), mock.patch.object(self.service, 'recovery_controller_id', return_value=target) as controller,
+              mock.patch.object(SERVICE, 'sentinel_component_status', return_value={'available':True}) as sentinel,
+              mock.patch.object(self.service, 'core_overlays') as overlay,
+              mock.patch.object(SERVICE.subprocess, "run", return_value=mock.Mock(returncode=0)) as command,
+              mock.patch.object(SERVICE.time, 'sleep'), mock.patch.object(SERVICE.threading, 'Thread') as thread):
+            overlay.return_value.prepare_suspend.return_value = 'd' * 64
+            receipt, launch = self.service.recovery_control('suspend')
+            overlay.return_value.prepare_suspend.assert_called_once_with(receipt['jobId'], target)
+            command.assert_not_called()
+            launch()
+            thread.call_args.kwargs['target']()
+            self.assertFalse(self.service.busy)
+            args = command.call_args.args[0]
+            self.assertEqual(args[-2:], [target, 'd' * 64])
+            self.assertNotIn('--on-active=5min', args)
+            command.reset_mock()
+            _, launch = self.service.recovery_control('uninstall')
+            launch()
+            thread.call_args.kwargs['target']()
+            commands = [call.args[0] for call in command.call_args_list]
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(commands[0][-4:], ['stop', '--time', '45', target])
+            self.assertEqual(commands[1][-2:], ['rm', target])
+            self.assertNotIn('--force', commands[1])
+            self.assertNotIn('-v', commands[1])
+            command.reset_mock()
+            controller.side_effect = [target, 'c' * 64]
+            _, launch = self.service.recovery_control('uninstall')
+            launch()
+            thread.call_args.kwargs['target']()
+            command.assert_not_called()
+            controller.side_effect = None
+            sentinel.return_value = {'available':False}
+            with self.assertRaises(ValueError):
+                self.service.recovery_control('suspend')
+            command.assert_not_called()
+            self.assertFalse(self.service.busy)
 
     def test_restart_review_alone_never_requests_a_reboot(self):
         with self.restart_host(), mock.patch.object(SERVICE.subprocess, "run") as command:
@@ -1673,3 +1799,61 @@ class HostServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SentinelUpdateKeyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.service = object.__new__(SERVICE.HostService)
+        self.service.state_dir = Path(temporary.name)
+        self.service.root = self.service.state_dir / 'installation'
+        self.service.root.mkdir()
+        self.service.context = 'default'
+        self.service.credentials_only = False
+        self.service.sentinel_access_lock = threading.Lock()
+        self.job = {'id': str(uuid.uuid4()), 'targetTag': TARGET['tag'], 'state': 'interrupted'}
+        self.service.core_operation_progress = mock.Mock(return_value={'job': self.job})
+        self.service.recover = mock.Mock(return_value=({'state': 'recovering'}, mock.Mock()))
+        self.fingerprint = 'b' * 64
+        self.request = dict(action='recover', fingerprint=self.fingerprint, jobId=self.job['id'], targetTag=self.job['targetTag'])
+
+    def call(self, **request):
+        return self.service.sentinel_update_access(json.dumps(request).encode())
+
+    def test_verifier_is_persistent_revocable_and_bound_to_installation(self):
+        self.assertEqual(self.call(action='status'), ({'fingerprint': None}, None))
+        self.call(action='change', previous=None, fingerprint=self.fingerprint)
+        self.assertEqual(self.call(action='status')[0]['fingerprint'], self.fingerprint)
+        self.assertEqual((self.service.state_dir / 'sentinel-update-key.json').stat().st_mode & 0o777, 0o600)
+        for changes in ({'previous': None}, {'fingerprint': 'invalid'}, {'privateKey': 'invalid'}):
+            with self.assertRaises(ValueError):
+                self.call(**{**dict(action='change', previous=self.fingerprint, fingerprint=None), **changes})
+        self.service.context = 'other'
+        self.assertIsNone(self.call(action='status')[0]['fingerprint'])
+        self.service.context = 'default'
+        self.call(action='change', previous=self.fingerprint, fingerprint=None)
+        with self.assertRaises(ValueError):
+            self.call(**self.request)
+        self.service.recover.assert_not_called()
+
+    def test_only_matching_interrupted_job_can_recover(self):
+        self.call(action='change', previous=None, fingerprint=self.fingerprint)
+        for changes in ({'jobId': str(uuid.uuid4())}, {'targetTag': CURRENT['tag']}, {'fingerprint': 'd' * 64}, {'extra': True}):
+            with self.assertRaises(ValueError):
+                self.call(**{**self.request, **changes})
+        self.job['state'] = 'running'
+        with self.assertRaises(ValueError):
+            self.call(**self.request)
+        self.service.recover.assert_not_called()
+        self.job['state'] = 'interrupted'
+        self.assertEqual(self.call(**self.request)[0]['state'], 'recovering')
+        self.service.recover.assert_called_once_with(self.job['id'])
+        self.service.credentials_only = True
+        with self.assertRaises(ValueError):
+            self.call(action='status')
+
+    def test_boot_priority_unit_matches_recovery_pin(self):
+        admission = SERVICE.load_script('orbis-host-recovery-admission.py', 'test_unit_pin')
+        unit = Path(__file__).resolve().parents[1] / 'packaging/systemd/orbis-host.service'
+        self.assertEqual(SERVICE.hashlib.sha256(unit.read_bytes()).hexdigest(), admission.HOST_UNIT_SHA256)

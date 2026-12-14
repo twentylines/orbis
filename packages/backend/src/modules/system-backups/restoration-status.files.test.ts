@@ -181,10 +181,19 @@ it('serves only read-only sanitized progress independently of ordinary operation
     const result = await request(app.getHttpServer()).get('/api/system/core-update-progress');
     expect(result.status).toBe(200);
     expect(result.body).toEqual(coreProgress);
+    for (const phase of ['updating-sentinel', 'updating-host']) {
+      const plain = { ...coreProgress, job: { ...coreProgress.job, phase } };
+      value = { ...plain, job: { ...plain.job, component: { completed: 2, total: 4 } } };
+      const get = () => request(app.getHttpServer()).get('/api/system/core-update-progress');
+      expect((await get()).body).toEqual(plain);
+      expect((await get().set('X-Orbis-Progress', 'components')).body).toEqual(value);
+    }
     expect(result.headers['cache-control']).toBe('no-store');
     expect((await request(app.getHttpServer()).post('/api/system/core-update-progress')).status).toBe(405);
     for (const invalid of [
       { ...coreProgress, private: 'PRIVATE_FIXTURE' },
+      { ...coreProgress, job: { ...coreProgress.job, component: { completed: 1, total: 4 } } },
+      { ...coreProgress, job: { ...coreProgress.job, phase: 'updating-host', component: { completed: 7, total: 6 } } },
       { ...coreProgress, job: { ...coreProgress.job, message: 'PRIVATE_FIXTURE' } },
       { ...coreProgress, job: { ...coreProgress.job, phase: 'staged' } },
       { ...coreProgress, job: { ...coreProgress.job, id: 'invalid' } },

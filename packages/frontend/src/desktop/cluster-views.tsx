@@ -16,7 +16,7 @@ import { selectLibraryApps } from './app-library';
 import { appDockerHealth } from './container-health';
 import { appCpuPercent } from './whole-host-cpu';
 import { clusterRequest, ServerRack, useCluster, type ClusterServer, type ServerReading } from './cluster';
-import { useDesktopPreferences } from './preferences';
+import { useDesktopDisplay } from './preferences';
 import { hostCpuPercent, type Telemetry } from './telemetry';
 import { formatUptime } from './uptime';
 import { useWindowVisible } from './window-visibility';
@@ -101,7 +101,7 @@ function useServerReadings<T>(servers: ClusterServer[], resource: string, interv
 
 export function ClusterOverview() {
   const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const queries = useServerReadings<Telemetry>(servers, 'telemetry', 10000);
   const responding = queries.filter((query) => !query.isError && query.data).length;
   const pending = queries.some((query) => query.isPending);
@@ -198,7 +198,7 @@ export function ClusterOverview() {
 export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
   const blockedEmbeds = useBlockedAppEmbeds();
   const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
   const visible = useWindowVisible();
@@ -558,7 +558,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
 
 export function ClusterStore() {
   const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopPreferences();
+  const { preferences } = useDesktopDisplay();
   if (cluster.isError) {
     return (
       <p className="workspace-message" role="alert">

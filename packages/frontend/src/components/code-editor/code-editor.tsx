@@ -3,7 +3,7 @@ import { search } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import ReactCodeMirror, { EditorView, type ReactCodeMirrorProps } from '@uiw/react-codemirror';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import './code-editor.css';
 
 const highlighting = syntaxHighlighting(
@@ -115,7 +115,7 @@ const noExtensions: NonNullable<ReactCodeMirrorProps['extensions']> = [];
 type Props = Omit<ReactCodeMirrorProps, 'theme'> & { label: string };
 
 export function CodeEditor({ label, className, readOnly, onChange, extensions = noExtensions, ...props }: Props) {
-  const { resolvedMode } = useDesktopPreferences();
+  const { resolvedMode } = useDesktopDisplay();
   const change = useRef(onChange);
   useLayoutEffect(() => {
     change.current = onChange;

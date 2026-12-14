@@ -87,6 +87,12 @@ export class AppStatusSyncService {
           continue;
         }
 
+        // The boot snapshot is already authoritative for a no-op. Only a
+        // proposed change needs the durable job and row checks under lock.
+        const dockerStatus = dockerStatusMap.get(appUrn);
+        const newStatus: AppStatus = dockerStatus && dockerStatus.running === dockerStatus.total ? 'running' : 'stopped';
+        if (app.status === newStatus) continue;
+
         const release = await this.mutex.acquire(appUrn);
         try {
           if (await this.jobs.hasUnsettledJob(appUrn)) {
@@ -118,33 +124,20 @@ export class AppStatusSyncService {
             this.logger.warn(`App ${appUrn} stuck in '${app.status}' for ${Math.round(timeSinceUpdate / 60)} minutes, forcing status sync`);
           }
 
-          const dockerStatus = dockerStatusMap.get(appUrn);
-          let newStatus: AppStatus;
-
-          if (!dockerStatus) {
-            newStatus = 'stopped';
-          } else if (dockerStatus.running === dockerStatus.total) {
-            newStatus = 'running';
+          if (dockerStatus && dockerStatus.running > 0 && newStatus === 'stopped') {
+            this.logger.warn(`App ${appUrn} has mixed container states: ${dockerStatus.running}/${dockerStatus.total} running`);
+          }
+          if (app.status === 'installing') {
+            if (!(await this.appRepository.finishInstallReservation(app, newStatus))) {
+              skippedCount++;
+              continue;
+            }
           } else {
-            newStatus = 'stopped';
-            if (dockerStatus.running > 0) {
-              this.logger.warn(`App ${appUrn} has mixed container states: ${dockerStatus.running}/${dockerStatus.total} running`);
-            }
+            await this.appRepository.updateAppById(app.id, { status: newStatus });
           }
-
-          if (app.status !== newStatus) {
-            if (app.status === 'installing') {
-              if (!(await this.appRepository.finishInstallReservation(app, newStatus))) {
-                skippedCount++;
-                continue;
-              }
-            } else {
-              await this.appRepository.updateAppById(app.id, { status: newStatus });
-            }
-            this.sseService.emit('app', { event: 'status_change', appUrn, appStatus: newStatus });
-            this.logger.info(`Synced ${appUrn}: '${app.status}' -> '${newStatus}'`);
-            syncedCount++;
-          }
+          this.sseService.emit('app', { event: 'status_change', appUrn, appStatus: newStatus });
+          this.logger.info(`Synced ${appUrn}: '${app.status}' -> '${newStatus}'`);
+          syncedCount++;
         } finally {
           release();
         }

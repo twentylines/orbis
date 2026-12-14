@@ -3,6 +3,7 @@
 ### Includes ###
 !packages/**/src/**
 !packages/**/public/**
+!packages/frontend/recovery/**
 !packages/**/assets/**
 !packages/**/scripts/**
 !bun.lock

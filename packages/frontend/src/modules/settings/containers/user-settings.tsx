@@ -30,6 +30,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
   const toggles = useGeneralSettingToggles(section === 'general');
   const updateSettings = useMutation({
+    meta: { invalidates: false },
     scope: { id: 'general-settings' },
     networkMode: 'always',
     retry: false,

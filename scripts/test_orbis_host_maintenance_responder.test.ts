@@ -87,6 +87,8 @@ test('actual HTTP serves SPA on direct navigation, locks API, and follows author
   const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-maintenance-test-')));
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
   await fs.writeFile(path.join(directory, 'index.html'), '<!doctype html><title>Fixture restore UI</title>');
+  await fs.mkdir(path.join(directory, 'recovery'));
+  await fs.writeFile(path.join(directory, 'recovery/index.html'), '<title>Orbis Sentinel</title>');
   await fs.mkdir(path.join(directory, 'assets'));
   await fs.writeFile(path.join(directory, 'assets/app.js'), 'fixture();');
   await fs.symlink(path.join(directory, 'index.html'), path.join(directory, 'linked.html'));
@@ -108,6 +110,7 @@ test('actual HTTP serves SPA on direct navigation, locks API, and follows author
   const base = `http://127.0.0.1:${address.port}`;
   const direct = await fetch(`${base}/dashboard/settings`, { headers: { accept: 'text/html' } });
   expect(direct.status).toBe(200);
+  expect(await (await fetch(`${base}/recovery/`, { headers: { accept: 'text/html' } })).text()).toContain('Orbis Sentinel');
   expect(await direct.text()).toContain('Fixture restore UI');
   expect(await (await fetch(`${base}/api/system/operation-status`)).json()).toEqual({ state: 'restoring' });
   expect((await fetch(`${base}/api/apps/start`, { method: 'POST' })).status).toBe(503);

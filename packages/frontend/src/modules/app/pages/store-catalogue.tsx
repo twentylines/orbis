@@ -4,7 +4,7 @@ import { StoreTile } from '../components/store-tile/store-tile';
 
 const CatalogueTile = memo(StoreTile);
 
-export function StoreCatalogue({
+export const StoreCatalogue = memo(function StoreCatalogue({
   apps,
   inactive = false,
   canInstall = false,
@@ -52,4 +52,4 @@ export function StoreCatalogue({
       {tiles}
     </div>
   );
-}
+});

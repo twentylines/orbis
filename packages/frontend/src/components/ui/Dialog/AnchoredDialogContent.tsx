@@ -8,6 +8,7 @@ export function AnchoredDialogContent({
   point,
   action = false,
   expand = action,
+  morph = expand,
   closeDisabled = false,
   menuItem,
   ...props
@@ -16,6 +17,7 @@ export function AnchoredDialogContent({
   point?: ConfirmationPoint;
   action?: boolean;
   expand?: boolean;
+  morph?: boolean;
   menuItem?: RefObject<HTMLElement | null>;
 }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
@@ -74,7 +76,7 @@ export function AnchoredDialogContent({
       }
 
       panel.style.width = `${width}px`;
-      const origin = expand ? { x: rect.width / 2, y: rect.height } : undefined;
+      const origin = morph ? { x: rect.width / 2, y: rect.height } : undefined;
       const position = placeAnchoredConfirmation(
         rect,
         { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
@@ -133,7 +135,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [anchor, expand, menuItem, panel, point, props.size]);
+  }, [anchor, expand, menuItem, morph, panel, point, props.size]);
 
   return (
     <DialogContent
@@ -141,8 +143,8 @@ export function AnchoredDialogContent({
       ref={setPanel}
       presentation="anchored"
       data-action-pill={action || undefined}
-      data-confirmation-morph={expand || undefined}
-      data-painted-confirmation={expand || undefined}
+      data-confirmation-morph={morph || undefined}
+      data-painted-confirmation={morph || undefined}
       hideClose={action || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}

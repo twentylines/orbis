@@ -893,8 +893,6 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
-        gallery?: Array<string>;
-        release_notes?: string;
     }>;
     total: number;
     nextCursor?: string | null;

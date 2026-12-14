@@ -19,12 +19,12 @@ function RecoverySpace({
 }: {
   active: boolean;
   departing: boolean;
-  variant: 'restore' | 'update' | 'downgrade' | 'onboarding';
+  variant: 'restore' | 'update' | 'downgrade' | 'restart' | 'onboarding';
   sharedBackdrop: boolean;
 }) {
   const open = useContext(DialogOpenContext);
   if (sharedBackdrop) return null;
-  if (variant === 'update' || variant === 'downgrade')
+  if (variant === 'update' || variant === 'downgrade' || variant === 'restart')
     return (
       <div className="orbit-sky" aria-hidden="true">
         <div className="orbit-limb" />
@@ -58,7 +58,7 @@ export function RecoveryScene({
   stages?: ReactNode;
   active: boolean;
   departing?: boolean;
-  variant?: 'restore' | 'update' | 'downgrade' | 'onboarding';
+  variant?: 'restore' | 'update' | 'downgrade' | 'restart' | 'onboarding';
   indicator?: 'progress' | 'restart';
   sharedBackdrop?: boolean;
   footer?: ReactNode;
@@ -89,7 +89,7 @@ export function RecoveryScene({
       >
         <RecoverySpace active={visible && (active || departing)} departing={departing} variant={variant} sharedBackdrop={sharedBackdrop} />
         <div className="recovery-scene-content">
-          {variant === 'update' || variant === 'downgrade' ? (
+          {variant === 'update' || variant === 'downgrade' || variant === 'restart' ? (
             <OrbisLogo size={84} plain />
           ) : progressContent ? null : (
             <StartupMark label={status ?? title} />
@@ -99,10 +99,7 @@ export function RecoveryScene({
           {status ? <output aria-live="polite">{status}</output> : null}
           {detail ? <p>{detail}</p> : null}
           {!progressContent && (active || progress !== undefined) ? (
-            <div className="recovery-scene-progress">
-              <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
-              {percentage !== undefined ? <span aria-hidden="true">{Math.floor(percentage)}%</span> : null}
-            </div>
+            <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
           ) : null}
           {progressContent}
           {actions ? <div className="recovery-scene-actions">{actions}</div> : null}

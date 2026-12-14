@@ -86,3 +86,36 @@ test('mounted views share one image request and release its object URL after the
     globalThis.fetch = fetch;
   }
 });
+
+test('verified bytes survive reopening in one session and are purged on removal or logout', async () => {
+  const { clearFrameworkAssets } = await import('./framework-assets');
+  const controller = new AbortController();
+  const session = controller.signal;
+  const signal = new AbortController().signal;
+  const fetch = globalThis.fetch;
+  const verified = { ...asset, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' };
+  let reads = 0;
+  globalThis.fetch = Object.assign(
+    async () => {
+      reads++;
+      return new Response('abc', { headers: { ...headers, ETag: `"${verified.sha256}"` } });
+    },
+    { preconnect: fetch.preconnect },
+  );
+  try {
+    const read = (owner: AbortSignal) => fetchFrameworkAsset({ ...document }, verified, signal, owner);
+    await read(session);
+    await read(session);
+    expect(reads).toBe(1);
+    clearFrameworkAssets(session);
+    await read(session);
+    expect(reads).toBe(2);
+    controller.abort();
+    await expect(read(session)).rejects.toThrow();
+    await read(signal);
+    expect(reads).toBe(3);
+  } finally {
+    globalThis.fetch = fetch;
+    clearFrameworkAssets(signal);
+  }
+});

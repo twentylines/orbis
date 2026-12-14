@@ -62,6 +62,18 @@ def review(runtime, cookie, source, target, *, supported=True, manifest_asset='r
     runtime.require(response.get('hostUpdateSupported') is supported, 'ota-displayed-release-support-mismatch')
 
 
+def download(runtime, cookie, plan_id, deadline):
+    """Wait for the installed Host to verify the image, just as Updates does."""
+    while time.monotonic() < deadline:
+        progress, _ = runtime.http('POST', HOST + '/download', body={'planId': plan_id}, cookie=cookie, timeout=60)
+        state = progress.get('state') if isinstance(progress, dict) else None
+        runtime.require(state in ('downloading', 'ready'), 'ota-download-not-verified')
+        if state == 'ready':
+            break
+        time.sleep(1)
+    runtime.require(time.monotonic() < deadline, 'ota-download-review-expired')
+
+
 def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_downgrade=False, before_apply=None):
     runtime.require(not (return_to_stable and reviewed_downgrade), 'ota-review-mode-invalid')
     endpoint = HOST
@@ -70,6 +82,7 @@ def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_
     elif reviewed_downgrade:
         endpoint += '/downgrade'
     review_body = {} if return_to_stable else {'tag': target[0]}
+    deadline = time.monotonic() + 15 * 60
     plan, _ = runtime.http('POST', endpoint + '/plan', body=review_body, cookie=cookie, timeout=60)
     valid_id = isinstance(plan, dict) and isinstance(plan.get('planId'), str)
     try:
@@ -87,6 +100,9 @@ def accept(runtime, cookie, source, target, *, return_to_stable=False, reviewed_
                         'ota-nightly-downgrade-review-invalid')
     if source[3] != target[3]:
         runtime.require(plan.get('backupPolicy') == 'automatic', 'ota-cross-base-checkpoint-missing')
+    # Stable returns and downgrade reviews use separate plan scopes.
+    if endpoint == HOST and plan.get('canDownload') is True:
+        download(runtime, cookie, plan['planId'], deadline)
     if before_apply is not None:
         before_apply(plan['planId'])
     # A lost reply is never retried. The protected job must settle under this exact ID.

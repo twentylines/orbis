@@ -1,3 +1,4 @@
+import { installationInvalidation } from '@/desktop/app-event-cache';
 import { uninstallAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -30,6 +31,7 @@ export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IPr
   };
 
   const uninstallMutation = useMutation({
+    meta: { invalidates: installationInvalidation(info.urn) },
     ...uninstallAppMutation(),
     onError: (error: TranslatableError) => {
       toast.error(t(error.message, error.intlParams));
@@ -48,7 +50,7 @@ export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IPr
         if (!open) closeDialog();
       }}
     >
-      <AnchoredDialogContent expand anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
+      <AnchoredDialogContent anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

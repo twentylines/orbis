@@ -8,14 +8,14 @@ import type { OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-
 import { formatOrbisVersion } from '@/desktop/orbis-version';
 import './orbis-release-notes.css';
 
-function ReleaseNote({ release, children }: { release: OrbisRelease; children?: ReactNode }) {
+function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease; children?: ReactNode; scrollable?: boolean }) {
   return (
     <article className="desktop-release-note">
       <header>
         <span>{formatOrbisVersion(release.tag)}</span>
         {release.publishedAt ? <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString()}</time> : null}
       </header>
-      <div className="desktop-release-note-content">
+      <div className="desktop-release-note-content" {...(scrollable ? { role: 'region', 'aria-label': 'Release notes', tabIndex: 0 } : {})}>
         {release.body ? (
           <Markdown
             content={release.body.trimStart().replace(/^#\s+Orbis[^\n]*\r?\n(?:\r?\n)*/i, '')}
@@ -76,6 +76,13 @@ export function OrbisReleaseNotes({
   const releases = includedOrbisReleases(latest, installed, history.data?.releases);
   const groups = groupOrbisReleaseNotes(releases.filter((release) => release.tag !== latest.tag));
   const earlierUpdates = groups.filter((group) => !group.feature).flatMap((group) => group.revisions);
+  const features = groups.map((group) =>
+    group.feature ? (
+      <ReleaseNote key={`${latest.tag}:${group.feature.tag}`} release={group.feature}>
+        <IncludedNotes releases={group.revisions} />
+      </ReleaseNote>
+    ) : null,
+  );
   return (
     <section className="desktop-release-history" aria-labelledby={titleId}>
       <div className="desktop-release-heading">
@@ -98,16 +105,11 @@ export function OrbisReleaseNotes({
         </p>
       ) : null}
       <div className="desktop-release-history-list">
-        <ReleaseNote key={latest.tag} release={latest}>
+        <ReleaseNote key={latest.tag} release={latest} scrollable={compact}>
           <IncludedNotes releases={earlierUpdates} />
+          {compact ? features : null}
         </ReleaseNote>
-        {groups.map((group) =>
-          group.feature ? (
-            <ReleaseNote key={`${latest.tag}:${group.feature.tag}`} release={group.feature}>
-              <IncludedNotes releases={group.revisions} />
-            </ReleaseNote>
-          ) : null,
-        )}
+        {compact ? null : features}
       </div>
     </section>
   );

@@ -8,8 +8,8 @@ import {
   type FrameworkProjection,
   type FrameworkProjectionHost,
 } from '@runtipi/common/schemas/theme-framework-resolution';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { fetchFrameworkAsset } from './framework-assets';
+import { useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FrameworkAssetSession, fetchFrameworkAsset } from './framework-assets';
 import { createFrameworkMeter, frameworkFontFamily } from './framework-layout-measure';
 import { FrameworkLayoutView, prepareFrameworkImage, type FrameworkLayoutBindings } from './framework-layout-view';
 import { applyFrameworkOverlayRegions, frameworkOverlayRegions } from './framework-overlay-placement';
@@ -86,6 +86,7 @@ async function waitForImage(image: HTMLImageElement, signal: AbortSignal): Promi
 }
 
 function useVerifiedFont(document: ThemeFrameworkDocument, family: string | undefined) {
+  const session = useContext(FrameworkAssetSession);
   const id = useId();
   const name = `OrbisFramework${id.replace(/[^a-zA-Z0-9]/g, '')}`;
   const [settled, setSettled] = useState<{ key: string; ready: boolean } | null>(null);
@@ -101,7 +102,7 @@ function useVerifiedFont(document: ThemeFrameworkDocument, family: string | unde
     }
     const controller = new AbortController();
     let face: FontFace | undefined;
-    void fetchFrameworkAsset(document, asset, controller.signal)
+    void fetchFrameworkAsset(document, asset, controller.signal, session)
       .then(async (blob) => {
         const bytes = await blob.arrayBuffer();
         controller.signal.throwIfAborted();
@@ -118,7 +119,7 @@ function useVerifiedFont(document: ThemeFrameworkDocument, family: string | unde
       controller.abort();
       if (face) fonts.delete(face);
     };
-  }, [asset, document, key, name]);
+  }, [asset, document, key, name, session]);
 
   if (!asset) return { ready: true, failed: false, name: undefined };
   return { ready: settled?.key === key && settled.ready, failed: settled?.key === key && !settled.ready, name };

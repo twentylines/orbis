@@ -7,7 +7,7 @@ import '@/modules/theme-packs/theme-pack-runtime.css';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
-import { useLayoutEffect, useContext, useEffect, useRef, useState, type PropsWithChildren, useMemo, useCallback } from 'react';
+import { createContext, useLayoutEffect, useContext, useEffect, useRef, useState, type PropsWithChildren, useMemo, useCallback } from 'react';
 import { useUserContext } from '@/context/user-context';
 import { PreferenceSaveQueue } from './preference-save-queue';
 import { OperationStartupContext } from '@/components/startup/operation-startup';
@@ -898,6 +898,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     }
   };
 
+  const display = useMemo(() => ({ preferences, resolvedMode }), [preferences, resolvedMode]);
   return (
     <Context.Provider
       value={{
@@ -947,11 +948,18 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
             <Button onClick={() => setLoadAttempt((value) => value + 1)}>Retry</Button>
           </section>
         ) : (
-          children
+          <DisplayContext.Provider value={display}>{children}</DisplayContext.Provider>
         )}
       </MotionPreferences>
     </Context.Provider>
   );
+};
+
+const DisplayContext = createContext<Pick<PreferenceContext, 'preferences' | 'resolvedMode'> | null>(null);
+export const useDesktopDisplay = () => {
+  const display = useContext(DisplayContext);
+  if (!display) throw new Error('DesktopPreferencesProvider is missing');
+  return display;
 };
 
 export const useDesktopPreferences = () => {
@@ -967,6 +975,7 @@ export function DesktopPreferencesPreview({
 }: PropsWithChildren<{ value: DesktopPreferences; onChange: (value: DesktopPreferences) => void }>) {
   const parent = useDesktopPreferences();
   const resolvedMode = useResolvedColourMode(value.mode);
+  const display = useMemo(() => ({ preferences: value, resolvedMode }), [value, resolvedMode]);
   useLayoutEffect(() => parent.setPreview(value), [parent.setPreview, value]);
   useLayoutEffect(() => () => parent.setPreview(null), [parent.setPreview]);
   return (
@@ -980,7 +989,7 @@ export function DesktopPreferencesPreview({
         updateAppearance: (patch) => onChange({ ...value, appearance: mergeAppearance(value.appearance, patch) }),
       }}
     >
-      {children}
+      <DisplayContext.Provider value={display}>{children}</DisplayContext.Provider>
     </Context.Provider>
   );
 }

@@ -1,6 +1,6 @@
 import { desktopMaterialForMode } from '@/desktop/appearance-cache';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useDesktopDisplay } from '@/desktop/preferences';
 import { resolveWallpaperKey } from '@/desktop/wallpaper-presets';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { InterstellarBackdrop } from '@/components/startup/interstellar-backdrop';
@@ -81,7 +81,7 @@ export const AuthLayout = ({
     wasMorphing.current = morphing;
   }, [morphing, setup]);
 
-  const { preferences, resolvedMode } = useDesktopPreferences();
+  const { preferences, resolvedMode } = useDesktopDisplay();
   const reducedTransparency = useReducedTransparency();
   const material = desktopMaterialForMode(preferences.appearance, resolvedMode);
   const glassAllowed =

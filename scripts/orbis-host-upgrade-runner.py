@@ -243,6 +243,8 @@ def read_progress(service, job):
         progress['job']['state'] = 'failed' if job['state'] == 'rolled-back' else job['state']
         if job['state'] == 'complete':
             progress['job']['phase'] = None
+    if progress['job']['state'] != 'running':
+        progress['job'].pop('component', None)
     return observer.validate_progress(progress)
 
 
@@ -331,7 +333,7 @@ class Progress:
         self.sentinel, self.browser, self.value = None, None, None
         self.lock = threading.Lock()
 
-    def publish(self, phase, *, state='running', download=None):
+    def publish(self, phase, *, state='running', download=None, component=None):
         value = {'version': 1, 'job': {'id': self.bootstrap.operation, 'targetTag': self.bootstrap.target['tag'],
                                      'state': state, 'phase': phase}}
         with self.lock:
@@ -339,12 +341,21 @@ class Progress:
                 download = self.value['job'].get('download')
             if download is not None:
                 value['job']['download'] = download
+            if component is not None:
+                value['job']['component'] = component
             value = self.observer.validate_progress(value)
             self.service.write_component_progress(self.bootstrap, value)
             for endpoint in (self.sentinel, self.browser):
                 if endpoint is not None:
                     endpoint.publish(value)
             self.value = value
+
+    def checkpoint(self, phase, completed, total):
+        # Optional telemetry must not interrupt activation or rollback.
+        try:
+            self.publish(phase, component={'completed': completed, 'total': total})
+        except (OSError, ValueError, RuntimeError):
+            pass
 
     def sentinel_progress(self):
         # Only the browser endpoint reads back from Sentinel. The collector's
@@ -758,15 +769,19 @@ def run(launcher, service, job, admission):
             check()
             sentinel_changed = original_collector['release'] != target['sentinel']['release']
             if sentinel_changed:
-                progress.publish('updating-sentinel')
+                progress.publish('updating-sentinel', component={'completed': 0, 'total': 4})
             journal.append('sentinel-intent', binding)
             activated = sentinel.activate(prepared, retain=binding, lease=lease)
             retained = activated['retainedRollback']
+            if sentinel_changed:
+                progress.checkpoint('updating-sentinel', 1, 4)
             collector = sentinel.observe_installation(prepared, lease=lease)
             require(collector['release'] == target['sentinel']['release']
                     and collector['profile'] == original_collector['profile']
                     and collector['host'] == original_collector['host'])
             journal.append('sentinel-ready', {'retention': retained, 'observed': collector})
+            if sentinel_changed:
+                progress.checkpoint('updating-sentinel', 2, 4)
             check()
             journal.append('integration-intent', {'retention': retained, 'spec': spec})
             def ready_progress(profile, ticket):
@@ -776,20 +791,29 @@ def run(launcher, service, job, admission):
                 integration_ticket = ticket
                 journal.append('integration-prepared', {'ticket': ticket, 'profile': profile})
                 progress.start(resources)
+                if sentinel_changed:
+                    progress.checkpoint('updating-sentinel', 3, 4)
             integrated = sentinel.enroll_observer(prepared, retained, binding=binding, lease=lease, ready=ready_progress)
             collector = sentinel.observe_installation(prepared, lease=lease)
             require(collector['release'] == target['sentinel']['release']
                     and collector['profile'] == integrated['profile']
                     and collector['host'] == original_collector['host'])
             journal.append('integration-ready', {'ticket': integration_ticket, 'observed': collector})
+            if sentinel_changed:
+                progress.checkpoint('updating-sentinel', 4, 4)
             check()
             journal.append('host-intent', binding)
             launcher.admit_helper_replacement(admission)
             expected_copy = {'inventory': target['host']['inventory'], 'unitSha256': target['host']['unitSha256']}
-            if expected_copy != original_copy:
+            host_changed = expected_copy != original_copy
+            reporting = {}
+            if host_changed:
                 progress.publish('updating-host')
+                if getattr(helper, 'HOST_UPGRADE_CHECKPOINTS', None) == 5:
+                    reporting['checkpoint'] = lambda count: progress.checkpoint('updating-host', count, 6)
+                    reporting['checkpoint'](0)
             replaced = helper.upgrade(service.root, service.context, source, str(service.root),
-                source_custody=target['sourceSelectionSha256'], retain=binding, lock_fds=locks)
+                source_custody=target['sourceSelectionSha256'], retain=binding, lock_fds=locks, **reporting)
             host_retained = replaced.get('retainedRollback')
             new_host = host_observation(helper, service.root, service.context, expected_copy,
                                         environment_sha, job['current']['digest'])
@@ -802,6 +826,8 @@ def run(launcher, service, job, admission):
                 require(collector_after_host['host']['InvocationID'] != collector['host']['InvocationID'])
             journal.append('host-ready', {'retention': replaced.get('retainedRollback'), 'observed': new_host,
                                           'collector': collector_after_host})
+            if reporting:
+                progress.checkpoint('updating-host', 6, 6)
             check()
             core_observation(helper, service.root, service.context, job['current'])
             journal.append('core-intent', binding)

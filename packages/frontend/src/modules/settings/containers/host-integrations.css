@@ -25,9 +25,8 @@
 
 .host-integrations dd a {
   padding: 0;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  text-decoration: none;
+  color: var(--desktop-accent);
 }
 
 .docker-tailscale-inventory {
@@ -51,7 +50,7 @@
   align-items: start;
   gap: 0.5rem 1.25rem;
   padding-block: 0.75rem;
-  border-block-start: 1px solid var(--desktop-line);
+  border: 0;
 }
 
 .docker-tailscale-list li > div {
@@ -78,19 +77,31 @@
   color: var(--desktop-accent);
 }
 .host-integrations .tailscale-access-facts {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: 1.15rem 1.5rem;
-  padding-block: 1rem;
-  border-block: 1px solid var(--desktop-line);
+  padding-block: 0.5rem;
+  border: 0;
   font-variant-numeric: tabular-nums;
 }
 .host-integrations .tailscale-access-facts dt {
   font-size: 0.85em;
 }
 .host-integrations .tailscale-access-facts dd {
+  margin: 0;
   line-height: 1.55;
   text-wrap: pretty;
 }
 .host-integrations p {
   max-width: 72ch;
+}
+.host-integrations .tailscale-access-facts a {
+  min-height: 0;
+  display: inline;
+}
+.host-integrations .docker-tailscale-inventory {
+  gap: 0.3rem;
+}
+.host-integrations .tailscale-access-actions {
+  align-items: center;
 }

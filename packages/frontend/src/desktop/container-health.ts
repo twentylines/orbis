@@ -1,12 +1,18 @@
 import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schemas';
 
-const snapshots = new WeakMap<ContainerTelemetry, Map<string, ReturnType<typeof appDockerHealth>>>();
-export function appHealthSnapshot(telemetry: ContainerTelemetry | undefined, urn: string, stale = false): ReturnType<typeof appDockerHealth> {
+type HealthReading = Pick<ContainerReading, 'appUrn' | 'state' | 'health'>;
+export function containerHealthView({ available, containers }: ContainerTelemetry) {
+  return { available, containers: containers.map(({ appUrn, state, health }) => ({ appUrn, state, health })) };
+}
+export type HealthView = ReturnType<typeof containerHealthView>;
+
+const snapshots = new WeakMap<HealthView, Map<string, ReturnType<typeof appDockerHealth>>>();
+export function appHealthSnapshot(telemetry: HealthView | undefined, urn: string, stale = false): ReturnType<typeof appDockerHealth> {
   if (stale || (telemetry && !telemetry.available)) return { state: 'unknown', label: 'Docker unavailable', checked: 0, total: 0 };
   if (!telemetry) return { state: 'unknown', label: 'Checking Docker', checked: 0, total: 0 };
   let health = snapshots.get(telemetry);
   if (!health) {
-    const groups = new Map<string, ContainerReading[]>();
+    const groups = new Map<string, HealthReading[]>();
     for (const container of telemetry.containers) {
       if (!container.appUrn) continue;
       const group = groups.get(container.appUrn) ?? [];
@@ -29,7 +35,7 @@ export function displayedAppStatus<T extends string>(status: T, health: ReturnTy
   return health.state === 'stopped' || health.label === 'Container failed' ? 'stopped' : status;
 }
 
-export function appDockerHealth(containers: ContainerReading[]) {
+export function appDockerHealth(containers: HealthReading[]) {
   const coverage = {
     checked: containers.filter((item) => ['healthy', 'unhealthy', 'starting'].includes(item.health)).length,
     total: containers.length,

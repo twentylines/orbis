@@ -1,11 +1,66 @@
-.sentinel-console-command {
-  display: block;
-  overflow-wrap: anywhere;
-  user-select: all;
-  color: var(--desktop-ink);
-  margin-block: 1rem 0.25rem;
-  padding: 1rem;
-  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+/* Orbis-session controls in the standalone Sentinel recovery document. */
+a {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 0.2em;
+}
+.topbar a,
+a.btn {
+  text-decoration: none;
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  border: 1px solid var(--line);
   border-radius: 0.75rem;
-  line-height: 1.55;
+  padding: 0.7rem 1.15rem;
+  text-align: center;
+}
+.sign-in output {
+  display: block;
+  margin-block-end: 1.5rem;
+}
+.controller-return button,
+.return-actions {
+  margin-block-start: 1.5rem;
+}
+.return-actions button {
+  margin: 0;
+}
+.controller-return p {
+  margin: 0.75rem 0 0;
+}
+.settings-recovery-summary,
+.settings-recovery-actions {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.settings-recovery-summary > div:first-child {
+  flex: 1 1 22rem;
+}
+.settings-recovery-summary h4 {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+  color: var(--text);
+}
+.settings-recovery-actions > * {
+  flex: 1 1 auto;
+}
+.settings-recovery-actions .btn-outline-primary {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--line);
+}
+.settings-recovery-actions .btn-outline-primary:hover,
+a.btn:hover {
+  background: var(--hover);
+}
+@media (max-width: 32rem) {
+  .settings-recovery-actions {
+    width: 100%;
+  }
 }

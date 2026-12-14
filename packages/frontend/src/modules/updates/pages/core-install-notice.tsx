@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import './core-install-notice.css';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { createPortal } from 'react-dom';
 import { useAppContext } from '@/context/app-context';
 import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
@@ -15,6 +15,7 @@ import { useReviewExpired } from '@/desktop/use-review-expired';
 type InstallReview = ReleaseCompatibility & { installed: string; deadline: number; plan?: { planId: string } };
 type ReviewSession = {
   intent: RefObject<number>;
+  setSlot: (node: HTMLDivElement | null) => void;
   setButton: (button: HTMLButtonElement | null) => void;
   setReview: (review: InstallReview | null) => void;
   reviewing: boolean;
@@ -31,9 +32,9 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [notice, setReview] = useState<InstallReview | 'submitted' | null>(null);
   const review = notice === 'submitted' ? null : notice;
-  const anchor = useMemo(() => ({ current: button }), [button]);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const reviewing = Boolean(review?.plan);
-  const value = useMemo(() => ({ intent, setButton, setReview, reviewing, transfer, setTransfer }), [reviewing, transfer]);
+  const value = useMemo(() => ({ intent, setSlot, setButton, setReview, reviewing, transfer, setTransfer }), [reviewing, transfer]);
   const { user } = useAppContext();
   const { core, watch, unavailable } = useHostUpdateWatch();
   const client = useQueryClient();
@@ -71,51 +72,83 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
     setReview('submitted');
     update.mutate({ tag: review.tag, planId: review.plan.planId });
   };
-  const content = (
+  const title = review?.crossesRuntipiBoundary ? 'Compatibility base changes' : 'Update?';
+  const detail = (
     <>
-      <DialogHeader>
-        <DialogTitle>{review?.crossesRuntipiBoundary ? 'Compatibility base changes' : 'Update Orbis?'}</DialogTitle>
-      </DialogHeader>
-      <DialogDescription>
-        {review ? <span>{formatOrbisVersion(review.tag)}</span> : null}
-        {review?.warning ? <p role="note">{review.warning}</p> : null}
-        {expired ? (
-          <p role="alert">Review expired. Start the download again to continue.</p>
-        ) : review?.plan ? (
-          <p>Orbis will restart automatically.</p>
-        ) : null}
-      </DialogDescription>
-      <ActionConfirmationChoices
-        cancelLabel="Cancel update"
-        confirmLabel="Update Orbis"
-        disabled={disabled}
-        onCancel={() => setReview(null)}
-        onConfirm={submit}
-      />
+      {review?.warning ? <p role="note">{review.warning}</p> : null}
+      {expired ? (
+        <p role="alert">Review expired. Start the download again to continue.</p>
+      ) : review?.plan ? (
+        <p>Orbis will restart automatically.</p>
+      ) : null}
     </>
   );
-  const props = { className: 'core-install-notice', 'data-action-tint': 'warning' };
+  const cancel = () => {
+    setReview(null);
+    requestAnimationFrame(() => button?.focus({ preventScroll: true }));
+  };
+  const open = Boolean(review && user.operator && !suspended);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open && slot) dismiss.current?.focus();
+  }, [slot, open]);
   return (
     <ReviewContext.Provider value={value}>
       {children}
-      <Dialog
-        modal={!button}
-        open={Boolean(review && user.operator && !suspended)}
-        onOpenChange={(open) => {
-          if (!open) setReview(null);
-        }}
-      >
-        {/* Unmount the portal on submit so the return animation only plays on dismissal. */}
-        {notice === 'submitted' ? null : button ? (
-          <AnchoredDialogContent anchor={anchor} action {...props}>
-            {content}
-          </AnchoredDialogContent>
-        ) : (
-          <DialogContent hideClose data-action-pill presentation="confirmation" {...props}>
-            {content}
+      {slot && open
+        ? createPortal(
+            <div
+              className="core-install-expand"
+              onAnimationEnd={() => {
+                if (document.activeElement === dismiss.current) dismiss.current?.scrollIntoView({ block: 'nearest' });
+              }}
+            >
+              <div>
+                <fieldset
+                  className="core-install-inline"
+                  aria-label={title}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation();
+                      cancel();
+                    }
+                  }}
+                >
+                  <strong>{title}</strong>
+                  {detail}
+                  <div>
+                    <button type="button" ref={dismiss} onClick={cancel}>
+                      Cancel
+                    </button>
+                    <button type="button" disabled={disabled} onClick={submit}>
+                      Update
+                    </button>
+                  </div>
+                </fieldset>
+              </div>
+            </div>,
+            slot,
+          )
+        : null}
+      {!slot && open ? (
+        <Dialog
+          open
+          onOpenChange={(next) => {
+            if (!next) cancel();
+          }}
+        >
+          <DialogContent hideClose data-action-pill presentation="confirmation" className="core-install-notice" data-action-tint="warning">
+            <DialogHeader>
+              <DialogTitle>{title}</DialogTitle>
+            </DialogHeader>
+            <DialogDescription>
+              {review ? <span>{formatOrbisVersion(review.tag)}</span> : null}
+              {detail}
+            </DialogDescription>
+            <ActionConfirmationChoices cancelLabel="Cancel update" confirmLabel="Update" disabled={disabled} onCancel={cancel} onConfirm={submit} />
           </DialogContent>
-        )}
-      </Dialog>
+        </Dialog>
+      ) : null}
     </ReviewContext.Provider>
   );
 }

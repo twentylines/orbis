@@ -165,6 +165,11 @@ export class DockerAppsService {
     }
   }
 
+  async removalReviews(ids: string[]) {
+    const inventory = await this.inventory();
+    return [...new Set(ids)].map((id) => this.review(inventory, this.selected(inventory, id)));
+  }
+
   async removalReview(id: string): Promise<DockerAppRemoval> {
     const inventory = await this.inventory();
     return this.review(inventory, this.selected(inventory, id));

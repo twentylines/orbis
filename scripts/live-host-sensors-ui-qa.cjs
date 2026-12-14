@@ -1,10 +1,10 @@
 // Actual published Hardware sensors acceptance; every response body remains unchanged.
 // Explicit pins, protected input proofs and owned loopback runtime are required before any browser starts.
+const { parsePrivate, temporaryOutput, privateDirectory, privateWrite, parseCookies } = require('./qa-files.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
 const { chromium } = require('@playwright/test');
 const { dom } = require('./host-devices-checks.cjs');
@@ -16,15 +16,8 @@ const dockerContext = 'colima-runtipi-test';
 const expectedTag = process.env.ORBIS_AUDIT_EXPECTED_TAG;
 const readMethods = new Set(['GET', 'HEAD']);
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const { readDocker, verifyCore } = require('./qa-host.cjs')(dockerContext, installRoot, hash);
 const samePrivate = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message);
-
-function parsePrivate(value, label) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error(`${label} is not valid JSON`);
-  }
-}
 
 function readOwnedInput(file) {
   assert.ok(path.isAbsolute(file) && path.resolve(file) === file, 'Audit input must be an absolute normalized path');
@@ -41,237 +34,7 @@ function readOwnedInput(file) {
   return fs.readFileSync(file, 'utf8');
 }
 
-function temporaryOutput(file) {
-  assert.ok(path.isAbsolute(file) && path.resolve(file) === file && file.startsWith('/tmp/'), 'Audit output must remain under /tmp');
-  if (fs.existsSync(file)) {
-    const stat = fs.lstatSync(file);
-    assert.ok(!stat.isSymbolicLink() && stat.uid === process.getuid(), 'Audit output must be owned and must not be a symlink');
-  }
-  let parent = file;
-  while (!fs.existsSync(parent)) parent = path.dirname(parent);
-  const real = fs.realpathSync(parent);
-  const temporaryRoot = fs.realpathSync('/tmp');
-  assert.ok(real === temporaryRoot || real.startsWith(`${temporaryRoot}/`), 'Audit output must not redirect outside /tmp');
-}
-
-function privateDirectory(directory) {
-  temporaryOutput(directory);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assert.ok(fs.lstatSync(directory).isDirectory(), 'Audit output directory is not a directory');
-  fs.chmodSync(directory, 0o700);
-}
-
-function privateWrite(file, value) {
-  temporaryOutput(file);
-  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
-  try {
-    fs.fchmodSync(descriptor, 0o600);
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
-function readDocker(args) {
-  assert.ok(['ps', 'inspect'].includes(args[0]), 'Only read-only Docker inspection is permitted');
-  const result = spawnSync('docker', ['--context', dockerContext, ...args], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
-  assert.ok(!result.error && result.status === 0, 'Owned Docker inspection failed');
-  return result.stdout;
-}
-
-function verifyCore(image) {
-  const ids = readDocker(['ps', '-q', '--filter', 'label=com.docker.compose.service=runtipi']).trim().split('\n').filter(Boolean);
-  assert.equal(ids.length, 1, 'Exactly one running core is required in the owned Docker context');
-  const format =
-    '{"image":{{json .Config.Image}},"imageId":{{json .Image}},"running":{{json .State.Running}},"paused":{{json .State.Paused}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"mounts":{{json .Mounts}},"ports":{{json .NetworkSettings.Ports}}}';
-  const core = parsePrivate(readDocker(['inspect', '--format', format, ids[0]]), 'Owned core inspection');
-  assert.equal(core.image, image, 'Owned core image differs from the expected published image');
-  assert.match(core.imageId, /^sha256:[a-f0-9]{64}$/, 'Owned core image identity is invalid');
-  const imageDigests = parsePrivate(
-    readDocker(['inspect', '--type', 'image', '--format', '{{json .RepoDigests}}', core.imageId]),
-    'Owned image digests',
-  );
-  assert.ok(Array.isArray(imageDigests) && imageDigests.includes(image), 'Running image does not contain the pinned published digest');
-  assert.ok(core.running && !core.paused && core.health === 'healthy', 'Owned core must be running, unpaused and healthy');
-  const loopbackBinds = Object.values(core.ports || {})
-    .flat()
-    .filter((binding) => binding?.HostPort === '18080');
-  assert.ok(
-    loopbackBinds.length > 0 && loopbackBinds.every((binding) => ['127.0.0.1', '::1'].includes(binding.HostIp)),
-    'Owned HTTP binding must remain loopback18080',
-  );
-  for (const [destination, relative] of Object.entries({
-    '/data/.env': '.env',
-    '/data/apps': 'apps',
-    '/data/repos': 'repos',
-    '/data/user-config': 'user-config',
-    '/data/state': 'state',
-    '/app-data': 'app-data',
-  })) {
-    const mounts = core.mounts.filter((mount) => mount.Destination === destination);
-    assert.ok(
-      mounts.length === 1 && mounts[0].Type === 'bind' && mounts[0].Source === path.join(installRoot, relative),
-      'Core bind ownership does not match the owned rehearsal root',
-    );
-  }
-  assert.equal(
-    core.mounts.filter((mount) => /^\/(?:data\/(?:apps|repos|user-config|state)|app-data)\//.test(mount.Destination)).length,
-    0,
-    'Unexpected owned-tree mount override',
-  );
-  return { idHash: hash(ids[0]), image: core.image, imageId: core.imageId, healthy: true, ownedBinds: true };
-}
-
-function parseCookies(value, hostname) {
-  const cookies = value
-    .split('\n')
-    .filter((line) => line && (!line.startsWith('#') || line.startsWith('#HttpOnly_')))
-    .map((line) => {
-      const fields = line.split('\t');
-      assert.equal(fields.length, 7, 'Cookie entry is malformed');
-      const [rawDomain, , cookiePath, secure, expires, name, cookieValue] = fields;
-      const domain = rawDomain.replace(/^#HttpOnly_/, '');
-      assert.ok(['127.0.0.1', 'localhost'].includes(domain), 'Only loopback cookies are allowed');
-      assert.ok(cookiePath.startsWith('/') && name && cookieValue, 'Cookie entry is incomplete');
-      return {
-        domain,
-        path: cookiePath,
-        secure: secure === 'TRUE',
-        expires: Number(expires) || -1,
-        name,
-        value: cookieValue,
-        httpOnly: rawDomain.startsWith('#HttpOnly_'),
-      };
-    });
-  assert.ok(
-    cookies.some((cookie) => cookie.name === 'runtipi-sid' && cookie.domain === hostname),
-    'Matching owned session cookie is required',
-  );
-  return cookies;
-}
-
-async function restoreText(page) {
-  await page.evaluate(() => {
-    const state = window.__orbisHostSensorsTextScale;
-    if (!state) return;
-    state.observer.disconnect();
-    for (const [element, value] of state.entries)
-      for (const [name, original, priority] of value.original) {
-        if (original) element.style.setProperty(name, original, priority);
-        else element.style.removeProperty(name);
-      }
-    delete window.__orbisHostSensorsTextScale;
-  });
-}
-
-async function scaleText(page, factor) {
-  await restoreText(page);
-  if (factor === 1) return;
-  await page.evaluate((factor) => {
-    const entries = new Map();
-    const suitable = (element) => element instanceof HTMLElement && !element.matches('script,style,link,meta');
-    const remember = (elements) => {
-      const values = elements.map((element) => {
-        const style = getComputedStyle(element);
-        return [
-          element,
-          {
-            font: Number.parseFloat(style.fontSize),
-            line: style.lineHeight,
-            original: ['font-size', 'line-height'].map((name) => [
-              name,
-              element.style.getPropertyValue(name),
-              element.style.getPropertyPriority(name),
-            ]),
-          },
-        ];
-      });
-      for (const [element, value] of values) entries.set(element, value);
-    };
-    const apply = () => {
-      for (const [element, value] of entries)
-        if (element.isConnected) {
-          if (Number.isFinite(value.font)) element.style.setProperty('font-size', `${value.font * factor}px`, 'important');
-          if (value.line !== 'normal') element.style.setProperty('line-height', `${Number.parseFloat(value.line) * factor}px`, 'important');
-        }
-    };
-    remember([...document.querySelectorAll('body,body *')].filter(suitable));
-    apply();
-    const observer = new MutationObserver((records) => {
-      const added = new Set();
-      for (const record of records)
-        for (const node of record.addedNodes) {
-          if (!(node instanceof HTMLElement)) continue;
-          if (suitable(node) && node.isConnected && !entries.has(node)) added.add(node);
-          for (const child of node.querySelectorAll('*')) if (suitable(child) && child.isConnected && !entries.has(child)) added.add(child);
-        }
-      if (!added.size) return;
-      observer.disconnect();
-      try {
-        const pending = [...added];
-        const roots = pending.filter((element) => {
-          for (let parent = element.parentElement; parent; parent = parent.parentElement) if (added.has(parent)) return false;
-          return true;
-        });
-        for (const root of roots) {
-          const wrapper = document.createElement('div');
-          wrapper.style.cssText = `position:fixed;left:-100000px;top:0;width:${innerWidth}px;visibility:hidden;pointer-events:none;contain:layout style paint;`;
-          const chain = [];
-          for (let ancestor = root.parentElement; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement)
-            chain.unshift(ancestor);
-          let destination = wrapper;
-          const restoreClone = (source, target) => {
-            const value = entries.get(source);
-            if (value)
-              for (const [name, original, priority] of value.original) {
-                if (original) target.style.setProperty(name, original, priority);
-                else target.style.removeProperty(name);
-              }
-          };
-          for (const ancestor of chain) {
-            const copy = ancestor.cloneNode(false);
-            restoreClone(ancestor, copy);
-            destination.append(copy);
-            destination = copy;
-          }
-          const subtree = root.cloneNode(true);
-          const originalElements = [root, ...root.querySelectorAll('*')];
-          const copyElements = [subtree, ...subtree.querySelectorAll('*')];
-          for (const [index, source] of originalElements.entries()) if (source instanceof HTMLElement) restoreClone(source, copyElements[index]);
-          destination.append(subtree);
-          document.body.append(wrapper);
-          try {
-            for (const [index, element] of originalElements.entries())
-              if (added.has(element)) {
-                const style = getComputedStyle(copyElements[index]);
-                entries.set(element, {
-                  font: Number.parseFloat(style.fontSize),
-                  line: style.lineHeight,
-                  original: ['font-size', 'line-height'].map((name) => [
-                    name,
-                    element.style.getPropertyValue(name),
-                    element.style.getPropertyPriority(name),
-                  ]),
-                });
-              }
-          } finally {
-            wrapper.remove();
-          }
-        }
-        for (const element of added) {
-          const value = entries.get(element);
-          if (Number.isFinite(value.font)) element.style.setProperty('font-size', `${value.font * factor}px`, 'important');
-          if (value.line !== 'normal') element.style.setProperty('line-height', `${Number.parseFloat(value.line) * factor}px`, 'important');
-        }
-      } finally {
-        observer.observe(document.body, { childList: true, subtree: true });
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    window.__orbisHostSensorsTextScale = { factor, entries, observer };
-  }, factor);
-  await dom.settle(page);
-}
+const { restoreText, scaleText } = require('./qa-dimensions.cjs').textScale('__orbisHostSensorsTextScale');
 
 const endpoint = '/api/system/host-sensors';
 const releasePath = '/tmp/orbis-beta46-release-check.json';

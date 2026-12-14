@@ -56,10 +56,22 @@ export function orbisVersionOrder(first: string, second: string): number | null 
   return stage ? Math.sign(stage) : Math.sign((a.iteration ?? 0) - (b.iteration ?? 0));
 }
 
+export const minimumRecoveryVersion = '0.9.14';
+
+export function recoveryReleaseOperation(target: unknown, installed: unknown, channel: OrbisReleaseChannel) {
+  if (!isPublishedOrbisReleaseTag(target) || typeof installed !== 'string' || !releaseAllowedOnChannel(target, channel)) return null;
+  const candidate = parseOrbisVersion(target);
+  if (!candidate || orbisVersionOrder(candidate.base, minimumRecoveryVersion) === -1) return null;
+  if (orbisVersionOrder(target, installed) === 1) return 'update';
+  return downgradeAllowedOnChannel(target, installed, channel) ? 'downgrade' : null;
+}
+
 export function downgradeAllowedOnChannel(target: unknown, installed: unknown, channel: OrbisReleaseChannel): boolean {
   if (typeof installed !== 'string' || !releaseAllowedOnChannel(target, channel)) return false;
   const current = parseOrbisVersion(installed);
   const candidate = parseOrbisVersion(target);
   if (!current || !candidate || orbisVersionOrder(target as string, installed) !== -1) return false;
+  if (orbisVersionOrder(current.base, minimumRecoveryVersion) !== -1 && orbisVersionOrder(candidate.base, minimumRecoveryVersion) === -1)
+    return false;
   return candidate.prerelease === null || (channel === 'nightly' && candidate.base === current.base);
 }

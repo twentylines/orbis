@@ -1,3 +1,4 @@
+const { parsePrivate, temporaryOutput, privateDirectory, privateWrite, parseCookies } = require('./qa-files.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -17,14 +18,6 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const samePrivate = (actual, expected, message) => assert.ok(isDeepStrictEqual(actual, expected), message);
 
-function parsePrivate(value, label) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    throw new Error(`${label} is not valid JSON`);
-  }
-}
-
 function readOwnedInput(file) {
   assert.ok(path.isAbsolute(file) && path.resolve(file) === file, 'Audit input must be an absolute normalized path');
   const stat = fs.lstatSync(file);
@@ -37,37 +30,6 @@ function readOwnedInput(file) {
     assert.ok(file.startsWith('/tmp/') && real.startsWith(`${fs.realpathSync('/tmp')}/`), 'Release manifest must remain under /tmp');
   }
   return fs.readFileSync(file, 'utf8');
-}
-
-function temporaryOutput(file) {
-  assert.ok(path.isAbsolute(file) && path.resolve(file) === file && file.startsWith('/tmp/'), 'Audit output must remain under /tmp');
-  if (fs.existsSync(file)) {
-    const stat = fs.lstatSync(file);
-    assert.ok(!stat.isSymbolicLink() && stat.uid === process.getuid(), 'Audit output must be owned and must not be a symlink');
-  }
-  let parent = file;
-  while (!fs.existsSync(parent)) parent = path.dirname(parent);
-  const real = fs.realpathSync(parent);
-  const temporaryRoot = fs.realpathSync('/tmp');
-  assert.ok(real === temporaryRoot || real.startsWith(`${temporaryRoot}/`), 'Audit output must not redirect outside /tmp');
-}
-
-function privateDirectory(directory) {
-  temporaryOutput(directory);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assert.ok(fs.lstatSync(directory).isDirectory(), 'Audit output directory is not a directory');
-  fs.chmodSync(directory, 0o700);
-}
-
-function privateWrite(file, value) {
-  temporaryOutput(file);
-  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
-  try {
-    fs.fchmodSync(descriptor, 0o600);
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`);
-  } finally {
-    fs.closeSync(descriptor);
-  }
 }
 
 function readDocker(args) {
@@ -98,34 +60,6 @@ function verifyCore(image) {
       'Core bind ownership does not match the owned rehearsal root',
     );
   }
-}
-
-function parseCookies(value, hostname) {
-  const cookies = value
-    .split('\n')
-    .filter((line) => line && (!line.startsWith('#') || line.startsWith('#HttpOnly_')))
-    .map((line) => {
-      const fields = line.split('\t');
-      assert.equal(fields.length, 7, 'Cookie entry is malformed');
-      const [rawDomain, , cookiePath, secure, expires, name, cookieValue] = fields;
-      const domain = rawDomain.replace(/^#HttpOnly_/, '');
-      assert.ok(['127.0.0.1', 'localhost'].includes(domain), 'Only loopback cookies are allowed');
-      assert.ok(cookiePath.startsWith('/') && name && cookieValue, 'Cookie entry is incomplete');
-      return {
-        domain,
-        path: cookiePath,
-        secure: secure === 'TRUE',
-        expires: Number(expires) || -1,
-        name,
-        value: cookieValue,
-        httpOnly: rawDomain.startsWith('#HttpOnly_'),
-      };
-    });
-  assert.ok(
-    cookies.some((cookie) => cookie.name === 'runtipi-sid' && cookie.domain === hostname),
-    'Matching owned session cookie is required',
-  );
-  return cookies;
 }
 
 async function scaleText(page, factor) {

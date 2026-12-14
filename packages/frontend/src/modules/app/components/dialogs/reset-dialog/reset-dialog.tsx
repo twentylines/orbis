@@ -1,3 +1,4 @@
+import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { resetAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -22,6 +23,7 @@ export const ResetDialog: React.FC<IProps> = ({ anchor, menuItem, info, isOpen, 
   const { setOptimisticStatus } = useAppStatus();
 
   const resetMutation = useMutation({
+    meta: { invalidates: appDetailsChanged(info.urn) },
     ...resetAppMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));

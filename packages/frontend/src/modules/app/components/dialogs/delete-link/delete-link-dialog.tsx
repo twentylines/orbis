@@ -1,3 +1,4 @@
+import { linksChanged } from '@/desktop/app-event-cache';
 import { deleteLinkMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -18,6 +19,7 @@ export const DeleteLinkDialog: React.FC<DeleteLinkDialogProps> = ({ isOpen, onCl
   const { t } = useTranslation();
 
   const deleteLink = useMutation({
+    meta: { invalidates: linksChanged },
     ...deleteLinkMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));

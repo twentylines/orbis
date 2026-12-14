@@ -242,12 +242,17 @@ class ServiceLifecycleTests(unittest.TestCase):
                     discovery=Mock(), tailscale_probes=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
                     tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False, supervise_completed_recovery=Mock())
                 server, worker, relay, enrollment, local_recovery = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3), Mock(ident=4)
+                boot = Mock()
                 observed = {}
                 def create_server(*args):
                     socket_file.touch(mode=0o600)
                     return server
                 def create_worker(*, target, name, daemon, args):
                     self.assertTrue(daemon)
+                    if name == 'orbis-boot-priority':
+                        self.assertIs(target, service_module.prioritize_boot)
+                        self.assertEqual(args, (root, 'fixture'))
+                        return boot
                     if name == 'orbis-tailscale-apps':
                         self.assertIs(target, service.tailscale_tcp.supervise)
                         self.assertEqual(args, (root, 'fixture', observed['stop']))
@@ -269,6 +274,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                     self.assertFalse(args[1].is_set())
                     return worker
                 def serving(**kwargs):
+                    boot.start.assert_called_once()
                     worker.start.assert_called_once()
                     relay.start.assert_called_once()
                     enrollment.start.assert_called_once()

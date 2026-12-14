@@ -170,10 +170,7 @@ export function SentinelKeyHandoff({ active, onConfirmed }: { active: boolean; o
         </form>
       ) : (
         <form onSubmit={(event) => void save(event)}>
-          <p>
-            On the host, run <code>--bootstrap authorize-browser</code> for the reviewed setup. Paste its handoff here.
-          </p>
-          <label htmlFor={inputId}>Handoff from the host</label>
+          <label htmlFor={inputId}>Paste the code from your existing setup</label>
           <textarea id={inputId} ref={input} autoComplete="off" spellCheck={false} required maxLength={1024} disabled={working} />
           <Button type="submit" variant="outline" disabled={working}>
             Save emergency key

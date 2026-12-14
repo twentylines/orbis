@@ -89,6 +89,35 @@ class ObserverTest(unittest.TestCase):
         self.assertIn(b'503 Service Unavailable', self.request(request))
         self.assertIn(b'200 OK', self.request(b'GET /v2/core-operation/progress HTTP/1.1\r\n\r\n'))
 
+    def test_component_counts_are_validated_and_opt_in(self):
+        job = dict(id='12345678-1234-4234-8234-123456789abc', state='running',
+                   phase='updating-host', targetTag='v0.9.14-beta.3',
+                   component=dict(completed=3, total=6))
+        self.server.provider = self.server.sentinel_provider = lambda: dict(version=1, job=job)
+        for route in (b'/v1/core-operation/progress', b'/v2/core-operation/progress', b'/v2/sentinel/core-progress'):
+            for header in (b'', b'X-Orbis-Progress: components\r\n'):
+                reply = self.request(b'GET ' + route + b' HTTP/1.1\r\n' + header + b'\r\n')
+                self.assertIn(b'200 OK', reply)
+                data = json.loads(reply.split(b'\r\n\r\n')[1])['job']
+                expected = job['component'] if header and route.startswith(b'/v2/') else None
+                self.assertEqual(data.get('component'), expected)
+        for invalid in (True, -1, 7, 1.5):
+            job['component']['completed'] = invalid
+            self.assertIn(b'503 Service Unavailable', self.request(b'GET /v2/core-operation/progress HTTP/1.1\r\n\r\n'))
+
+    def test_phase_only_collector_confirms_only_the_matching_worker(self):
+        job = dict(id='12345678-1234-4234-8234-123456789abc', state='running',
+                   phase='updating-host', targetTag='v0.9.14-beta.3')
+        worker = dict(version=1, job={**job, 'component': dict(completed=3, total=6)})
+        self.server.provider = lambda: worker
+        self.server.sentinel_provider = lambda: dict(version=1, job=job)
+        request = b'GET /v2/sentinel/core-progress HTTP/1.1\r\nX-Orbis-Progress: components\r\n\r\n'
+        self.assertEqual(json.loads(self.request(request).split(b'\r\n\r\n')[1]), worker)
+        for mismatch in (dict(component=dict(completed=2, total=6)), dict(phase='updating-sentinel'),
+                         dict(targetTag='v0.9.14-beta.2'), dict(state='complete')):
+            self.server.sentinel_provider = lambda: dict(version=1, job={**job, **mismatch})
+            self.assertIn(b'503 Service Unavailable', self.request(request))
+
     def test_allowlist_and_fd(self):
         self.assertIn(b'200 OK', self.request(b'GET /v1/core-operation/progress HTTP/1.1\r\n\r\n'))
         self.assertEqual(self.calls, 1)

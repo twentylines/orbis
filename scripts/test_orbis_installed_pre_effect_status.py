@@ -104,16 +104,61 @@ class InstalledStatusSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DRAFT.selection({**historical, 'DRAFT_STAGED_TARGET': 'true'})
 
-    def test_product_channel_validation_admits_earlier_stable_and_rejects_same_tag(self):
+    def test_product_channel_validation_enforces_the_current_downgrade_floor(self):
         code = ast.parse((ROOT / 'scripts/orbis-host-service.py').read_bytes())
         host = next(node for node in code.body if isinstance(node, ast.ClassDef) and node.name == 'HostService')
         method = next(node for node in host.body if isinstance(node, ast.FunctionDef) and node.name == 'validate_channel_plan')
         scope = {'POLICY': POLICY}
         exec(compile(ast.Module(body=[method], type_ignores=[]), 'exact-product-channel-validator', 'exec'), scope)
         validate = scope['validate_channel_plan']
-        validate(None, {'channel': 'nightly'}, {'tag': SOURCE_TAG}, {'tag': TARGET_TAG}, False)
+        validate(None, {'channel': 'nightly'}, {'tag': 'v0.9.15-beta.1'}, {'tag': 'v0.9.14'}, False)
+        with self.assertRaisesRegex(ValueError, 'Nightly downgrades'):
+            validate(None, {'channel': 'nightly'}, {'tag': SOURCE_TAG}, {'tag': TARGET_TAG}, False)
         with self.assertRaisesRegex(ValueError, 'choose a different published release'):
             validate(None, {'channel': 'nightly'}, {'tag': SOURCE_TAG}, {'tag': SOURCE_TAG}, False)
+
+
+class InstalledUpdateDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.source = ('v0.9.14-beta.2', SOURCE_COMMIT, 'sha256:' + 'b' * 64, '4.12.0')
+        self.target = ('v0.9.14-beta.3', TARGET_COMMIT, 'sha256:' + 'c' * 64, '4.12.0')
+        self.plan_id = str(uuid.uuid4())
+        self.review = {'planId': self.plan_id, 'currentTag': self.source[0], 'targetTag': self.target[0],
+                       'targetDigest': self.target[2], 'canDownload': True}
+        self.runtime = SimpleNamespace(require=require, http=Mock(), Refused=RuntimeError)
+
+    def accept(self, *responses):
+        accepted = {'jobId': self.plan_id, 'state': 'running'}
+        self.runtime.http.side_effect = [(body, {}) for body in (self.review, *responses, accepted)]
+        with patch.object(IN_APP.time, 'sleep'):
+            return IN_APP.accept(self.runtime, 'operator', self.source, self.target)
+
+    def test_verified_download_precedes_single_apply_for_same_plan(self):
+        self.assertEqual(self.accept({'state': 'downloading'}, {'state': 'ready'}), self.plan_id)
+        calls = self.runtime.http.call_args_list
+        self.assertEqual([call.args for call in calls], [('POST', IN_APP.HOST + '/' + action)
+                         for action in ('plan', 'download', 'download', 'apply')])
+        for call in calls[1:]:
+            self.assertEqual(call.kwargs['body'], {'planId': self.plan_id})
+            self.assertEqual(call.kwargs['cookie'], 'operator')
+
+    def test_failed_or_invalid_download_never_applies(self):
+        for result in ({'state': 'failed'}, {'state': 'complete'}, None):
+            self.runtime.http.reset_mock()
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, 'ota-download-not-verified'):
+                self.accept(result)
+            self.assertEqual(self.runtime.http.call_count, 2)
+
+    def test_expired_review_cannot_apply_late_download(self):
+        with patch.object(IN_APP.time, 'monotonic', side_effect=[0, 1, 901]), self.assertRaisesRegex(
+                ValueError, 'ota-download-review-expired'):
+            self.accept({'state': 'ready'})
+        self.assertEqual(self.runtime.http.call_count, 2)
+
+    def test_older_host_without_advance_download(self):
+        del self.review['canDownload']
+        self.assertEqual(self.accept(), self.plan_id)
+        self.assertEqual(self.runtime.http.call_count, 2)
 
 
 class InstalledStatusDowngradeRouteTests(unittest.TestCase):
@@ -122,7 +167,7 @@ class InstalledStatusDowngradeRouteTests(unittest.TestCase):
         source = (SOURCE_TAG, SOURCE_COMMIT, 'sha256:' + 'b' * 64, '4.12.0')
         target = (TARGET_TAG, TARGET_COMMIT, 'sha256:' + 'c' * 64, '4.12.0')
         review = {'planId': plan_id, 'currentTag': SOURCE_TAG, 'targetTag': TARGET_TAG, 'targetDigest': target[2],
-                  'operation': 'downgrade', 'returnToStable': False, 'forced': False, 'backupPolicy': 'none'}
+                  'operation': 'downgrade', 'returnToStable': False, 'forced': False, 'backupPolicy': 'none', 'canDownload': True}
         calls = Mock(side_effect=[(review, {}), ({'jobId': plan_id, 'state': 'running'}, {})])
         runtime = SimpleNamespace(require=require, http=calls, Refused=RuntimeError)
         def before_apply(reviewed):

@@ -1,3 +1,4 @@
+const storeQueries = new Set(['getAllAppStores', 'getEnabledAppStores', 'getInstalledApps', 'getGuestApps']);
 const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck']);
 const noUrns = new Set<string>();
 
@@ -33,7 +34,49 @@ export function appMutationInvalidation(urn: string, lifecycle = false) {
   };
 }
 
-const storeQueries = new Set(['getAllAppStores', 'getEnabledAppStores', 'getInstalledApps', 'getGuestApps']);
+export function linksChanged(key: readonly unknown[]) {
+  const id = (key[0] as { _id?: string } | null)?._id;
+  return id === 'getLinks' || id === 'getGuestLinks';
+}
+
+export function batchLifecycleChanged(key: readonly unknown[]) {
+  const first = key[0];
+  if (first === 'tasks' || first === 'app-job') return true;
+  if (appEventAffectsQuery(key, noUrns, false)) return true;
+  const query = first as { _id?: string; path?: { urn?: string } } | null;
+  return query?._id === 'getGuestApps' || (!!query?.path?.urn && statusQueries.has(query._id ?? ''));
+}
+
+// An update can also change app versions, backup lists and template differences.
+export function batchUpdateChanged(key: readonly unknown[]) {
+  return (
+    key[0] === 'template-diff' ||
+    key[0] === 'tasks' ||
+    key[0] === 'app-job' ||
+    appEventAffectsQuery(key, noUrns, true, true) ||
+    storeMembershipChanged(key)
+  );
+}
+
+function storeMembershipChanged(key: readonly unknown[]) {
+  const id = (key[0] as { _id?: string } | null)?._id;
+  return id === 'appContext' || storeQueries.has(id ?? '');
+}
+
+export function appDetailsChanged(urn: string, catalogue = false) {
+  const changed = new Set([urn]);
+  return (key: readonly unknown[]) =>
+    key[0] === 'tasks' ||
+    (key[0] as { _id?: string } | null)?._id === 'getGuestApps' ||
+    (key[0] === 'app-job' && key[2] === urn) ||
+    (key[0] === 'template-diff' && key[1] === urn) ||
+    appEventAffectsQuery(key, changed, catalogue);
+}
+
+export function installationInvalidation(urn: string) {
+  const changed = appDetailsChanged(urn, true);
+  return (key: readonly unknown[]) => changed(key) || storeMembershipChanged(key);
+}
 
 export function appStoreMutationInvalidation(store?: string) {
   return (key: readonly unknown[]) => {

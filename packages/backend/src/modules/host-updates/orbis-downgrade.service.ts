@@ -3,7 +3,14 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { lt, valid } from 'semver';
 import validator from 'validator';
-import { isPublishedOrbisReleaseTag, isStableOrbisReleaseTag, downgradeAllowedOnChannel } from '@runtipi/common/schemas/orbis-release-channel';
+import {
+  orbisVersionOrder,
+  minimumRecoveryVersion,
+  recoveryReleaseOperation,
+  isPublishedOrbisReleaseTag,
+  isStableOrbisReleaseTag,
+  downgradeAllowedOnChannel,
+} from '@runtipi/common/schemas/orbis-release-channel';
 import { DatabaseService } from '@/core/database/database.service';
 import { HostUpdatesService, type HostUpdatePlan } from './host-updates.service';
 import { AutomaticUpdatesService } from './automatic-updates.service';
@@ -29,7 +36,7 @@ type Review = HostUpdatePlan & {
   returnToStable: boolean;
   operation: 'update' | 'downgrade';
 };
-type StoredReview = Review & { riskFingerprint: string; hostBinding: string };
+type StoredReview = Review & { selection: boolean; riskFingerprint: string; hostBinding: string };
 const FORCE_WARNING =
   'Forcing a downgrade can make current data unreadable, prevent sign-in, or reset settings. Review recovery options before continuing.';
 
@@ -142,7 +149,24 @@ export class OrbisDowngradeService {
     };
   }
 
-  private async check(tag: unknown, forced: boolean, returnToStable = false) {
+  async versions() {
+    const installed = process.env.ORBIS_VERSION;
+    if (!installed || !valid(installed)) throw new BadRequestException('Check the installed Orbis version and try again.');
+    const { channel } = await this.channels.read();
+    const catalog = await this.releases.listPublished(channel);
+    const seen = new Set<string>();
+    const versions = catalog.releases
+      .flatMap(({ tag, imageManifestUrl, publishedAt }) => {
+        const operation = recoveryReleaseOperation(tag, installed, channel);
+        if (!operation || !imageManifestUrl || seen.has(tag)) return [];
+        seen.add(tag);
+        return [{ tag, operation, publishedAt }];
+      })
+      .sort((a, b) => orbisVersionOrder(b.tag, a.tag) ?? 0);
+    return { installed, channel, minimum: minimumRecoveryVersion, complete: catalog.complete, versions };
+  }
+
+  private async check(tag: unknown, forced: boolean, returnToStable = false, selection = false) {
     const installed = process.env.ORBIS_VERSION;
     const runtime = process.env.TIPI_VERSION;
     if (!isPublishedOrbisReleaseTag(tag) || !valid(tag) || !installed || !valid(installed) || tag === installed) {
@@ -150,7 +174,15 @@ export class OrbisDowngradeService {
     }
     const channel = await this.channels.read();
     const downgrading = lt(tag, installed);
-    if (returnToStable) {
+    if (selection) {
+      if (
+        forced ||
+        returnToStable ||
+        !recoveryReleaseOperation(tag, installed, channel.channel) ||
+        !(await this.versions()).versions.some((choice) => choice.tag === tag)
+      )
+        throw new BadRequestException('Choose a published version on your update channel.');
+    } else if (returnToStable) {
       const latest = await this.releases.latest('stable');
       if (channel.channel !== 'nightly' || !isStableOrbisReleaseTag(tag) || latest?.tag !== tag || !latest.imageManifestUrl)
         throw new BadRequestException('Review the latest published Stable release before leaving Nightly.');
@@ -223,10 +255,10 @@ export class OrbisDowngradeService {
     return this.plan(latest.tag, forced, true);
   }
 
-  async plan(tag: unknown, forced = false, returnToStable = false): Promise<Review> {
+  async plan(tag: unknown, forced = false, returnToStable = false, selection = false): Promise<Review> {
     if (typeof forced !== 'boolean') throw new BadRequestException('Choose whether to force this downgrade.');
-    const checked = await this.check(tag, forced, returnToStable);
-    const plan = await this.host.plan(checked.tag, checked.operation === 'downgrade', returnToStable);
+    const checked = await this.check(tag, forced, returnToStable, selection);
+    const plan = await this.host.plan(checked.tag, checked.operation === 'downgrade', returnToStable, selection);
     if (plan.currentTag !== checked.installed || plan.targetTag !== checked.tag || plan.targetDigest !== checked.manifest.digest) {
       throw new BadRequestException('The checked release changed. Create a new downgrade review.');
     }
@@ -245,21 +277,24 @@ export class OrbisDowngradeService {
     if (returnToStable && checked.operation === 'update')
       review.compatibility =
         'Installs the reviewed Stable release on the same compatibility base. The channel changes only after healthy verification.';
-    if (returnToStable && checked.operation === 'downgrade')
+    if (selection && checked.operation === 'update') review.compatibility = 'Orbis will install the selected version and keep your update channel.';
+    if (selection && process.env.ORBIS_INTERNAL_BUILD)
+      review.warnings.push('This replaces the internal build with a published release. Private updates will no longer be available.');
+    if (checked.operation === 'downgrade')
       review.warnings.push('Automatic Orbis and system updates are paused for a downgrade. Your schedules and per-app rules are retained.');
     for (const [id, previous] of this.reviews) if (previous.expiresAt < Date.now()) this.reviews.delete(id);
     if (this.reviews.size >= 16) this.reviews.delete(this.reviews.keys().next().value as string);
-    this.reviews.set(plan.planId, { ...review, riskFingerprint: checked.riskFingerprint, hostBinding: checked.hostBinding });
+    this.reviews.set(plan.planId, { ...review, selection, riskFingerprint: checked.riskFingerprint, hostBinding: checked.hostBinding });
     return review;
   }
 
-  async apply(planId: unknown, forced = false, returnToStable = false) {
+  async apply(planId: unknown, forced = false, returnToStable = false, selection = false) {
     if (typeof forced !== 'boolean') throw new BadRequestException('Confirm whether to force this downgrade.');
     const review = typeof planId === 'string' ? this.reviews.get(planId) : undefined;
     if (!review || review.expiresAt < Date.now()) throw new BadRequestException('Create a new downgrade review before continuing.');
-    if (review.forced !== forced || review.returnToStable !== returnToStable)
+    if (review.selection !== selection || review.forced !== forced || review.returnToStable !== returnToStable)
       throw new BadRequestException('Confirm the same channel and force choices shown in the installation review.');
-    const checked = await this.check(review.targetTag, forced, returnToStable);
+    const checked = await this.check(review.targetTag, forced, returnToStable, selection);
     if (
       checked.installed !== review.currentTag ||
       checked.manifest.digest !== review.targetDigest ||
@@ -270,8 +305,9 @@ export class OrbisDowngradeService {
       throw new BadRequestException('The installation changed. Create a new downgrade review.');
     }
     await this.host.requireOperationStatus();
+    if (this.reviews.get(review.planId) !== review || review.expiresAt <= Date.now()) throw new BadRequestException('Review this version again.');
     this.reviews.delete(review.planId);
     if (review.operation === 'downgrade') await this.automaticUpdates.pauseForDowngrade();
-    return this.host.apply(review.planId, review.operation === 'downgrade', returnToStable);
+    return this.host.apply(review.planId, review.operation === 'downgrade', returnToStable, selection);
   }
 }

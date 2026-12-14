@@ -239,14 +239,15 @@
   --desktop-route-header-gap: 0.875rem;
   --desktop-route-header-space: calc(var(--desktop-route-header-height, 0px) + var(--desktop-route-header-gap));
   --desktop-header-blur: blur(10px);
-  --desktop-header-sides: linear-gradient(to right, transparent, black 0.75rem, black calc(100% - 0.75rem), transparent);
-  --desktop-header-mask: linear-gradient(to bottom, black 0% 44%, rgb(0 0 0 / 86%) 64%, rgb(0 0 0 / 36%) 86%, transparent);
+  --desktop-header-mask: linear-gradient(to bottom, black 0% 36%, rgb(0 0 0 / 93%) 51%, rgb(0 0 0 / 58%) 70%, rgb(0 0 0 / 15%) 90%, transparent);
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
   position: relative;
   z-index: 2;
   padding-block-end: 0.625rem;
   border-block-end: 0;
+  background: transparent;
+  box-shadow: none;
   border-radius: inherit;
 }
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading + .desktop-window-content {
@@ -262,15 +263,15 @@
 :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading::before {
   content: "";
   position: absolute;
-  inset: 0 var(--desktop-window-gutter);
+  inset: 0 0 -0.875rem;
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
   z-index: -1;
   pointer-events: none;
   -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
-  -webkit-mask-image: var(--desktop-header-mask), var(--desktop-header-sides);
-  -webkit-mask-composite: source-in;
-  mask-image: var(--desktop-header-mask), var(--desktop-header-sides);
-  mask-composite: intersect;
+  -webkit-mask-image: var(--desktop-header-mask);
+  mask-image: var(--desktop-header-mask);
 }
 @media (max-width: 1099px), (max-height: 639px) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .desktop-page-heading {
@@ -306,9 +307,9 @@
     padding-block-start: var(--desktop-route-header-space);
   }
   /* The pane already blurs the wallpaper. Sample a second layer only when
-     scrolling content actually crosses behind Monitor's heading. */
+     scrolling content actually crosses behind the heading. */
   :root[data-orbis-header-glass="true"]
-    .desktop-route-page[data-route-section="monitor"][data-header-internal-scroll]:not(:has([data-under-heading]))
+    .desktop-route-page[data-header-internal-scroll]:not(:has([data-under-heading]))
     .desktop-page-heading::before {
     visibility: hidden;
   }

@@ -1,3 +1,4 @@
+import { appDetailsChanged } from '@/desktop/app-event-cache';
 import {
   backupAppMutation,
   deleteAppBackupMutation,
@@ -43,41 +44,35 @@ export const AppBackups = ({ info, status }: Props) => {
     ...getAppBackupsOptions({ path: { urn: info.urn }, query: { page, pageSize: 5 } }),
   });
 
+  const backupMeta = { invalidates: appDetailsChanged(info.urn) };
+  const onError = (error: TranslatableError) => {
+    toast.error(t(error.message, error.intlParams));
+  };
   const backupApp = useMutation({
     ...backupAppMutation(),
-    onMutate: () => {
-      backupModalDisclosure.close();
-    },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    meta: backupMeta,
+    onMutate: backupModalDisclosure.close,
+    onError,
   });
 
   const restoreAppBackup = useMutation({
     ...restoreAppBackupMutation(),
-    onMutate: () => {
-      restoreModalDisclosure.close();
-    },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    meta: backupMeta,
+    onMutate: restoreModalDisclosure.close,
+    onError,
   });
 
   const deleteAppBackup = useMutation({
     ...deleteAppBackupMutation(),
-    onMutate: () => {
-      deleteBackupModalDisclosure.close();
-    },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    meta: backupMeta,
+    onMutate: deleteBackupModalDisclosure.close,
+    onError,
   });
 
   const uploadBackup = useMutation({
     ...uploadBackupMutation(),
-    onMutate: () => {
-      uploadModalDisclosure.close();
-    },
+    meta: backupMeta,
+    onMutate: uploadModalDisclosure.close,
     onSuccess: () => {
       toast.success(t('APP_BACKUP_UPLOAD_SUCCESS'));
     },

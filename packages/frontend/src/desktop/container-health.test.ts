@@ -1,7 +1,14 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schemas';
-import { appDockerHealth, appHealthSnapshot, sameAppHealth, containerHealthReason, displayedAppStatus } from './container-health';
+import {
+  containerHealthView,
+  appDockerHealth,
+  appHealthSnapshot,
+  sameAppHealth,
+  containerHealthReason,
+  displayedAppStatus,
+} from './container-health';
 const container = (health: ContainerReading['health'], state = 'running') => ({ health, state }) as ContainerReading;
 test('shares per-app health work across tiles without retaining old CPU samples or masking health changes', () => {
   const sample = {
@@ -91,4 +98,12 @@ test('never masks failed, unknown, starting or stopped containers behind one hea
     expect(appDockerHealth([container('healthy'), container(health, state)]).state).toBe(expected);
   expect(appDockerHealth([container('not-configured', 'exited')]).state).toBe('stopped');
   expect(appDockerHealth([]).state).toBe('unknown');
+});
+
+test('Home only observes semantic changes on the shared metrics query', () => {
+  const initial = { available: true, sampledAt: 'one', omitted: 0, containers: [{ ...container('healthy'), appUrn: 'notes:store', cpuPercent: 2 }] };
+  const next = { ...initial, sampledAt: 'two', containers: initial.containers.map((item) => ({ ...item, cpuPercent: 99 })) };
+  expect(containerHealthView(next)).toEqual(containerHealthView(initial));
+  expect(containerHealthView({ ...next, available: false })).not.toEqual(containerHealthView(initial));
+  expect(containerHealthView({ ...next, containers: [container('unhealthy')] })).not.toEqual(containerHealthView(initial));
 });

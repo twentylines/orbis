@@ -38,7 +38,13 @@ For a verified installation that still needs recovery, a compatible Sentinel aut
 
 ### Local recovery for an interrupted update
 
-Choose **Console instructions** in Settings → About to copy the command. On current hosts, use `orbis recovery`. Older hosts use the full command below. Run it from an administrator terminal on the server, including an interactive SSH session.
+Choose **Settings → About → Open Sentinel** to open recovery in a new tab. You can also open `/recovery/` at your Orbis address while signed in as an operator. If one appears, review the version and confirm recovery. Your apps stay installed. Orbis may restart or return to its previous version.
+
+To prepare for a dashboard interruption, open Settings over HTTPS and choose **Save recovery key** under **Offline update recovery**. Save the key, then choose the saved file to finish setup. Keep the file private and separate from the server. Orbis records the fingerprint of the public key. The private key stays on your device. **Replace key** invalidates the old file once you confirm the new copy. **Turn off** revokes it.
+
+If an update stops while the dashboard is offline, open the same secure Orbis address. Select **Open Sentinel**, choose your file and confirm recovery. This works while the update page and Orbis Host are running. The key only authorizes recovery of that interrupted update. It cannot sign you in to the dashboard or the separate administrator portal.
+
+If the update page itself cannot load, the server also provides `orbis recovery`. Older hosts use the full command below. Run it from an administrator terminal on the server or in an interactive SSH session.
 
 ```sh
 sudo /usr/bin/python3 -I -B /opt/orbis/host-service/orbis-host-service.py --sentinel
@@ -46,15 +52,15 @@ sudo /usr/bin/python3 -I -B /opt/orbis/host-service/orbis-host-service.py --sent
 
 The updated Orbis Host provides this console without browser enrollment, an HTTPS certificate or a separate emergency key. It can show the last update even when the dashboard is offline. Only an interrupted update offers recovery. Review the version and state before typing `recover`. The Host service must be running. The separate web portal still requires trusted HTTPS and enrollment.
 
-### Administrator enrollment
+### Optional separate administrator portal
 
 On a prepared server, `orbis recovery enroll` guides the administrator through pairing the local recovery account and confirming an offline copy of the emergency key. Run this during the approved maintenance window with the dashboard and Orbis Host stopped, the installed recovery listener running, and the verified local recovery installation ready. The command leaves services and network bindings unchanged. An active Sentinel collector alone cannot enroll a browser. Keep the key private and separate from the server.
 
-After sign-in is active, **Settings → About → Sentinel recovery** automatically offers **Open Sentinel** on the host. Other computers can use the SSH instructions below or an approved Tailscale address. Only Orbis administrators see recovery controls.
+After sign-in is active, **Open Sentinel** opens the separate portal directly on the host. Other computers can use the dashboard recovery controls, an approved Tailscale address or the SSH instructions below. Only Orbis administrators see recovery controls.
 
 ### Local Sentinel access over SSH
 
-Save the HTTPS address and keep the emergency key available offline. In Orbis, **Settings → About → Sentinel recovery** shows the instructions for the configured portal. Use your existing SSH login and the Orbis host’s LAN address. The forward binds only to your browser device's loopback address.
+Save the HTTPS address and keep the emergency key available offline. Use your existing SSH login and the Orbis host’s LAN address. The forward binds only to your browser device's loopback address.
 
 For the localhost portal, the address is `https://localhost:9443/sentinel/recovery/`. On the Orbis host, open it directly. On another device, run the command below after replacing `USER@ORBIS_LAN_ADDRESS`.
 
