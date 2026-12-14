@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import io
+import os
 import stat
 import tarfile
 import re
@@ -74,6 +75,23 @@ def mapped_source(source, destination):
     return str(path)
 
 
+def label_probe(frozen, expected):
+    # Only this pinned, read-only script crosses into the networkless probe.
+    # The operation directory and journal must retain their private host label.
+    if not Path('/sys/fs/selinux/enforce').is_file() or os.geteuid() != 0:
+        return
+    with os.fdopen(os.open(frozen, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or stream.read(len(expected) + 1) != expected):
+            raise fail()
+        identity, role, _, level = os.getxattr(fd, 'security.selinux').split(b':', 3)
+        target = b':'.join((identity, role, b'container_file_t', level))
+        os.setxattr(fd, 'security.selinux', target)
+        os.fsync(fd)
+
+
 def probe(updater, record, phase):
     if phase not in {'review', 'rollback'}:
         raise fail()
@@ -91,6 +109,7 @@ def probe(updater, record, phase):
         with updater.a.protected_directory(path.parent, private=False) as directory:
             with updater.a.protected_file(directory, path.name, 512 * 1024, private=False) as code:
                 updater.a.atomic(frozen, code)
+                label_probe(frozen, code)
                 record['bootstrapProbeCodeSha256'] = hashlib.sha256(code).hexdigest()
         updater.save(record)
     with updater.a.protected_directory(updater.path) as directory:

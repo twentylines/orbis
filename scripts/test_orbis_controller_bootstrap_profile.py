@@ -78,6 +78,22 @@ class BootstrapProfileTests(unittest.TestCase):
         runtime.bounded_output.return_value = b''
         self.assertEqual(B.preserved_networks(updater, record), [])
 
+    def test_selinux_only_labels_the_exact_new_probe_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            probe = Path(root) / 'bootstrap-profile.mjs'
+            probe.write_bytes(b'probe')
+            probe.chmod(0o600)
+            with mock.patch.object(Path, 'is_file', return_value=True), mock.patch.object(B.os, 'geteuid', return_value=0), \
+                    mock.patch.object(B.os, 'fstat', return_value=SimpleNamespace(st_mode=0o100600, st_uid=0, st_nlink=1)), \
+                    mock.patch.object(B.os, 'getxattr', create=True, return_value=b'system_u:object_r:var_lib_t:s0\x00'), \
+                    mock.patch.object(B.os, 'setxattr', create=True) as label:
+                with self.assertRaises(B.SourceBootstrapError):
+                    B.label_probe(probe, b'other')
+                label.assert_not_called()
+                B.label_probe(probe, b'probe')
+                label.assert_called_once_with(mock.ANY, 'security.selinux', b'system_u:object_r:container_file_t:s0\x00')
+                self.assertIsInstance(label.call_args.args[0], int)
+
     def test_probe_freezes_code_and_recovery_uses_frozen_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -93,7 +109,7 @@ class BootstrapProfileTests(unittest.TestCase):
                 if len(body) > maximum: raise ValueError('too large')
                 yield body
             authority = SimpleNamespace(protected_directory=protected_directory, protected_file=protected_file,
-                                        atomic=lambda path, body: path.write_bytes(body))
+                                        atomic=lambda path, body: (path.write_bytes(body), path.chmod(0o600)))
             publication = SimpleNamespace(metadata=lambda body, **kwargs: json.loads(body),
                                           canonical=lambda value: json.dumps(value, sort_keys=True).encode())
             runtime = mock.Mock()
@@ -143,7 +159,7 @@ class BootstrapProfileTests(unittest.TestCase):
             @contextmanager
             def protected_file(path, name, maximum, **kwargs): yield (path / name).read_bytes()
             authority = SimpleNamespace(protected_directory=protected_directory, protected_file=protected_file,
-                atomic=lambda path, body: path.write_bytes(body))
+                atomic=lambda path, body: (path.write_bytes(body), path.chmod(0o600)))
             publication = SimpleNamespace(metadata=lambda body, **kwargs: json.loads(body),
                 canonical=lambda value: json.dumps(value, sort_keys=True).encode())
             runtime = mock.Mock()
