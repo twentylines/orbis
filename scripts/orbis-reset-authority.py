@@ -563,6 +563,34 @@ def verify_external_v4(root, binding, daemon, context, mountinfo=None):
         return result
 
 
+def _btrfs_subvolume(fd):
+    import fcntl
+    import struct
+    # Linux BTRFS_IOC_INO_LOOKUP with treeid=0 and the root directory
+    # objectid returns the tree containing the open directory.
+    args = bytearray(4096)
+    struct.pack_into("=QQ", args, 0, 0, 256)
+    fcntl.ioctl(fd, 0xD0009412, args)
+    return struct.unpack_from("=Q", args)[0]
+
+
+def _same_storage_device(binding, namespace, data, device, backing):
+    recorded = binding.get("device")
+    if type(recorded) is not int:
+        return False
+    if recorded == device:
+        return True
+    # Btrfs allocates an anonymous st_dev per subvolume at mount time.
+    # Only accept renumbering after the durable mount comparison below,
+    # with both open descriptors on the exact enrolled subvolume.
+    if (binding["schema"] not in {SCHEMA_V3, SCHEMA_V4} or backing["fsType"] != "btrfs"
+            or not 0 < recorded <= 0xffffffff or os.major(recorded) != 0
+            or os.major(device) != 0 or os.fstat(namespace).st_dev != device):
+        return False
+    ids = [item[9:] for item in _durable_filesystem(backing)["superOptions"] if item.startswith("subvolid=")]
+    return len(ids) == 1 and ids[0] == str(_btrfs_subvolume(data)) == str(_btrfs_subvolume(namespace))
+
+
 def _verify_external_opened(root, binding, daemon, context, mountinfo, reviewed_seal=None):
     path = binding_path(root, binding)
     with _control_descriptor(path.parent) as namespace:
@@ -586,7 +614,7 @@ def _verify_external_opened(root, binding, daemon, context, mountinfo, reviewed_
             try:
                 info = os.fstat(data)
                 _assert_entry_named(namespace, data, "data")
-                if any(binding.get(key) != value for key, value in (("device", info.st_dev), ("inode", info.st_ino), ("mode", stat.S_IMODE(info.st_mode)), ("uid", info.st_uid))):
+                if any(binding.get(key) != value for key, value in (("inode", info.st_ino), ("mode", stat.S_IMODE(info.st_mode)), ("uid", info.st_uid))):
                     raise ResetAuthorityError("Reset storage changed after enrollment")
                 before = filesystem(path, mountinfo)
                 parent_before = filesystem(path.parent, mountinfo)
@@ -597,6 +625,8 @@ def _verify_external_opened(root, binding, daemon, context, mountinfo, reviewed_
                     same_backing = before == binding.get("filesystem") and parent_before == binding.get("filesystem")
                 if not same_backing:
                     raise ResetAuthorityError("Reset storage backing filesystem changed")
+                if not _same_storage_device(binding, namespace, data, info.st_dev, before):
+                    raise ResetAuthorityError("Reset storage changed after enrollment")
                 if reviewed_seal is not None:
                     reviewed_seal()
                 elif _external_identity(root, daemon, context) != {key: binding.get(key) for key in ("installation", "daemon", "context")}:

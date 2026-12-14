@@ -432,6 +432,41 @@ class ExternalAuthorityTests(unittest.TestCase):
         self.assertEqual(self.verify(binding), binding)
         self.assertEqual(receipt.read_bytes(), before)
 
+    def test_renumbered_btrfs_device_requires_the_enrolled_subvolume(self):
+        mount = '1 0 0:35 /var / rw - btrfs /dev/test rw,subvolid=259,subvol=/var\n'
+        self.mountinfo.write_text(mount)
+        binding = self.reviewed_prepare(self.review())
+        binding['device'] = 54 if binding['device'] != 54 else 53
+        receipt = self.path.parent / 'enrollment.json'
+        original = json.dumps(binding).encode()
+        receipt.write_bytes(original)
+        with mock.patch.object(os, 'major', return_value=0), mock.patch.object(RESET, '_btrfs_subvolume') as tree:
+            tree.return_value = 259
+            self.assertEqual(self.verify(binding), binding)
+            self.assertEqual(tree.call_count, 2)
+            self.assertEqual(receipt.read_bytes(), original)
+            for answer in ([260], [259, 260], [OSError('unavailable')]):
+                tree.side_effect = answer
+                with self.assertRaises(RESET.ResetAuthorityError):
+                    self.verify(binding)
+            tree.side_effect = None
+            for changed in (mount.replace('259', '260'), mount.replace('/dev/test', '/dev/other')):
+                self.mountinfo.write_text(changed)
+                with self.assertRaises(RESET.ResetAuthorityError):
+                    self.verify(binding)
+            self.mountinfo.write_text(mount)
+            self.path.rename(self.path.with_name('original'))
+            self.path.mkdir(mode=0o700)
+            with self.assertRaises(RESET.ResetAuthorityError):
+                self.verify(binding)
+
+    def test_other_filesystems_still_refuse_device_changes(self):
+        binding = RESET.prepare_external_durable(self.root, 'daemon-a', 'local', self.mountinfo)
+        binding['device'] += 1
+        (self.path.parent / 'enrollment.json').write_text(json.dumps(binding))
+        with self.assertRaises(RESET.ResetAuthorityError):
+            self.verify(binding)
+
     def test_v3_still_refuses_changed_filesystem_source_flags_and_mount_root(self):
         binding = RESET.prepare_external_durable(self.root, 'daemon-a', 'local', self.mountinfo)
         for line in ('29 7 8:2 / / rw - ext4 /dev/test rw\n',
