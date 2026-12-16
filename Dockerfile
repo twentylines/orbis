@@ -2,6 +2,14 @@ ARG NODE_IMAGE="node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68c
 ARG ALPINE_IMAGE="alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 ARG BUN_IMAGE="oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS compose_builder
+ARG DOCKER_COMPOSE_VERSION="v5.8.1"
+ADD --checksum=sha256:5ed75d95a0aface6495a2aefc0a46c1fb56d0889abdf0840dc02c372a2ae7430 https://codeload.github.com/docker/compose/tar.gz/refs/tags/${DOCKER_COMPOSE_VERSION} /compose.tar.gz
+WORKDIR /src
+COPY packages/backend/scripts/build-compose.sh /build-compose.sh
+ARG TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build sh /build-compose.sh
+
 FROM ${BUN_IMAGE} AS bun_base
 FROM ${NODE_IMAGE} AS node_base
 
@@ -20,22 +28,10 @@ ENV DO_NOT_TRACK=1 \
     TURBO_TELEMETRY_DISABLED=1
 
 ARG TARGETARCH
-ARG DOCKER_COMPOSE_VERSION="v5.8.1"
 ENV TARGETARCH=${TARGETARCH}
 
 RUN apk upgrade --no-cache && apk add --no-cache curl python3 make g++ git && \
     node /usr/local/lib/orbis/verify-node-security.cjs
-
-RUN echo "Building for ${TARGETARCH}"
-RUN case "${TARGETARCH}" in \
-      arm64) artifact=docker-compose-linux-aarch64; expected=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce ;; \
-      amd64) artifact=docker-compose-linux-x86_64; expected=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 ;; \
-      *) echo "Unsupported Docker Compose architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac && \
-    curl --fail --silent --show-error --location --retry 3 --output docker-binary \
-      "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/${artifact}" && \
-    printf '%s  %s\n' "${expected}" docker-binary | sha256sum -c - && \
-    chmod +x docker-binary
 
 # ---- SUSPENDED POWER PAGE ----
 FROM ${ALPINE_IMAGE} AS wake_builder
@@ -54,7 +50,7 @@ COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/l
 RUN apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
     node /usr/local/lib/orbis/verify-node-security.cjs && \
     rm -f /var/log/apk.log
-COPY --from=builder_base /deps/docker-binary /usr/local/bin/docker-compose
+COPY --from=compose_builder /out/docker-compose /usr/local/bin/docker-compose
 
 # ---- BUILDER ----
 FROM builder_base AS builder

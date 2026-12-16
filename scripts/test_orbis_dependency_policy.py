@@ -33,21 +33,28 @@ class DependencyPolicyTests(unittest.TestCase):
             images.append(found.group(1))
         self.assertEqual(images[0], images[1])
 
-    def test_compose_downloads_match_both_release_allowlist_hashes(self):
+    def test_compose_builds_match_both_release_allowlist_hashes(self):
         source = ast.parse((ROOT / 'scripts/release-artifact-privacy.py').read_text())
         allowlist = next(ast.literal_eval(item.value) for item in source.body if isinstance(item, ast.Assign)
                          and any(isinstance(target, ast.Name) and target.id == 'PUBLIC_BUILD_PATHS'
                                  for target in item.targets))
+        script = (ROOT / 'packages/backend/scripts/build-compose.sh').read_text()
+        artifacts = dict(re.findall(r'(?m)^  (arm64|amd64)\) expected=([a-f0-9]{64}) ;;$', script))
+        self.assertEqual(set(artifacts), {'arm64', 'amd64'})
+        self.assertEqual(set(artifacts.values()), allowlist['usr/local/bin/docker-compose'])
+        self.assertIn('sha256sum -c -', script)
         builds = []
         for path in DOCKERFILES:
             contents = path.read_text()
             version, = re.findall(r'(?m)^ARG DOCKER_COMPOSE_VERSION="v([0-9]+\.[0-9]+\.[0-9]+)"$', contents)
-            self.assertGreaterEqual(tuple(map(int, version.split('.'))), (2, 40, 2))
-            artifacts = dict(re.findall(r'(docker-compose-linux-(?:aarch64|x86_64)); expected=([a-f0-9]{64})', contents))
-            self.assertEqual(set(artifacts), {'docker-compose-linux-aarch64', 'docker-compose-linux-x86_64'})
-            self.assertEqual(set(artifacts.values()), allowlist['usr/local/bin/docker-compose'])
-            self.assertIn('sha256sum -c -', contents)
-            builds.append((version, artifacts))
+            self.assertGreaterEqual(tuple(map(int, version.split('.'))), (5, 8, 1))
+            stage = contents.split('FROM ${BUN_IMAGE}', 1)[0].split('FROM --platform=$BUILDPLATFORM ', 1)[1]
+            self.assertRegex(stage, r'^golang:[^@ ]+@sha256:[a-f0-9]{64} AS compose_builder')
+            self.assertRegex(stage, r'ADD --checksum=sha256:[a-f0-9]{64} https://codeload\.github\.com/docker/compose/')
+            self.assertIn('COPY packages/backend/scripts/build-compose.sh /build-compose.sh', stage)
+            self.assertIn('sh /build-compose.sh', stage)
+            self.assertIn('COPY --from=compose_builder /out/docker-compose /usr/local/bin/docker-compose', contents)
+            builds.append(stage)
         self.assertEqual(builds[0], builds[1])
 
     def test_external_actions_are_pinned(self):

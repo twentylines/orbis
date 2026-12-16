@@ -36,12 +36,11 @@ RUNTIME_HIDDEN_DIRECTORIES = {'.bin', '.well-known'}
 PUBLIC_EMPTY_FILES = {'usr/local/lib/node_modules/npm/.npmrc'}
 KEY_SUFFIXES = {'.key', '.p12', '.pfx', '.jks', '.keystore'}
 TRUST_ROOTS = ('etc/ssl/', 'etc/pki/', 'usr/share/ca-certificates/', 'usr/local/share/ca-certificates/')
-# Official v5.8.1 checksums bind upstream build paths to public Compose bytes.
-# https://github.com/docker/compose/releases/download/v5.8.1/checksums.txt
+# Reproducible Compose executable digests from packages/backend/scripts/build-compose.sh.
 PUBLIC_BUILD_PATHS = {
     'usr/local/bin/docker-compose': {
-        'e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce',
-        'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359',
+        '18ae0873ed87b2049589cc56cd234158da71266f4b2fea36396b0bd183cee8b8',
+        '383ee29a4eb1ed1ca38b34933fb0fd3fe14a36643fe5b2feb0034d7c9704f4f4',
     },
     # Exact executables from the immutable official Node index used by Dockerfile.
     # registry-1.docker.io/v2/library/node/manifests/sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
