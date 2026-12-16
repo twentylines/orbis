@@ -280,9 +280,10 @@ class Witness:
 
 @contextmanager
 def _storage_observation_lock(service, deadline):
-    # Concurrent read-only observations contend for the same lifecycle lock.
-    # Retry only acquisition, with the ordinary fence and idleness checks.
-    limit = min(deadline, time.monotonic() + 1)
+    # Recovery setup can still hold the lifecycle lock after an OTA completes.
+    # Wait only for acquisition, leaving time for verification in the same read.
+    limit = min(deadline, time.monotonic() + 8)
+    delay = 0.025
     with ExitStack() as resources:
         while True:
             try:
@@ -292,7 +293,10 @@ def _storage_observation_lock(service, deadline):
                 if not isinstance(error.__cause__, BlockingIOError) or remaining <= 0:
                     raise
                 service.require_controller_capture_idle()
-                time.sleep(min(0.025, remaining))
+                time.sleep(min(delay, remaining))
+                if time.monotonic() >= limit:
+                    raise
+                delay = min(delay * 2, 0.2)
             else:
                 break
         yield

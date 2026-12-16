@@ -264,6 +264,31 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(result['controller']['id'], CID)
         wait.assert_called_once()
 
+    def test_read_waits_for_post_update_work_without_extending_the_read_deadline(self):
+        original = self.service.HOST.host_lock
+        now = [100.0]
+
+        @contextmanager
+        def post_update(root):
+            if now[0] < 103.0:
+                raise ValueError('another Orbis host operation is in progress') from BlockingIOError()
+            with original(root):
+                yield
+
+        self.service.HOST.host_lock = post_update
+        def advance(delay):
+            now[0] += delay
+
+        with mock.patch.object(M.time, 'monotonic', side_effect=lambda: now[0]), mock.patch.object(M.time, 'sleep', side_effect=advance):
+            with self.assertRaises(ValueError):
+                with M._storage_observation_lock(self.service, 100.5):
+                    self.fail('must not acquire after the outer deadline')
+            self.assertAlmostEqual(now[0], 100.5)
+            with M._storage_observation_lock(self.service, 115.0):
+                self.assertGreaterEqual(now[0], 103.0)
+            self.assertEqual(self.lock_entries, 1)
+            self.assertLess(now[0], 104.0)
+
     def test_busy_lock_does_not_wait_through_maintenance_or_an_expired_deadline(self):
         @contextmanager
         def busy(_root):
