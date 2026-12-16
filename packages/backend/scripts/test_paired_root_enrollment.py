@@ -345,13 +345,36 @@ class PairedRootTests(unittest.TestCase):
     def test_cannot_stop_when_any_unexpected_docker_workload_is_active(self):
         ids = [str(value) * 64 for value in range(1, 6)]
         inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids[:4])
-        self.runtime.run.side_effect = [inventory, '\n'.join(ids)]
+        self.runtime.run.side_effect = [inventory, '\n'.join(ids), 'sha256:' + 'b' * 64, self._console(ids[-1], name='/unrelated')]
         with self.assertRaises(Refused):
             root._quiesce(self.runtime, {'priorMain': {'id': ids[0]}})
-        self.assertEqual(self.runtime.run.call_count, 2)
+        self.assertEqual(self.runtime.run.call_count, 4)
         self.assertTrue(all('stop' not in call.args[0] for call in self.runtime.run.call_args_list))
 
+    @staticmethod
+    def _console(identifier, name='/orbis-sentinel-console'):
+        return json.dumps({
+            'Id': identifier, 'Image': 'sha256:' + 'b' * 64, 'Name': name, 'State': {'Running': True},
+            'Config': {'Entrypoint': ['/usr/local/bin/orbis-wake'], 'User': '65534:65534', 'Env': ['ORBIS_CONSOLE=1'],
+                       'Labels': {'io.orbis.role': 'controller', 'io.orbis.sentinel.console': 'd' * 64}},
+            'HostConfig': {'ReadonlyRootfs': True, 'Privileged': False, 'CapDrop': ['ALL'], 'CapAdd': None, 'PortBindings': {}},
+            'Mounts': [{'Type': 'bind', 'Destination': '/sentinel.html', 'RW': False}],
+        })
+
+    def test_console_must_be_read_only_and_use_the_reviewed_image(self):
+        identifier = '5' * 64
+        for image, writable in (('c', False), ('b', True)):
+            listener = json.loads(self._console(identifier))
+            listener['Mounts'][0]['RW'] = writable
+            self.runtime.run.side_effect = ['sha256:' + image * 64, json.dumps(listener)]
+            with self.assertRaises(Refused):
+                root._fixture_console(self.runtime, '1' * 64, {identifier})
+
     def test_stops_only_bound_main_and_reverse_proxy_after_inventory_check(self):
+        self._stop_bound_services([])
+        self._stop_bound_services(['5' * 64])
+
+    def _stop_bound_services(self, console):
         ids = [str(value) * 64 for value in range(1, 5)]
         inventory = '\n'.join(f'{ident} true {self.runtime.ROOT}' for ident in ids)
         policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
@@ -365,11 +388,15 @@ class PairedRootTests(unittest.TestCase):
                 operations.append(arguments)
                 return ''
             if action[0] == 'inspect':
+                if action[2] == '{{.Image}}':
+                    return 'sha256:' + 'b' * 64
+                if action[-1] in console:
+                    return self._console(action[-1])
                 if action[1] != '--format' or action[-1] != ids[0]:
                     return inventory
                 return f'{ids[0]} {"false" if stopped else "true"} {root._encode(policy).decode()}'
             if action[0] == 'ps':
-                return '\n'.join(ids[1:3] if stopped else ids)
+                return '\n'.join((ids[1:3] if stopped else ids) + console)
             operations.append(arguments)
             if action[0] == 'update':
                 self.assertEqual(action, ['update', '--restart', 'no', ids[0]])

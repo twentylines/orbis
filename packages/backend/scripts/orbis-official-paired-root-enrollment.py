@@ -717,6 +717,29 @@ def _source(runtime, target, attempt, bundle, selection, copy_sha, assets, resul
     return {'operationId': operation, 'receiptSha256': verified['receiptSha256']}
 
 
+def _fixture_console(runtime, main, extra):
+    # Older releases have no independent console. Only the read-only listener
+    # from the reviewed dashboard image may remain alongside the database and queue.
+    if not extra:
+        return
+    code = 'paired-root-workloads-refused'
+    runtime.require(len(extra) == 1 and _hex(next(iter(extra))), code)
+    identifier, = extra
+    image = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Image}}', main], code=code)
+    runtime.require(re.fullmatch(r'sha256:[0-9a-f]{64}', image), code)
+    listener = json.loads(runtime.run(runtime.DOCKER + ['inspect', '--format', '{{json .}}', identifier], code=code))
+    config, host, mounts = listener['Config'], listener['HostConfig'], listener['Mounts']
+    labels = config['Labels'] or {}
+    runtime.require(listener['Id'] == identifier and listener['Name'] == '/orbis-sentinel-console'
+                    and listener['Image'] == image and listener['State']['Running'] is True
+                    and config['Entrypoint'] == ['/usr/local/bin/orbis-wake'] and config['User'] == '65534:65534'
+                    and 'ORBIS_CONSOLE=1' in config['Env'] and labels.get('io.orbis.role') == 'controller'
+                    and _hex(labels.get('io.orbis.sentinel.console')) and host['ReadonlyRootfs'] is True
+                    and host['Privileged'] is False and host['CapDrop'] == ['ALL'] and not host['CapAdd']
+                    and not host['PortBindings'] and len(mounts) == 1 and mounts[0]['Type'] == 'bind'
+                    and mounts[0]['Destination'] == '/sentinel.html' and mounts[0]['RW'] is False, code)
+
+
 def _quiesce(runtime, origin_review):
     # Capture exact already-running fixture workloads. Leave the database, queue
     # and native HTTPS edge up for the protected setup procedures.
@@ -730,10 +753,12 @@ def _quiesce(runtime, origin_review):
         runtime.require(len(fields) == 3 and _hex(fields[0]) and fields[1:] == ['true', str(runtime.ROOT)],
                         'paired-root-workloads-refused')
         ids.append(fields[0])
-    runtime.require(len(set(ids)) == 4 and origin_review['priorMain']['id'] == ids[0]
-                    and set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
-                        == set(ids), 'paired-root-workloads-refused')
+    running = set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
+    runtime.require(len(set(ids)) == 4 and origin_review['priorMain']['id'] == ids[0] and set(ids) <= running,
+                    'paired-root-workloads-refused')
     main = ids[0]
+    console = running - set(ids)
+    _fixture_console(runtime, main, console)
     previous_policy = origin_review['priorMain']['restartPolicy']
     stopped_policies = ({'Name': 'no', 'MaximumRetryCount': 0}, {'Name': '', 'MaximumRetryCount': 0})
     automatic_policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
@@ -759,7 +784,7 @@ def _quiesce(runtime, origin_review):
     runtime.run(runtime.DOCKER + ['stop', main, ids[3]], timeout=90, code='paired-root-workload-stop-refused')
     main_state('false', stopped_policies, 'paired-root-main-quiescence-refused')
     runtime.require(set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
-                    == set(ids[1:3]), 'paired-root-workloads-refused')
+                    == set(ids[1:3]) | console, 'paired-root-workloads-refused')
 
 
 class _OriginTimeline:
