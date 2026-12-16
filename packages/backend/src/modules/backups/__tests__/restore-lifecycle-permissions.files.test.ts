@@ -31,7 +31,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 
 vi.mock('@/modules/docker/builders/compose.builder', () => ({
-  DockerComposeBuilder: class {
+  DockerComposeBuilder: class TestComposeBuilder {
+    static async forApp() {
+      return new TestComposeBuilder();
+    }
+
     getDockerCompose = () => 'services: {}';
   },
 }));
