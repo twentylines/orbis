@@ -240,9 +240,10 @@ class ServiceLifecycleTests(unittest.TestCase):
                 socket_file = root / 'host.sock'
                 service = SimpleNamespace(HOST=Mock(), root=root, context='fixture', state_dir=root,
                     discovery=Mock(), tailscale_probes=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
-                    tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False, supervise_completed_recovery=Mock())
+                    tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False,
+                    supervise_completed_recovery=Mock(), supervise_console=Mock())
                 server, worker, relay, enrollment, local_recovery = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3), Mock(ident=4)
-                boot = Mock()
+                boot, console = Mock(), Mock()
                 observed = {}
                 def create_server(*args):
                     socket_file.touch(mode=0o600)
@@ -263,6 +264,11 @@ class ServiceLifecycleTests(unittest.TestCase):
                         self.assertEqual(args, (observed['stop'],))
                         self.assertFalse(args[0].is_set())
                         return enrollment
+                    if name == 'orbis-sentinel-console':
+                        self.assertIs(target, service.supervise_console)
+                        self.assertEqual(args, (observed['stop'],))
+                        self.assertFalse(args[0].is_set())
+                        return console
                     if name == 'orbis-local-recovery-setup':
                         self.assertIs(target, service.supervise_completed_recovery)
                         self.assertEqual(args, (observed['stop'],))
@@ -279,6 +285,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                     relay.start.assert_called_once()
                     enrollment.start.assert_called_once()
                     local_recovery.start.assert_called_once()
+                    console.start.assert_called_once()
                     if interrupted:
                         raise KeyboardInterrupt()
                 def joined(**kwargs):
@@ -291,6 +298,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                         patch.object(service_module.threading, 'Thread', side_effect=create_worker), \
                         patch.object(service_module, 'load_script', side_effect=[R, resolver]):
                     service_module.serve(socket_file, service)
+                self.assertTrue(observed['stop'].is_set())
                 worker.join.assert_called_once_with(timeout=2)
                 relay.join.assert_called_once_with(timeout=3)
                 enrollment.join.assert_called_once_with(timeout=2)
