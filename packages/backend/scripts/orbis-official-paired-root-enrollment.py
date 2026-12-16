@@ -1119,14 +1119,24 @@ def _worker_listener(runtime, namespace, installation, publisher, origin, *, res
     return {'operationId': operation, 'receiptSha256': listener['receiptSha256'], 'proxyId': plan['proxyContainerId']}
 
 
+def _prepared_access(runtime, session, expected):
+    # The protected socket may be busy just after the first registration.
+    for attempt in range(6):
+        access, _ = runtime.http('GET', '/api/system/sentinel/recovery-access', cookie=session)
+        if access == expected:
+            return
+        runtime.require(attempt < 5 and access == {'state': 'unavailable', 'portalUrl': None, 'unitState': None},
+                        'paired-root-baseline-refused')
+        time.sleep(1)
+
+
 def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operator_session, result):
     """Prepare a real installed listener. Leave credential/bootstrap activation to its own gate."""
     try:
         assets = _scope(runtime, target, attempt, bundle, result)
         runtime.build(operator_session, target)
         runtime.require(runtime.check_host(target)['job'] is None, 'paired-root-baseline-refused')
-        access, _ = runtime.http('GET', '/api/system/sentinel/recovery-access', cookie=operator_session)
-        runtime.require(access == local_recovery.PREPARED_ACCESS, 'paired-root-baseline-refused')
+        _prepared_access(runtime, operator_session, local_recovery.PREPARED_ACCESS)
         selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel='nightly')
         source = selection / 'scripts'
         launcher = runtime.load('orbis-host-upgrade-launcher')

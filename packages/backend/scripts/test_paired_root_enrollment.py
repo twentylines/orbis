@@ -59,6 +59,18 @@ class PairedRootTests(unittest.TestCase):
                             'GITHUB_REPOSITORY': self.runtime.REPO, 'DRAFT_UPGRADE_CASE': root.CASE,
                             'DRAFT_STAGED_TARGET': 'true', 'DRAFT_SENTINEL_PACKAGE_RUN': self.release_run}
 
+    def test_only_retry_transient_recovery_unavailability_with_a_limit(self):
+        expected = {'state': 'prepared', 'portalUrl': 'https://localhost:9443/sentinel/recovery/', 'unitState': None}
+        unavailable = {'state': 'unavailable', 'portalUrl': None, 'unitState': None}
+        with patch.object(root.time, 'sleep'):
+            self.runtime.http = Mock(side_effect=[(unavailable, {}), (expected, {})])
+            root._prepared_access(self.runtime, 'session', expected)
+            for state, count in [('storage-review', 1), ('unavailable', 6)]:
+                self.runtime.http = Mock(return_value=({**unavailable, 'state': state}, {}))
+                with self.assertRaises(Refused):
+                    root._prepared_access(self.runtime, 'session', expected)
+                self.assertEqual(self.runtime.http.call_count, count)
+
     def test_scoped_preflight_requires_signed_candidate_to_pin_exact_sentinel(self):
         with patch.dict(os.environ, self.environment, clear=True), patch.object(root.os, 'geteuid', return_value=0):
             self.assertEqual(root._scope(self.runtime, self.target, '1', self.bundle, self.result), self.assets)

@@ -50,6 +50,25 @@ VERSION = '0.1.0-dev.33'
 RUNTIME = SimpleNamespace(require=require, Refused=Refused)
 
 
+class OutageInventoryTests(unittest.TestCase):
+    def test_accepts_only_core_and_verified_console_and_tracks_all_pids(self):
+        core = ['/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy']
+        runtime = SimpleNamespace(require=require, DOCKER=['docker'], run=Mock(), load=Mock())
+        verify = runtime.load.return_value._fixture_console
+
+        def inventory(names):
+            runtime.run.side_effect = [f'{name} {pid}' for pid, name in enumerate(names, 10)]
+            return guard._outage_pids(runtime, {str(i) * 64 for i in range(len(names))})
+
+        self.assertEqual(len(inventory(core)), 4)
+        for names in (core + ['/other'], core + ['/runtipi'], core[1:] + ['/orbis-sentinel-console']):
+            with self.assertRaises(Refused):
+                inventory(names)
+        verify.assert_not_called()
+        self.assertEqual(inventory(core + ['/orbis-sentinel-console'])['/orbis-sentinel-console'], 14)
+        verify.assert_called_once_with(runtime, '0' * 64, {'4' * 64})
+
+
 class PairedStoreTests(unittest.TestCase):
     isolation = {'managementBridgeControl': True, 'postgresDenied': True, 'rabbitMqDenied': True,
                  'appHttpMarkerFromCore': True, 'proxyHealthHttpFromApp': True}

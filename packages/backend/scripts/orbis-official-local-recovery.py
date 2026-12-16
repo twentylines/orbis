@@ -162,6 +162,24 @@ def verify_paired_transport(runtime, generation, result, probe):
     return _verify_independent_transport(runtime, generation, result, 'local-recovery-paired-install', probe)
 
 
+def _outage_pids(runtime, initial):
+    required = {'/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy'}
+    console = '/orbis-sentinel-console'
+    runtime.require(len(initial) in (4, 5) and all(re.fullmatch(r'[a-f0-9]{64}', value) for value in initial),
+                    'local-recovery-outage-workloads-refused')
+    pids, ids = {}, {}
+    for identifier in sorted(initial):
+        name, pid = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Name}} {{.State.Pid}}', identifier]).split()
+        ids[name] = identifier
+        pids[name] = int(pid)
+    runtime.require(len(ids) == len(initial) and required <= ids.keys() <= required | {console}
+                    and all(pid > 1 for pid in pids.values()), 'local-recovery-outage-custody-refused')
+    if console in ids:
+        enrollment = runtime.load('orbis-official-paired-root-enrollment', Path(__file__).parent)
+        enrollment._fixture_console(runtime, ids['/runtipi'], {ids[console]})
+    return pids
+
+
 def _verify_independent_transport(runtime, generation, result, case, probe):
     runtime.require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
                     and os.environ.get('GITHUB_REPOSITORY') == runtime.REPO
@@ -188,14 +206,7 @@ def _verify_independent_transport(runtime, generation, result, case, probe):
                     and runtime.run(runtime.DOCKER + ['info', '--format', '{{.LiveRestoreEnabled}}']) == 'false',
                     'local-recovery-outage-prerequisites-refused')
     initial = workload_ids()
-    runtime.require(len(initial) == 4 and all(re.fullmatch(r'[a-f0-9]{64}', value) for value in initial),
-                    'local-recovery-outage-workloads-refused')
-    pids = {}
-    for identifier in sorted(initial):
-        name, pid = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Name}} {{.State.Pid}}', identifier]).split()
-        pids[name] = int(pid)
-    runtime.require(set(pids) == {'/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy'}
-                    and all(pid > 1 for pid in pids.values()), 'local-recovery-outage-custody-refused')
+    pids = _outage_pids(runtime, initial)
     before = trust()
     leaf = probe(before)
     held = ('orbis-host.service', 'docker.socket', 'docker.service') + ((tailscale,) if online(tailscale) else ())
