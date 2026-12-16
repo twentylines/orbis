@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
+import type Dockerode from 'dockerode';
 import { DockerComposeBuilder } from '../compose.builder';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { DynamicComposeSchemaYaml } from '@runtipi/common/schemas';
@@ -309,6 +310,50 @@ services:
     });
     const generatedPorts = (ports: unknown[], port?: number) =>
       yaml.parse(composeBuilder.getDockerCompose(composeWithPorts(ports), { openPort: true, port }, urn, subnet)).services.web.ports;
+
+    describe('Orbis bridge with loopback-only publishing', () => {
+      const address = '192.168.1.20';
+      const bridge = {
+        Name: 'runtipi_tipi_main_network',
+        Driver: 'bridge',
+        Internal: false,
+        Labels: { 'orbis.managed': 'true' },
+        Options: { 'com.docker.network.bridge.host_binding_ipv4': '127.0.0.1' },
+      };
+      const docker = (network: object) => ({ getNetwork: () => ({ inspect: async () => network }) }) as unknown as Dockerode;
+
+      it('keeps local access and publishes only the requested web port to the LAN', async () => {
+        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, address);
+        const bindings = [`127.0.0.1:${mainPort}`, `${address}:${mainPort}`];
+        expect(generatedPorts([])).toEqual(bindings);
+        expect(generatedPorts([mainPort, '5432:5432'])).toEqual([...bindings, '5432:5432']);
+        expect(generatedPorts([`127.0.0.1:${mainPort}`])).toEqual([`127.0.0.1:${mainPort}`]);
+        expect(generatedPorts(['$APP_PORT:80/tcp'])).toEqual(['127.0.0.1:$APP_PORT:80/tcp', `${address}:$APP_PORT:80`]);
+        const mapping = { published: '8080', target: 80, name: 'web' };
+        expect(generatedPorts([mapping], 8080)).toEqual([{ ...mapping, host_ip: '127.0.0.1' }, `${address}:8080:80`]);
+        expect(generatedPorts(['8080-8082:80-82'], 8080)).toEqual(['8080-8082:80-82']);
+        const explicit = { host_ip: '127.0.0.1', published: '8080', target: 80 };
+        expect(generatedPorts([explicit], 8080)).toEqual([explicit]);
+        const closed = composeBuilder.getDockerCompose(composeWithPorts([]), { openPort: false }, urn, subnet);
+        expect(yaml.parse(closed).services.web.ports).toEqual([]);
+      });
+
+      it('leaves normal bridges, unmanaged networks and explicit network policies alone', async () => {
+        for (const override of [{ Options: {} }, { Labels: {} }, { Internal: true }, { Driver: 'overlay' }, { Name: 'other' }]) {
+          composeBuilder = await DockerComposeBuilder.forApp(docker({ ...bridge, ...override }), { openPort: true }, address);
+          expect(generatedPorts([])).toEqual([mainPort]);
+        }
+      });
+
+      it('never selects a public, loopback or tailnet address or bypasses authentication', async () => {
+        for (const ip of ['203.0.113.10', '0.0.0.0', '127.0.0.1', '100.64.0.20', '10.500.1.1']) {
+          composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, ip);
+          expect(generatedPorts([])).toEqual([mainPort]);
+        }
+        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true, enableAuth: true }, address);
+        expect(generatedPorts([])).toEqual([mainPort]);
+      });
+    });
 
     it.each([
       mainPort,

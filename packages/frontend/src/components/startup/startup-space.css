@@ -282,55 +282,76 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned :is(.orbis-interstellar
 .orbis-startup-redesigned[data-text-only] .orbis-session-galaxy {
   display: none;
 }
-.reset-haze {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 60% 27% at 38% 44%, #a1b5d222, transparent), radial-gradient(ellipse 45% 50% at 64% 61%, #998bb215, transparent);
-  animation: reset-darken 9s ease-in-out both;
-}
-.reset-haze::before,
-.reset-haze::after {
-  content: "";
-  position: absolute;
-  inset: -25%;
-  background:
-    radial-gradient(ellipse 32% 4% at 54% 34%, #ebf4ff24, transparent), radial-gradient(ellipse 40% 9% at 46% 37%, #a3adca26, transparent),
-    radial-gradient(ellipse 34% 18% at 50% 38%, #8799b221, transparent);
-  transform: rotate(-18deg);
-}
-.reset-haze::after {
-  transform: rotate(162deg);
-  opacity: 0.65;
+/* Keep the server-rendered copy dark until the reset scene owns both layers. */
+html[data-orbis-reset-phase="accepted"] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-copy {
+  visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::before {
-    animation: reset-dissolve 9s ease-out both;
-  }
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-haze::after {
-    animation: reset-dissolve 8s ease-out both;
-    --drift: 12%;
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-sky + .orbis-startup-content .orbis-startup-copy {
+    animation: reset-copy-in 2100ms ease-in-out both;
+    animation-delay: var(--reset-delay);
   }
 }
-@keyframes reset-dissolve {
-  to {
-    translate: var(--drift, -12%) 0;
-    scale: 1.28;
+@keyframes reset-copy-in {
+  from {
     opacity: 0;
+    translate: 0 6px;
   }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+.reset-sky {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* Only the static fallback fades. The opaque canvas paints its own black
+   start and finish, with particles travelling through the viewport. */
+.reset-sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse, #000 12%, transparent 75%),
+    var(--reset-nebula, none) center / cover;
+  animation: reset-darken ease-in-out both;
+  animation-duration: inherit;
+  animation-delay: var(--reset-delay);
+}
+.reset-sky canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.reset-sky canvas:not([hidden]) {
+  display: block;
 }
 @keyframes reset-darken {
-  from {
+  0% {
+    opacity: 0;
+  }
+  11%,
+  79% {
     opacity: 1;
   }
-  to {
+  100% {
     opacity: 0;
   }
 }
-html[data-orbis-reset-phase="handoff"] .reset-haze {
-  display: none;
+html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading] .orbis-startup-title {
+  font-size: clamp(1.4rem, 1.2rem + 0.7vw, 2.125rem);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: #f4f7ff;
+  text-shadow: 0 2px 12px #000;
+}
+html[data-orbis-reset-startup] .orbis-startup-redesigned .orbis-startup-scan {
+  width: min(90%, 19rem);
+  color: #d8e5ff;
+  --desktop-accent: #99b6ec;
 }
 html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy,
 .orbis-startup-redesigned[data-text-only][data-centered-loading]:not(.orbis-startup-session) .orbis-startup-copy {
@@ -356,7 +377,7 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading]:
     scale: 1;
   }
 }
-html[data-orbis-reset-startup] .orbis-startup-redesigned .recovery-progress-bar {
+html[data-orbis-reset-startup] .orbis-startup-redesigned .recovery-progress-bar[data-known="true"] {
   --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint, white) 22%, white);
   width: min(100%, 15rem);
   height: 4px;
@@ -364,7 +385,7 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned .recovery-progress-bar 
   border-radius: 4px;
   background: #ffffff24;
 }
-html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-loading][data-completing] :is(.orbis-startup-copy, .reset-haze) {
+html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-loading][data-completing] .orbis-startup-copy {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -419,19 +440,37 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
   animation: orbis-loading-reveal 180ms ease-out both;
 }
 
-.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing]:not([data-session-state="loading"]) {
+.orbis-startup.orbis-startup-redesigned[data-workspace-entrance][data-revealing]:not(
+    [data-session-state="loading"],
+    .orbis-login-surface.orbis-startup-session
+  ) {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
   animation: none;
 }
 
-.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-session-galaxy {
-  animation: orbis-sign-in-dot 280ms cubic-bezier(0.4, 0, 0.4, 1) forwards;
+.orbis-startup-session[data-workspace-entrance][data-completing] .orbis-session-galaxy {
+  --dot-contraction: orbis-sign-in-dot 360ms cubic-bezier(0.38, 0, 0.24, 1) forwards;
+  animation: var(--dot-contraction);
 }
-.orbis-startup-session[data-workspace-entrance][data-completing]:not([data-revealing]) .orbis-startup-copy {
+.orbis-startup-session[data-workspace-entrance][data-completing] .orbis-startup-copy {
   opacity: 0;
-  transition: opacity 150ms ease-out;
+  transition: opacity 180ms ease-out;
+}
+.orbis-login-surface.orbis-startup-session[data-workspace-entrance][data-revealing] {
+  --orbis-startup-reveal-duration: 340ms;
+  pointer-events: none;
+}
+/* Hold the contracted geometry as the wallpaper gives way to the moving Home tiles. */
+.orbis-login-surface.orbis-startup-session[data-workspace-entrance][data-revealing] .orbis-session-galaxy {
+  animation:
+    var(--dot-contraction),
+    orbis-loading-reveal 145ms ease-out both;
+}
+.orbis-login-surface.orbis-startup-session[data-workspace-entrance][data-revealing] .orbis-startup-copy {
+  visibility: hidden;
+  animation: none;
 }
 @keyframes orbis-sign-in-dot {
   from {
@@ -441,5 +480,31 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
   to {
     transform-origin: center;
     transform: scale(0.035);
+  }
+}
+
+/* After star travel, reveal the mark and copy when the prerendered
+   loader becomes the workspace overlay. */
+:root:is([data-orbis-operation-boot="update"], [data-orbis-operation-boot="downgrade"], [data-orbis-update-arrival])
+  .orbis-startup-redesigned[data-workspace-space]:not(.orbis-startup-overlay)
+  .orbis-startup-content {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-orbis-operation-boot="update"], [data-orbis-operation-boot="downgrade"], [data-orbis-update-arrival]):not(
+      [data-orbis-motion="reduced"],
+      [data-orbis-effects="low"]
+    )
+    .orbis-startup-redesigned[data-workspace-space]:not([data-revealing])
+    .orbis-startup-content {
+    animation: orbit-arrival 550ms cubic-bezier(0.18, 0.65, 0.32, 1) both;
+  }
+}
+@keyframes orbit-arrival {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

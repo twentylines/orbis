@@ -1,4 +1,4 @@
-.orbis-dropdown-menu.desktop-task-panel {
+.desktop-task-panel {
   position: fixed;
   z-index: 1100;
   box-sizing: border-box;
@@ -12,13 +12,14 @@
   overflow: hidden;
   color: var(--desktop-ink, var(--tblr-body-color));
   background: var(--desktop-menu-surface, var(--tblr-bg-surface));
-  border-color: var(--desktop-line, var(--tblr-border-color));
+  border: 0;
+  -webkit-backdrop-filter: var(--desktop-menu-filter, blur(28px) saturate(1.2));
+  backdrop-filter: var(--desktop-menu-filter, blur(28px) saturate(1.2));
   border-radius: 18px;
   font-size: 0.875rem;
   line-height: 1.5;
-  transform-origin: center top;
 }
-.orbis-dropdown-menu.desktop-task-panel:focus {
+.desktop-task-panel:focus {
   outline: none;
 }
 .task-centre-view {
@@ -29,6 +30,17 @@
   min-width: 0;
   min-height: 0;
   color: var(--desktop-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-task-panel[data-state="open"] > .task-centre-view {
+    animation: task-content-enter 150ms ease-out;
+  }
+}
+@keyframes task-content-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
 }
 .task-centre-view :is(a, button) {
   display: inline-flex;

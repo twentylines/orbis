@@ -32,12 +32,6 @@
 .theme-packs-settings > .theme-packs-feedback {
   flex: 1 1 100%;
 }
-.appearance-note {
-  display: block;
-  color: var(--desktop-muted);
-  margin: 0 0 12px;
-  font-size: 0.75rem;
-}
 .appearance-section {
   min-width: 0;
   display: grid;
@@ -316,7 +310,10 @@
 .appearance-preset-blush .appearance-swatch {
   --swatch-tint: #ec62a2;
   --swatch-light: #ffe8f5;
-  --swatch-dark: #2a0e20;
+  --swatch-dark: #191217;
+}
+.appearance-preset-blush .appearance-swatch-dark {
+  --swatch-tint: #b18b9f;
 }
 .appearance-preset-burgundy .appearance-swatch {
   --swatch-tint: #b43852;
@@ -582,7 +579,7 @@
 .appearance-range input::-moz-range-progress {
   background: transparent;
 }
-.desktop[data-desktop-mode="dark"] .appearance-range input {
+:where(html)[data-desktop-mode="dark"] .desktop .appearance-range input {
   color-scheme: dark;
 }
 .appearance-range input:focus-visible {

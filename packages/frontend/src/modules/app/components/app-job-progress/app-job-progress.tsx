@@ -17,12 +17,14 @@ export function AppJobCancel({
   requestId,
   owner,
   cancellable,
+  download,
   status,
 }: {
   appUrn: string;
   requestId: string;
   owner: string;
   cancellable: boolean;
+  download?: boolean;
   status: TaskRecord['status'];
 }) {
   const { t } = useTranslation();
@@ -43,7 +45,9 @@ export function AppJobCancel({
         <IconPlayerStop size={17} aria-hidden="true" />
         {cancel.isPending || status === 'cancelling'
           ? t('APP_JOB_CANCELLING', { defaultValue: 'Cancelling…' })
-          : t('APP_JOB_CANCEL', { defaultValue: 'Cancel operation' })}
+          : download
+            ? 'Stop download'
+            : t('APP_JOB_CANCEL', { defaultValue: 'Cancel operation' })}
       </Button>
       {cancel.isError ? (
         <span role="alert">

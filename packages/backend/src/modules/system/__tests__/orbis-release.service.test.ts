@@ -43,6 +43,55 @@ describe('Orbis release feed', () => {
     expect(latestTagFromAtom(FEED.replace(TAG, 'v0.1.0;unsafe'))).toBeNull();
   });
 
+  it('ranks a Golden Candidate above every beta and below the final release regardless of publication order', () => {
+    const feed = (...tags: string[]) =>
+      `<feed>${tags.map((tag) => `<entry><id>tag:github.com,2008:Repository/1419897175/${tag}</id></entry>`).join('')}</feed>`;
+    const beta = 'v9.9.14-beta.999';
+    const gc = 'v9.9.14-rc.1';
+    const final = 'v9.9.14';
+    expect(latestTagFromAtom(feed(beta, gc), 'nightly')?.tag).toBe(gc);
+    expect(latestTagFromAtom(feed(beta, gc), 'stable')).toBeNull();
+    expect(latestTagFromAtom(feed(beta, gc, final), 'nightly')?.tag).toBe(final);
+    expect(latestTagFromAtom(feed(beta, gc, final), 'stable')?.tag).toBe(final);
+  });
+
+  it.each([
+    ['v0.9.14-beta.4', 'v0.9.14-beta.5', 'nightly'],
+    ['v0.9.14-beta.5', 'v0.9.15', 'stable'],
+  ] as const)('preserves discovery from %s to %s alongside offline bundles on %s', async (installed, tag, channel) => {
+    vi.stubEnv('ORBIS_VERSION', installed);
+    const manifest = 'qualified-release-manifest.json';
+    const release = {
+      ...releaseMetadata(tag),
+      assets: [`orbis-${tag}-amd64.orbis`, manifest, `orbis-${tag}-arm64.orbis`].map((name) => ({ name, state: 'uploaded' })),
+    };
+    const fetchRelease = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/releases/latest')) return Response.json(release);
+      if (url.endsWith('/releases.atom')) return new Response(FEED.replace(TAG, tag));
+      if (url.endsWith(`/${tag}.md`)) return new Response(release.body);
+      if (url.endsWith('/release-manifest.json')) return new Response(null, { status: 404 });
+      if (url.includes('/releases?per_page=')) return Response.json([release]);
+      if (url.endsWith('/' + manifest)) {
+        return Response.json({
+          schema: 'orbis.release.v1',
+          image: 'ghcr.io/twentylines/orbis',
+          tag,
+          commit: 'a'.repeat(40),
+          digest: `sha256:${'b'.repeat(64)}`,
+          runtipiCompatibility: '4.12.0',
+          installationProtocol: 'orbis.installation-state.v1',
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const service = new OrbisReleaseService();
+    const expected = { tag, imageManifestUrl: `https://github.com/twentylines/orbis/releases/download/${tag}/${manifest}` };
+    expect(await service.latest(channel)).toMatchObject(expected);
+    expect((await service.listPublished('nightly')).releases).toMatchObject([expected]);
+    expect(fetchRelease.mock.calls.some(([url]) => String(url).endsWith('.orbis'))).toBe(false);
+  });
+
   it('discovers a coordinated release through its qualified manifest while keeping legacy assets optional', async () => {
     const request = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
       const url = String(input);

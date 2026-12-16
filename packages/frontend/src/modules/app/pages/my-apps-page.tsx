@@ -64,6 +64,11 @@ function LocalApps() {
   const { userSettings } = useAppContext();
 
   const addLinkDisclosure = useDisclosure();
+  const linkAnchor = useRef<HTMLButtonElement>(null);
+  const openLink = (event: React.MouseEvent<HTMLButtonElement>) => {
+    linkAnchor.current = event.currentTarget;
+    addLinkDisclosure.open();
+  };
   const batchActions = useDisclosure();
   const batchActionsId = useId();
   const batchAnchor = useRef<HTMLDivElement>(null);
@@ -180,24 +185,24 @@ function LocalApps() {
           <section className="app-library-add-actions" aria-label="Add to your library">
             <button type="button" className="btn" onClick={() => navigate('/apps/create')}>
               <IconLayoutGridAdd size={18} aria-hidden="true" />
-              Add custom app
+              <span className="orbis-control-label">Add custom app</span>
             </button>
-            <button type="button" className="btn" onClick={() => addLinkDisclosure.open()}>
+            <button type="button" className="btn" onClick={openLink}>
               <IconLinkPlus size={18} aria-hidden="true" />
-              Add external link
+              <span className="orbis-control-label">Add external link</span>
             </button>
           </section>
         </RouteHeaderToolbar>
       ) : null}
       <AppLibraryControls filters={filters} change={change} categories={installed.flatMap(({ info }) => info.categories ?? [])} />
       <div className="app-library-meta">
-        <output className="app-library-results">
+        <output className="app-library-results orbis-control-label">
           {matching.length} of {installed.length} apps{matchingLinks.length ? ` · ${matchingLinks.length} links` : ''}
         </output>
         <div ref={batchAnchor} className={clsx('desktop-batch-controls', { 'd-none': installed.length <= 1 })} data-open={batchActions.isOpen}>
           <button type="button" aria-expanded={batchActions.isOpen} aria-controls={batchActionsId} onClick={() => batchActions.toggle()}>
             <IconAdjustmentsHorizontal size={17} aria-hidden="true" />
-            Manage Orbis apps
+            <span className="orbis-control-label">Manage Orbis apps</span>
             <DropdownMenuChevron />
           </button>
           <div
@@ -238,7 +243,7 @@ function LocalApps() {
               <ButtonTile
                 title={t('LINKS_ADD_TITLE')}
                 subtitle="Link to a website"
-                action={() => addLinkDisclosure.open()}
+                action={openLink}
                 icon={<IconLinkPlus size={32} stroke={1.5} />}
               />
             </div>
@@ -262,12 +267,12 @@ function LocalApps() {
       )}
     </div>
   );
-  const dockerApps = <DockerAppsSection key="docker-apps" filters={filters} />;
+  const dockerApps = <DockerAppsSection key="docker-apps" filters={filters} target={location.hash} />;
 
   return (
     <div className={clsx('orbis-app-library', { 'is-empty': installed.length === 0 })}>
       {installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
-      <AddLinkDialog isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
+      <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
     </div>
   );
 }

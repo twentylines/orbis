@@ -42,12 +42,6 @@
   line-height: 1.5;
   overflow-wrap: break-word;
 }
-body:has(.orbis-theme) .desktop-auth .desktop-auth-stage input[aria-invalid="true"] {
-  border-color: var(--desktop-negative);
-  box-shadow: none;
-  background: color-mix(in srgb, var(--desktop-negative) 5%, var(--desktop-surface));
-  background-image: none;
-}
 .desktop-auth-code-controls {
   display: grid;
   gap: 24px;

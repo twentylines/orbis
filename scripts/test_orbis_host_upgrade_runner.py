@@ -89,7 +89,7 @@ class RunnerTests(unittest.TestCase):
         self.boot.accepted_job = lambda: {key: value for key, value in self.job.items() if key != 'worker'}
         self.admission = SimpleNamespace(bootstrap=self.boot, body=R.encoded(self.manifest),
             target=SimpleNamespace(manifest=lambda: copy.deepcopy(self.manifest)), verify_bootstrap=self.verify_admission)
-        self.launcher = SimpleNamespace(operator=lambda: None, make_directory=L.make_directory,
+        self.launcher = SimpleNamespace(load_sibling=L.load_sibling, operator=lambda: None, make_directory=L.make_directory,
             ReconciliationBootstrap=L.ReconciliationBootstrap,
             file_seal=L.file_seal, directory=L.directory, read_file=L.read_file,
             write_exclusive=L.write_exclusive, decoded=L.decoded,
@@ -275,6 +275,65 @@ class RunnerTests(unittest.TestCase):
 
     def run_upgrade(self):
         return R.run(self.launcher, self.service, copy.deepcopy(self.job), self.admission)
+
+    def configure_downgrade(self):
+        self.current.update(tag='v0.9.14-beta.5', image='127.0.0.1:19085/twentylines/orbis')
+        self.target.update(tag='v0.9.14-beta.4')
+        self.job['targetTag'] = self.target['tag']
+        self.boot.intake['job']['targetTag'] = self.target['tag']
+        self.admission.body = R.encoded(self.manifest)
+        SERVICE.write_private(self.job_file, self.job)
+        self.collector['profile'] = self.profile
+        self.host_profile = {'groupId': self.profile['groupId'], 'files': {
+            '/etc/systemd/system/orbis-host-observer.socket': self.profile['files']['socket'],
+            '/etc/systemd/system/orbis-host.service.d/sentinel-observer.conf': self.profile['files']['host']}}
+        self.sentinel.RELEASE = self.collector['release']
+        self.sentinel.prepare = lambda directory: self.prepared
+        self.launcher.absent = L.absent
+        def load(name, key):
+            if name == 'orbis-release-policy.py':
+                return L.load_sibling(name, key)
+            return self.target_module(None, None, name)
+        self.launcher.load_sibling = load
+
+    def test_downgrade_keeps_recovery_services_and_resumes_without_replay(self):
+        self.configure_downgrade()
+        with mock.patch.object(R, 'load_target', side_effect=AssertionError('Old installer used')):
+            self.run_upgrade()
+            self.interrupt()
+            SERVICE.write_private(self.update.journal_path(None), {'stage': 'complete'})
+            self.update.read_journal = mock.Mock(return_value={'stage': 'complete'})
+            outcome = R.reconcile(self.launcher, self.service, self.job, self.admission)
+            R.finalize(self.launcher, self.service, self.boot, outcome)
+        self.assertEqual(self.read(self.job_file)['state'], 'complete')
+        self.assertEqual(self.events.count('core'), 1)
+        self.assertFalse(set(self.events) & {'host', 'sentinel', 'integration-activate'})
+        self.assertEqual(self.copy, self.old_copy)
+
+    def test_downgrade_rejects_changed_observer_before_core_effect(self):
+        self.configure_downgrade()
+        self.host_profile['groupId'] += 1
+        with self.assertRaises(ValueError):
+            self.run_upgrade()
+        self.assertNotIn('core', self.events)
+
+    def test_downgrade_only_returns_after_positive_proof(self):
+        self.configure_downgrade()
+        self.update.apply_update = mock.Mock(side_effect=RuntimeError('failure before core'))
+        outcome = self.run_upgrade()
+        R.finalize(self.launcher, self.service, self.boot, outcome)
+        self.assertEqual(self.read(self.job_file)['state'], 'rolled-back')
+        self.update.apply_update.assert_called_once()
+
+    def test_downgrade_with_uncertain_data_does_not_report_a_return(self):
+        self.configure_downgrade()
+        self.update.apply_update = mock.Mock(side_effect=RuntimeError('unknown'))
+        SERVICE.write_private(self.update.journal_path(None), {'stage': 'installing'})
+        self.update.read_journal = mock.Mock(return_value={'stage': 'installing'})
+        with self.assertRaises(ValueError):
+            self.run_upgrade()
+        self.assertEqual(self.read(self.job_file), self.job)
+        self.update.apply_update.assert_called_once()
 
     def test_real_sequencer_stages_then_updates_all_actors_before_terminal_publication(self):
         outcome = self.run_upgrade()

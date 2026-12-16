@@ -443,13 +443,19 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   animation: none;
 }
 
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting],
-.modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-painting] {
+/* The flying surface only owns the background between the opener and the
+   panel. Once open, the panel paints at its actual size on every frame. */
+body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-travel],
+.modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-travel] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+.orbis-dialog-content:not([data-confirmation-travel]) > .orbis-confirmation-paint {
+  display: none;
 }
 
 .orbis-confirmation-paint {

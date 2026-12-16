@@ -6,6 +6,8 @@ const colours = [
   '--desktop-menu-surface',
   '--desktop-menu-muted',
   '--desktop-chrome',
+  '--desktop-dock-surface',
+  '--desktop-home-surface',
   '--desktop-chrome-opaque',
   '--desktop-ink',
   '--desktop-muted',
@@ -39,6 +41,7 @@ const colours = [
 ];
 const registered = new Set<string>();
 let motion: Animation | null = null;
+let modeFade: ViewTransition | undefined;
 let paletteIdentity: string | undefined;
 
 export function readAppearanceColours(element: Element): Record<string, string> {
@@ -80,10 +83,59 @@ export function appearanceColourFrames(before: Record<string, string>, after: Re
   return [frame(before), frame(after)];
 }
 
-export function transitionAppearance(apply: () => void, animate: boolean, identity?: string) {
-  if (identity !== undefined && identity === paletteIdentity) return;
-  paletteIdentity = identity;
+export function transitionAppearance(apply: () => void, animate: boolean, identity?: string, mode?: 'light' | 'dark', preset?: string) {
   const root = document.documentElement;
+  // A preset replaces the wallpaper and the whole palette. Interpolating
+  // inherited properties would repaint every glass surface on every frame.
+  const sceneChanged = (mode !== undefined && root.dataset.desktopMode !== mode) || (preset !== undefined && root.dataset.desktopPreset !== preset);
+  if ((!sceneChanged || modeFade) && identity !== undefined && identity === paletteIdentity) return;
+  paletteIdentity = identity;
+  if (modeFade) {
+    modeFade.skipTransition();
+    modeFade = undefined;
+    delete root.dataset.orbisModeFade;
+  }
+  // WebKit snapshots can drop live backdrop filters until the transition
+  // ends. Keep its glass composited and animate the shared palette in place.
+  const liveGlass = globalThis.CSS?.supports?.('-webkit-backdrop-filter', 'blur(1px)');
+  if (sceneChanged && !liveGlass) {
+    motion?.cancel();
+    motion = null;
+    delete root.dataset.orbisPaletteMotion;
+    // Commit every colour at once, then blend the two complete frames.
+    const commit = () => {
+      if (typeof requestAnimationFrame === 'function') {
+        const revision = String(Number(root.dataset.orbisModeSwitch ?? '0') + 1);
+        root.dataset.orbisModeSwitch = revision;
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (root.dataset.orbisModeSwitch === revision) delete root.dataset.orbisModeSwitch;
+          }),
+        );
+      }
+      apply();
+    };
+    if (animate && !prefersReducedMotion() && !document.hidden && typeof document.startViewTransition === 'function') {
+      root.dataset.orbisModeFade = 'true';
+      try {
+        const fade = document.startViewTransition(() => {
+          if (modeFade === fade) commit();
+        });
+        modeFade = fade;
+        const done = () => {
+          if (modeFade !== fade) return;
+          modeFade = undefined;
+          delete root.dataset.orbisModeFade;
+        };
+        void fade.finished.then(done, done);
+        return;
+      } catch {
+        delete root.dataset.orbisModeFade;
+      }
+    }
+    commit();
+    return;
+  }
   if (!animate || prefersReducedMotion() || typeof root.animate !== 'function' || !registerAppearanceColours()) {
     motion?.cancel();
     motion = null;

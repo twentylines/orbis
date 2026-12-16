@@ -221,7 +221,8 @@ test('only operators see recovery and only an active, enrolled portal gets a lin
   expect(reset).toBeGreaterThan(0);
   expect(markup.indexOf('>Sentinel recovery</h3>')).toBeGreaterThan(reset);
   expect(markup).toContain(`href="${portalUrl}" target="_blank" rel="noopener noreferrer"`);
-  expect(markup).toContain('>Open Sentinel</a>');
+  expect(markup).toContain('aria-label="Open Sentinel"');
+  expect(markup).not.toContain('>Open Sentinel</a>');
   for (const unitState of ['active', 'inactive', 'unknown'] as const) {
     const unverified = render({ operator: true, access: { state: 'configured', portalUrl, unitState } });
     expect(unverified).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
@@ -257,11 +258,15 @@ test('recovery entry is offered only to an active, activated operator and cannot
   const access = { state: 'configured', portalUrl, unitState: 'active', enrollment: 'activated' } as const;
   const operator = render({ operator: true, access });
   expect(operator).not.toContain('test sign-in while Orbis is still available');
-  expect(operator).toMatch(/<button[^>]*aria-disabled="false"[^>]*><svg[\s\S]*?<\/svg>Pause Orbis<\/button>/);
+  expect(operator).toMatch(
+    /<button[^>]*aria-disabled="false"[^>]*><svg[\s\S]*?<\/svg><span class="orbis-control-label">Pause Orbis<\/span><\/button>/,
+  );
   expect(render({ access })).not.toContain('Pause Orbis');
   expect(render({ operator: true, access: { ...access, unitState: 'inactive' } })).not.toContain('Pause Orbis');
   expect(render({ operator: true, access: { ...access, enrollment: 'operator-staged' } })).not.toContain('Pause Orbis');
-  expect(render({ operator: true, access, visible: false })).toMatch(/<button[^>]*\sdisabled=""[^>]*><svg[\s\S]*?<\/svg>Pause Orbis<\/button>/);
+  expect(render({ operator: true, access, visible: false })).toMatch(
+    /<button[^>]*\sdisabled=""[^>]*><svg[\s\S]*?<\/svg><span class="orbis-control-label">Pause Orbis<\/span><\/button>/,
+  );
 });
 
 test('an operator on HTTP can open Sentinel separately and sees how to sign in to Orbis over HTTPS', () => {
@@ -272,7 +277,7 @@ test('an operator on HTTP can open Sentinel separately and sees how to sign in t
   expect(browser).toContain('secure_setup=1');
   expect(browser).not.toContain('Pause Orbis');
   const prepared = render({ operator: true, access: { ...access, enrollment: 'key-prepared' }, secureConnection: false });
-  expect(prepared).toContain('Set up secure access');
+  expect(prepared).toContain('Sign in over HTTPS to finish portal setup.');
   expect(render({ access, secureConnection: false })).not.toContain('Set up HTTPS');
 });
 
@@ -337,12 +342,13 @@ test('a partial hardware response leaves recovery fallback usable', () => {
   expect(markup).toContain('href="/recovery/" target="_blank" rel="noopener noreferrer"');
 });
 
-test('offline activation is reserved for secure operator sessions with no usable portal', () => {
+test('About links to Sentinel and leaves recovery key management inside the console', () => {
   const access = { state: 'storage-review', portalUrl: null, unitState: null } as const;
-  expect(render({ operator: true, access })).toContain('Save recovery key');
-  expect(render({ operator: true, access, secureConnection: false })).toContain('Set up secure access');
-  expect(render({ access })).not.toContain('Save recovery key');
-  expect(render({ operator: true, access: { state: 'configured', unitState: 'active', portalUrl, enrollment: 'activated' } })).not.toContain(
-    'Save recovery key',
-  );
+  for (const secureConnection of [true, false]) {
+    const markup = render({ operator: true, access, secureConnection });
+    expect(markup).toContain('aria-label="Open Sentinel"');
+    expect(markup).not.toContain('Offline update recovery');
+    expect(markup).not.toContain('Save recovery key');
+    expect(markup).not.toContain('sentinel-activation');
+  }
 });

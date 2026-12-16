@@ -48,3 +48,9 @@ export async function requestDriveSelfTest(
   }
   return message || 'Self-test request accepted.';
 }
+
+export function driveTestProgress(test: Pick<DriveHealth['selfTest'], 'running' | 'remainingPercent'>, delayed: boolean) {
+  const left = test.remainingPercent;
+  if (!test.running || delayed || left === null || !Number.isFinite(left) || left < 0 || left > 100) return undefined;
+  return 100 - left;
+}

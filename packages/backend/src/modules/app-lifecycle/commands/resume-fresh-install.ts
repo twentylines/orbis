@@ -19,6 +19,71 @@ import { readFreshInstallResult, retainFreshInstallResult } from '../install-res
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { requestInputHash } from './update-app-command';
 
+/** An explicit uninstall can consume a failed first start only when every
+ * container is the original, never-started allocation. Never unlock an
+ * upgrade, a partial start, or a different incarnation of the same app. */
+export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: Dockerode, appUrn: AppUrn, requestId: string, stageId: string) {
+  const service = moduleRef.get(DockerService, { strict: false });
+  const repository = moduleRef.get(AppsRepository, { strict: false });
+  const dataDir = moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir;
+  const custody = await reopenSpentInstallRequest(dataDir, appUrn, requestId);
+  const row = custody?.reservation;
+  if (
+    !custody ||
+    !row ||
+    custody.skipRun ||
+    (await readFreshInstallResult(dataDir, appUrn, requestId)) ||
+    (await moduleRef.get(BackupManager, { strict: false }).hasPendingRestore(appUrn))
+  )
+    throw freshInstallFailure();
+  const { transaction: stage } = await service.reopenStagedAppUpdate(appUrn, requestId, stageId);
+  let storage: FreshAppStorage | undefined;
+  try {
+    const { context } = await stage.verifyFreshInstall();
+    if (
+      !context ||
+      context.updateStatus !== 'running' ||
+      context.appId !== row.id ||
+      context.appCreatedAt !== row.createdAt ||
+      context.fromVersion !== row.version ||
+      context.toVersion !== row.version
+    )
+      throw freshInstallFailure();
+    const allocation = await FreshAppStorage.reopen(
+      {
+        appUrn,
+        docker,
+        socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
+        localDirectory: moduleRef.get(AppFilesManager, { strict: false }).getAppPaths(appUrn).appDataDir,
+      },
+      stage,
+    );
+    storage = allocation;
+    await stage.releaseForUninstall(async () => {
+      const app = await repository.getAppByUrn(appUrn);
+      if (
+        !app ||
+        app.status !== 'uninstalling' ||
+        app.id !== row.id ||
+        app.createdAt !== row.createdAt ||
+        app.version !== row.version ||
+        !app.migrationsBaselined
+      )
+        throw freshInstallFailure();
+      const ledger = await repository.getMigrationLedger(row.id);
+      if (!ledger.baselined || JSON.stringify(ledger.migrationIds) !== JSON.stringify([...context.targetMigrationIds].sort()))
+        throw freshInstallFailure();
+      await service.verifyFreshInstallInputs(appUrn, stage);
+      await allocation.verify(stage, false);
+      await custody.verify();
+    });
+    await custody.retire();
+  } finally {
+    await storage?.close();
+    await stage.close();
+  }
+}
+
 export async function completeFreshInstall(input: {
   dataDir: string;
   stage: AppUpdateStage;

@@ -6,7 +6,7 @@ interface ButtonTileProps {
   subtitle: string;
   icon: React.ReactNode;
   className?: string;
-  action: () => void;
+  action: React.MouseEventHandler<HTMLButtonElement>;
 }
 
 export const ButtonTile = ({ title, subtitle, icon, action, className }: ButtonTileProps) => {

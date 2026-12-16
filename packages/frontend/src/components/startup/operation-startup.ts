@@ -19,6 +19,7 @@ export function useOperationStartup() {
     const storage = operationContinuityStorage();
     if (storage) clearOperationContinuity(storage);
     document.documentElement.removeAttribute('data-orbis-operation-boot');
+    delete document.documentElement.dataset.orbisUpdateArrival;
     setOperation(null);
   }, []);
   return { operation, complete };

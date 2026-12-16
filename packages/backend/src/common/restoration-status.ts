@@ -7,13 +7,17 @@ import { BackupRestoreJournal } from '@/modules/system-backups/backup-restore-jo
 import { ResetState } from '@/modules/system-reset/reset-state';
 import { parseCoreUpdateProgress } from './core-update-progress';
 import { Subject } from 'rxjs';
-import { resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
+import { recoverySessionRoute, resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
 
-const clientStatusChanges = new Subject<void>();
+const clientStatusChanges = new Subject<undefined | 'host-shutdown' | 'orbis-shutdown'>();
+// Shutdown holds the maintenance lease until the controller stops. Notify
+// connected clients immediately, before their streams disappear.
+export const notifyShutdown = (action: 'stop-orbis' | 'shutdown') =>
+  clientStatusChanges.next(action === 'shutdown' ? 'host-shutdown' : 'orbis-shutdown');
 let clientStatusPending = false;
 export const observeClientStatusChanges = () => clientStatusChanges.asObservable();
 export const notifyResetStarted = () => {
-  if (resetOperationActive()) clientStatusChanges.next();
+  if (resetOperationActive()) clientStatusChanges.next(undefined);
 };
 export const notifyClientStatusChanged = () => {
   if (clientStatusPending) return;
@@ -21,7 +25,7 @@ export const notifyClientStatusChanged = () => {
   void waitForBackupMutation().then((release) => {
     clientStatusPending = false;
     release();
-    clientStatusChanges.next();
+    clientStatusChanges.next(undefined);
   });
 };
 
@@ -142,13 +146,14 @@ export function createRestorationMiddleware(
         return response.json(await readClientOperationStatus(readStatus, readReset));
       return response.json(await readStatus());
     }
-    if (!pathname.startsWith('/api/')) return next();
+    if (!pathname.startsWith('/api/') || recoverySessionRoute(request.method, pathname)) return next();
     if (/^\/api\/(?:health\/?$|installation\/status\/?$)/.test(pathname)) return next();
     if (request.method === 'GET' && /^\/api\/auth\/passkeys\/availability\/?$/.test(pathname)) return next();
     if (request.method === 'POST' && /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
       return next();
     if (request.method === 'GET' && /^\/api\/(?:system-backups\/restores|host-updates\/status|system\/build|user-context)\/?$/.test(pathname))
       return next();
+    if (request.method === 'GET' && /^\/api\/(?:host-updates\/versions|system\/sentinel(?:\/update-progress)?)\/?$/.test(pathname)) return next();
     if (request.method === 'POST' && /^\/api\/host-updates\/recover\/?$/.test(pathname)) return next();
     if (request.method === 'POST' && /^\/api\/system-reset\/(?:recover|passkey-options)\/?$/.test(pathname)) return next();
     if (request.method === 'POST' && /^\/api\/system-backups\/time-machine\/points\/[a-f0-9-]+\/recover\/?$/.test(pathname)) return next();

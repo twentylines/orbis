@@ -35,7 +35,13 @@ export class ContainerResourceFocus extends Component<Props, Record<string, neve
     const control = document.activeElement;
     const scope = this.props.scope?.current ?? this.props.list.current;
     if (!(control instanceof HTMLElement) || !scope?.contains(control)) return null;
-    return { control, top: control.getBoundingClientRect().top, scroller: scrollContainer(control) };
+    // A telemetry refresh must not pull a control back into view after
+    // the user has scrolled away from it. Only anchor visible rows.
+    const scroller = scrollContainer(control);
+    const bounds = control.getBoundingClientRect();
+    const clip = scroller instanceof HTMLElement ? scroller.getBoundingClientRect() : null;
+    if (bounds.bottom <= Math.max(0, clip?.top ?? 0) || bounds.top >= Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight)) return null;
+    return { control, top: bounds.top, scroller };
   }
 
   override componentDidUpdate(_previousProps: Props, _previousState: Record<string, never>, snapshot: Snapshot | null) {
@@ -50,7 +56,8 @@ export class ContainerResourceFocus extends Component<Props, Record<string, neve
     if (active !== control) control.focus({ preventScroll: true });
     if (surviving) {
       const delta = control.getBoundingClientRect().top - snapshot.top;
-      if (delta) snapshot.scroller.scrollBy({ top: delta, behavior: 'instant' });
+      if (!delta) return;
+      snapshot.scroller.scrollBy({ top: delta, behavior: 'instant' });
     }
     reveal(control, snapshot.scroller);
   }

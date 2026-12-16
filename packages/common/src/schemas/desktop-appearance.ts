@@ -16,6 +16,7 @@ const appPins = type('string > 2 & string <= 180')
 const materialFields = {
   'surfaceOpacity?': materialOpacity,
   'chromeOpacity?': materialOpacity,
+  'dockOpacity?': materialOpacity,
   'glassBlur?': '0 <= number.integer <= 40 | null',
   'chromeBlur?': '0 <= number.integer <= 64 | null',
   'glassTint?': '0 <= number.integer <= 30 | null',
@@ -67,6 +68,7 @@ export const defaultDesktopAppearance: DesktopAppearance = {
   wallpaperBlur: 0,
   surfaceOpacity: null,
   chromeOpacity: null,
+  dockOpacity: null,
   glassBlur: null,
   chromeBlur: null,
   glassTint: null,
@@ -86,7 +88,7 @@ export const defaultDesktopAppearance: DesktopAppearance = {
   dockPins: [],
 };
 
-export const desktopMaterialFields = ['surfaceOpacity', 'chromeOpacity', 'glassBlur', 'chromeBlur', 'glassTint'] as const;
+export const desktopMaterialFields = ['surfaceOpacity', 'chromeOpacity', 'dockOpacity', 'glassBlur', 'chromeBlur', 'glassTint'] as const;
 
 export function hasDesktopMaterialOverrides(appearance: Partial<DesktopAppearance>): boolean {
   return desktopMaterialFields.some((key) => typeof appearance[key] === 'number');
@@ -99,6 +101,8 @@ export function normaliseDesktopAppearance(value?: unknown): DesktopAppearance {
     : {
         ...defaultDesktopAppearance,
         ...parsed,
+        // Before separate controls, chromeOpacity was shared by both surfaces.
+        dockOpacity: parsed.dockOpacity === undefined ? (parsed.chromeOpacity ?? null) : parsed.dockOpacity,
         materialMode: parsed.materialMode ?? (hasDesktopMaterialOverrides(parsed) ? 'custom' : 'default'),
         dockPins: parsed.dockPins ?? [],
       };

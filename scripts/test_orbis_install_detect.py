@@ -61,6 +61,16 @@ class Reader:
 
 
 class InstallationDiscoveryTests(unittest.TestCase):
+    def test_registry_port_is_part_of_controller_identity(self):
+        base = "127.0.0.1:19085/twentylines/orbis"
+        with mock.patch.dict(DETECT.IMAGE_BASES, {base: "orbis"}):
+            for suffix in (":v0.9.14-beta.5", "@sha256:" + "a" * 64):
+                entry = DETECT.discover(Reader([container(image=base + suffix)]))["installations"][0]
+                self.assertEqual(entry["product"], "orbis")
+                self.assertEqual(entry["reviewRequired"], [])
+                self.assertIsNone(DETECT.image_brand(base.replace(":19085", ":19086") + suffix))
+                self.assertIsNone(DETECT.image_brand(base + ":tag/other" + suffix))
+
     def test_protected_capability_probes_are_reported_as_internal_not_installations(self):
         key = 'b' * 64
         real = container(image='ghcr.io/twentylines/orbis:v0.6.0-beta.6')

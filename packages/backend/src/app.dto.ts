@@ -11,6 +11,7 @@ export const settingsSchema = type({
   allowAutoThemes: 'boolean',
   appDataPath: 'string.trim',
   appsRepoUrl: 'string.url',
+  backupBeforeAppUpdate: 'boolean?',
   demoMode: 'boolean',
   dnsIp: 'string.ip.v4',
   domain: 'string.trim',

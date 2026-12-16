@@ -189,7 +189,7 @@ function rebase(options: RebaseOptions, core: boolean) {
       trustedProxyIps: decoded.RUNTIPI_TRUSTED_PROXY_IPS ?? '',
     });
     if (!target.port || !target.sslPort || !target.postgresPort) throw failed();
-    const settings = { ...target };
+    const settings = { ...target, ...(source.backupBeforeAppUpdate !== undefined && { backupBeforeAppUpdate: source.backupBeforeAppUpdate }) };
     const restored: (keyof typeof portable)[] = [];
     for (const key of Object.keys(portable) as (keyof typeof portable)[]) {
       const value = core && key === 'appsRepoUrl' ? target[key] : (source[key] ?? target[key]);

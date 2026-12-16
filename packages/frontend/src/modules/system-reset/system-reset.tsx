@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
+import { useIsPresent } from 'framer-motion';
+import { SlidePages, slideDuration, slideEase } from '@/components/ui/SlidePages';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -8,10 +9,19 @@ import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogCont
 import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { beginResetStartup } from '@/components/startup/reset-startup';
-import { clientStatusHintEvent, markResetAccepted } from '@/components/recovery-progress/operation-status';
+import { clientStatusHintEvent, readOperationStatus, markResetAccepted } from '@/components/recovery-progress/operation-status';
 import { browserPasskeyReason, cancelPasskeyCeremony, passkeyErrorMessage, passkeyListOptions } from '@/modules/auth/passkeys/passkey-api';
-import { resetPasskeyOptions, resetProofMethod, submitReset, validResetConfirmation, type ResetAccounts, type AcceptedReset } from './reset-api';
+import {
+  resetPhrase,
+  resetPasskeyOptions,
+  resetProofMethod,
+  submitReset,
+  validResetConfirmation,
+  type ResetAccounts,
+  type AcceptedReset,
+} from './reset-api';
 import { rememberResetCompletion } from './reset-completion';
+import { ResetBlackout } from './reset-blackout';
 import './system-reset.css';
 export function ResetAccountChoices({ value, onChange }: { value: ResetAccounts | null; onChange: (value: ResetAccounts) => void }) {
   return (
@@ -34,28 +44,17 @@ export function ResetAccountChoices({ value, onChange }: { value: ResetAccounts 
     </fieldset>
   );
 }
-const slideDuration = 380;
-const slideEase = [0.22, 0.78, 0.22, 1] as const;
-// Clip the slower page at the moving edge of the foreground page.
-const behind = { x: '-30%', clipPath: 'inset(0 70% 0 0)', opacity: 0.3 };
-const ahead = { x: '100%', clipPath: 'inset(0 0% 0 0)', opacity: 1 };
-const slide = {
-  enter: (forward: boolean) => (forward ? ahead : behind),
-  center: { ...ahead, x: '0%' },
-  exit: (forward: boolean) => (forward ? behind : ahead),
-};
-
 function ResetPage({ intro, children }: { intro: string; children: ReactNode }) {
   const present = useIsPresent();
   return (
-    <div inert={!present} aria-hidden={!present}>
+    <>
       {present ? (
         <DialogDescription className="system-reset-intro">{intro}</DialogDescription>
       ) : (
         <div className="modal-body system-reset-intro">{intro}</div>
       )}
       <div className="system-reset-body">{children}</div>
-    </div>
+    </>
   );
 }
 
@@ -110,10 +109,11 @@ export function SystemResetWizard({
     const start = fromHeight.current;
     fromHeight.current = 0;
     if (!open || !start || !viewport) return;
+    viewport.scrollTop = 0;
     const panel = viewport.closest<HTMLElement>('[role="dialog"]');
     if (panel) panel.scrollTop = 0;
     heading.current?.focus({ preventScroll: true });
-    const page = viewport.querySelector<HTMLElement>(`[data-reset-step="${step}"]`);
+    const page = viewport.querySelector<HTMLElement>(`[data-slide-step="${step}"]`);
     if (reduced || !viewport.animate || !page) return;
     const animation = viewport.animate([{ height: `${start}px` }, { height: `${page.offsetHeight}px` }], {
       duration: slideDuration,
@@ -140,7 +140,7 @@ export function SystemResetWizard({
     [],
   );
   const reset = async () => {
-    if (busy || proofMethod === 'checking' || !accounts || !validResetConfirmation(confirmation)) return;
+    if (busy || proofMethod === 'checking' || !accounts || !validResetConfirmation(confirmation, accounts)) return;
     const values = new FormData(form.current ?? undefined);
     const password = String(values.get('password') ?? '');
     const totpCode = String(values.get('totpCode') ?? '');
@@ -148,6 +148,7 @@ export function SystemResetWizard({
     setError(null);
     const controller = new AbortController();
     pending.current = controller;
+    let handedOff = false;
     try {
       const method = proofMethod;
       let receipt: AcceptedReset;
@@ -176,118 +177,126 @@ export function SystemResetWizard({
         );
       }
       rememberResetCompletion(receipt);
+      handedOff = true;
       markResetAccepted();
       beginResetStartup('accepted');
       if (recovery) onClose();
       window.dispatchEvent(new Event(clientStatusHintEvent));
     } catch (failure) {
+      // A lost response or a failed grant can leave a durable reset intent.
+      // Consult the server before taking down the blackout. Never replay a POST.
       if (!controller.signal.aborted) {
+        const snapshot = await readOperationStatus(controller.signal).catch(() => null);
+        if (controller.signal.aborted) return;
+        if (snapshot?.state === 'resetting' && !snapshot.unavailable && !recovery) {
+          handedOff = true;
+          beginResetStartup('accepted');
+          window.dispatchEvent(new Event(clientStatusHintEvent));
+          return;
+        }
         setProofMethod('password');
         const message = failure instanceof Error ? failure.message : 'Reset was not confirmed. Check server status before retrying.';
         setError(proofMethod === 'passkey' ? `${message} You can use your password instead.` : message);
       }
     } finally {
-      setBusy(false);
+      if (!handedOff) setBusy(false);
       pending.current = null;
       form.current?.reset();
     }
   };
   const content = (
     <>
+      {busy ? <ResetBlackout /> : null}
       <DialogHeader>
         <DialogTitle ref={heading} tabIndex={-1}>
-          {step === 2 ? (recovery ? 'Recover reset' : 'Reset Orbis?') : 'Reset Orbis'}
+          {step === 2 ? (recovery ? 'Recover reset' : accounts === 'remove' ? 'Reset and remove accounts?' : 'Reset Orbis?') : 'Reset Orbis'}
         </DialogTitle>
       </DialogHeader>
       <div ref={pages} className="system-reset-pages">
-        <AnimatePresence initial={false} mode="popLayout" custom={forward}>
-          <motion.div
-            key={step}
-            data-reset-step={step}
-            variants={slide}
-            custom={forward}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={{ duration: reduced ? 0 : slideDuration / 1000, ease: slideEase }}
+        <SlidePages step={step} forward={forward}>
+          <ResetPage
+            intro={
+              step === 0
+                ? 'Return Orbis to setup. Installed applications and their data are always kept.'
+                : step === 1
+                  ? 'Choose what happens to your Orbis sign-in accounts.'
+                  : 'This permanently erases Orbis preferences and saved links.'
+            }
           >
-            <ResetPage
-              intro={
-                step === 0
-                  ? 'Return Orbis to setup. Installed applications and their data are always kept.'
-                  : step === 1
-                    ? 'Choose what happens to your Orbis sign-in accounts.'
-                    : 'This permanently erases Orbis preferences and saved links.'
-              }
-            >
-              {step === 0 ? (
-                <>
-                  <p>Appearance, workspace, setup progress, update preferences and settings-sync consent will be cleared.</p>
-                  <p>
-                    App settings, storage, network access, installed software and server pairing trust stay in place so your applications keep
-                    working.
-                  </p>
-                  {recovery ? (
-                    <InlineFeedback variant="warning">
-                      An interrupted reset needs confirmation. Choose the same account option as the original reset.
-                    </InlineFeedback>
-                  ) : null}
-                </>
-              ) : step === 1 ? (
-                <ResetAccountChoices value={accounts} onChange={setAccounts} />
-              ) : (
-                <>
-                  <InlineFeedback variant="danger">
-                    {accounts === 'remove'
-                      ? 'Remove all Orbis accounts, passwords, passkeys and two-factor settings.'
-                      : 'Accounts and sign-in security are kept.'}{' '}
-                    Apps and their data are kept.
+            {step === 0 ? (
+              <>
+                <p>Appearance, workspace, setup progress, update preferences and settings-sync consent will be cleared.</p>
+                <p>
+                  App settings, storage, network access, installed software and server pairing trust stay in place so your applications keep working.
+                </p>
+                {recovery ? (
+                  <InlineFeedback variant="warning">
+                    An interrupted reset needs confirmation. Choose the same account option as the original reset.
                   </InlineFeedback>
-                  <form
-                    id={formId}
-                    ref={form}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void reset();
+                ) : null}
+              </>
+            ) : step === 1 ? (
+              <ResetAccountChoices value={accounts} onChange={setAccounts} />
+            ) : (
+              <>
+                <InlineFeedback variant="danger">
+                  {accounts === 'remove'
+                    ? 'Remove all Orbis accounts, passwords, passkeys and two-factor settings.'
+                    : 'Accounts and sign-in security are kept.'}{' '}
+                  Apps and their data are kept.
+                </InlineFeedback>
+                <form
+                  id={formId}
+                  ref={form}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void reset();
+                  }}
+                  className="system-reset-form"
+                >
+                  <Input
+                    name="reset-confirmation"
+                    label={`Type ${resetPhrase(accounts)} to confirm`}
+                    autoComplete="off"
+                    value={confirmation}
+                    onChange={(event) => {
+                      setConfirmation(event.target.value);
+                      setError(null);
                     }}
-                    className="system-reset-form"
-                  >
+                    aria-invalid={!!confirmation && !validResetConfirmation(confirmation, accounts)}
+                    disabled={busy}
+                  />
+                  {proofMethod === 'checking' ? <output>Checking sign-in options…</output> : null}
+                  {proofMethod === 'password' ? (
                     <Input
-                      name="reset-confirmation"
-                      label="Type RESET ORBIS to confirm"
-                      autoComplete="off"
-                      value={confirmation}
-                      onChange={(event) => setConfirmation(event.target.value)}
-                      error={confirmation && !validResetConfirmation(confirmation) ? 'Enter RESET ORBIS to enable Reset.' : undefined}
+                      name="password"
+                      label="Current account password"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      maxLength={1024}
                       disabled={busy}
                     />
-                    {proofMethod === 'checking' ? <output>Checking sign-in options…</output> : null}
-                    {proofMethod === 'password' ? (
-                      <Input
-                        name="password"
-                        label="Current account password"
-                        type="password"
-                        autoComplete="current-password"
-                        maxLength={1024}
-                        disabled={busy}
-                      />
-                    ) : null}
-                    <Input
-                      name="totpCode"
-                      label="Authentication code if enabled"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      disabled={busy}
-                    />
-                  </form>
-                </>
-              )}
-              {error ? <InlineFeedback>{error}</InlineFeedback> : null}
-            </ResetPage>
-          </motion.div>
-        </AnimatePresence>
+                  ) : null}
+                  <Input
+                    name="totpCode"
+                    label="Authentication code if enabled"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    disabled={busy}
+                  />
+                </form>
+              </>
+            )}
+            {step === 2 ? (
+              <div className="system-reset-message" role="alert">
+                {error || (confirmation && !validResetConfirmation(confirmation, accounts) ? `Enter ${resetPhrase(accounts)} to confirm.` : '')}
+              </div>
+            ) : null}
+          </ResetPage>
+        </SlidePages>
       </div>
       <DialogFooter className="system-reset-actions">
         <Button type="button" variant="outline" data-confirmation-cancel disabled={busy} onClick={() => (step ? move(step - 1) : onClose())}>
@@ -302,10 +311,10 @@ export function SystemResetWizard({
             type="submit"
             form={formId}
             intent="danger"
-            disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation)}
+            disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation, accounts)}
             aria-busy={busy}
           >
-            Reset
+            {accounts === 'remove' ? 'Reset and remove accounts' : 'Reset'}
           </Button>
         )}
       </DialogFooter>

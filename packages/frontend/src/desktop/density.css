@@ -143,9 +143,7 @@
 .desktop[data-desktop-density="compact"] .automatic-updates-settings {
   margin-top: 24px;
   padding-top: 20px;
-}
-.desktop[data-desktop-density="compact"] .automatic-updates-settings header {
-  margin-bottom: 16px;
+  row-gap: 16px;
 }
 .desktop[data-desktop-density="compact"] .automatic-updates-settings form {
   gap: 16px;

@@ -75,7 +75,7 @@ body:has(.orbis-theme) .app-library-controls .app-library-category {
 .app-library-category .orbis-select-value svg {
   flex: none;
 }
-.app-library-category .app-library-control-label {
+.app-library-category .orbis-control-label {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -227,16 +227,6 @@ body:has(.orbis-theme) :is(.app-library-add-actions > button, .app-library-meta 
 
 .desktop-route-page[data-route-section="apps"] .desktop-page-toolbar {
   margin-inline-start: auto;
-}
-.app-library-control-label {
-  display: inline-block;
-  translate: 0 var(--library-label-y, 0px);
-}
-.app-library-label-baseline {
-  display: inline-block;
-  width: 0;
-  height: 0;
-  vertical-align: baseline;
 }
 @media (max-width: 760px) {
   .desktop-route-page[data-route-section="apps"] .desktop-page-toolbar {

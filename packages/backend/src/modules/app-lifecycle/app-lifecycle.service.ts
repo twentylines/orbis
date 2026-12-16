@@ -130,6 +130,10 @@ export class AppLifecycleService {
           await reply({ success: false, message: 'This install request does not match its recorded operation.' });
           return;
         }
+        if (previous?.status === 'cancelled' || previous?.status === 'cancelling') {
+          await reply({ success: false, cancelled: true, message: 'Download cancelled.' });
+          return;
+        }
         if (previous?.status === 'succeeded') {
           const completed = await this.reconcileInstall(data);
           await reply(completed ?? { success: true, message: 'This install request has already completed.', alreadyCompleted: true });
@@ -266,7 +270,7 @@ export class AppLifecycleService {
         result = { success: false, message: String(err) };
       }
       if (install) {
-        if (!result.success && result.statePreserved !== true) result = (await this.reconcileInstall(data)) ?? result;
+        if (!result.success && !result.cancelled && result.statePreserved !== true) result = (await this.reconcileInstall(data)) ?? result;
         try {
           await install.settle(result);
         } catch (err) {
@@ -275,7 +279,8 @@ export class AppLifecycleService {
         }
       }
       if (data.command === 'update' && !result.success && result.statePreserved !== true) result = (await this.reconcileUpdate(data)) ?? result;
-      if (!job) await this.tasks.finish(data, result.success);
+      if (install && result.cancelled && result.statePreserved) await this.tasks.cancelled(data);
+      else if (!job) await this.tasks.finish(data, result.success);
       await reply(result);
     } catch (error) {
       if (job && !jobSettled) {

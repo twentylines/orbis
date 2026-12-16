@@ -397,3 +397,24 @@ it('wakes a queued mutation when a pending maintenance request is cancelled', as
     (await waiting)();
   }
 });
+
+it('keeps Sentinel authentication reachable during the drain without admitting settings mutations', async () => {
+  const release = await acquireBackupMaintenance(new AbortController().signal);
+  try {
+    const response = Object.assign(new EventEmitter(), { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() });
+    const next = vi.fn();
+    for (const [method, path] of [
+      ['GET', 'unlock'],
+      ['POST', 'unlock'],
+      ['POST', 'lock'],
+      ['POST', 'session'],
+      ['POST', 'settings'],
+    ])
+      backupMaintenanceMiddleware({ method, originalUrl: '/api/system-reset/' + path } as Request, response as unknown as Response, next);
+    backupMaintenanceMiddleware({ method: 'GET', originalUrl: '/api/host-updates/status' } as Request, response as unknown as Response, next);
+    expect(next).toHaveBeenCalledTimes(5);
+    expect(response.status).toHaveBeenCalledExactlyOnceWith(503);
+  } finally {
+    release();
+  }
+});

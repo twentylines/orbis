@@ -1,11 +1,17 @@
 .automatic-updates-settings {
+  --switch-width: 42px;
+  --switch-label-gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  row-gap: 18px;
   min-width: 0;
   margin-top: 32px;
   padding-top: 28px;
   border-top: 1px solid var(--desktop-line);
 }
 .automatic-updates-settings h2 {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 1.1875rem;
   line-height: 1.4;
 }
@@ -17,7 +23,6 @@
 }
 .automatic-updates-settings header {
   max-width: 720px;
-  margin-bottom: 24px;
 }
 .automatic-updates-settings form {
   display: grid;
@@ -37,16 +42,17 @@
   font-weight: 650;
 }
 .automatic-updates-modes label {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--switch-width) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: var(--switch-label-gap);
   min-height: 36px;
   margin: 0;
   line-height: 1.5;
   cursor: pointer;
 }
 .automatic-updates-modes input {
-  flex: 0 0 auto;
+  justify-self: center;
   width: 18px;
   height: 18px;
   margin: 0;
@@ -63,10 +69,7 @@
 }
 
 .automatic-updates-settings .settings-save-fields {
-  gap: 18px;
-}
-.automatic-updates-settings > header {
-  margin-bottom: 18px;
+  row-gap: inherit;
 }
 .automatic-app-update-switch {
   display: grid;

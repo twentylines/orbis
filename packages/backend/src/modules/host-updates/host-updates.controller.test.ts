@@ -4,6 +4,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
+import { AuthService } from '../auth/auth.service';
+import { unlockRecovery } from '../system-reset/recovery-session';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesController } from './host-updates.controller';
 import { HostUpdatesService } from './host-updates.service';
@@ -12,6 +14,7 @@ import { OrbisDowngradeService } from './orbis-downgrade.service';
 
 describe('host update authorization', () => {
   let app: INestApplication;
+  const operator = { userId: 1, sessionBinding: 'test-session', securityBinding: 'test-binding' };
   const hostUpdates = mock<HostUpdatesService>();
   const downgrades = mock<OrbisDowngradeService>();
   const logger = mock<LoggerService>();
@@ -118,6 +121,7 @@ describe('host update authorization', () => {
       providers: [
         AuthGuard,
         HostUpdatesGuard,
+        { provide: AuthService, useValue: { operatorActionContext: async () => operator } },
         { provide: HostUpdatesService, useValue: hostUpdates },
         { provide: OrbisDowngradeService, useValue: downgrades },
         { provide: LoggerService, useValue: logger },
@@ -167,6 +171,8 @@ describe('host update authorization', () => {
   it('limits Sentinel version selection to operator sessions and never accepts a force or channel override', async () => {
     const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
     const root = '/host-updates/versions';
+    const { recoveryToken } = unlockRecovery(operator);
+    await request(app.getHttpServer()).post(`${root}/apply`).set(headers).send({ planId: 'reviewed', recoveryToken: 'invalid' }).expect(401);
     const server = app.getHttpServer();
     expect((await request(server).get(root)).status).toBe(401);
     for (const session of ['guest-session', 'fixture-cli']) {
@@ -176,7 +182,7 @@ describe('host update authorization', () => {
     const tag = 'v0.9.14-beta.2';
     for (const [route, body] of [
       ['plan', { tag }],
-      ['apply', { planId: 'reviewed' }],
+      ['apply', { planId: 'reviewed', recoveryToken }],
     ] as const) {
       for (const extra of [{ force: true }, { channel: 'nightly' }, { returnToStable: true }]) {
         expect(

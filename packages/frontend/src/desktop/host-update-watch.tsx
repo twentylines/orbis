@@ -12,6 +12,7 @@ import {
   operationContinuityStorage,
 } from '@/components/recovery-progress/operation-continuity';
 import { useOperationDeparture } from '@/components/recovery-progress/use-operation-departure';
+import { hostPackageInventoryOptions } from './host-package-inventory';
 import { installedOrbisBuildOptions } from './orbis-release';
 import {
   advanceCoreUpdate,
@@ -155,6 +156,11 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
   const checkingReturn = Boolean(
     watch && (core.data?.job?.state === 'rolled-back' || (core.data?.job?.state === 'failed' && core.data.job.phase === 'aborted')),
   );
+  // Warm the same read-only inventory the Updates page observes, without starting a package refresh.
+  const warmInventory = enabled && !active && core.data?.available && !coreJobIsActive(core.data.job);
+  useEffect(() => {
+    if (warmInventory) void queryClient.prefetchQuery(hostPackageInventoryOptions());
+  }, [queryClient, warmInventory]);
   const packages = useQuery({
     queryKey: ['orbis-host-package-job'],
     queryFn: ({ signal }) => readHost<PackageUpdateStatus>('packages/job', signal),

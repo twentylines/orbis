@@ -47,7 +47,8 @@
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: 1fr auto;
   gap: 16px;
-  align-items: start;
+  align-items: center;
+  container-type: inline-size;
   padding: clamp(18px, 2vw, 24px);
   border: 1px solid var(--desktop-line);
   border-radius: 20px;
@@ -80,12 +81,22 @@
 .docker-app-copy .docker-app-origin {
   margin-top: 8px;
 }
-.docker-app-card-actions {
+.docker-app-card-actions,
+.docker-app-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
-  grid-column: 1 / -1;
   min-width: 0;
+}
+.docker-app-card-actions {
+  grid-column: 1 / -1;
+}
+.docker-app-actions {
+  flex: 1;
+}
+.docker-card-status[data-running="true"] {
+  color: var(--desktop-positive);
 }
 .docker-app-select {
   display: inline-flex;
@@ -253,17 +264,153 @@ body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentatio
   min-width: 0;
 }
 
+body:has(.orbis-theme) .docker-app-actions > .btn {
+  min-height: max(44px, var(--orbis-control-height, 40px));
+  touch-action: manipulation;
+  flex: 1 1 auto;
+  padding-inline: 0.6rem;
+}
+
 /* Keep the opener in place and neutral while the danger confirmation fades out. */
-body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall {
+body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall) {
   background: transparent;
   color: var(--desktop-ink);
   border-color: color-mix(in srgb, currentColor 19%, transparent);
   box-shadow: none;
-  transition: background-color 140ms ease;
+  transition: background-color 90ms ease;
 }
-body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall:hover {
+body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):hover {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-body:has(.orbis-theme) .docker-apps-section .btn.docker-uninstall:focus-visible {
+body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):enabled:active {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  transition-duration: 0s;
+}
+body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):focus-visible {
   outline-color: currentColor;
+}
+
+.docker-app-card:has(.docker-power) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.docker-power {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 8rem;
+  align-self: center;
+}
+.docker-power .btn {
+  min-height: 44px;
+  min-width: 5.6rem;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .docker-app-card:has(.docker-power) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .docker-app-card .docker-power {
+    grid-area: 1 / 2;
+  }
+  .docker-app-card:has(.docker-power) .docker-app-copy {
+    grid-column: 1 / -1;
+  }
+}
+.docker-management .docker-power {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  max-width: none;
+}
+.docker-management .docker-power button {
+  flex: 1;
+}
+.docker-container-choice {
+  margin-top: 1.4rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.docker-container-choice select,
+.docker-log,
+.docker-live {
+  color: var(--desktop-ink);
+  background: var(--desktop-surface);
+  padding: 1rem;
+  border-radius: 1rem;
+  border: 1px solid var(--desktop-line);
+  min-width: 0;
+}
+.docker-live {
+  margin: 1.25rem 0 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+  gap: 1rem;
+}
+.docker-live dt,
+.docker-image {
+  color: var(--desktop-muted);
+  font-size: 0.92rem;
+  font-weight: 400;
+}
+.docker-live dd {
+  margin: 0.25rem 0 0;
+  font-variant-numeric: tabular-nums;
+  text-transform: capitalize;
+}
+.docker-image {
+  margin: 0 0 1.25rem;
+  overflow-wrap: anywhere;
+}
+.docker-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  margin-top: 1rem;
+}
+@media (max-width: 480px) {
+  .docker-live {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+  .docker-live > div {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+  }
+  .docker-live dd {
+    margin: 0;
+  }
+}
+
+@container (width < 18rem) {
+  .docker-app-actions {
+    gap: 0.4rem;
+  }
+  body:has(.orbis-theme) .docker-app-actions > .btn {
+    padding-inline: 0.45rem;
+  }
+  .docker-app-actions .docker-uninstall svg {
+    display: none;
+  }
+}
+
+/* Keep the first row's space without flashing a different grid. */
+.docker-inventory-pending {
+  display: block;
+  min-height: 11rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+    .docker-apps-section
+    > :is(.docker-apps-count, .docker-apps-grid, .docker-apps-empty) {
+    animation: docker-inventory-enter 180ms ease-out;
+  }
+}
+@keyframes docker-inventory-enter {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
 }

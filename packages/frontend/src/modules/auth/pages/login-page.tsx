@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { canRestoreDashboardSession, dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useSignInBoot } from '@/components/startup/use-sign-in-boot';
 import { firstSetupAfterSignIn } from '@/components/startup/sign-in-onboarding';
 import {
@@ -14,7 +14,7 @@ import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/ap
 import { preloadAppLogos } from '@/components/app-logo/app-logo';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { homeApps } from '@/desktop/workspace-apps';
-import { isTailscaleHostname } from '@/desktop/platform-access';
+import { isTailscaleAddress, isTailscaleHostname } from '@/desktop/platform-access';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -157,6 +157,21 @@ export default () => {
   const completeSignIn = async (redirectUrl?: string) => {
     if (!boot.isActive()) return;
     signInHandoff.current = true;
+    try {
+      forgetAuthenticatedSession(window.sessionStorage);
+      rememberAuthenticatedSession(window.sessionStorage);
+      if (returnTo === '/dashboard') clearNavigation(window.sessionStorage);
+    } catch {
+      /* Storage is optional. */
+    }
+    if (returnTo === '/dashboard') window.dispatchEvent(new Event(endDesktopSessionEvent));
+    // A fresh router load picks up the verified tailnet session before the
+    // first workspace query. Never discard a memory-only credential or an
+    // app's forward-auth exchange.
+    if (!redirect_url && isTailscaleAddress(window.location.hostname) && canRestoreDashboardSession()) {
+      window.location.replace(returnTo);
+      return;
+    }
     if (returnTo === '/dashboard' && !redirect_url) {
       const { pinnedApps, showAllApps } = readCachedDesktopPreferences().workspace;
       void queryClient
@@ -174,14 +189,6 @@ export default () => {
     const firstSetup = await firstSetupAfterSignIn();
     if (!boot.isActive()) return;
     boot.begin(firstSetup);
-    try {
-      forgetAuthenticatedSession(window.sessionStorage);
-      rememberAuthenticatedSession(window.sessionStorage);
-      if (returnTo === '/dashboard') clearNavigation(window.sessionStorage);
-    } catch {
-      /* Storage is optional. */
-    }
-    if (returnTo === '/dashboard') window.dispatchEvent(new Event(endDesktopSessionEvent));
     await boot.finish();
     if (!boot.isActive()) return;
     setUserContext({ isLoggedIn: true });

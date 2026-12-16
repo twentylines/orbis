@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { readPendingDockerAdoption } from './docker-adoption-journal';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,12 +17,29 @@ import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinit
 type Group = { id: string; containers: Dockerode.ContainerInspectInfo[] };
 type Inventory = { groups: Group[]; daemon: string; protectedContainers: number };
 
+// Docker start does not apply Compose ordering. Only follow dependencies inside the selected group.
+function dependencyOrder(containers: Group['containers']) {
+  const pending = new Set(containers);
+  const ordered: Group['containers'] = [];
+  function visit(item: Dockerode.ContainerInspectInfo) {
+    if (!pending.delete(item)) return;
+    const dependencies = (item.Config.Labels?.['com.docker.compose.depends_on'] ?? '').split(',').map((entry) => entry.split(':')[0]);
+    for (const other of pending) {
+      const service = other.Config.Labels?.['com.docker.compose.service'];
+      if (service && dependencies.includes(service)) visit(other);
+    }
+    ordered.push(item);
+  }
+  for (const item of containers) visit(item);
+  return ordered;
+}
+
 @Injectable()
 export class DockerAppsService {
   private cache?: { until: number; value: DockerApps };
   private pending?: { epoch: number; promise: Promise<DockerApps> };
   private epoch = 0;
-  private removing = new Set<string>();
+  private changing = new Set<string>();
 
   constructor(
     @Inject(DOCKERODE) private readonly docker: Dockerode,
@@ -152,17 +170,98 @@ export class DockerAppsService {
     return { daemon: inventory.daemon, containers: group.containers };
   }
 
-  async withAdoptionSource<T>(id: string, operation: () => Promise<T>) {
+  async withDockerApp<T>(id: string, operation: () => Promise<T>) {
     if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
-    if (this.removing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
-    this.removing.add(id);
+    if (this.changing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
+    this.changing.add(id);
     try {
       return await operation();
     } finally {
-      this.removing.delete(id);
+      this.changing.delete(id);
       this.epoch++;
       this.cache = undefined;
     }
+  }
+
+  async powerTarget(id: string, powerKey: string) {
+    if (!dockerId.test(powerKey)) throw new ConflictException('Refresh the Docker app list.');
+    if (await readPendingDockerAdoption(this.configuration.get('directories').dataDir, id)) {
+      throw new ConflictException('Finish adopting this app first.');
+    }
+    const group = this.selected(await this.inventory(), id);
+    const app = dockerAppSummary(id, group.containers);
+    if (app.powerKey !== powerKey) throw new ConflictException('The app changed. Refresh the Docker app list.');
+    return { app, containers: group.containers };
+  }
+
+  async logs(id: string, powerKey: string, containerId: string) {
+    const { containers } = await this.powerTarget(id, powerKey);
+    const target = containers.find((item) => item.Id === containerId);
+    if (!target) throw new NotFoundException('Container is no longer part of this app.');
+    try {
+      const raw = await this.docker
+        .getContainer(target.Id)
+        .logs({ stdout: true, stderr: true, follow: false, tail: 80, abortSignal: AbortSignal.timeout(8000) });
+      // Non-TTY Docker output is multiplexed with an eight-byte header on each frame.
+      const frames: Buffer[] = [];
+      if (target.Config.Tty) frames.push(Buffer.isBuffer(raw) ? raw : Buffer.from(JSON.stringify(raw)));
+      else
+        for (let offset = 0; offset < raw.length; ) {
+          const end = offset + 8 + raw.readUInt32BE(offset + 4);
+          if (end > raw.length) throw new Error('Incomplete output');
+          frames.push(raw.subarray(offset + 8, end));
+          offset = end;
+        }
+      const text = stripVTControlCharacters(Buffer.concat(frames).toString('utf8'));
+      return {
+        text: text
+          .split('\n')
+          .map((line) => (/authorization|cookie|password|secret|token|private.?key|api.?key|bearer\s/i.test(line) ? '[Sensitive line hidden]' : line))
+          .join('\n')
+          .slice(-32768),
+      };
+    } catch {
+      throw new ServiceUnavailableException('Logs are unavailable for this container.');
+    }
+  }
+
+  async power(id: string, powerKey: string, action: 'start' | 'stop' | 'restart') {
+    return this.withDockerApp(id, async () => {
+      const { containers } = await this.powerTarget(id, powerKey);
+      const restarting = action === 'restart';
+      if (restarting && containers.some((item) => item.State.Status !== 'running'))
+        throw new ConflictException('Start all containers before restarting.');
+      const starting = action !== 'stop';
+      const ordered = dependencyOrder(containers);
+      try {
+        for (const target of starting ? ordered : ordered.reverse()) {
+          const container = this.docker.getContainer(target.Id);
+          const current = await container.inspect();
+          if (installationHeld() || dockerContainerDefinition(target) !== dockerContainerDefinition(current)) {
+            throw new ConflictException('The app changed. Refresh the Docker app list.');
+          }
+          if (restarting) {
+            if (current.State.Status !== 'running') throw new ConflictException('The app is no longer running.');
+            await container.restart({ t: 30 });
+            continue;
+          }
+          if (current.State.Paused) await container.unpause();
+          if (starting) {
+            if (!current.State.Running && !current.State.Restarting) await container.start();
+          } else if (current.State.Running || current.State.Restarting) {
+            await container.stop({ t: 30 });
+          }
+        }
+        const { app } = await this.powerTarget(id, powerKey);
+        if (!app.containers.every(({ state }) => (starting ? state === 'running' : state === 'created' || state === 'exited'))) {
+          throw new ConflictException('Some containers did not reach the requested state. Check the app status.');
+        }
+        return app;
+      } catch (error) {
+        if (error instanceof ConflictException || error instanceof NotFoundException) throw error;
+        throw new ServiceUnavailableException(`Docker could not ${action} the whole app. Check its status and retry.`);
+      }
+    });
   }
 
   async removalReviews(ids: string[]) {
@@ -177,8 +276,8 @@ export class DockerAppsService {
 
   async uninstall(id: string, reviewId: string, name: string) {
     if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
-    if (this.removing.has(id)) throw new ConflictException('This app is already being uninstalled.');
-    this.removing.add(id);
+    if (this.changing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
+    this.changing.add(id);
     this.epoch++;
     this.cache = undefined;
     const removed = new Set<string>();
@@ -254,7 +353,7 @@ export class DockerAppsService {
         'Uninstall did not finish. Refresh the app list to review the remaining containers. Persistent data was retained.',
       );
     } finally {
-      this.removing.delete(id);
+      this.changing.delete(id);
       this.epoch++;
       this.cache = undefined;
     }

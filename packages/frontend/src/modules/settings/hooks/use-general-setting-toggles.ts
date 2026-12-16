@@ -6,13 +6,14 @@ import type { AppContextDto, UserContextDto } from '@/api-client';
 import { useAutosavedToggle } from './use-autosaved-toggle';
 
 const fields = {
+  'app-update-backups': 'backupBeforeAppUpdate',
   'guest-dashboard': 'guestDashboard',
   'advanced-settings': 'advancedSettings',
   'persist-proxy': 'persistTraefikConfig',
 } as const;
 type GeneralToggleId = keyof typeof fields;
 
-function useGeneralSettingToggle(id: GeneralToggleId, enabled: boolean) {
+export function useGeneralSettingToggle(id: GeneralToggleId, enabled: boolean) {
   const app = useAppContext();
   const client = useQueryClient();
   const field = fields[id];
@@ -20,7 +21,7 @@ function useGeneralSettingToggle(id: GeneralToggleId, enabled: boolean) {
   return useAutosavedToggle({
     id,
     scope: 'general-settings',
-    saved: Boolean(app.userSettings[field]),
+    saved: field === 'backupBeforeAppUpdate' ? app.userSettings[field] !== false : Boolean(app.userSettings[field]),
     disabled: !allowed,
     save: async (checked, signal) => {
       await updateUserSettings({ body: { [field]: checked }, signal, throwOnError: true });

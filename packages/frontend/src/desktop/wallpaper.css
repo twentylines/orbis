@@ -38,6 +38,31 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   overflow: hidden;
   pointer-events: none;
 }
+/* Glass surfaces sample the displayed wallpaper in viewport coordinates. */
+:root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material) {
+  background: linear-gradient(to bottom, var(--desktop-wallpaper-base), var(--desktop-wallpaper-base)), var(--desktop-chrome-opaque, Canvas);
+}
+:root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material)::before {
+  filter: var(--orbis-wallpaper-filter, ) var(--desktop-pane-filter);
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(0 0 0 / var(--workspace-wallpaper-dim, 0)) 0 100%), linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)) 0 100%),
+    var(--orbis-wallpaper-image, var(--desktop-wallpaper));
+  background-size:
+    100% 100%,
+    100% 100%,
+    var(--orbis-wallpaper-fit, cover);
+  background-position: var(--orbis-wallpaper-position, 50% 0%);
+  background-repeat: no-repeat;
+  transform: var(--orbis-wallpaper-scale, none);
+}
+:root[data-orbis-header-glass="true"] .workspace-widget-material::before {
+  inset: var(--widget-wallpaper-inset, 0);
+  width: 100vw;
+  height: var(--orbis-tab-height, 100dvh);
+}
 .desktop-wallpaper-layer > img {
   position: absolute;
   inset: 0;
@@ -69,7 +94,7 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
 .desktop > .desktop-wallpaper-layer .desktop-wallpaper-shade {
   background: rgb(0 0 0 / var(--workspace-wallpaper-dim, 0));
 }
-.desktop[data-desktop-mode="dark"] {
+:where(html)[data-desktop-mode="dark"] .desktop {
   --workspace-wallpaper-dim: 0.18;
 }
 @supports (-webkit-touch-callout: none) {

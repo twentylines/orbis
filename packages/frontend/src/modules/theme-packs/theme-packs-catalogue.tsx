@@ -336,7 +336,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
                       {installed ? (
                         <button type="button" disabled={busy} onClick={() => setRemoving(pack.id)}>
                           <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                          Remove
+                          <span className="orbis-control-label">Remove</span>
                         </button>
                       ) : null}
                     </div>
@@ -392,7 +392,7 @@ export function ThemePacksCatalogue({ surface = 'appearance', search = '' }: { s
                             }
                           >
                             <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                            Remove
+                            <span className="orbis-control-label">Remove</span>
                           </button>
                           <button type="button" disabled={busy} onClick={() => setRemoving(null)}>
                             Cancel

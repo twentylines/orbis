@@ -63,7 +63,11 @@ export function SentinelStatus({
           <div>
             <dt>Status</dt>
             <dd>
-              <output>{status.isPending ? 'Checking…' : sentinelStatusLabel(current)}</output>
+              {status.isError ? (
+                <span role="alert">{status.error instanceof SentinelStatusError ? status.error.message : 'Sentinel status could not be read.'}</span>
+              ) : (
+                <output>{status.isPending ? 'Checking…' : sentinelStatusLabel(current)}</output>
+              )}
             </dd>
           </div>
           {current?.availableVersion ? (
@@ -76,9 +80,6 @@ export function SentinelStatus({
         {operator && updateProgress ? <SentinelUpdateStatus {...updateProgress} /> : null}
         {children}
       </div>
-      {status.isError ? (
-        <p role="alert">{status.error instanceof SentinelStatusError ? status.error.message : 'Sentinel status could not be read.'}</p>
-      ) : null}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import http, { type IncomingMessage } from 'node:http';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { controllerCaptureSocketIdentity } from '../host-updates/host-controller-config';
 import type { CredentialRecoveryBroker } from './change-coordinator';
 import { readProtectedRecoveryJson, recoveryBase64 } from './identity';
@@ -8,6 +9,7 @@ import { readProtectedRecoveryJson, recoveryBase64 } from './identity';
 const MAX_REQUEST = 196608;
 const MAX_RESPONSE = 4096;
 const DEADLINE_MS = 180000;
+class HostTemporarilyUnavailable extends Error {}
 const fail = () => new Error('Credential synchronization could not be verified. Check recovery before trying again.');
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -150,7 +152,20 @@ export class HostCredentialRecoveryBroker implements CredentialRecoveryBroker {
       });
       timer = setTimeout(abort, this.timeoutMs);
       timer.unref();
-      return await Promise.race([this.exchange(endpoint, payload, controller.signal), cancelled]);
+      // Setup can overlap release of the reset/Host lock. Root journals these
+      // grants by request/operation ID. Replay only the identical RPC under
+      // the original deadline, never registration or the database write.
+      const delays =
+        (body?.purpose === 'first-registration' || body?.purpose === 'account-removal') && endpoint.startsWith('ownership-') ? [200, 500, 1000] : [];
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await Promise.race([this.exchange(endpoint, payload, controller.signal), cancelled]);
+        } catch (error) {
+          const delay = delays[attempt];
+          if (!(error instanceof HostTemporarilyUnavailable) || delay === undefined) throw error;
+          await wait(delay, undefined, { signal: controller.signal });
+        }
+      }
     } catch {
       throw fail();
     } finally {
@@ -187,12 +202,13 @@ export class HostCredentialRecoveryBroker implements CredentialRecoveryBroker {
           },
           resolve,
         );
-        request.on('error', () => {
+        request.on('error', (error: NodeJS.ErrnoException) => {
           transportError = true;
-          reject(fail());
+          reject(error.code === 'ECONNREFUSED' ? new HostTemporarilyUnavailable() : fail());
         });
         request.end(payload);
       });
+      if (reply.statusCode === 503) throw new HostTemporarilyUnavailable();
       const socket = reply.socket;
       const closed = new Promise<void>((resolve) => {
         if (socket.closed) resolve();

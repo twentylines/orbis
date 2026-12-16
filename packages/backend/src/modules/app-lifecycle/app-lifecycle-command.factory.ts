@@ -1,4 +1,4 @@
-import { reconcileFreshInstall } from './commands/resume-fresh-install';
+import { releaseNeverStartedInstall, reconcileFreshInstall } from './commands/resume-fresh-install';
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
@@ -53,7 +53,14 @@ export class AppLifecycleCommandFactory {
     });
     return {
       execute: async (appUrn: typeof eventData.appUrn, form: typeof eventData.form) => {
-        await this.moduleRef.get(DockerService, { strict: false }).requireAppImagePinUpdate(appUrn);
+        const service = this.moduleRef.get(DockerService, { strict: false });
+        if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
+          const guard = await service.readAppImageUpdateGuard(appUrn);
+          if (guard?.version === 2 && guard.phase === 'activation-attempted') {
+            await releaseNeverStartedInstall(this.moduleRef, this.docker, appUrn, guard.requestId, guard.id);
+          }
+        }
+        await service.requireAppImagePinUpdate(appUrn);
         return command.execute(appUrn, form);
       },
     };

@@ -1,5 +1,6 @@
 import { WallpaperLayer } from '@/desktop/wallpaper-layer';
 import { resolveWallpaperKey } from '@/desktop/wallpaper-presets';
+import { ResetSky } from './reset-sky';
 import { StartupMark } from './startup-mark';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import './orbit-sky.css';
@@ -10,6 +11,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -25,14 +27,14 @@ import { useResolvedColourMode } from '@/desktop/colour-mode';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { contractSessionMorph, settleSessionMorphViewport, type SessionMorph } from './session-morph';
 import { waitForStartupWallpaper } from './wallpaper-ready';
-import { readResetStartupPhase, resetStartupBootstrap, resetStartupPhaseServerSnapshot, subscribeResetStartup } from './reset-startup';
+import { readResetStartupPhase, resetElapsed, resetStartupBootstrap, resetStartupPhaseServerSnapshot, subscribeResetStartup } from './reset-startup';
 import './startup-space.css';
 import './session-morph.css';
 
 const resetTitle = 'Inducing amnesia';
 const viewportGutterProperty = '--orbis-startup-viewport-gutter';
 
-export const startupViewportBootstrap = `${resetStartupBootstrap};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
+export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
 `;
 
 export function StartupSurface({
@@ -63,7 +65,8 @@ export function StartupSurface({
   children,
 }: {
   ref?: Ref<HTMLDivElement>;
-  appearance?: CachedAppearance;
+  /** Standalone recovery can skip the dashboard wallpaper and session cache with null. */
+  appearance?: CachedAppearance | null;
   loggingOff?: boolean;
   signingIn?: boolean;
   label?: string;
@@ -90,6 +93,7 @@ export function StartupSurface({
 }) {
   const resetPhase = useSyncExternalStore(subscribeResetStartup, readResetStartupPhase, resetStartupPhaseServerSnapshot);
   const resetting = resetPhase !== null;
+  const elapsed = useMemo(() => (resetPhase === 'accepted' ? resetElapsed() : 0), [resetPhase]);
   const titleId = useId();
   setupSpace = setupSpace || resetting;
   label ??= resetting ? 'Resetting preferences' : undefined;
@@ -126,19 +130,23 @@ export function StartupSurface({
   }, []);
   const [cached, setCached] = useState<CachedAppearance | null>(null);
   const [resumingLogout, setResumingLogout] = useState(false);
+  const standalone = appearance === null;
   useLayoutEffect(() => {
+    if (standalone) return;
     setCached(readCachedAppearance());
     setResumingLogout(isLoggingOff());
     const changed = () => setCached(readCachedAppearance());
     window.addEventListener(appearanceCacheEvent, changed);
     return () => window.removeEventListener(appearanceCacheEvent, changed);
-  }, []);
+  }, [standalone]);
   const serverAppearance = useSyncExternalStore(subscribeServerAppearance, readServerAppearance, serverAppearanceSnapshot);
   const fresh = freshAppearance || (typeof document !== 'undefined' && document.documentElement.dataset.orbisFreshAppearance === 'restore');
   // The card, circle and wallpaper are one captured scene. Keep its palette
   // with it until the ready destination is revealed by the same crossfade.
   const captured = signingIn ? morph?.appearance : undefined;
-  const current = captured?.choice ?? appearance ?? (fresh || setupSpace || setupSigningIn ? (serverAppearance ?? cached) : cached);
+  const current = standalone
+    ? null
+    : (captured?.choice ?? appearance ?? (fresh || setupSpace || setupSigningIn ? (serverAppearance ?? cached) : cached));
   const mode = useResolvedColourMode(current?.mode ?? 'system');
   useSessionWallpaperInk(surface, Boolean(morph || signingIn || setupSigningIn || loggingOff || resumingLogout));
   useLayoutEffect(() => {
@@ -214,9 +222,11 @@ export function StartupSurface({
               '--orbis-session-shade': morph.shade,
               '--orbis-session-dim': morph.dim,
             } as CSSProperties)
-          : fresh && !serverAppearance
-            ? { backgroundImage: 'none' }
-            : undefined
+          : resetPhase === 'accepted'
+            ? ({ '--reset-delay': `-${elapsed}ms` } as CSSProperties)
+            : fresh && !serverAppearance
+              ? { backgroundImage: 'none' }
+              : undefined
       }
       aria-live="polite"
       aria-busy="true"
@@ -234,7 +244,7 @@ export function StartupSurface({
         <WallpaperLayer choice={current} />
       ) : null}
       {resetting && !needsDetail && !morph ? (
-        <div className="reset-haze" aria-hidden="true" />
+        resetPhase === 'accepted' && <ResetSky elapsed={elapsed} />
       ) : morph || resetting ? null : workspaceSpace && !setupSigningIn && !signingIn ? (
         <div className="orbis-interstellar orbit-sky" aria-hidden="true" />
       ) : (
@@ -269,7 +279,7 @@ export function StartupSurface({
           </h1>
           {scanning || progress !== undefined ? (
             <div className={percentage === undefined ? 'orbis-startup-scan' : 'orbis-startup-progress-meter'}>
-              <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined && !resetting ? 'scan' : 'bar'} />
+              <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
               {percentage !== undefined ? <span aria-hidden="true">{Math.floor(percentage)}%</span> : null}
             </div>
           ) : null}

@@ -71,6 +71,21 @@ describe('detected Docker apps', () => {
             if (!item) throw new Error('Missing synthetic container');
             return structuredClone(item);
           }),
+          restart: vi.fn(async () => {
+            changes.push(`restart:${identifier}`);
+          }),
+          logs: vi.fn(async () => {
+            const data = Buffer.from('ready\npassword=private\n');
+            const header = Buffer.alloc(8);
+            header[0] = 1;
+            header.writeUInt32BE(data.length, 4);
+            return Buffer.concat([header, data]);
+          }),
+          start: vi.fn(async () => {
+            changes.push(`start:${identifier}`);
+            const item = instances.get(identifier);
+            if (item) item.State = { ...item.State, Status: 'running', Running: true };
+          }),
           stop: vi.fn(async () => {
             changes.push(`stop:${identifier}`);
             const item = instances.get(identifier);
@@ -105,6 +120,70 @@ describe('detected Docker apps', () => {
     return value;
   };
   const add = (item: Dockerode.ContainerInspectInfo) => instances.set(item.Id, item);
+
+  it('starts dependencies first and stops in reverse without touching unrelated apps or storage', async () => {
+    add(inspection(1, 'web', { ...compose('photos', 'web'), 'com.docker.compose.depends_on': 'db:service_healthy:false' }));
+    add(inspection(2, 'db', compose('photos', 'db')));
+    add(inspection(3, 'dns'));
+    const app = (await service.read()).apps.find((item) => item.name === 'photos');
+    if (!app?.powerKey) throw new Error('Missing control');
+    const key = app.powerKey;
+    await service.power(app.id, key, 'stop');
+    expect((await service.read()).apps.find((item) => item.name === 'photos')?.running).toBe(0);
+    await service.power(app.id, key, 'stop');
+    await service.power(app.id, key, 'start');
+    await service.power(app.id, key, 'start');
+    expect(changes).toEqual([`stop:${id(1)}`, `stop:${id(2)}`, `start:${id(2)}`, `start:${id(1)}`]);
+    expect(instances.size).toBe(3);
+  });
+
+  it('refuses stale membership and concurrent adoption or uninstall', async () => {
+    add(inspection(1, 'web', compose('photos', 'web')));
+    const [app] = (await service.read()).apps;
+    if (!app?.powerKey) throw new Error('Missing control');
+    const key = app.powerKey;
+    await service.withDockerApp(app.id, async () => {
+      await expect(service.power(app.id, key, 'stop')).rejects.toThrow('in progress');
+    });
+    add(inspection(2, 'web', compose('photos', 'web')));
+    instances.delete(id(1));
+    await expect(service.power(app.id, key, 'stop')).rejects.toThrow('changed');
+    expect(changes).toEqual([]);
+  });
+
+  it('never powers auto-removing, system, retained or managed containers', async () => {
+    add(inspection(1, 'scratch'));
+    getInstance(1).HostConfig.AutoRemove = true;
+    add(inspection(2, 'orbis-retained-test-responder'));
+    add(inspection(3, 'dashboard', { 'io.orbis.role': 'controller' }));
+    add(inspection(4, 'old', { 'runtipi.managed': 'true' }));
+    const { apps } = await service.read();
+    expect(apps.map((a) => a.name)).toEqual(['old', 'scratch']);
+    for (const app of apps) {
+      expect(app.powerKey).toBeUndefined();
+      await expect(service.power(app.id, id(4), 'stop')).rejects.toThrow('changed');
+    }
+    expect(changes).toEqual([]);
+  });
+
+  it('limits log access to the requested project and hides sensitive lines', async () => {
+    add(inspection(1, 'app'));
+    add(inspection(2, 'other'));
+    const [app] = (await service.read()).apps;
+    if (!app?.powerKey) throw new Error('Missing app');
+    await expect(service.logs(app.id, app.powerKey, id(2))).rejects.toThrow('no longer part');
+    expect(await service.logs(app.id, app.powerKey, id(1))).toEqual({ text: 'ready\n[Sensitive line hidden]\n' });
+  });
+
+  it('restarts running projects and never starts a stopped service on restart', async () => {
+    add(inspection(1, 'app'));
+    const [app] = (await service.read()).apps;
+    if (!app?.powerKey) throw new Error('Missing app');
+    await service.power(app.id, app.powerKey, 'restart');
+    await service.power(app.id, app.powerKey, 'stop');
+    await expect(service.power(app.id, app.powerKey, 'restart')).rejects.toThrow('Start all');
+    expect(changes).toEqual([`restart:${id(1)}`, `stop:${id(1)}`]);
+  });
 
   it('uses one fresh inventory for eight reviews and keeps the individual fingerprints and storage', async () => {
     for (let n = 1; n <= 12; n++) add(inspection(n, `notes-${n}`));

@@ -34,7 +34,7 @@ test('reset password page shows the local Orbis CLI command', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Forgot password?' })).toBeVisible();
   await page.getByRole('link', { name: 'Forgot password?' }).click();
 
-  await expect(page.getByText('sudo docker exec -it runtipi orbis-cli reset-password')).toBeVisible();
+  await expect(page.getByText('orbis reset-password')).toBeVisible();
   await expect(page.getByText(/server administrator can run this command on the Docker host/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reset password' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Cancel password change request' })).toHaveCount(0);

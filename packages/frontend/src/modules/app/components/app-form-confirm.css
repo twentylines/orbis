@@ -1,0 +1,87 @@
+.orbis-dialog-content.app-form-confirm {
+  --confirmation-start: 12px;
+  grid-auto-rows: minmax(0, auto);
+}
+.app-form-confirm > :is(.orbis-dialog-header, .modal-body) {
+  margin-inline-start: 4px;
+}
+.app-form-confirm .modal-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.orbis-dialog-content.app-form-confirm > .app-form-fields {
+  grid-column: 1 / -1;
+  position: relative;
+  display: block;
+  min-width: 0;
+  margin-top: 8px;
+  min-height: 0;
+  max-height: max(4rem, calc(var(--orbis-confirmation-height, 100dvh) - 7rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 4px 0;
+}
+.app-form-confirm .store-install-fields:is([aria-busy="true"], [data-reserved]) {
+  height: min(28rem, 58dvh);
+}
+.app-form-confirm .install-version-placeholder {
+  display: inline-block;
+  vertical-align: middle;
+  width: min(100%, 7em);
+}
+.install-options-placeholder {
+  display: grid;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  height: 100%;
+  align-items: center;
+}
+.install-options-placeholder .orbis-skeleton {
+  height: min(70%, 44px);
+  border-radius: 12px;
+}
+.install-options-placeholder .orbis-skeleton:nth-child(2n) {
+  height: 1rem;
+  width: 66%;
+}
+.orbis-dialog-content.app-form-confirm[data-placement="top"] > .app-form-fields {
+  grid-row: -4 / -3;
+  margin-block: 0 8px;
+  padding-block: 0 8px;
+}
+.store-install-fields form > .mb-3 {
+  /* biome-ignore lint/complexity/noImportantStyles: Override the Bootstrap mb-3 utility inside the compact install form. */
+  margin-bottom: 12px !important;
+}
+.store-install-fields form > div > .mb-3 {
+  /* biome-ignore lint/complexity/noImportantStyles: Override the Bootstrap mb-3 utility inside the compact install form. */
+  margin-bottom: 8px !important;
+}
+.store-install-fields form > div > h3 {
+  display: none;
+}
+.store-install-fields form > :last-child,
+.store-install-fields form > :last-child > .mb-3 {
+  /* biome-ignore lint/complexity/noImportantStyles: Override the Bootstrap mb-3 utility inside the compact install form. */
+  margin-bottom: 0 !important;
+}
+.store-install-fields > .alert {
+  margin-bottom: 12px;
+}
+
+body:has(.orbis-theme)
+  .app-form-fields
+  :is(.form-control[aria-invalid="true"]:not([data-focus-surface="parent"]), .orbis-password-field:has(input[aria-invalid="true"])) {
+  border-color: var(--desktop-negative);
+  background: color-mix(in srgb, var(--desktop-negative) 5%, var(--desktop-surface));
+  box-shadow: none;
+  outline: none;
+}
+.orbis-dialog-content.app-template-confirm > .app-form-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-template-confirm .app-form-fields p {
+  margin: 0;
+  line-height: 1.45;
+}

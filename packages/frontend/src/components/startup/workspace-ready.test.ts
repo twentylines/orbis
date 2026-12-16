@@ -15,7 +15,7 @@ function harness(guest = false) {
   };
   const ownerDocument = Object.assign(new EventTarget(), {
     body: {},
-    querySelector: () => home,
+    querySelector: (selector: string) => (selector === '.desktop' ? replacement : home),
     fonts: {
       ready: new Promise<void>((resolve) => {
         releaseFonts = resolve;
@@ -23,10 +23,12 @@ function harness(guest = false) {
     },
   });
   const surface = Object.assign(new EventTarget(), {
+    isConnected: true,
     classList: { contains: () => guest },
     querySelector: (selector: string) => (selector === '.workspace' ? home : guest ? null : {}),
     ownerDocument,
   });
+  let replacement: object | null = null;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { setTimeout, clearTimeout } });
   Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 800 });
   Object.defineProperty(globalThis, 'MutationObserver', {
@@ -42,7 +44,15 @@ function harness(guest = false) {
   return {
     state,
     changed: () => changed(),
-    imageError: () => surface.dispatchEvent(new Event('error')),
+    imageError: () => ownerDocument.dispatchEvent(new Event('error')),
+    detach: () => {
+      surface.isConnected = false;
+      changed();
+    },
+    replace: () => {
+      replacement = { ...surface, isConnected: true };
+      changed();
+    },
     releaseFonts: () => releaseFonts(),
     start: (timeout = 1000, visualBudget = 1000) =>
       waitForWorkspaceReady(
@@ -63,6 +73,23 @@ function harness(guest = false) {
     },
   };
 }
+
+test('a route replacement waits for the new desktop even if the detached Home becomes ready', async () => {
+  const h = harness();
+  const stop = h.start();
+  try {
+    h.detach();
+    h.state.dataReady = true;
+    h.releaseFonts();
+    await Bun.sleep(0);
+    expect(h.state.ready).toBe(0);
+    h.replace();
+    expect(h.state.ready).toBe(1);
+  } finally {
+    stop();
+    h.restore();
+  }
+});
 
 test('Home stays covered until both its widgets and its fonts have settled', async () => {
   const h = harness();

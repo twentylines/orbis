@@ -1,7 +1,8 @@
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { PackagePages } from './package-pages';
 import { UpdateDownloadButton } from './update-download-button';
+import { hostPackageInventoryOptions, type HostPackage } from '@/desktop/host-package-inventory';
 import { hostRequest, orbisUpdateEligibilityOptions, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { useInstallReview } from './core-install-notice';
 import {
@@ -82,32 +83,6 @@ type HostPlan = {
   snapshotBytes: number;
   appsMustBeStopped: boolean;
   backupPolicy?: 'none' | 'automatic';
-};
-type HostPackage = {
-  name: string;
-  installedVersion: string;
-  candidateVersion: string;
-  downloadBytes: number | null;
-  security: boolean;
-  ready?: boolean;
-  sources: Array<{ origin: string | null; archive: string | null; site: string | null; trusted: boolean }>;
-};
-type HostPackageInventory = {
-  manager?: 'apt' | 'packagekit';
-  setupPackages?: string[];
-  fullUpgradeOnly?: boolean;
-  available: boolean;
-  reason?: string;
-  operatingSystem?: string;
-  checkedAt?: string;
-  indexesUpdatedAt?: string | null;
-  rebootRequired?: boolean;
-  packageCount?: number;
-  readiness?: 'available' | 'unavailable';
-  readyPackageCount?: number;
-  deferredPackageCount?: number;
-  truncated?: boolean;
-  packages?: HostPackage[];
 };
 type HostPackageChangelog = {
   name: string;
@@ -267,7 +242,7 @@ function LocalUpdates() {
           id: result.jobId,
           state: 'restarting',
           createdAt: Date.now() / 1000,
-          message: 'The page will reload automatically when the server is ready.',
+          message: 'Orbis will reopen automatically.',
         },
       });
       void queryClient.invalidateQueries({ queryKey: serverRestartQueryKey });
@@ -280,13 +255,8 @@ function LocalUpdates() {
   const [packageSearch, setPackageSearch] = useState('');
   const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
   const systemPackages = useQuery({
-    queryKey: ['orbis-host-packages'],
-    queryFn: ({ signal }) => hostRequest<HostPackageInventory>('packages', undefined, signal),
+    ...hostPackageInventoryOptions(),
     enabled: visible && user?.operator === true,
-    staleTime: 60_000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-    retry: false,
   });
   const fullUpgrade = systemPackages.data?.fullUpgradeOnly === true;
   const manager = systemPackages.data?.manager === 'packagekit' ? 'PackageKit' : 'APT';
@@ -495,8 +465,9 @@ function LocalUpdates() {
   const activeWatch = watch && coreWatchIsActive(watch) ? watch : null;
   // The download button stays in place throughout the verified review.
   const reviewing = install?.reviewing;
-  const initialisingCore = !activeWatch && !jobBusy && (checkingCore || reviewing || coreUpdatePending);
-  const showWatch = activeWatch && (!jobBusy || job?.id !== activeWatch.id) ? activeWatch : null;
+  const closing = install?.closing;
+  const initialisingCore = !closing && !activeWatch && !jobBusy && (checkingCore || reviewing || coreUpdatePending);
+  const showWatch = !closing && activeWatch && (!jobBusy || job?.id !== activeWatch.id) ? activeWatch : null;
   const canPlan = Boolean(
     build.data &&
       orbisUpdateAvailable &&
@@ -674,7 +645,7 @@ function LocalUpdates() {
         <div className="desktop-updates-toolbar-actions">
           <UpdateCheckButton checking={scanning} disabled={!visible} onCheck={() => void checkUpdates()} />
           <Link className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
-            <IconSettings size={18} aria-hidden="true" /> Update settings
+            <IconSettings size={18} aria-hidden="true" /> <span className="orbis-control-label">Update settings</span>
           </Link>
         </div>
       </div>
@@ -835,10 +806,8 @@ function LocalUpdates() {
                 </div>
               ) : null}
               {user?.operator !== true ? <p className="desktop-update-note">Sign in with an administrator account to update Orbis.</p> : null}
-              {user?.operator === true && host.isPending ? <p className="desktop-update-note">Checking the local host service…</p> : null}
-              {host.isError ? (
-                <output className="desktop-update-note">{restarting ? watch.message : 'Waiting for the update service to respond.'}</output>
-              ) : null}
+              {user?.operator === true && host.isPending ? <p className="desktop-update-note">Connecting to Orbis Host…</p> : null}
+              {host.isError ? <output className="desktop-update-note">{restarting ? watch.message : 'Connecting to Orbis Host…'}</output> : null}
               {host.data && !host.data.available ? (
                 <p className="desktop-update-note">
                   {restarting ? watch.message : host.data.reason || 'Host service disconnected. Connect it before updating Orbis.'}
@@ -852,10 +821,10 @@ function LocalUpdates() {
                   The installed Orbis image differs from the one registered with the host service. Resolve the mismatch before updating.
                 </p>
               ) : null}
-              {job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
+              {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
                 <section className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
                   <strong>{job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}</strong>
-                  <span>{job.message || corePhase || (jobBusy ? 'The page will reload automatically when the server is ready.' : job.state)}</span>
+                  <span>{job.message || corePhase || (jobBusy ? 'Orbis will reopen automatically.' : job.state)}</span>
                   {jobBusy && job.download && (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
                     <UpdateDownloadProgress value={job.download} />
                   ) : null}
@@ -876,18 +845,30 @@ function LocalUpdates() {
                   <span>{showWatch.message}</span>
                 </section>
               ) : null}
-              <div className="core-install-card" ref={section === 'system' ? install?.setSlot : undefined}>
-                {!showWatch && initialisingCore ? (
-                  <section aria-label="Orbis update status" aria-live="polite">
-                    {(checkingCore || reviewing) && transfer ? (
-                      <UpdateDownloadProgress value={transfer} verified={reviewing} />
-                    ) : (
-                      <strong>{reviewing ? 'Ready to install' : checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
-                    )}
-                  </section>
-                ) : null}
+              <div
+                className="core-install-space"
+                data-expanded={Boolean(!showWatch && initialisingCore)}
+                inert={Boolean(showWatch || !initialisingCore)}
+              >
+                <div>
+                  <div className="core-install-card" ref={section === 'system' ? install?.setSlot : undefined}>
+                    <AnimatePresence initial={false}>
+                      {!showWatch && initialisingCore && (!reviewing || Boolean(transfer)) ? (
+                        <motion.div className="core-install-readout" exit={{ opacity: 0 }} transition={{ duration: 0.46 }}>
+                          {(checkingCore || reviewing) && transfer ? (
+                            <UpdateDownloadProgress value={transfer} verified={reviewing} />
+                          ) : (
+                            <section aria-label="Orbis update status" aria-live="polite">
+                              <strong>{checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
+                            </section>
+                          )}
+                        </motion.div>
+                      ) : null}
+                    </AnimatePresence>
+                  </div>
+                </div>
               </div>
-              {lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
+              {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
                 <p className="desktop-update-note" role="alert">
                   Orbis is checking whether the update started. Check the update status before retrying.
                 </p>
@@ -909,7 +890,7 @@ function LocalUpdates() {
                   action={
                     <a href={latest.url} target="_blank" rel="noreferrer" className="desktop-release-source">
                       <IconBrandGithub size={17} aria-hidden="true" />
-                      View release on GitHub
+                      <span className="orbis-control-label">View release on GitHub</span>
                     </a>
                   }
                 />
@@ -1131,7 +1112,7 @@ function LocalUpdates() {
                         aria-label={
                           needsTools
                             ? installingSystem
-                              ? 'Installing update tools'
+                              ? 'Installing Orbis tools'
                               : 'Enable system updates'
                             : installPackages.isPending
                               ? packageRequestStage === 'checking'
@@ -1158,6 +1139,7 @@ function LocalUpdates() {
                         className="desktop-update-action"
                         aria-haspopup="dialog"
                         aria-expanded={Boolean(restartPlan)}
+                        aria-busy={reviewRestart.isPending}
                         aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
                         disabled={
                           !restart?.available ||
@@ -1175,7 +1157,7 @@ function LocalUpdates() {
                         }}
                       >
                         <IconPower size={17} aria-hidden="true" />
-                        {reviewRestart.isPending ? 'Checking…' : 'Restart'}
+                        <span className="orbis-control-label">Restart</span>
                       </button>
                     </div>
                   ) : null}
@@ -1272,7 +1254,7 @@ function LocalUpdates() {
                       ) : null}
                       <ActionConfirmationChoices
                         cancelLabel="Cancel"
-                        confirmLabel={applyRestart.isPending ? 'Restarting…' : reviewRestart.isPending ? 'Checking…' : 'Restart'}
+                        confirmLabel={applyRestart.isPending ? 'Restarting…' : 'Restart'}
                         pending={applyRestart.isPending || reviewRestart.isPending}
                         disabled={!restartPlan}
                         cancelDisabled={applyRestart.isPending}
@@ -1288,7 +1270,6 @@ function LocalUpdates() {
                     </AnchoredDialogContent>
                   </Dialog>
                   {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
-                  {user?.operator === true && systemPackages.isPending ? <p>Reading the host package cache…</p> : null}
                   {needsTools && !packageJob.isError ? null : externalPackages && !packageJob.isError && systemPackages.data?.available === false ? (
                     <p className="desktop-update-note">{systemPackages.data.reason || 'Manage operating system updates on the host.'}</p>
                   ) : packageStatusUnavailable ? (

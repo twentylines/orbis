@@ -1093,8 +1093,13 @@ def run_worker(state, operation):
             runner.finalize(_launcher_api(), service, bootstrap, outcome)
         except Exception:
             try:
+                # Before the first effect, Host automatically rechecks custody and
+                # releases maintenance. Keep this a live recovery phase until the
+                # observer establishes either a safe return or a real interruption.
+                early = before_component_stage(bootstrap.directory)
                 service.write_component_progress(bootstrap, {'version': 1, 'job': {
-                    'id': operation, 'state': 'interrupted', 'targetTag': job['targetTag'], 'phase': 'recovering'}})
+                    'id': operation, 'state': 'running' if early else 'interrupted',
+                    'targetTag': job['targetTag'], 'phase': 'recovering'}})
             except Exception:
                 pass
             raise

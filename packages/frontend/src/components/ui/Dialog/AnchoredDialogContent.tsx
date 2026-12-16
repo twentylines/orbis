@@ -7,8 +7,10 @@ export function AnchoredDialogContent({
   anchor,
   point,
   action = false,
+  alignChoices = false,
   expand = true,
   morph = expand,
+  topLayer = true,
   closeDisabled = false,
   menuItem,
   ...props
@@ -16,8 +18,11 @@ export function AnchoredDialogContent({
   anchor: RefObject<HTMLElement | null>;
   point?: ConfirmationPoint;
   action?: boolean;
+  alignChoices?: boolean;
   expand?: boolean;
   morph?: boolean;
+  /** Keep forms with portaled dropdowns in the same stacking layer as their menus. */
+  topLayer?: boolean;
   menuItem?: RefObject<HTMLElement | null>;
 }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
@@ -32,7 +37,7 @@ export function AnchoredDialogContent({
     const opener = expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
     // Radix coordinates dismissal and focus with the existing dialog stack.
     // Manual Popover enhances stacking without introducing a second dismissal path.
-    if (typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
+    if (topLayer && typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
       panel.setAttribute('popover', 'manual');
       try {
         panel.showPopover();
@@ -43,6 +48,9 @@ export function AnchoredDialogContent({
 
     let frame: number | undefined;
     let originMeasured = false;
+    // Measure once per opening. The skeleton, real fields and errors can
+    // all have different heights, but the controls must stay on one edge.
+    let openingSide: 'top' | 'bottom' | undefined;
     let paint: ReturnType<typeof animateConfirmationSurface>;
     function updatePosition() {
       if (!panel || !opener?.isConnected || !opener.getClientRects().length) return;
@@ -72,23 +80,42 @@ export function AnchoredDialogContent({
         panel.removeAttribute('data-placement');
         panel.style.removeProperty('left');
         panel.style.removeProperty('top');
+        panel.style.removeProperty('bottom');
         panel.style.removeProperty('width');
         panel.style.removeProperty('max-height');
+        panel.style.removeProperty('--orbis-confirmation-height');
         return;
       }
 
       panel.style.width = `${width}px`;
       const origin = morph ? { x: rect.width / 2, y: rect.height } : undefined;
+      const choices = alignChoices && panel.querySelector<HTMLElement>('.orbis-action-choices');
+      const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+      const choiceY = choices ? panel.clientTop + choices.offsetTop + choices.offsetHeight / 2 : 0;
       const position = placeAnchoredConfirmation(
         rect,
-        { width, height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight },
+        { width, height },
         bounds,
         pointX === undefined || pointY === undefined ? undefined : { x: pointX, y: pointY },
         expand,
+        choices
+          ? {
+              x: panel.clientLeft + choices.offsetLeft + choices.offsetWidth / 2,
+              y: panel.dataset.placement === 'top' ? height - choiceY : choiceY,
+            }
+          : undefined,
+        openingSide,
       );
+      if (choices) openingSide ??= position.side;
       panel.style.left = `${position.left}px`;
-      panel.style.top = `${position.top}px`;
+      // Let layout hold the button edge in place as a wizard changes height.
+      // Recomputing top from last frame's height makes the footer drift.
+      const pinBottom = expand && position.side === 'top';
+      const pinnedEdge = choices ? position.top + Math.min(height, position.maxHeight) : Math.min(bounds.bottom, rect.bottom);
+      panel.style.top = pinBottom ? 'auto' : `${position.top}px`;
+      panel.style.bottom = pinBottom ? `${window.innerHeight - pinnedEdge}px` : 'auto';
       panel.style.maxHeight = `${position.maxHeight}px`;
+      panel.style.setProperty('--orbis-confirmation-height', panel.style.maxHeight);
       panel.dataset.placement = position.side;
       paint?.sync();
       if (!origin || originMeasured || !rect.width || !rect.height) return;
@@ -141,7 +168,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [anchor, expand, menuItem, morph, panel, pointX, pointY, props.size]);
+  }, [alignChoices, anchor, expand, menuItem, morph, panel, pointX, pointY, props.size, topLayer]);
 
   return (
     <DialogContent

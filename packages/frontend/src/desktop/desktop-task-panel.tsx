@@ -179,7 +179,7 @@ export function TaskDetails({
         <p className="task-centre-notice">Current status could not be refreshed. Progress and elapsed time are not being estimated.</p>
       ) : null}
       {progress ? <progress aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} /> : null}
-      {record.progress && record.progress.completed > 0 ? (
+      {record.system?.feed !== 'drives' && record.progress && record.progress.completed > 0 ? (
         <p className="task-centre-detail-bytes">
           {formatBackupBytes(record.progress.completed)}
           {record.progress.total && record.progress.total >= record.progress.completed
@@ -224,12 +224,13 @@ export function TaskDetails({
         </div>
       </dl>
       <div className="task-centre-detail-actions">
-        {record.task && record.task.cancellable !== undefined && (record.task.action === 'backup' || record.task.action === 'update') ? (
+        {record.task && record.task.cancellable !== undefined && ['backup', 'update', 'install'].includes(record.task.action) ? (
           <AppJobCancel
             key={`${owner}:${record.task.id}`}
             owner={owner}
             appUrn={record.task.appUrn}
             requestId={record.task.id}
+            download={record.task.action === 'install'}
             cancellable={record.task.cancellable}
             status={record.task.status}
           />
@@ -585,7 +586,7 @@ export function DesktopTaskPanel({
               <div className="task-centre-back">
                 <button type="button" onClick={back}>
                   <IconArrowLeft size={18} aria-hidden="true" />
-                  Back to activity
+                  <span className="orbis-control-label">Back to activity</span>
                 </button>
               </div>
             ) : (
@@ -649,7 +650,7 @@ export function DesktopTaskPanel({
                     onClick={() => setFiltersOpen(!filtersOpen)}
                   >
                     <IconFilter size={16} aria-hidden="true" />
-                    Filters
+                    <span className="orbis-control-label">Filters</span>
                     <DisclosureIndicator size={16} />
                   </button>
                 </div>

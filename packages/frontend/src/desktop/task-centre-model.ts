@@ -36,6 +36,7 @@ export type TaskCentreRecord = {
 export type TaskCentreGroup = TaskCentreRecord & { attempts: TaskCentreRecord[] };
 const timestamp = (value: string | null) => (value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined);
 const systemSources = {
+  drives: 'Drive health',
   exports: 'Settings backups',
   imports: 'Settings imports',
   restore: 'Settings restore',

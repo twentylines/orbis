@@ -541,6 +541,9 @@ describe('desktop preferences', () => {
         textScale: 150,
         surfaceOpacity: 37,
         chromeOpacity: 0,
+        dockOpacity: 47,
+        lightMaterial: { chromeOpacity: 61, dockOpacity: 0 },
+        darkMaterial: { chromeOpacity: 36, dockOpacity: 100 },
         glassBlur: 40,
         chromeBlur: 64,
         glassTint: 30,
@@ -575,6 +578,9 @@ describe('desktop preferences', () => {
       { chromeOpacity: 101 },
       { chromeOpacity: 0.5 },
       { chromeOpacity: '37' },
+      { dockOpacity: 101 },
+      { darkMaterial: { dockOpacity: -1 } },
+      { lightMaterial: { dockOpacity: 1.5 } },
       { surfaceOpacity: -1 },
       { surfaceOpacity: 101 },
       { surfaceOpacity: 0.5 },
@@ -613,6 +619,7 @@ describe('desktop preferences', () => {
         transparency: 'system',
         surfaceOpacity: 94,
         chromeOpacity: 82,
+        dockOpacity: 82,
         themeColour: null,
       });
       expect(await fs.readFile(file, 'utf8')).toBe(legacy);

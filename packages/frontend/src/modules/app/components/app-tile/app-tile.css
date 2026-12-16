@@ -35,25 +35,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.app-tile-health .appStatus,
+.app-tile-health-warning,
 .app-tile-notice {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 5px;
-  margin-top: 2px;
-  color: var(--desktop-accent);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  line-height: 1.45;
+  display: inline-grid;
+  grid-template-columns: 0.875rem minmax(0, 1fr);
+  column-gap: 0.375rem;
+  align-items: center;
+  min-height: 1lh;
+  line-height: 1.5;
+  font-size: 0.75rem;
 }
-.app-tile-notice > svg {
-  flex: none;
-  margin-top: calc((1lh - 13px) / 2);
+.app-tile-copy :is(.status-dot, .app-tile-notice > svg) {
+  justify-self: center;
+}
+.app-tile-notice {
+  color: var(--desktop-accent);
+  font-weight: 650;
 }
 .app-tile-health-warning {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.75rem;
-  line-height: 1.5;
   color: var(--desktop-negative);
 }

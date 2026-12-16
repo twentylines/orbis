@@ -22,10 +22,14 @@
     radial-gradient(circle, var(--tint) 0 0.8px, transparent 1.7px) 60px 20px / 331px 379px;
   mask-image: radial-gradient(ellipse at center, transparent 13%, #000 62%);
   opacity: 0.65;
-  animation: orbit-flight 36s -12s linear infinite;
+  animation: orbit-flight 62s -22s linear infinite;
+}
+.orbit-sky::before {
+  animation: none;
+  opacity: 0.38;
 }
 .orbit-sky::after {
-  animation-delay: -30s;
+  animation-delay: -53s;
   rotate: 163deg;
 }
 @keyframes orbit-flight {
@@ -35,106 +39,144 @@
   }
   25%,
   70% {
-    opacity: 0.75;
+    opacity: 0.54;
   }
   100% {
     opacity: 0;
     transform: translate3d(2%, -1%, 20vmax);
   }
 }
+/* Both the atmosphere and the light rotate around the same planet centre. */
 .orbit-limb {
+  --orbit-accent: var(--orbis-accent, var(--tint));
+  --radius: max(112vw, 102vh);
+  --air: color-mix(in srgb, var(--tint) 88%, white);
+  --flare: color-mix(in srgb, var(--orbit-accent, var(--tint)) 60%, var(--rim));
+  --sun: color-mix(in srgb, var(--flare) 12%, white);
+  --horizon: circle var(--radius) at 65% calc(32% + var(--radius));
   position: absolute;
   z-index: 1;
-  left: 82%;
-  top: 71%;
-  width: 148vmax;
-  height: 54vmax;
-  translate: -50% -36%;
-  rotate: -12deg;
-  transform-origin: 50% 36%;
-  mask-image: linear-gradient(90deg, transparent 25%, #0004 35%, #000b 45%, black 50%, #0008 60%, transparent 75%);
-  animation: orbit-rise 22s ease-in-out infinite alternate;
-}
-.orbit-limb::after {
-  content: "";
-  position: absolute;
-  inset: 36% -10% auto;
-  height: 108vmax;
-  border-radius: 50%;
-  background: #000;
-  border-top: 0.7px solid color-mix(in srgb, var(--rim) 56%, black);
-  box-shadow:
-    0 -0.5px 0.7px #fff9,
-    0 -1.5px 2.5px var(--rim),
-    0 -3px 7px color-mix(in srgb, var(--tint) 70%, transparent),
-    0 -7px 18px color-mix(in srgb, var(--tint) 30%, transparent),
-    0 -18px 53px color-mix(in srgb, var(--tint) 14%, transparent);
+  left: 75%;
+  top: 63%;
+  width: 112vw;
+  height: calc(78vh + 16vw);
+  translate: -65% -32%;
+  rotate: -14deg;
+  transform-origin: 65% 32%;
+  animation: orbit-rise 42s -13s ease-in-out infinite alternate;
 }
 .orbit-limb::before {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 36%;
+  left: 65%;
+  top: 32%;
+  width: 88vmin;
+  height: 44vmin;
   translate: -50% -50%;
-  z-index: 1;
-  mask-image: linear-gradient(#000 49%, #000d 50%, transparent 50.5%);
-  width: 72vmin;
-  height: 72vmin;
-  animation: orbit-corona 6.8s -1.5s ease-in-out infinite;
+  z-index: 2;
+  --centre: 50% calc(50% + var(--radius));
+  --arc: circle var(--radius) at var(--centre);
+  transform-origin: var(--centre);
+  /* A sunrise just beyond the limb. The inner mask occludes the disc,
+     allowing only a narrow band of scattered light onto the night side. */
   background:
-    radial-gradient(ellipse 21% 0.42% at center, #fff 12%, #fffa 42%, transparent), radial-gradient(ellipse 36% 1% at center, white, transparent 84%),
-    radial-gradient(circle, white 0 1.25%, #fffe 1.4%, transparent 2.25%),
-    radial-gradient(ellipse 42% 7% at center, white, var(--rim) 8%, color-mix(in srgb, var(--tint) 29%, transparent) 36%, transparent 94%),
+    radial-gradient(circle 0.88vmin at 50% calc(50% + 0.31vmin), white 40%, var(--sun) 65%, transparent 100%),
+    radial-gradient(ellipse 4vmin 2.2vmin, var(--sun), color-mix(in srgb, var(--rim) 36%, transparent) 38%, transparent),
     radial-gradient(
-      circle,
-      var(--rim),
-      color-mix(in srgb, var(--tint) 50%, transparent) 7%,
-      color-mix(in srgb, var(--tint) 10%, transparent) 20%,
-      transparent 54%
+      var(--arc),
+      transparent calc(100% - 1.2vmin),
+      color-mix(in srgb, var(--sun) 56%, transparent) calc(100% - 0.24vmin),
+      var(--sun) 100%,
+      color-mix(in srgb, var(--rim) 54%, transparent) calc(100% + 0.26vmin),
+      transparent calc(100% + 1.8vmin)
+    ), radial-gradient(ellipse 48% 50%, var(--air), transparent);
+  mask-image:
+    radial-gradient(var(--arc), transparent calc(100% - 1.7vmin), #0004 calc(100% - 0.45vmin), black 100%),
+    radial-gradient(ellipse closest-side, black 1%, #000a 10%, #0004 27%, #0001 54%, transparent 96%);
+  mask-composite: intersect;
+  animation: orbit-corona 29s -9s ease-in-out infinite alternate;
+}
+.orbit-limb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #000 2%, #000b 16%, #0005 37%, transparent 62% 67%, #0006 93%, #000),
+    radial-gradient(
+      var(--horizon),
+      #000 calc(100% - 34vmin),
+      color-mix(in srgb, var(--tint) 7%, black) calc(100% - 13vmin),
+      color-mix(in srgb, var(--tint) 16%, black) calc(100% - 4vmin),
+      color-mix(in srgb, var(--tint) 36%, black) calc(100% - 1.1vmin),
+      color-mix(in srgb, var(--air) 80%, black) calc(100% - 0.48vmin),
+      var(--rim) calc(100% - 1px),
+      color-mix(in srgb, var(--air) 75%, white) 100%,
+      color-mix(in srgb, var(--rim) 50%, transparent) calc(100% + 1.25px),
+      color-mix(in srgb, var(--air) 46%, transparent) calc(100% + max(2px, 0.32vmin)),
+      color-mix(in srgb, var(--air) 16%, transparent) calc(100% + 1.2vmin),
+      color-mix(in srgb, var(--air) 4%, transparent) calc(100% + 2.8vmin),
+      transparent calc(100% + 8vmin)
     );
+  mask-image: linear-gradient(90deg, transparent, black 18% 94%, transparent);
+}
+/* Stretch a static, anisotropic cloud field along the tangent. The two
+   falloffs keep the night side black and the sunlit rim sharp. */
+.orbit-clouds {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  mask-image:
+    radial-gradient(var(--horizon), transparent calc(100% - 32vmin), #0005 calc(100% - 13vmin), black calc(100% - 3vmin), transparent 100%),
+    radial-gradient(ellipse 48% 50% at 65% 32%, #000a, transparent 90%);
+  mask-composite: intersect;
+}
+.orbit-clouds svg {
+  color: var(--rim);
+  position: absolute;
+  top: 32%;
+  width: 100%;
+  height: 65%;
+}
+@media (max-aspect-ratio: 6 / 5) {
+  .orbit-limb {
+    top: 69%;
+    left: 78%;
+    rotate: -23deg;
+  }
 }
 @media (max-aspect-ratio: 4 / 5) {
   .orbit-limb {
-    left: 85%;
-    top: 71%;
-    rotate: -10deg;
+    top: 76%;
+    left: 79%;
+    rotate: -34deg;
+    width: 150vw;
   }
 }
-@media (max-height: 36rem) {
+@media (max-height: 36rem) and (orientation: landscape) {
   .orbit-limb {
-    left: 94%;
-    top: 78%;
-    rotate: -20deg;
+    top: 64%;
+    left: 85%;
+    rotate: -14deg;
   }
 }
 @keyframes orbit-corona {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: scale(0.91, 0.94);
+  from {
+    opacity: 0.84;
+    transform: rotate(-1.35deg);
   }
-  43% {
-    opacity: 1;
-    transform: scale(1.08, 1.04);
-  }
-  72% {
-    opacity: 0.86;
-    transform: scale(0.98, 0.96);
-  }
-  83% {
-    opacity: 0.91;
-    transform: scale(1.01, 1);
+  to {
+    opacity: 0.98;
+    transform: rotate(1.8deg);
   }
 }
 @keyframes orbit-rise {
   from {
-    transform: translate3d(-3vw, 2vh, 0) rotate(1deg);
+    transform: translate3d(-2vw, 1.6vh, 0) rotate(0.8deg);
   }
   to {
-    transform: translate3d(1vw, -2vh, 2vmax) rotate(-2deg);
+    transform: translate3d(2vw, -1.6vh, 0) rotate(-1deg);
   }
 }
-
 :is(
     :root[data-orbis-effects="low"],
     :root[data-orbis-motion="reduced"],

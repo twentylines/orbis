@@ -25,6 +25,15 @@ function firstPaint(raw: string | null, { dark = false, blockedStorage = false, 
 }
 
 describe('appearance before hydration', () => {
+  test('restores the saved reconnect text size without waiting for a frame or stylesheet', () => {
+    const styles = new Map<string, string>();
+    runInNewContext(appearanceBootstrap, {
+      document: { documentElement: { dataset: {}, style: { setProperty: (key: string, value: string) => styles.set(key, value) } } },
+      localStorage: { getItem: (key: string) => (key === preferenceStorageKey ? JSON.stringify({ appearance: { textScale: 125 } }) : null) },
+    });
+    expect(styles.get('--orbis-text-scale')).toBe('1.25');
+  });
+
   test('new setup starts dark before hydration and explicit choices stay selected', () => {
     expect(appearanceFromStored(null).mode).toBe('dark');
     expect(firstPaint(null, { dark: true }).desktopMode).toBe('dark');

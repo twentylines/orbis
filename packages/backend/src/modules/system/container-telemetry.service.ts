@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type Dockerode from 'dockerode';
 import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schemas';
+import { orbisServiceLabel } from '@runtipi/common/schemas/container-telemetry';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 
@@ -234,6 +235,7 @@ export class ContainerTelemetryService {
               : 'unknown';
         readings.push({
           ...info,
+          displayName: orbisServiceLabel(info),
           state: inspection?.State.Status ?? info.state,
           health,
           readiness: inspection ? containerReadiness(inspection) : null,

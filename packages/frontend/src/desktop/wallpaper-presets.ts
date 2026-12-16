@@ -49,7 +49,7 @@ export const presetWallpaperColours: Record<ThemePreset, WallpaperColours> = {
 };
 export const presetWallpaperSources: Record<ThemePreset, string> = {
   frost: '/wallpapers/frost-v2.webp',
-  graphite: '/wallpapers/graphite-v2.webp',
+  graphite: '/wallpapers/graphite-v3.webp',
   forest: '/wallpapers/forest-v4.webp',
   stone: '/wallpapers/stone-v2.webp',
   ocean: '/wallpapers/ocean-v4.webp',

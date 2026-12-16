@@ -51,7 +51,7 @@ function DockerIntegration() {
   return (
     <section id="setting-docker-integrations" className="docker-integration" aria-labelledby="docker-integration-heading">
       <h2 id="docker-integration-heading" tabIndex={-1}>
-        <IconBrandDocker size={26} aria-hidden="true" /> Docker Engine
+        <IconBrandDocker size={26} aria-hidden="true" /> <span className="orbis-control-label">Docker Engine</span>
       </h2>
       <dl className="tailscale-access-facts">
         <div>

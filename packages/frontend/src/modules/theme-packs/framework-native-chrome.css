@@ -4,6 +4,15 @@ html[data-orbis-framework] {
   --orbis-frame-heading: linear-gradient(180deg, color-mix(in srgb, var(--desktop-accent) 16%, transparent), transparent);
 }
 
+html[data-framework-variants~="shell.system-bar:framed"] .desktop .desktop-system-material {
+  inset: 0;
+  --bar-radius: var(--orbis-framework-radius);
+}
+
+html[data-framework-variants~="shell.system-bar:framed"] .desktop .desktop-system-material::after {
+  background-image: var(--orbis-frame-heading);
+}
+
 html[data-framework-variants~="shell.system-bar:framed"] .desktop .desktop-system-bar,
 html[data-framework-variants~="shell.navigation:framed"] .desktop-dock :is(.desktop-dock-main, .orbis-app-tray, .desktop-activity-trigger),
 html[data-framework-variants~="surface.window:framed"] :is(.desktop .desktop-view-app.desktop-route-window, .orbis-app-launcher),

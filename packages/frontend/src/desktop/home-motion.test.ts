@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { dockMotionDuration, sectionMotionEasing } from './section-motion-geometry';
+import { sectionMotionTiming, sectionTravel, sectionTravelEasing } from './section-motion-geometry';
 
 const source = new Bun.Transpiler({ loader: 'ts' }).transformSync(
   readFileSync(new URL('./home-motion.ts', import.meta.url), 'utf8')
@@ -29,6 +29,8 @@ function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEf
   const startupCover = { hasAttribute: () => revealing, getAttribute: () => (fromWorkspace ? 'loading' : 'signing-in') };
 
   class Tile {
+    dataset: DOMStringMap = {};
+
     constructor(
       readonly name: string,
       readonly left: number,
@@ -70,6 +72,7 @@ function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEf
   const heading = new Tile('workspace-heading', 30, 12);
   const tiles = [widget, heading];
   const view = {
+    animate: Tile.prototype.animate.bind(new Tile('desktop-view-home', 0, 0)),
     dataset: {},
     querySelectorAll: (selector: string) => tiles.filter((tile) => tile.matches(selector)),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 720 }),
@@ -117,8 +120,9 @@ function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEf
     useLayoutEffect: (effect: () => (() => void) | undefined) => {
       cleanup = effect();
     },
-    dockMotionDuration,
-    sectionMotionEasing,
+    sectionMotionTiming,
+    sectionTravel,
+    sectionTravelEasing,
     useHomeMotion: undefined as unknown as (key: string, active: boolean, startupStyle: boolean, direction: number) => void,
   };
   runInNewContext(source, runtime);
@@ -156,6 +160,7 @@ test('workspace reveal lifts glass and apps gently without the sign-in rotation'
   home.reveal();
   expect(home.calls.map(({ frames }) => frames[0]?.transform)).toEqual(['translateY(18px)', 'translateY(18px)', 'translateY(6px)']);
   expect(home.calls[0]?.frames[0]?.opacity).toBeUndefined();
+  expect(home.calls[0]?.frames.map((frame) => frame['--widget-wallpaper-inset'])).toEqual(['-80px auto auto -30px', '-80px auto auto -30px']);
   expect(home.calls[2]?.frames[0]?.opacity).toBe(0);
   expect(home.calls.every(({ options }) => Number(options.duration) + Number(options.delay) < 700)).toBe(true);
   home.cleanup();
@@ -177,6 +182,7 @@ test('Home surfaces and individually staggered visible app entries start at reve
   });
   expect(home.calls[1]?.frames[0]?.opacity).toBe(0);
   expect(home.calls[0]?.frames[0]?.opacity).toBeUndefined();
+  expect(home.calls[0]?.frames.map((frame) => frame['--widget-wallpaper-inset'])).toEqual(['-80px auto auto -30px', '-80px auto auto -30px']);
   expect(home.calls.every(({ options }) => options.easing === 'cubic-bezier(.2, .7, .2, 1)')).toBe(true);
   expect(Number(home.calls[2]?.options.delay)).toBeGreaterThan(95);
   expect(Number(home.calls[2]?.options.delay)).toBeLessThan(Number(home.calls[3]?.options.delay));
@@ -228,16 +234,26 @@ test('settling a startup does not replay Home, and leaving and returning can ani
   expect(home.calls[2]?.animation.cancelled).toBe(true);
 });
 
-test('normal and explicit Home navigation retain broad motion without replaying app changes', () => {
-  for (const startupStyle of [false, true]) {
-    const home = fixture({ startup: false, startupStyle });
-    expect(home.calls.map(({ name }) => name)).toEqual(['workspace-widget', 'workspace-heading']);
-    expect(home.calls[0]?.options.duration).toBe(startupStyle ? 760 : dockMotionDuration);
-    if (!startupStyle) expect(home.calls[0]?.frames[0]?.transform).toBe('translateX(-40px)');
-    home.addApp(100, 100);
-    expect(home.calls).toHaveLength(2);
-    home.cleanup();
-  }
+test('Home returns on one clock without isolating glass or replaying widget changes', () => {
+  const home = fixture({ startup: false });
+  expect(home.calls.map(({ name }) => name)).toEqual(['desktop-view-home']);
+  expect(home.calls[0]?.options.duration).toBe(sectionMotionTiming.travel);
+  expect(home.calls[0]?.frames.every((frame) => frame.opacity === undefined)).toBe(true);
+  expect(home.calls[0]?.frames).toEqual([{ left: '-20px' }, { left: '0px' }]);
+  home.addApp(100, 100);
+  expect(home.calls).toHaveLength(1);
+  home.render('apps', false);
+  expect(home.calls[0]?.animation.cancelled).toBe(true);
+  home.cleanup();
+});
+
+test('explicit workspace entry keeps its opening motion', () => {
+  const home = fixture({ startup: false, startupStyle: true });
+  expect(home.calls.map(({ name }) => name)).toEqual(['workspace-widget', 'workspace-heading']);
+  expect(home.calls[0]?.options.duration).toBe(760);
+  home.addApp(100, 100);
+  expect(home.calls).toHaveLength(2);
+  home.cleanup();
 });
 
 test('reduced motion and low effects do not start any Home entrance', () => {

@@ -65,6 +65,9 @@ test('the private route probe authenticates the bound responder without granting
 test('only authentication, recovery, health and sanitized status bypass active maintenance', () => {
   for (const [method, pathname] of [
     ['GET', '/api/user-context'],
+    ['GET', '/api/host-updates/versions'],
+    ['GET', '/api/system/sentinel'],
+    ['GET', '/api/system/sentinel/update-progress'],
     ['POST', '/api/auth/login'],
     ['GET', '/api/system/build'],
     ['POST', '/api/host-updates/recover'],
@@ -75,6 +78,8 @@ test('only authentication, recovery, health and sanitized status bypass active m
   }
   for (const [method, pathname] of [
     ['POST', '/api/auth/register'],
+    ['POST', '/api/host-updates/versions/plan'],
+    ['POST', '/api/host-updates/versions/apply'],
     ['POST', '/api/apps/start'],
     ['GET', '/api/app-context'],
     ['DELETE', '/api/host-updates/recover'],
@@ -429,4 +434,57 @@ test('bound maintenance progress follows the same worker during Host downtime', 
   expect(await (await fetch(url)).json()).toEqual(host);
   expect(workerReads).toBe(5);
   expect(() => createMaintenanceServer({ coreProgressBinding: `${binding}\n` })).toThrow();
+});
+
+test('a bound update serves the independent recovery bundle even if Host and the dashboard go offline', async () => {
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-bound-recovery-')));
+  cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.mkdir(path.join(directory, 'recovery'));
+  const bundle = ['index.html', 'index-a_1.js', 'index-b.css', 'source-sans-3.woff2'];
+  for (const file of bundle) await fs.writeFile(path.join(directory, 'recovery', file), file);
+  let reads = 0;
+  const access = {
+    version: 1,
+    state: 'configured',
+    unitState: 'active',
+    enrollment: 'activated',
+    portalUrl: 'https://127.0.0.1:8443/sentinel/recovery/',
+  };
+  const server = createMaintenanceServer({
+    readPortal: async () => access,
+    assets: directory,
+    coreProgressBinding: [progress.job.id, progress.job.targetTag, 'a'.repeat(64)].join(':'),
+    readState: async () => {
+      reads++;
+      throw Error('offline');
+    },
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  );
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error();
+  const origin = `http://127.0.0.1:${address.port}`;
+  const headers = { accept: 'text/html' };
+  for (const route of ['/recovery', '/recovery/?from=update', ...bundle.map((file) => `/recovery/${file}`)]) {
+    const response = await fetch(origin + route, { headers });
+    expect(response.headers.get('x-orbis-update')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.text()).toBe(bundle.find((file) => route.endsWith(file)) ?? 'index.html');
+  }
+  const portal = () => fetch(`${origin}/_orbis/sentinel-portal`).then((r) => r.json());
+  expect(await portal()).toEqual({ url: access.portalUrl });
+  access.enrollment = 'pending';
+  expect(await portal()).toEqual({ url: null });
+  access.enrollment = 'activated';
+  access.portalUrl = 'https://unrelated.test/sentinel/recovery/';
+  expect(await portal()).toEqual({ url: null });
+  expect(reads).toBe(0);
+  expect((await fetch(`${origin}/updates`, { headers })).headers.get('x-orbis-update')).toBe('1');
+  expect((await fetch(`${origin}/api/host-updates/versions/apply`, { method: 'POST' })).status).toBe(503);
 });

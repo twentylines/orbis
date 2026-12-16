@@ -12,10 +12,11 @@ export function replayStartupChrome(root: HTMLElement, reduced: boolean) {
   ] as const) {
     const element = root.querySelector<HTMLElement>(selector);
     if (!element || typeof element.getAnimations !== 'function') continue;
-    const animation = element.getAnimations().find((item) => 'animationName' in item && item.animationName === name);
-    if (!animation) continue;
-    animation.currentTime = 0;
-    animation.play();
+    for (const animation of element.getAnimations({ subtree: name === 'orbis-chrome-enter' })) {
+      if (!('animationName' in animation) || animation.animationName !== name) continue;
+      animation.currentTime = 0;
+      animation.play();
+    }
   }
 }
 

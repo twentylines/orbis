@@ -1,6 +1,7 @@
 export type ContainerReading = {
   id: string;
   name: string;
+  displayName?: string;
   appUrn: string | null;
   service: string | null;
   state: string;
@@ -26,6 +27,19 @@ export type ContainerReading = {
   blockWriteBytes: number | null;
   statsAvailable: boolean;
 };
+
+// Docker names and Compose service keys are part of the upgrade and recovery
+// contract. Only translate known infrastructure pairs for presentation.
+const orbisServices = new Map([
+  ['runtipi', 'Orbis'],
+  ['runtipi-db', 'Orbis Database'],
+  ['runtipi-queue', 'Orbis Queue'],
+  ['runtipi-reverse-proxy', 'Orbis Reverse Proxy'],
+]);
+
+export function orbisServiceLabel({ name, service, appUrn }: Pick<ContainerReading, 'name' | 'service' | 'appUrn'>) {
+  return !appUrn && service === name ? orbisServices.get(name) : undefined;
+}
 
 export type ContainerTelemetry = {
   sampledAt: string;

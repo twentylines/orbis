@@ -132,6 +132,31 @@ describe('SentinelService local status', () => {
     expect(service.inspections).toBe(2);
   });
 
+  it('loads the full Sentinel document without Host and falls back to the protected relay during an upgrade', async () => {
+    const html = '<!doctype html>' + 'x'.repeat(900000);
+    const routes: string[] = [];
+    await start((req, res) => {
+      expect(req.method).toBe('GET');
+      routes.push(req.url ?? '');
+      if (routes.length === 2) res.writeHead(404).end();
+      else res.end(JSON.stringify({ version: 1, html }));
+    });
+    const service = new TestService();
+    process.env.ORBIS_SENTINEL_SOCKET = socketPath;
+    delete process.env.ORBIS_HOST_SOCKET;
+    expect(await service.consoleDocument()).toBe(html);
+    process.env.ORBIS_HOST_SOCKET = socketPath;
+    expect(await service.consoleDocument()).toBe(html);
+    expect(routes).toEqual(['/sentinel/api/v1/console', '/sentinel/api/v1/console', '/v1/sentinel/console']);
+  });
+
+  it('rejects an oversized console even when the transport envelope fits', async () => {
+    process.env.ORBIS_SENTINEL_SOCKET = socketPath;
+    delete process.env.ORBIS_HOST_SOCKET;
+    await start((_req, res) => res.end(JSON.stringify({ version: 1, html: '<!doctype html>' + 'x'.repeat(1024 * 1024) })));
+    expect(await new TestService().consoleDocument()).toBeNull();
+  });
+
   it('reads Sentinel through the protected host socket when no direct socket is configured', async () => {
     delete process.env.ORBIS_SENTINEL_SOCKET;
     process.env.ORBIS_HOST_SOCKET = socketPath;

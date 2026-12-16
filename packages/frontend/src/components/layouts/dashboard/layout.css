@@ -11,7 +11,7 @@ html:has(.desktop) {
 
 .desktop {
   --desktop-bar-inset: 11px;
-  min-height: 100vh;
+  min-height: var(--orbis-tab-height, 100vh);
   display: flow-root;
   overflow-x: clip;
   position: relative;
@@ -47,13 +47,46 @@ html:has(.desktop) {
   margin: 24px auto 0;
   z-index: 20;
   color: var(--desktop-chrome-ink);
-  background: var(--desktop-chrome);
+  --bar-tint: var(--desktop-chrome);
+  background: var(--bar-tint);
   border: 1px solid transparent;
-  border-radius: 18px;
-  box-shadow: 0 16px 42px rgba(6, 27, 26, 0.22);
+  --bar-radius: 20px;
+  border-radius: var(--bar-radius);
+  box-shadow: 0 4px 12px rgb(6 27 26 / 18%);
   backdrop-filter: var(--desktop-glass-chrome-filter);
   -webkit-backdrop-filter: var(--desktop-glass-chrome-filter);
+}
+/* Reveal controls over the finished material. Fading the bar itself would
+   expose the brighter wallpaper a second time as the login cover clears. */
+.desktop-system-bar > :is(.desktop-brand, .desktop-current, .desktop-system-actions) {
   animation: orbis-chrome-enter 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+/* Clip the live glass alone so menus can extend beyond the sticky bar. */
+.desktop-system-material {
+  display: none;
+}
+:root[data-orbis-transparency="glass"] .desktop-system-bar:has(> .desktop-system-material) {
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-orbis-transparency="glass"] .desktop-system-material {
+  display: block;
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--bar-radius);
+  overflow: hidden;
+  --bar-filter: var(--desktop-glass-chrome-blur, blur(16px)) brightness(var(--orbis-bar-brightness, 0.46));
+  backdrop-filter: var(--bar-filter);
+  -webkit-backdrop-filter: var(--bar-filter);
+}
+.desktop-system-material::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--bar-tint);
 }
 .desktop-brand {
   display: inline-flex;
@@ -186,13 +219,13 @@ html:has(.desktop) {
     color 180ms ease;
 }
 .desktop-task-count {
-  --task-badge-fill: #d3b78d;
+  --task-badge-fill: var(--desktop-warning-fill);
   right: -5px;
-  color: #17362b;
+  color: var(--desktop-warning-ink);
 }
 .desktop-task-count[data-alert="true"] {
-  --task-badge-fill: #9b3434;
-  color: #fff5f3;
+  --task-badge-fill: var(--desktop-danger-fill);
+  color: var(--desktop-danger-ink);
 }
 @media (prefers-reduced-motion: reduce) {
   .desktop-task-badge {
@@ -424,7 +457,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   width: 100%;
   margin: 0 auto;
   padding: var(--desktop-main-top-gap) var(--desktop-inset) max(154px, calc(var(--orbis-dock-height, 78px) + 64px + env(safe-area-inset-bottom, 0px)));
-  min-height: calc(100dvh - var(--orbis-bar-bottom, 88px));
+  min-height: calc(var(--orbis-tab-height, 100dvh) - var(--orbis-bar-bottom, 88px));
 }
 @media (min-width: 2200px) and (min-height: 640px) {
   .desktop-system-bar {
@@ -831,7 +864,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   --orbis-dock-item-radius: 14px;
   position: fixed;
   z-index: 18;
-  bottom: var(--orbis-dock-bottom);
+  bottom: calc(var(--orbis-dock-bottom) + 100dvh - var(--orbis-tab-height, 100dvh));
   left: 50%;
   translate: -50% 0;
   scale: 1;
@@ -881,9 +914,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--desktop-chrome);
-  backdrop-filter: var(--desktop-glass-chrome-filter);
-  -webkit-backdrop-filter: var(--desktop-glass-chrome-filter);
+  background: var(--desktop-dock-surface);
+  backdrop-filter: var(--desktop-dock-filter);
+  -webkit-backdrop-filter: var(--desktop-dock-filter);
 }
 .desktop-dock-companion {
   position: relative;
@@ -1019,7 +1052,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
 .desktop .desktop-brand:hover {
   color: #fff;
 }
-.desktop[data-desktop-mode="dark"] .desktop-view-app {
+:where(html)[data-desktop-mode="dark"] .desktop .desktop-view-app {
   border-color: var(--desktop-edge);
   box-shadow:
     0 30px 70px rgba(4, 15, 15, 0.32),
@@ -1028,11 +1061,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
 @keyframes orbis-chrome-enter {
   from {
     opacity: 0;
-    transform: translateY(-16px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 @keyframes orbis-window-enter {
@@ -1136,9 +1167,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   margin-top: 22px;
 }
 @media (max-width: 1100px) {
-  .desktop-system-bar:has(.desktop-connection[data-connection-kind="status"][data-connection-state="connected"]) .desktop-server-name {
-    display: none;
-  }
   .desktop-current,
   .desktop-search-trigger span,
   .desktop-mode-toggle span,
@@ -1153,11 +1181,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   }
   .desktop-connection-label {
     font-size: 0.6875rem;
-  }
-}
-@media (max-width: 1099px), (max-height: 639px) {
-  :root[data-orbis-header-glass="true"] .desktop-system-bar {
-    background-color: color-mix(in srgb, var(--desktop-chrome) 25%, var(--desktop-chrome-opaque));
   }
 }
 @media (max-width: 760px) {
@@ -1176,14 +1199,11 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
     margin-top: 20px;
     padding: 0 var(--desktop-bar-inset);
     gap: 8px;
-    border-radius: 14px;
+    --bar-radius: 14px;
   }
   .desktop-brand {
     min-width: 0;
     font-size: 0.9375rem;
-  }
-  .desktop-server-name {
-    display: none;
   }
   .desktop-current,
   .desktop-operation,
@@ -1269,9 +1289,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
     padding-inline: 4px;
   }
   .desktop-dock-label {
-    display: none;
-  }
-  .desktop-server-name {
     display: none;
   }
   .desktop-brand {

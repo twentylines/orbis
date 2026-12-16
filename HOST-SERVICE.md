@@ -28,12 +28,16 @@ From Beta 2, installing or updating Orbis Host places `orbis` in `/usr/local/bin
 | `orbis restart` | Restart the dashboard |
 | `orbis status`, `orbis doctor` | Show health or check the running image against the enrolled installation |
 | `orbis url`, `orbis version` | Print the local address or release |
+| `orbis update --check` | Check the current channel for a new Orbis release without installing it |
+| `orbis update` | Review the Orbis update and confirm installation. Without an interactive terminal this only checks for updates |
 | `orbis logs host -f` | Follow the Host journal. See `orbis help` for other log sources |
 | `orbis apps` | List installed app IDs and states |
 | `orbis app restart ID` | Restart an app. Also accepts `start` and `stop` |
 | `orbis backup ID`, `orbis update ID` | Back up or update one app using its `app-id:store-id` |
 | `orbis update all` | Queue eligible app updates with backups. Check Tasks for individual results |
 | `orbis reset-password` | Reset the operator password interactively |
+
+After a full shutdown, `orbis` animates each startup step in an interactive terminal. On a Linux desktop, press Enter after startup to open the dashboard. Over SSH, follow the printed link. For the same Enter shortcut on a Mac, run [`scripts/orbis-ssh`](scripts/orbis-ssh) **on the Mac** with your SSH destination, for example `./scripts/orbis-ssh user@server`. It uses your SSH configuration and opens the dashboard in your default Mac browser. The Mac needs network access to the displayed address.
 
 Finish any active tasks before stopping Orbis. Shutdown keeps Linux, Docker, unrelated containers and boot settings intact. The next start resumes managed apps that were running at shutdown. If startup fails, check `orbis status` and the service logs, then retry with `orbis`.
 

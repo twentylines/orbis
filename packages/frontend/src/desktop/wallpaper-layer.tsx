@@ -4,6 +4,8 @@ import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearan
 import {
   resolveWallpaperKey,
   presetWallpaperSources,
+  presetWallpaperPreviews,
+  themePresets,
   presetWidth,
   taggedWallpaperColours,
   wallpaperSources,
@@ -17,6 +19,11 @@ import { setWallpaperTextSample } from './wallpaper-text';
 import type { WallpaperPixels } from './wallpaper-contrast';
 import { WallpaperTransition } from './wallpaper-transition';
 import { selectWallpaperColours } from './wallpaper-palette';
+
+function presetPreview(source: string) {
+  const preset = themePresets.find((key) => presetWallpaperSources[key] === source);
+  return preset ? presetWallpaperPreviews[preset] : undefined;
+}
 
 const contrastPixels = new WeakMap<HTMLImageElement, WallpaperPixels>();
 
@@ -104,7 +111,7 @@ function WallpaperImages({
     model.activate();
     return () => model.deactivate();
   }, [model]);
-  useLayoutEffect(() => model.request(source, imageStyle, reduced), [model, source, imageStyle, reduced]);
+  useLayoutEffect(() => model.request(source, imageStyle, reduced, presetPreview(source)), [model, source, imageStyle, reduced]);
   return frames.map((frame) => (
     <img
       key={frame.id}
@@ -219,26 +226,31 @@ export function WallpaperLayer({
   const fallback = packSource || wallpaperSources[resolveWallpaperKey(choice)];
   const source = hash ? (custom.source ?? revealedSource) : fallback;
   const surfaceSource = revealedSource ?? fallback;
+  const wallpaperFilter = value.lowEffects || !value.wallpaperBlur ? '' : `blur(${value.wallpaperBlur}px)`;
+  const wallpaperScale = wallpaperFilter ? 'scale(1.08)' : '';
   const prepare = useCallback(
     (image: HTMLImageElement) => {
       const current = image.getAttribute('src');
       if (!current) return false;
       if (!automaticColours || preparedColours.current.has(image)) return true;
       try {
-        const colours = taggedWallpaperColours(current) ?? selectWallpaperColours(imagePixels(image).data);
+        const colours =
+          taggedWallpaperColours(source && current === presetPreview(source) ? source : current) ?? selectWallpaperColours(imagePixels(image).data);
         preparedColours.current.set(image, colours);
         return true;
       } catch {
         return false;
       }
     },
-    [automaticColours],
+    [automaticColours, source],
   );
   const reveal = useCallback(
     (image: HTMLImageElement) => {
       const current = image.getAttribute('src');
-      if (!current || current !== source) return;
-      setRevealedSource(current);
+      if (!current || !source || (current !== source && current !== presetPreview(source))) return;
+      // Use the actual decoded srcset candidate for the glass as well. Requesting
+      // the full-size fallback here can blank the material during a preset change.
+      setRevealedSource(image.currentSrc || current);
       onReveal?.(automaticColours && prepare(image) ? (preparedColours.current.get(image) ?? null) : null);
     },
     [automaticColours, onReveal, prepare, source],
@@ -272,10 +284,12 @@ export function WallpaperLayer({
   useLayoutEffect(() => {
     const surface = layer.current?.parentElement;
     if (!surface) return;
-    // iOS Safari extends the scrolling surface beneath its toolbar, beyond fixed images.
+    // The pane material and Safari toolbar extension share the displayed wallpaper.
     const properties = {
       '--orbis-wallpaper-image': surfaceSource ? `url(${JSON.stringify(surfaceSource)})` : 'none',
       '--orbis-wallpaper-fit': value.wallpaperFit,
+      '--orbis-wallpaper-filter': wallpaperFilter,
+      '--orbis-wallpaper-scale': wallpaperScale,
       '--orbis-wallpaper-position': `${value.wallpaperX}% ${value.wallpaperY}%`,
       '--orbis-wallpaper-dim': String(value.wallpaperDim / 100),
     };
@@ -287,7 +301,7 @@ export function WallpaperLayer({
         else surface.style.removeProperty(property);
       }
     };
-  }, [surfaceSource, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim]);
+  }, [surfaceSource, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim, wallpaperFilter, wallpaperScale]);
   return (
     <div
       ref={layer}
@@ -307,8 +321,8 @@ export function WallpaperLayer({
           imageStyle={{
             objectFit: value.wallpaperFit,
             objectPosition: `${value.wallpaperX}% ${value.wallpaperY}%`,
-            filter: value.lowEffects ? undefined : `blur(${value.wallpaperBlur}px)`,
-            transform: value.wallpaperBlur && !value.lowEffects ? 'scale(1.08)' : undefined,
+            filter: wallpaperFilter || undefined,
+            transform: wallpaperScale || undefined,
           }}
           onError={hash ? custom.unavailable : undefined}
           onReady={publishContrast}

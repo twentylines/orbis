@@ -23,17 +23,21 @@ import {
   advanceCoreUpdate,
   coreJobIsActive,
   coreUpdateTitle,
+  preparingUpdateDetail,
   resumeCoreUpdate,
   validCoreUpdate,
   type CoreUpdateStatus,
   type CoreUpdateWatch,
 } from '@/desktop/core-update-state';
 import { OperationStartupContext } from '@/components/startup/operation-startup';
+import { StartupBoundary } from '@/components/startup/startup-boundary';
 import { StartupSurface } from '@/components/startup/startup-surface';
 import {
   beginResetStartup,
   completeResetStartup,
   readResetStartupPhase,
+  releaseResetSky,
+  remainingResetSky,
   resetStartupPhaseServerSnapshot,
   subscribeResetStartup,
 } from '@/components/startup/reset-startup';
@@ -74,8 +78,8 @@ import { hasAcceptedResetReceipt, openResetOnboarding } from '@/modules/system-r
 
 const stageCopy = {
   preparing: 'Preparing',
-  downloading: 'Downloading files',
-  applying: 'Installing update',
+  downloading: 'Downloading Orbis',
+  applying: 'Installing Orbis',
   restarting: 'Restarting',
   starting: 'Starting Orbis',
   verifying: 'Verifying release',
@@ -119,6 +123,15 @@ async function normalControllerReady(signal: AbortSignal) {
 export function OperationBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const revalidator = useRevalidator();
+  useEffect(() => {
+    const recover = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'F8' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      window.location.assign('/recovery/');
+    };
+    window.addEventListener('keydown', recover);
+    return () => window.removeEventListener('keydown', recover);
+  }, []);
   const released = useRef(false);
   const visible = useWindowVisible();
   const resetPhase = useSyncExternalStore(subscribeResetStartup, readResetStartupPhase, resetStartupPhaseServerSnapshot);
@@ -147,6 +160,19 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     })(),
   );
   const [continuityMounted, setContinuityMounted] = useState(false);
+  // Both the dashboard and the maintenance responder reload into a new document.
+  // Keep one loader mounted across that document's checks and workspace startup.
+  const [arriving, setArriving] = useState(false);
+  const [verifiedArrival, setVerifiedArrival] = useState(false);
+  useLayoutEffect(() => {
+    const marker = initialMarker.current;
+    const returning = marker?.phase === 'booting' && marker.operation !== 'restore';
+    if (!returning && (marker || !document.documentElement.dataset.orbisUpdateArrival)) return;
+    setArriving(true);
+    // If startup stalls, restore the normal reconnect and recovery controls.
+    const timer = window.setTimeout(() => setArriving(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
   useLayoutEffect(() => {
     const marker = initialMarker.current;
     if (marker) setContinuityMounted(true);
@@ -170,6 +196,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const resetGenerations = useRef(new ResetGenerationTracker());
   const resetAuthorization = useRef(new ResetAuthorization());
   const [resetRecovery, setResetRecovery] = useState(false);
+  const [reviewReset, setReviewReset] = useState(false);
   const startedId = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!accepted || coreRef.current?.id === accepted.id) return;
@@ -188,17 +215,24 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   // looking for its independent recovery page until the dashboard returns.
   const handoffId = core && !['ready', 'returned'].includes(core.phase) ? core.id : null;
   const handoffTarget = core?.targetTag;
+  const fallback = core?.phase === 'failed' ? 'recovery' : core?.progressUnavailable ? 'offline' : null;
   useEffect(() => {
     if (!visible || !handoffId || !handoffTarget) return;
     // Preserve this tab's palette while the controller and theme API are offline.
     try {
       const root = document.documentElement;
-      const tint = getComputedStyle(root).getPropertyValue('--desktop-preset-tint').trim();
+      const palette = getComputedStyle(root);
+      const tint = palette.getPropertyValue('--desktop-preset-tint').trim();
+      const accent = palette.getPropertyValue('--orbis-accent').trim() || tint;
+      const fontSize = Number.parseFloat(palette.fontSize);
       const still = root.dataset.orbisMotion === 'reduced' || root.dataset.orbisEffects === 'low';
-      sessionStorage.setItem('orbis-update-theme-v1', JSON.stringify({ id: handoffId, tint, still }));
+      sessionStorage.setItem('orbis-update-theme-v1', JSON.stringify({ id: handoffId, tint, accent, fontSize, still }));
     } catch {
       // Recovery is also available when browser storage is disabled.
     }
+    // The open scene already reads the independent progress stream. Do not
+    // navigate on an ordinary controller swap, even if the responder is ready.
+    if (!fallback) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const probe = async () => {
@@ -207,12 +241,12 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       if (ready) window.location.reload();
       else timer = setTimeout(probe, 2000);
     };
-    void probe();
+    timer = setTimeout(probe, fallback === 'recovery' ? 0 : 12000);
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [visible, handoffId, handoffTarget]);
+  }, [visible, handoffId, handoffTarget, fallback]);
   const followingUpdate = Boolean(preparation || accepted || core || resumedSubmission);
   useEffect(() => {
     if (!followingUpdate) return;
@@ -308,15 +342,22 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           // job, even while shared status still reports idle or is unreachable.
           void host.then((result) => {
             if (!current || progressConfirmed || !('data' in result)) return;
-            const { status } = result.data;
+            const { status, buildTag } = result.data;
             if (!status.available || status.job?.id !== reviewed.id || status.job.targetTag !== reviewed.targetTag) return;
             hostConfirmed = true;
-            const watch = advanceCoreUpdate(reviewed, { type: 'status', status });
+            const watch = advanceCoreUpdate(reviewed, { type: 'status', status, buildTag });
             if (watch) follow({ ...watch, operation: kind });
           });
         }
         progress ??= readCoreOperationProgress(controller.signal)
-          .then((observedProgress) => {
+          .then(async (observedProgress) => {
+            // A recovering worker can finish before Host reports the verified
+            // original build. Let that same poll resolve before showing failure.
+            if (observedProgress.job?.state === 'failed' && observedProgress.job.phase === 'recovering') {
+              const result = await host;
+              const status = result && 'data' in result ? result.data.status : null;
+              if (status?.available && status.job?.id === observedProgress.job.id && status.job.targetTag === observedProgress.job.targetTag) return;
+            }
             if (!current || hostConfirmed || (operation.current && operation.current !== kind)) return;
             const previous = reviewed ?? coreRef.current ?? resumeCoreUpdate(marker);
             const job = observedProgress.job;
@@ -348,9 +389,19 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       if (next.state === 'resetting') observedReset.current = true;
       if (observedReset.current) {
         const prompt = resetAuthorization.current.observe(next);
-        if (prompt !== undefined) setResetRecovery(prompt);
+        if (prompt !== undefined) {
+          setResetRecovery(prompt);
+          setReviewReset(false);
+        }
       }
       if (observedReset.current && next.state === 'idle' && next.supported && !next.unavailable) {
+        releaseResetSky();
+        const remaining = remainingResetSky();
+        if (remaining > 0 && document.querySelector('.reset-sky')) {
+          // Recheck authority after the fade instead of navigating on a stale report.
+          timer = setTimeout(check, remaining);
+          return;
+        }
         if (openResetOnboarding(next)) return;
       }
       if (!observedReset.current && readResetStartupPhase() === 'accepted' && operationAllowsDeparture(next)) completeResetStartup();
@@ -424,6 +475,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           if (next.state === 'idle' && watch && ['ready', 'returned'].includes(watch.phase)) {
             next = await loadOperationStatus(true);
             if (!current) return;
+            if (operationAllowsDeparture(next) && !(await normalControllerReady(controller.signal))) {
+              next = { state: 'checking', supported: true, unavailable: true };
+            }
+            if (!current) return;
           }
           if (
             next.state === 'idle' &&
@@ -492,7 +547,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     if (!bootReady || !core || core.id !== startedId.current || core !== coreRef.current) return;
     const storage = operationContinuityStorage();
     const marker = storage && readOperationContinuity(storage);
-    if (storage && marker?.jobId === core.id && marker.operation === operation.current) clearOperationContinuity(storage);
+    if (storage && marker?.jobId === core.id && marker.operation === operation.current) {
+      clearOperationContinuity(storage);
+      setVerifiedArrival(core.phase === 'ready' && !readOperationContinuity(storage));
+    }
     initialMarker.current = null;
     operation.current = null;
     startedId.current = null;
@@ -563,52 +621,80 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     (signInRequired && authRoute && snapshot && operationAllowsDeparture(snapshot)) ||
     (!signInRequired && operationShowsContent(snapshot, authRoute, matchingTerminal && !bootReady, continuity.departing));
   const server = snapshot ?? { state: 'checking' as const, supported: true };
+  const restoredId = awaitingReturn && matchingTerminal && operationAllowsDeparture(server) ? core.id : null;
+  useEffect(() => {
+    if (!restoredId || !visible) return;
+    const timer = setTimeout(() => setContinueAfterReturn(restoredId), 2000);
+    return () => clearTimeout(timer);
+  }, [restoredId, visible]);
   const waiting = operationIsWaiting(server);
   // Match the shipped startup tree until the same-tab receipt has mounted on the client.
-  const useSpace = operationUsesSpace(snapshot, Boolean(operation.current ?? (continuityMounted && initialMarker.current?.operation)));
   const pendingPreparation = core ? null : (preparation ?? (resumedSubmission && { ...resumedSubmission, submitted: true }));
+  const checkingArrival =
+    arriving &&
+    !signInRequired &&
+    !pendingPreparation &&
+    (!snapshot || snapshot.state === 'checking' || snapshot.state === 'idle') &&
+    (!activeKind || activeKind === initialMarker.current?.operation) &&
+    (!core || (core.id === initialMarker.current?.jobId && core.phase !== 'failed' && core.outcome !== 'interrupted'));
+  // Keep the prerendered loader mounted when the first status check clears.
+  // Only the route content waits for permission to enter the workspace.
+  const pendingScene =
+    !snapshot && !checkingArrival
+      ? operationUsesSpace(snapshot, Boolean(operation.current ?? (continuityMounted && initialMarker.current?.operation)))
+        ? 'setup'
+        : 'workspace'
+      : undefined;
+  useEffect(() => {
+    if (arriving && (showChildren || !checkingArrival)) setArriving(false);
+  }, [arriving, showChildren, checkingArrival]);
   const rejected = !core && lostReply?.rejected;
   const checkingSubmission = !core && resumedSubmission && !rejected;
   const kind = pendingPreparation?.operation ?? (pendingPreparation ? 'update' : (activeKind ?? 'restore'));
   const restoration = kind === 'restore' && job && server.state === 'idle' && matchingTerminal ? restorePresentation(job, false) : undefined;
-  const coreStage = core ? coreUpdateTitle(core.phase, core.operation) : undefined;
+  const cached = core?.phase === 'downloading' && core.download?.alreadyCached;
+  const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
+  const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.progressUnavailable === true : waiting;
-  const download = core?.phase === 'downloading' || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
+  const download =
+    (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
   const work = core?.phase === 'updating-host' || core?.phase === 'updating-sentinel' ? core.component : undefined;
-  const lastConfirmed = coreStage && !download ? `The last confirmed status was “${coreStage}”.` : undefined;
-  const interrupted = kind !== 'restore' && (core?.phase === 'failed' || server.state === 'recovery');
+  const lastConfirmed = coreStage && !download ? `Last step · ${coreStage}` : undefined;
+  const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
+  const interrupted = kind !== 'restore' && !automaticReturn && (core?.phase === 'failed' || server.state === 'recovery');
   const sentinel = interrupted || checkingSubmission ? (sentinelUrl ?? '/recovery/') : reconnecting && kind !== 'restore' ? sentinelUrl : null;
+  const recoveryStatus =
+    kind === 'restore' ? 'Operation needs attention' : core?.phase === 'failed' ? coreStage : coreUpdateTitle('interrupted', kind);
+  const stageStatus =
+    server.stage === 'verifying' && kind !== 'restore' ? coreUpdateTitle('checking', kind) : server.stage && stageCopy[server.stage];
   const status =
     restoration?.status ??
-    (server.state === 'recovery'
-      ? 'Operation needs attention'
+    (server.state === 'recovery' && !automaticReturn
+      ? recoveryStatus
       : kind !== 'restore' && core
         ? coreStage
-        : server.stage
-          ? stageCopy[server.stage]
-          : server.state === 'restoring'
-            ? 'Restoring your server'
-            : 'Checking system operation');
+        : (stageStatus ?? (server.state === 'restoring' ? 'Restoring your server' : 'Checking system operation')));
   let progressStatus = download ? undefined : status;
   let progressDetail =
     actionError ??
-    (core && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase) ? core.message : undefined) ??
+    (core?.phase === 'recovering' ? 'Orbis will reopen automatically.' : undefined) ??
+    (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase)
+      ? core.message || undefined
+      : undefined) ??
     (job?.status === 'rolled-back' ? 'The restore did not complete. Your previous state was restored.' : undefined);
   if (rejected) {
     progressStatus = kind === 'downgrade' ? 'Downgrade couldn’t start' : 'Update couldn’t start';
-    progressDetail = 'Review the release before trying again.';
+    progressDetail = 'Check Updates and try again.';
   } else if (pendingPreparation) {
     const suspending = pendingPreparation.submitted && kind === 'update' && preparation;
     progressStatus = suspending ? 'Suspending Orbis' : coreUpdateTitle('preparing', pendingPreparation.operation);
     progressDetail = checkingSubmission
-      ? 'Checking whether Orbis Host accepted the request.'
-      : pendingPreparation.submitted
-        ? suspending
-          ? undefined
-          : 'Waiting for Orbis Host to accept the request.'
-        : 'Checking the release and update readiness.';
+      ? 'Checking update status.'
+      : pendingPreparation.submitted && !suspending
+        ? 'Waiting to start.'
+        : preparingUpdateDetail;
   } else if (reconnecting) {
-    progressStatus = core ? 'Reconnecting to update progress' : undefined;
+    progressStatus = core && !download ? 'Reconnecting' : undefined;
     progressDetail = core ? lastConfirmed : 'Orbis will reload automatically.';
   }
   const title =
@@ -627,19 +713,34 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   if (resetPhase === 'accepted' || (resetPhase === 'handoff' && observedReset.current) || resetSceneVisible(snapshot, observedReset.current))
     return (
       <>
-        <StartupSurface overlay initial setupSpace progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined} />
-        {resetRecovery ? <SystemResetWizard open recovery onClose={() => setResetRecovery(false)} /> : null}
+        {resetRecovery ? (
+          <div className="reset-interrupted">
+            <h1>Reset paused</h1>
+            <p>Confirm your original account choice to continue.</p>
+            <div>
+              <button type="button" onClick={() => setReviewReset(true)}>
+                Review reset
+              </button>
+              <a href="/recovery/">Open Sentinel</a>
+            </div>
+            {reviewReset ? <SystemResetWizard open recovery onClose={() => setReviewReset(false)} /> : null}
+          </div>
+        ) : (
+          <StartupSurface overlay initial setupSpace progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined} />
+        )}
       </>
     );
   return (
     <>
-      {showChildren ? (
-        <OperationStartupContext.Provider value={observed.current ? operation.current : null}>{children}</OperationStartupContext.Provider>
-      ) : snapshot ? null : (
-        <StartupSurface initial setupSpace={useSpace} />
-      )}
+      {showChildren || checkingArrival || pendingScene ? (
+        <OperationStartupContext.Provider value={observed.current ? operation.current : null}>
+          <StartupBoundary pendingScene={pendingScene} verifiedArrival={Boolean(verifiedArrival && showChildren)}>
+            {showChildren ? children : null}
+          </StartupBoundary>
+        </OperationStartupContext.Provider>
+      ) : null}
       <RecoveryScene
-        open={Boolean(pendingPreparation) || (!showChildren && snapshot !== null)}
+        open={Boolean(pendingPreparation) || (!showChildren && !checkingArrival && snapshot !== null)}
         title={pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Reconnecting to Orbis' : title}
         status={progressStatus}
         variant={reconnecting && !core && !pendingPreparation ? 'restart' : kind}
@@ -657,7 +758,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           !rejected &&
           (Boolean(pendingPreparation) ||
             reconnecting ||
-            (core ? !['failed', 'ready', 'returned'].includes(core.phase) : ['restoring', 'updating', 'downgrading'].includes(server.state)))
+            (core ? !['failed', 'returned'].includes(core.phase) : ['restoring', 'updating', 'downgrading'].includes(server.state)))
         }
         departing={continuity.departing}
         indicator={
@@ -666,8 +767,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             : 'progress'
         }
         actions={
-          awaitingReturn && core && matchingTerminal && operationAllowsDeparture(server) ? (
-            <Button onClick={() => setContinueAfterReturn(core.id)}>Return to Orbis</Button>
+          restoredId ? (
+            <Button onClick={() => setContinueAfterReturn(restoredId)}>Return to Orbis</Button>
           ) : followingUpdate && signInRequired ? (
             <Button asChild>
               <a href="/login" target="_blank" rel="noreferrer">
@@ -684,9 +785,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                 </a>
               </Button>
             ) : undefined
-          ) : (
+          ) : kind === 'restore' ? (
             <>
-              {kind === 'restore' && job?.canRecover ? (
+              {job?.canRecover ? (
                 <Button
                   onClick={() => {
                     setActionError(null);
@@ -696,7 +797,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                   Recover
                 </Button>
               ) : null}
-              {kind === 'restore' && job?.canCancel ? (
+              {job?.canCancel ? (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -713,7 +814,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                 </Button>
               ) : null}
             </>
-          )
+          ) : undefined
         }
       />
       <Dialog

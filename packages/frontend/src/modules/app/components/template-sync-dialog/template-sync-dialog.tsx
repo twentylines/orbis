@@ -1,123 +1,118 @@
 import { appDetailsChanged } from '@/desktop/app-event-cache';
-import { getTemplateDiff, syncWithTemplate } from '@/api-client';
+import { getTemplateDiff, syncWithTemplate, type TemplateDiffDto } from '@/api-client';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { ScrollArea } from '@/components/ui/ScrollArea';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, useState, type RefObject } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
+import '../app-form-confirm.css';
 
 const TemplateDiff = lazy(() => import('./template-diff').then((module) => ({ default: module.TemplateDiff })));
 
 interface TemplateSyncDialogProps {
   appUrn: string;
+  anchor: RefObject<HTMLButtonElement | null>;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const TemplateSyncDialog = ({ appUrn, isOpen, onClose }: TemplateSyncDialogProps) => {
+export const TemplateSyncDialog = ({ appUrn, anchor, isOpen, onClose }: TemplateSyncDialogProps) => {
   const { t } = useTranslation();
-  const [viewMode, setViewMode] = useState<'overview' | 'diff'>('overview');
+  const [showDiff, setShowDiff] = useState(false);
+  const [diff, setDiff] = useState<TemplateDiffDto | null>(null);
+  const toastId = `template-sync:${appUrn}`;
 
-  const { data: diffData, isLoading } = useQuery({
-    queryKey: ['template-diff', appUrn],
-    queryFn: () => getTemplateDiff({ path: { urn: appUrn } }),
-    enabled: isOpen && Boolean(appUrn),
-  });
+  // Each explicit request needs a fresh comparison before offering to overwrite anything.
+  useEffect(() => {
+    if (!isOpen) return;
+    toast.remove(toastId);
+    const controller = new AbortController();
+    const { signal } = controller;
+    getTemplateDiff({ path: { urn: appUrn }, signal, throwOnError: true })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        if (typeof data?.hasChanges !== 'boolean') throw new Error('Invalid template comparison');
+        if (data.hasChanges) {
+          setDiff(data);
+          return;
+        }
+        toast.success(t('APP_SYNC_NO_CHANGES'), { id: toastId });
+        onClose();
+      })
+      .catch(() => {
+        if (signal.aborted) return;
+        toast.error(t('APP_SYNC_CHECK_ERROR'), { id: toastId });
+        onClose();
+      });
+    return () => controller.abort();
+  }, [isOpen, appUrn, onClose, t, toastId]);
 
   const syncMutation = useMutation({
     meta: { invalidates: appDetailsChanged(appUrn) },
-    mutationFn: () => syncWithTemplate({ path: { urn: appUrn } }),
+    mutationFn: () => syncWithTemplate({ path: { urn: appUrn }, throwOnError: true }),
     onSuccess: () => {
-      toast.success(t('APP_SYNC_SUCCESS'));
+      toast.success(t('APP_SYNC_SUCCESS'), { id: toastId });
       onClose();
     },
     onError: (error: TranslatableError) => {
-      toast.error(t(error.message || 'APP_SYNC_ERROR'));
+      toast.error(t(error.message || 'APP_SYNC_ERROR', { ...error.intlParams, defaultValue: t('APP_SYNC_ERROR') }), { id: toastId });
     },
   });
 
-  if (isLoading) {
-    return (
-      <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('APP_SYNC_TITLE')}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>{t('APP_ACTION_LOADING')}</DialogDescription>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  const diff = diffData?.data;
-
-  if (!diff?.hasChanges) {
-    return (
-      <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('APP_SYNC_TITLE')}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>
-            <p>{t('APP_SYNC_NO_CHANGES')}</p>
-          </DialogDescription>
-          <DialogFooter>
-            <Button onClick={onClose}>{t('CLOSE')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
+  if (!diff) return null;
+  const busy = syncMutation.isPending;
+  const close = () => {
+    if (!busy) onClose();
+  };
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent size="lg">
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
+      <AnchoredDialogContent
+        action
+        alignChoices
+        size="md"
+        anchor={anchor}
+        closeDisabled={busy}
+        className="app-form-confirm app-template-confirm"
+        onCloseAutoFocus={() => {
+          setDiff(null);
+          setShowDiff(false);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t('APP_SYNC_TITLE')}</DialogTitle>
         </DialogHeader>
-        <DialogDescription>
-          <div className="mb-3">
-            <div className="d-flex justify-content-between align-items-center mb-3">
-              <span>
-                {t('APP_SYNC_VERSIONS', {
-                  local: diff.localVersion,
-                  template: diff.templateVersion,
-                })}
-              </span>
-              <Button variant="outline" size="sm" onClick={() => setViewMode(viewMode === 'overview' ? 'diff' : 'overview')}>
-                {viewMode === 'overview' ? t('APP_SYNC_VIEW_DIFF') : t('APP_SYNC_VIEW_OVERVIEW')}
-              </Button>
-            </div>
-
-            {viewMode === 'diff' && (
-              <ScrollArea maxheight={500}>
-                <Suspense
-                  fallback={
-                    <output className="d-flex align-items-center justify-content-center" style={{ minHeight: 400 }}>
-                      {t('APP_ACTION_LOADING')}
-                    </output>
-                  }
-                >
-                  <TemplateDiff label={t('APP_SYNC_TITLE')} original={diff.current || ''} template={diff.template || ''} />
-                </Suspense>
-              </ScrollArea>
-            )}
-
-            {viewMode === 'overview' && <div className="alert alert-warning">{t('APP_SYNC_WARNING')}</div>}
-          </div>
-        </DialogDescription>
-        <DialogFooter className="d-flex justify-content-end gap-2">
-          <Button variant="outline" onClick={onClose}>
-            {t('CANCEL')}
+        <DialogDescription>{t('APP_SYNC_VERSIONS', { local: diff.localVersion, template: diff.templateVersion })}</DialogDescription>
+        <ActionConfirmationChoices
+          cancelLabel={t('CANCEL')}
+          confirmLabel={t('APP_SYNC_CONFIRM')}
+          pending={busy}
+          cancelDisabled={busy}
+          onCancel={close}
+          onConfirm={() => {
+            if (!busy && isOpen) syncMutation.mutate();
+          }}
+        />
+        <div className="orbis-dialog-section app-form-fields">
+          <p>{t('APP_SYNC_WARNING')}</p>
+          <Button type="button" variant="outline" size="sm" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>
+            {showDiff ? t('APP_SYNC_VIEW_OVERVIEW') : t('APP_SYNC_VIEW_DIFF')}
           </Button>
-          <Button onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending} loading={syncMutation.isPending}>
-            {t('APP_SYNC_CONFIRM')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+          {showDiff && (
+            <Suspense fallback={<output>{t('APP_ACTION_LOADING')}</output>}>
+              <TemplateDiff label={t('APP_SYNC_TITLE')} original={diff.current || ''} template={diff.template || ''} />
+            </Suspense>
+          )}
+        </div>
+      </AnchoredDialogContent>
     </Dialog>
   );
 };

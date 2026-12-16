@@ -93,7 +93,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
           }
         }}
       >
-        <IconArrowLeft size={16} aria-hidden="true" /> Apps
+        <IconArrowLeft size={16} aria-hidden="true" /> <span className="orbis-control-label">Apps</span>
       </Link>
       <header className="app-workspace-hero">
         <div className="app-workspace-logo">

@@ -1225,6 +1225,23 @@ class CoreNetworkTests(unittest.TestCase):
         self.net.prepare(record)
         return record
 
+    def test_maintenance_command_in_docker_inventory_during_prepare_and_recovery(self):
+        responder = {'Id': 'a' * 64, 'Command': 'node -e ' + 'x' * 67922,
+                     'NetworkSettings': {'Networks': {'dashboard': {}}}}
+
+        def inventory(method, route, *args, **kwargs):
+            raw = self.engine(method, route, *args, **kwargs)
+            if route == '/containers/json?all=true':
+                return json.dumps([*json.loads(raw), responder]).encode()
+            return raw
+
+        self.runtime.engine = inventory
+        record = self.prepared()
+        self.net.verify(record)
+        responder['Command'] = 'x' * (2 * 1024 * 1024 + 1)
+        with self.assertRaises(ValueError):
+            self.net.verify(record)
+
     def test_preparation_only_adds_an_isolated_network_and_keeps_peers_and_apps_unchanged(self):
         prior = copy.deepcopy(self.objects)
         record = self.prepared()
@@ -1261,6 +1278,29 @@ class CoreNetworkTests(unittest.TestCase):
         self.net.move(record, 'source')
         self.assertEqual(self.network_calls, [])
         self.assertEqual(record['body']['NetworkingConfig']['EndpointsConfig'][C.CORE_NETWORK]['Aliases'], ['runtipi', 'operator-core'])
+
+    def test_existing_internal_bridge_with_loopback_binding_is_pinned_and_reused(self):
+        self.already_isolated_source()
+        network = self.networks[C.CORE_NETWORK]
+        network['Options'] = {'com.docker.network.bridge.host_binding_ipv4': '127.0.0.1'}
+        record = self.prepared()
+        self.net.move(record, 'target')
+        self.net.move(record, 'source')
+        self.assertEqual(self.network_calls, [])
+        network['Options'] = {}
+        with self.assertRaisesRegex(ValueError, 'definition changed'):
+            self.net.verify(record)
+
+    def test_loopback_does_not_exempt_other_bridge_options_or_weaken_isolation(self):
+        self.already_isolated_source()
+        binding = 'com.docker.network.bridge.host_binding_ipv4'
+        network = self.networks[C.CORE_NETWORK]
+        network['Options'] = {binding: '127.0.0.1'}
+        for change in ({'Options': {binding: '0.0.0.0'}}, {'Options': {binding: '192.0.2.1'}},
+                       {'Options': {binding: '127.0.0.1', 'extra': 'true'}}, {'Options': []},
+                       {'Internal': False}, {'Ingress': True}, {'Driver': 'overlay'}, {'Scope': 'swarm'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.net.definition({**network, **change})
 
     def test_repeat_upgrade_accepts_unchanged_historical_shared_creation_modes(self):
         original = copy.deepcopy(self.record)

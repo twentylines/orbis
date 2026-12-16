@@ -3,7 +3,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { CustomLink } from '@/types/app.types';
 import { IconEdit, IconTrash } from '@tabler/icons-react';
-import type React from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AddLinkDialog } from '../dialogs/add-link/add-link-dialog';
 import { DeleteLinkDialog } from '../dialogs/delete-link/delete-link-dialog';
@@ -16,6 +16,7 @@ type LinkTileProps = {
 export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
   const { t, i18n } = useTranslation();
 
+  const linkAnchor = useRef<HTMLDivElement>(null);
   const addLinkDisclosure = useDisclosure();
   const deleteLinkDisclosure = useDisclosure();
 
@@ -31,7 +32,7 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="app-link-tile" data-testid={`link-tile-${link.title}`}>
+          <div ref={linkAnchor} className="app-link-tile" data-testid={`link-tile-${link.title}`}>
             <div className="card card-sm card-link">
               <div className="card-body d-flex align-items-start gap-3 app-link-tile-body">
                 <AppLogo url={link.iconUrl || ''} size={60} />
@@ -46,15 +47,15 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
         <ContextMenuContent>
           <ContextMenuItem onClick={handleEdit}>
             <IconEdit size={15} className="me-1" />
-            {t('LINKS_EDIT_CONTEXT_MENU')}
+            <span className="orbis-control-label">{t('LINKS_EDIT_CONTEXT_MENU')}</span>
           </ContextMenuItem>
           <ContextMenuItem onClick={handleDelete}>
             <IconTrash size={15} className="me-1" />
-            {t('LINKS_DELETE_CONTEXT_MENU')}
+            <span className="orbis-control-label">{t('LINKS_DELETE_CONTEXT_MENU')}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      <AddLinkDialog isOpen={addLinkDisclosure.isOpen} onClose={addLinkDisclosure.close} link={link} />
+      <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={addLinkDisclosure.close} link={link} />
       <DeleteLinkDialog isOpen={deleteLinkDisclosure.isOpen} onClose={deleteLinkDisclosure.close} linkTitle={link.title} linkId={link.id} />
     </>
   );

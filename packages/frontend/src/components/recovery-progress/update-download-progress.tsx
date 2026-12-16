@@ -12,8 +12,7 @@ export function UpdateDownloadProgress({
   verified?: boolean;
 }) {
   const download = readDownloadProgress(value);
-  if (!download) return null;
-  if (download.alreadyCached) return <output>Update files are already downloaded.</output>;
+  if (!download || download.alreadyCached) return null;
   const complete = verified || download.phase === 'complete';
   const percentage = complete
     ? 100
@@ -25,12 +24,12 @@ export function UpdateDownloadProgress({
         ? Math.min(99, (download.currentBytes / download.totalBytes) * 100)
         : undefined;
   const label = lastReported
-    ? 'Last confirmed download'
+    ? 'Reconnecting'
     : complete
       ? 'Download complete'
       : download.phase === 'extracting'
-        ? 'Unpacking update'
-        : 'Downloading files';
+        ? 'Unpacking files'
+        : 'Downloading Orbis';
   return (
     <div className="recovery-progress update-download-progress" aria-live="polite">
       <div className="recovery-progress-heading">{label}</div>
@@ -39,13 +38,13 @@ export function UpdateDownloadProgress({
         {verified
           ? download.totalBytes
             ? `${formatBackupBytes(download.totalBytes)} verified`
-            : 'Update files verified.'
+            : 'Download verified.'
           : download.phase === 'extracting'
             ? download.layersTotal > 0
-              ? `${download.layersComplete.toLocaleString()} of ${download.layersTotal.toLocaleString()} layers ready`
-              : `${download.layersComplete.toLocaleString()} image ${download.layersComplete === 1 ? 'layer' : 'layers'} ready`
+              ? `${download.layersComplete.toLocaleString()} of ${download.layersTotal.toLocaleString()} unpacked`
+              : `${download.layersComplete.toLocaleString()} ${download.layersComplete === 1 ? 'part' : 'parts'} unpacked`
             : download.totalBytes === null
-              ? `${formatBackupBytes(download.currentBytes)} downloaded (${complete ? 'total unavailable' : 'total pending'})`
+              ? `${formatBackupBytes(download.currentBytes)} downloaded`
               : `${formatBackupBytes(download.currentBytes)} of ${formatBackupBytes(download.totalBytes)}`}
       </small>
     </div>

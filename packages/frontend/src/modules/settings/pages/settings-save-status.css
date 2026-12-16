@@ -23,10 +23,15 @@
   justify-content: center;
   gap: 8px;
   border-color: var(--desktop-line);
-  border-radius: var(--orbis-control-radius, 12px);
+  border-radius: 999px;
+  justify-self: start;
   color: var(--desktop-ink);
   background: color-mix(in srgb, var(--desktop-preset-tint) 9%, var(--desktop-surface));
   transform-origin: left center;
+}
+.settings-system-status-bubble[data-sync-error] {
+  color: var(--desktop-warning);
+  background: color-mix(in srgb, var(--desktop-warning) 9%, var(--desktop-surface));
 }
 .settings-system-status-bubble > svg {
   flex: none;

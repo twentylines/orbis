@@ -8,12 +8,15 @@ export function themePackAppearance(pack: ThemePackAppearance | null, personal: 
   const custom =
     personal.materialMode === 'custom' ||
     (personal.materialMode !== 'default' &&
-      (['surfaceOpacity', 'chromeOpacity', 'glassBlur', 'chromeBlur', 'glassTint'] as const).some((key) => typeof personal[key] === 'number'));
+      (['surfaceOpacity', 'chromeOpacity', 'dockOpacity', 'glassBlur', 'chromeBlur', 'glassTint'] as const).some(
+        (key) => typeof personal[key] === 'number',
+      ));
   return {
     ...personal,
     materialMode: 'custom',
     surfaceOpacity: (custom ? personal.surfaceOpacity : null) ?? (mist ? 96 : 98),
     chromeOpacity: (custom ? personal.chromeOpacity : null) ?? (mist ? 90 : 96),
+    dockOpacity: (custom ? personal.dockOpacity : null) ?? (mist ? 90 : 96),
     glassBlur: (custom ? personal.glassBlur : null) ?? (mist ? 28 : 12),
     chromeBlur: (custom ? personal.chromeBlur : null) ?? (mist ? 32 : 16),
     glassTint: custom ? personal.glassTint : null,

@@ -309,6 +309,18 @@ class DriveHealthTests(unittest.TestCase):
                 self.assertEqual(self.reader.read(), {"available": False, "reason": "Collecting drive health readings."})
             thread.assert_called_once()
 
+    def test_only_active_self_tests_shorten_the_refresh_interval(self):
+        self.reader.sample = {"available": True, "sampledAt": "2020-01-01T00:00:00Z",
+                              "drives": [{"selfTest": {"running": False}}]}
+        self.reader.last_attempt = self.reader.clock() - 12
+        with mock.patch.object(self.reader, "executable"), mock.patch.object(DRIVES.threading, "Thread") as thread:
+            self.reader.read()
+            thread.assert_not_called()
+            self.reader.sample["drives"][0]["selfTest"]["running"] = True
+            self.reader.read()
+            self.reader.read()
+            thread.assert_called_once()
+
     def test_repeated_reads_share_collection_and_stale_sample_is_marked(self):
         self.reader.sample = {"available": True, "sampledAt": "2020-01-01T00:00:00Z", "drives": []}
         with mock.patch.object(self.reader, "executable"), mock.patch.object(DRIVES.threading, "Thread") as thread:

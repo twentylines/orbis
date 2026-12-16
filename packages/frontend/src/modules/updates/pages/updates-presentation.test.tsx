@@ -11,6 +11,7 @@ import { installedOrbisBuildOptions, orbisReleasesOptions } from '@/desktop/orbi
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
 import { SentinelVersions, versionQueryKey } from '@/modules/settings/containers/sentinel-versions';
+import { hostPackageInventoryOptions } from '@/desktop/host-package-inventory';
 import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
 import Updates, { checkUpdateSources } from './updates';
 
@@ -35,7 +36,7 @@ function renderVersions(blocked = false, failed = false) {
     });
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <SentinelVersions blocked={blocked} onSubmitting={() => {}} onBack={() => {}} />
+      <SentinelVersions token="fixture" blocked={blocked} onSubmitting={() => {}} />
     </QueryClientProvider>,
   );
   expect(client.getMutationCache().getAll()).toHaveLength(0);
@@ -45,15 +46,20 @@ function renderVersions(blocked = false, failed = false) {
 
 test('Sentinel offers only eligible versions and requires an explicit review', () => {
   const markup = renderVersions();
-  expect(markup).toContain('0.9.14 beta 2 · Downgrade');
-  expect(markup).toContain('0.9.14 beta 4 · Update');
+  expect(markup).toContain('Choose a version');
+  expect(markup).toContain('Select a release');
   expect(markup).not.toContain('0.9.13');
   expect(markup).toContain('Review version');
+  expect(markup).not.toContain('Back to controls');
+  expect(markup).not.toContain('Cancel');
   expect(markup).not.toContain('Force downgrade');
 });
-test('unhealthy hosts cannot open version reviews', () => {
-  expect(renderVersions(true)).toContain('healthy and idle');
-  expect(renderVersions(true)).not.toContain('Review version');
+test('interrupted hosts can browse eligible downgrades but cannot review or install until recovered', () => {
+  const markup = renderVersions(true);
+  expect(markup).toContain('Finish recovery');
+  expect(markup).toContain('Choose a version');
+  expect(markup).not.toContain('0.9.13');
+  expect(markup).not.toContain('Review version');
 });
 test('a catalog failure offers retry without disclosing diagnostics', () => {
   const markup = renderVersions(false, true);
@@ -166,29 +172,30 @@ function renderLocalUpdates({
         : null,
     capabilities: externalPackages ? ['restart.v1', 'packages.external.v1'] : legacyHelper ? ['restart.v1'] : ['restart.v1', 'packages.refresh.v1'],
   });
-  client.setQueryData(
-    ['orbis-host-packages'],
-    externalPackages
-      ? { available: false, operatingSystem: 'Arch Linux', setupPackages, reason: 'Manage packages using pacman.' }
-      : {
-          available: true,
-          operatingSystem,
-          checkedAt: '2026-11-19T05:00:00Z',
-          packageCount: readyCount + deferredCount,
-          readiness: packagesReady === 'legacy' ? undefined : packagesReady,
-          readyPackageCount: packagesReady === 'available' ? readyCount : undefined,
-          deferredPackageCount: packagesReady === 'available' ? deferredCount : undefined,
-          packages: Array.from({ length: readyCount + deferredCount }, (_, index) => ({
-            name: `test-package-${index}`,
-            installedVersion: '1',
-            candidateVersion: '2',
-            downloadBytes: 1024,
-            security: false,
-            sources: [],
-            ready: packagesReady === 'available' ? index < readyCount : undefined,
-          })),
-        },
-  );
+  if (!client.getQueryData(hostPackageInventoryOptions().queryKey))
+    client.setQueryData(
+      hostPackageInventoryOptions().queryKey,
+      externalPackages
+        ? { available: false, operatingSystem: 'Arch Linux', setupPackages, reason: 'Manage packages using pacman.' }
+        : {
+            available: true,
+            operatingSystem,
+            checkedAt: '2026-11-19T05:00:00Z',
+            packageCount: readyCount + deferredCount,
+            readiness: packagesReady === 'legacy' ? undefined : packagesReady,
+            readyPackageCount: packagesReady === 'available' ? readyCount : undefined,
+            deferredPackageCount: packagesReady === 'available' ? deferredCount : undefined,
+            packages: Array.from({ length: readyCount + deferredCount }, (_, index) => ({
+              name: `test-package-${index}`,
+              installedVersion: '1',
+              candidateVersion: '2',
+              downloadBytes: 1024,
+              security: false,
+              sources: [],
+              ready: packagesReady === 'available' ? index < readyCount : undefined,
+            })),
+          },
+    );
   client.setQueryData(['orbis-host-package-job'], {
     available: true,
     job: jobState ? { id: 'job', state: jobState, kind: packageRefresh ? 'refresh' : undefined, message: 'Recorded package operation' } : null,
@@ -245,6 +252,31 @@ function renderLocalUpdates({
   return markup;
 }
 
+test('Updates uses the OS inventory warmed by the desktop while the next check runs', async () => {
+  const client = new QueryClient();
+  try {
+    const options = hostPackageInventoryOptions();
+    const cached = { available: true, operatingSystem: 'Fedora Linux 45', packages: [] };
+    await client.prefetchQuery({ ...options, queryFn: async () => cached });
+    let refreshes = 0;
+    const read = async () => {
+      refreshes++;
+      return cached;
+    };
+    await client.fetchQuery({ ...options, queryFn: read });
+    expect(refreshes).toBe(0);
+    const refreshing = client.fetchQuery({ ...options, staleTime: 0, queryFn: read });
+    const markup = renderLocalUpdates({ queryClient: client });
+    expect(markup).toContain('Fedora Linux 45');
+    expect(markup).toContain('data-brand="fedora"');
+    expect(markup).not.toContain('Reading the host package cache');
+    await refreshing;
+    expect(refreshes).toBe(1);
+  } finally {
+    client.clear();
+  }
+});
+
 test('default System view brings the Orbis, OS and service statuses together while Applications stays separate', () => {
   const markup = renderLocalUpdates();
   expect(markup).toMatch(
@@ -257,10 +289,11 @@ test('default System view brings the Orbis, OS and service statuses together whi
   expect(markup).toMatch(/desktop-updates-sentinel[^>]*>[\s\S]*<h3>System connection<\/h3>/);
   expect(markup).not.toMatch(/<h2[^>]*>Host service<\/h2>/);
   expect(markup).toContain('aria-label="Update"');
+  expect(markup).not.toMatch(/<button[^>]*\stitle=/);
   expect(markup).toContain('Update system');
   expect(markup).toContain('1 update ready');
   expect(markup).toMatch(
-    /class="os-actions"><button[^>]*package-open[^>]*>.*?Package details<\/button><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/,
+    /class="os-actions"><button[^>]*package-open[^>]*>.*?<span class="orbis-control-label">Package details<\/span><\/button><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/,
   );
   expect(markup).toContain('Package details and exclusions');
   expect(markup).not.toContain('Installed build details');

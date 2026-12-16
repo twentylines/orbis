@@ -1,5 +1,8 @@
+import { AuthService } from '../auth/auth.service';
+import { requireRecovery } from '../system-reset/recovery-session';
+import type { Request } from 'express';
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService } from './host-updates.service';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
@@ -10,6 +13,7 @@ export class HostUpdatesController {
   constructor(
     private readonly hostUpdates: HostUpdatesService,
     private readonly downgrades: OrbisDowngradeService,
+    private readonly auth: AuthService,
   ) {}
 
   @Put('channel')
@@ -67,8 +71,9 @@ export class HostUpdatesController {
 
   @Post('versions/apply')
   @HttpCode(200)
-  versionApply(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body.planId !== 'string' || Object.keys(body).length !== 1) throw new BadRequestException('Confirm one reviewed version.');
+  async versionApply(@Req() request: Request, @Body() body: Record<string, unknown>) {
+    if (!body || typeof body.planId !== 'string' || Object.keys(body).length !== 2) throw new BadRequestException('Confirm one reviewed version.');
+    requireRecovery(await this.auth.operatorActionContext(request), body.recoveryToken);
     return this.downgrades.apply(body.planId, false, false, true);
   }
 

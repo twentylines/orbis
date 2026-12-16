@@ -479,7 +479,7 @@ describe('lossless host legacy adapter', () => {
   test('desktop and registered theme materials agree on whole opacity percentages and retain zero and null', () => {
     const descriptors = [builtinInterfaceTheme, legacyThemeDescriptor('alpine', '1.0.0')!];
     for (const opacity of [null, 0, 37, 100]) {
-      const material = { surfaceOpacity: opacity, chromeOpacity: opacity };
+      const material = { surfaceOpacity: opacity, chromeOpacity: opacity, dockOpacity: opacity };
       expect(desktopAppearanceSchema.allows(material)).toBe(true);
       expect(normaliseDesktopAppearance(JSON.parse(JSON.stringify(material)))).toMatchObject(material);
       for (const descriptor of descriptors) {
@@ -490,6 +490,7 @@ describe('lossless host legacy adapter', () => {
             values: [
               { key: 'panel-opacity', value: opacity },
               { key: 'chrome-opacity', value: opacity },
+              { key: 'dock-opacity', value: opacity },
             ],
           }),
         ).toBe(true);
@@ -499,6 +500,7 @@ describe('lossless host legacy adapter', () => {
       for (const [appearanceKey, themeKey] of [
         ['surfaceOpacity', 'panel-opacity'],
         ['chromeOpacity', 'chrome-opacity'],
+        ['dockOpacity', 'dock-opacity'],
       ] as const) {
         expect(desktopAppearanceSchema.allows({ [appearanceKey]: opacity })).toBe(false);
         for (const descriptor of descriptors) {

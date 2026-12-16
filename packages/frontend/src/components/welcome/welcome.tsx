@@ -51,7 +51,12 @@ import './welcome.css';
 import { setupPreparationMinimum } from '@/components/startup/startup-timing';
 
 const defaultAutomatic: AutomaticUpdateSettings = { orbis: { enabled: false, mode: 'idle' }, schedule: { time: '03:00', timezone: 'UTC' } };
-const setupEase = [0.22, 0.72, 0.18, 1] as const;
+// Keep both steps a full page plus a small gutter apart, even mid-slide.
+const setupSlide = {
+  enter: (direction: number) => ({ x: `${direction * 108}%` }),
+  active: { x: '0%' },
+  exit: (direction: number) => ({ x: `${-direction * 108}%` }),
+};
 const SetupSpace = memo(InterstellarBackdrop);
 const loadSetupBackups = () => import('@/modules/system-backups/system-backups-settings');
 const loadSetupTransfer = () => import('@/modules/host-transfer/host-transfer-panel');
@@ -164,15 +169,11 @@ function SetupStepPanel({
       data-present={present}
       inert={!present}
       custom={direction}
-      variants={{
-        enter: (next: number) => ({ opacity: 1, x: `${next * 100}%` }),
-        active: { opacity: 1, x: '0%' },
-        exit: (next: number) => ({ opacity: 0, x: `${-next * 28}%`, transition: { duration: 0.36, ease: setupEase } }),
-      }}
+      variants={setupSlide}
       initial={reduced ? false : 'enter'}
       animate="active"
-      exit={reduced ? { opacity: 0, x: '0%', transition: { duration: 0 } } : 'exit'}
-      transition={{ duration: reduced ? 0 : 0.56, ease: setupEase }}
+      exit={reduced ? { opacity: 0, transition: { duration: 0 } } : 'exit'}
+      transition={{ duration: reduced ? 0 : 0.42, ease: [0.24, 0.72, 0.2, 1] }}
     >
       {children}
     </motion.section>
@@ -440,7 +441,7 @@ export const Welcome = () => {
       >
         <section className="orbis-setup" aria-labelledby={headingId} aria-busy={saving || transitioning} data-reduced={reduceSetupMotion}>
           <SetupStage stageRef={stage} stepElement={stepElement} reduced={reduceSetupMotion} pending={stepLayoutPending}>
-            <AnimatePresence initial={false} mode="sync" custom={direction}>
+            <AnimatePresence key={reduceSetupMotion ? step : 'slide'} initial={false} mode="sync" custom={direction}>
               <SetupStepPanel
                 key={step}
                 direction={direction}
@@ -451,8 +452,14 @@ export const Welcome = () => {
               >
                 <div className="orbis-setup-intro">
                   <h2 ref={heading} id={headingId} tabIndex={-1}>
-                    {step === 'time-machine' ? <IconHistory size="1em" aria-hidden="true" /> : null}
-                    {setupStepCopy[step].title}
+                    {step === 'time-machine' ? (
+                      <>
+                        <IconHistory size="1em" aria-hidden="true" />
+                        <span className="orbis-control-label">{setupStepCopy[step].title}</span>
+                      </>
+                    ) : (
+                      setupStepCopy[step].title
+                    )}
                   </h2>
                   {setupStepCopy[step].description ? <p>{setupStepCopy[step].description}</p> : null}
                 </div>

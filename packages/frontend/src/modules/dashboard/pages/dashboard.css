@@ -355,6 +355,45 @@
   grid-column: span 4;
   animation: orbis-panel-enter 0.56s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
+/* Sample the wallpaper directly, so a partial backdrop repaint cannot leave
+   a vertical seam across neighbouring cards. Only the material is clipped. */
+.workspace-widget-material {
+  display: none;
+}
+:root[data-orbis-header-glass="true"] .workspace:not([data-editing]) .workspace-widget > .workspace-widget-content {
+  position: relative;
+  isolation: isolate;
+  --workspace-backdrop: none;
+  --widget-face: transparent;
+}
+:root[data-orbis-header-glass="true"] .workspace:not([data-editing]) .workspace-widget .workspace-widget-material {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: clip;
+  border-radius: var(--widget-radius, 24px);
+  /* A mask composites the filtered child and tint before rounding. A
+     clip-path alone can antialias each separately at fractional positions. */
+  mask-image: linear-gradient(black, black);
+}
+.workspace-widget-material::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--widget-tint, var(--desktop-home-surface));
+}
+.workspace-widget-content:has(> .workspace-operations) {
+  --widget-radius: 22px;
+  --widget-tint: color-mix(in srgb, var(--desktop-accent) 4%, var(--desktop-home-surface));
+}
+.workspace-widget-content:has(> .workspace-activity) {
+  --widget-tint: var(--desktop-pane-status-background);
+}
+.workspace-widget-content:has(> .workspace-attention) {
+  --widget-tint: color-mix(in srgb, var(--desktop-preset-tint) 7%, var(--desktop-home-surface));
+}
 .workspace-widget:nth-child(1) {
   animation-delay: 0.06s;
 }
@@ -394,13 +433,12 @@
 .workspace-storage,
 .workspace-operations,
 .workspace-attention {
-  background: var(--desktop-home-surface);
+  background: var(--widget-face, var(--desktop-home-surface));
   border: 0;
   color: var(--desktop-ink);
-  border-radius: 24px;
-  box-shadow: 0 24px 58px rgba(12, 38, 34, 0.17);
-  backdrop-filter: var(--desktop-pane-filter);
-  -webkit-backdrop-filter: var(--desktop-pane-filter);
+  border-radius: var(--widget-radius, 24px);
+  backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
+  -webkit-backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
 }
 .workspace-panel-kicker {
   display: block;
@@ -416,12 +454,9 @@
   min-height: 0;
   position: relative;
   overflow: visible;
-  background: var(--desktop-home-surface);
+  background: var(--widget-face, var(--desktop-home-surface));
   border: 0;
-  border-radius: 24px;
   box-shadow: none;
-  backdrop-filter: var(--desktop-pane-filter);
-  -webkit-backdrop-filter: var(--desktop-pane-filter);
 }
 :root[data-orbis-transparency="solid"] .workspace-apps {
   background: var(--desktop-surface);
@@ -622,10 +657,6 @@
   flex: none;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.56);
 }
-.desktop[data-desktop-mode="dark"] .workspace-storage,
-.desktop[data-desktop-mode="dark"] .workspace-attention {
-  box-shadow: 0 24px 58px rgba(3, 15, 14, 0.28);
-}
 
 .workspace-app-status.running {
   background: #4b8060;
@@ -723,10 +754,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-.workspace-app-skeleton span {
+.workspace-app-skeleton .orbis-skeleton {
   height: 74px;
   border-radius: 12px;
-  background: rgba(140, 153, 137, 0.15);
 }
 .workspace-links {
   display: flex;
@@ -760,10 +790,9 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: var(--desktop-pane-status-background);
+  background: var(--widget-face, var(--desktop-pane-status-background));
   background-color: transparent;
   color: var(--desktop-ink);
-  box-shadow: 0 26px 58px rgba(7, 34, 31, 0.22);
 }
 .workspace-activity::before {
   content: "";
@@ -1028,13 +1057,12 @@
     repeating-linear-gradient(160deg, transparent 0 26px, rgba(38, 75, 61, 0.025) 27px 28px);
   pointer-events: none;
 }
-.desktop[data-desktop-mode="dark"] .workspace-storage {
+:where(html)[data-desktop-mode="dark"] .desktop .workspace-storage {
   background: linear-gradient(145deg, rgba(47, 69, 62, 0.97), rgba(15, 31, 32, 0.97));
 }
 .workspace-storage:hover {
   text-decoration: none;
   transform: translateY(-4px);
-  box-shadow: 0 30px 62px rgba(12, 38, 34, 0.22);
 }
 .workspace-storage-top {
   display: flex;
@@ -1139,7 +1167,7 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 7%, var(--desktop-home-surface));
+  background: var(--widget-face, var(--widget-tint, var(--desktop-home-surface)));
 }
 
 .workspace-attention::before {
@@ -1272,9 +1300,7 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border: 0;
-  border-radius: 22px;
   color: var(--desktop-ink);
-  box-shadow: 0 24px 58px rgba(12, 38, 34, 0.17);
 }
 .workspace-operations::before {
   /* Keep the filtered wallpaper separate from refreshed operation text. */
@@ -1283,9 +1309,9 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--desktop-home-surface);
-  backdrop-filter: var(--desktop-pane-filter);
-  -webkit-backdrop-filter: var(--desktop-pane-filter);
+  background: var(--widget-face, var(--desktop-home-surface));
+  backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
+  -webkit-backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
   pointer-events: none;
 }
 .workspace-operations .workspace-section-heading {
@@ -1702,7 +1728,7 @@
 }
 
 .workspace-operations::before {
-  background: color-mix(in srgb, var(--desktop-accent) 4%, var(--desktop-home-surface));
+  background: var(--widget-face, var(--widget-tint, var(--desktop-home-surface)));
 }
 .workspace-operations .workspace-section-heading {
   padding-bottom: 16px;
@@ -1730,10 +1756,6 @@
 .workspace-recent-tasks b[data-status="succeeded"] {
   color: var(--desktop-positive);
   background: color-mix(in srgb, var(--desktop-positive) 11%, transparent);
-}
-
-html[data-desktop-mode="light"] .workspace-apps {
-  box-shadow: 0 24px 58px color-mix(in srgb, var(--desktop-preset-tint) 17%, transparent);
 }
 
 .workspace-heading .workspace-greeting :is(h1, .workspace-subline) {

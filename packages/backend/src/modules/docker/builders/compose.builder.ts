@@ -5,6 +5,7 @@ import type { AppEventFormInput } from '@/modules/queue/entities/app-events';
 import { type AppInfo, type DynamicComposeSchemaYaml, type XRuntipiServiceParams } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import deepmerge from 'deepmerge';
+import type Dockerode from 'dockerode';
 import * as yaml from 'yaml';
 import { TraefikLabelsBuilder } from './traefik-labels.builder';
 
@@ -82,15 +83,16 @@ function portRange(value: unknown) {
   return start > 0 && end >= start && end <= 65535 ? { start, end } : null;
 }
 
-function publishesMainTcpPort(ports: unknown[] | undefined, internalPort: string | number, selectedPort?: number) {
+function portBinding(port: unknown): Record<string, unknown> | null {
+  if (port && typeof port === 'object' && !Array.isArray(port)) return port as Record<string, unknown>;
+  const match = typeof port === 'string' && shortPort.exec(port);
+  return match ? { host_ip: match[1], published: match[2], target: match[3], protocol: match[4] } : null;
+}
+
+function mainTcpPorts(ports: unknown[], internalPort: string | number, selectedPort?: number) {
   const main = portRange(internalPort);
-  return ports?.some((port) => {
-    const match = typeof port === 'string' ? shortPort.exec(port) : null;
-    const binding = match
-      ? { host_ip: match[1], published: match[2], target: match[3], protocol: match[4] }
-      : port && typeof port === 'object' && !Array.isArray(port)
-        ? (port as Record<string, unknown>)
-        : null;
+  return ports.filter((port) => {
+    const binding = portBinding(port);
     if (!binding) return false;
     const { host_ip: host, published, target, protocol = 'tcp' } = binding;
     if (protocol !== 'tcp' || !isBindAddress(host)) return false;
@@ -110,13 +112,58 @@ function publishesMainTcpPort(ports: unknown[] | undefined, internalPort: string
   });
 }
 
+function publishWebPort(ports: unknown[], internalPort: string | number, selectedPort?: number, lanAddress?: string) {
+  const matches = mainTcpPorts(ports, internalPort, selectedPort);
+  if (!matches.length) {
+    const main = `\${APP_PORT}:${internalPort}`;
+    if (lanAddress) ports.push(`127.0.0.1:${main}`, `${lanAddress}:${main}`);
+    else ports.push(main);
+    return;
+  }
+  // A single unqualified template mapping also inherits the bridge default.
+  // Never widen explicit host addresses or whole port ranges.
+  if (!lanAddress || matches.length !== 1) return;
+  const [entry] = matches;
+  const binding = portBinding(entry);
+  if (!binding || binding.host_ip !== undefined || String(binding.target) !== String(internalPort)) return;
+  if (!appPort.test(String(binding.published)) && String(binding.published) !== String(selectedPort)) return;
+  const local = typeof entry === 'string' ? `127.0.0.1:${entry}` : { ...binding, host_ip: '127.0.0.1' };
+  ports.splice(ports.indexOf(entry), 1, local, `${lanAddress}:${binding.published}:${internalPort}`);
+}
+
 type NormalizedComposeService = DynamicComposeSchemaYaml['services'][string] & {
   networks: { [key: string]: { gw_priority?: number } };
   ports: unknown[];
   labels: Record<string, string | number | boolean>;
 };
 
+const appNetwork = () => process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
+
 export class DockerComposeBuilder {
+  constructor(private readonly lanAddress?: string) {}
+
+  // A loopback-default bridge otherwise turns "Open port" into a host-only
+  // listener. Limit the extra binding to this Orbis installation's LAN IP.
+  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string) {
+    if (form.openPort && !form.enableAuth && isIP(address) === 4 && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(address)) {
+      const name = appNetwork();
+      const network = await docker
+        .getNetwork(name)
+        .inspect()
+        .catch(() => undefined);
+      if (
+        network?.Name === name &&
+        network.Driver === 'bridge' &&
+        network.Internal === false &&
+        network.Labels?.['orbis.managed'] === 'true' &&
+        network.Options?.['com.docker.network.bridge.host_binding_ipv4'] === '127.0.0.1'
+      ) {
+        return new DockerComposeBuilder(address);
+      }
+    }
+    return new DockerComposeBuilder();
+  }
+
   private buildService = (
     service: DynamicComposeSchemaYaml['services'][string],
     form: AppEventFormInput,
@@ -152,14 +199,9 @@ export class DockerComposeBuilder {
     }
 
     if (xruntipiParams.is_main) {
-      if (
-        form.openPort &&
-        !service.network_mode &&
-        xruntipiParams.internal_port &&
-        !publishesMainTcpPort(serviceCopy.ports, xruntipiParams.internal_port, form.port)
-      ) {
-        serviceCopy.ports = serviceCopy.ports || [];
-        serviceCopy.ports.push(`\${APP_PORT}:${xruntipiParams.internal_port}`);
+      if (form.openPort && !service.network_mode && xruntipiParams.internal_port) {
+        serviceCopy.ports ??= [];
+        publishWebPort(serviceCopy.ports, xruntipiParams.internal_port, form.port, form.enableAuth ? undefined : this.lanAddress);
       }
 
       if (xruntipiParams.internal_port && service.network_mode === undefined && (form.exposed || form.exposedLocal)) {
@@ -264,10 +306,9 @@ export class DockerComposeBuilder {
     // @ts-expect-error - not needed in the generated compose file
     delete inputCopy['x-runtipi'];
 
-    const dockerNetworkName = process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
     inputCopy.networks = inputCopy.networks || {};
     inputCopy.networks.tipi_main_network = {
-      name: dockerNetworkName,
+      name: appNetwork(),
       external: true,
     };
 

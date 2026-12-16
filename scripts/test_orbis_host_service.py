@@ -462,6 +462,63 @@ class HostServiceTests(unittest.TestCase):
         self.service.require_core_overlay_clear({**previous, 'current': {'tag': 'v0.9.14'}})
         overlay.legacy_responder_pending.assert_not_called()
 
+    def test_terminal_worker_retries_guarded_handoff_without_a_browser(self):
+        identifier = str(uuid.uuid4())
+        job = {'schema': 'orbis.host-service-job.v1', 'state': 'complete', 'worker': {},
+               'id': identifier, 'overlayId': identifier, 'componentReceiptSha256': '1' * 64}
+        records = ({**job, 'state': 'running'}, {**job, 'state': 'interrupted'},
+                   {**job, 'overlayId': 'other'}, {**job, 'componentReceiptSha256': None},
+                   {**job, 'overlayCleanupRequired': True}, job, {**job, 'state': 'rolled-back'})
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False] * len(records) + [True]
+        with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(self.service, 'core_operation_maintenance') as reconcile):
+            self.service.supervise_completed_recovery(stop)
+        self.assertEqual(reconcile.call_args_list, [mock.call(), mock.call()])
+        self.assertFalse(self.service.job_file.exists())
+
+    def test_terminal_cleanup_retries_only_the_verified_job_and_stops_after_three_attempts(self):
+        identifier = str(uuid.uuid4())
+        job = {'schema': 'orbis.host-service-job.v1', 'state': 'complete', 'worker': {},
+               'id': identifier, 'overlayId': identifier, 'componentReceiptSha256': '1' * 64,
+               'current': CURRENT, 'target': TARGET, 'maintenanceSettled': True, 'overlayCleanupRequired': True}
+        SERVICE.write_private(self.service.job_file, job)
+        overlay = self.service.core_overlay_manager
+        overlay.settled.return_value = False
+        overlay.finish.side_effect = ValueError('busy')
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False] * 5 + [True]
+        with (mock.patch.object(self.service, 'current_manifest', return_value=TARGET),
+              mock.patch.object(SERVICE.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy'}),
+              mock.patch.object(self.service, 'read_core_operation_record', return_value=job)):
+            self.service.supervise_completed_recovery(stop)
+            self.assertEqual(overlay.finish.call_count, 3)
+            self.assertEqual(SERVICE.read_private(self.service.job_file), job)
+            self.service.core_operation_maintenance(retry_cleanup={**job, 'id': 'different'})
+            self.assertEqual(overlay.finish.call_count, 3)
+            overlay.finish.side_effect = None
+            overlay.settled.side_effect = [False, True]
+            self.service.core_operation_maintenance(retry_cleanup=job)
+            self.assertEqual(overlay.finish.call_count, 4)
+            saved = SERVICE.read_private(self.service.job_file)
+            self.assertNotIn('overlayCleanupRequired', saved)
+            self.assertTrue(saved['maintenanceSettled'])
+            self.assertEqual(saved['state'], 'complete')
+
+    def test_background_recovery_observes_exit_and_retries_verified_cleanup_without_browser(self):
+        job = {'schema': 'orbis.host-service-job.v1', 'id': 'a', 'overlayId': 'a', 'state': 'running', 'worker': {}}
+        aborted = {**job, 'state': 'failed', 'preEffectAborted': True}
+        pending = {**aborted, 'maintenanceSettled': True, 'overlayCleanupRequired': True}
+        records = [job, aborted, pending, {**pending, 'overlayId': 'other'}, {**pending, 'preEffectAborted': False}]
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False] * len(records) + [True]
+        with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(self.service, 'start_status_observation') as observe,
+              mock.patch.object(self.service, 'core_operation_maintenance') as cleanup):
+            self.service.supervise_completed_recovery(stop)
+        self.assertEqual(observe.call_args_list, [mock.call(job), mock.call(aborted)])
+        cleanup.assert_called_once_with(retry_cleanup=pending)
+
     def test_completed_recovery_retries_without_changing_update_progress(self):
         job = {'schema': 'orbis.host-service-job.v1', 'state': 'complete', 'worker': {},
                'componentReceiptSha256': '1' * 64, 'maintenanceSettled': True}
@@ -831,7 +888,10 @@ class HostServiceTests(unittest.TestCase):
             command.assert_not_called()
             launch()
             self.assertTrue(event.wait(2))
-            self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "poweroff", "--no-block"])
+            # The mock signals before the worker finishes validating its lock files.
+            # Keep the temporary installation alive until that critical section ends.
+            with self.service.lock:
+                self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "poweroff", "--no-block"])
 
     def test_dashboard_identity_ignores_retained_proxy_but_requires_one_canonical_controller(self):
         dashboard = {'Name': '/runtipi', 'Id': 'a' * 64, 'State': {'Status': 'running'},
@@ -865,6 +925,14 @@ class HostServiceTests(unittest.TestCase):
             args = command.call_args.args[0]
             self.assertEqual(args[-2:], [target, 'd' * 64])
             self.assertNotIn('--on-active=5min', args)
+            self.assertEqual(args[-4], str(os.getpid()))
+            relay = self.service.tailscale_tcp
+            for listeners in (relay.listeners, relay.udp.listeners):
+                with mock.patch.dict(listeners, {'app': object()}):
+                    _, launch = self.service.recovery_control('suspend')
+                    launch()
+                    thread.call_args.kwargs['target']()
+                    self.assertEqual(command.call_args.args[0][-4], '0')
             command.reset_mock()
             _, launch = self.service.recovery_control('uninstall')
             launch()
@@ -888,6 +956,37 @@ class HostServiceTests(unittest.TestCase):
             command.assert_not_called()
             self.assertFalse(self.service.busy)
 
+    def test_suspend_waits_out_lock_contention_and_keeps_package_worker_running(self):
+        target = 'b' * 64
+        SERVICE.write_private(self.service.package_job_file, {"state": "running"})
+        with (self.restart_host(), mock.patch.object(self.service, 'recovery_controller_id', return_value=target),
+              mock.patch.object(SERVICE, 'sentinel_component_status', return_value={'available': True}),
+              mock.patch.object(self.service, 'core_overlays') as overlay,
+              mock.patch.object(SERVICE.subprocess, "run") as command,
+              mock.patch.object(SERVICE.time, 'sleep'), mock.patch.object(SERVICE.threading, 'Thread') as thread):
+            overlay.return_value.prepare_suspend.return_value = 'd' * 64
+            busy = ValueError("another Orbis host operation is in progress")
+            busy.__cause__ = BlockingIOError()
+            with mock.patch.object(SERVICE.HOST, 'host_lock', side_effect=[busy, nullcontext(), busy, nullcontext()]):
+                receipt, launch = self.service.recovery_control('suspend')
+                launch()
+                thread.call_args.kwargs['target']()
+            SERVICE.package_locks.assert_not_called()
+            overlay.return_value.prepare_suspend.assert_called_once_with(receipt['jobId'], target)
+            command.assert_called_once()
+            self.assertEqual(command.call_args.args[0][-4], '0')
+            self.assertFalse(self.service.busy)
+
+    def test_suspend_accepts_a_starting_verified_controller_but_rejects_a_changed_image(self):
+        current = dict(enrolled=True, imageMatches=True, coreState='running', coreHealth='starting')
+        with mock.patch.object(self.service, 'status', return_value=current):
+            SERVICE.HostService.require_healthy_core(self.service, suspending=True)
+            with self.assertRaises(ValueError):
+                SERVICE.HostService.require_healthy_core(self.service)
+            current['imageMatches'] = False
+            with self.assertRaises(ValueError):
+                SERVICE.HostService.require_healthy_core(self.service, suspending=True)
+
     def test_restart_review_alone_never_requests_a_reboot(self):
         with self.restart_host(), mock.patch.object(SERVICE.subprocess, "run") as command:
             plan = self.service.restart_plan()
@@ -907,7 +1006,8 @@ class HostServiceTests(unittest.TestCase):
             command.assert_not_called()
             launch()
             self.assertTrue(requested.wait(2))
-            self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "reboot", "--no-block"])
+            with self.service.lock:
+                self.assertEqual(command.call_args.args[0], ["/usr/bin/systemctl", "reboot", "--no-block"])
             self.assertEqual(command.call_count, 1)
             restarted_helper = SERVICE.HostService(self.root, "test-daemon", self.snapshots, self.state)
             self.assertEqual(restarted_helper.restart_status()["job"]["state"], "restarting")

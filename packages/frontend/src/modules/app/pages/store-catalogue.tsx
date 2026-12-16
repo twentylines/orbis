@@ -20,14 +20,14 @@ export const StoreCatalogue = memo(function StoreCatalogue({
   installedApps?: ReadonlySet<string>;
   pendingApps?: ReadonlySet<string>;
   installLoadingUrn?: string | null;
-  onInstall?: (app: AppInfoSimple) => void;
+  onInstall?: (app: AppInfoSimple, trigger: HTMLButtonElement) => void;
   lastElementRef: (node: HTMLDivElement) => void;
 }) {
   const install = useRef(onInstall);
   useLayoutEffect(() => {
     install.current = onInstall;
   }, [onInstall]);
-  const requestInstall = useCallback((app: AppInfoSimple) => install.current?.(app), []);
+  const requestInstall = useCallback((app: AppInfoSimple, trigger: HTMLButtonElement) => install.current?.(app, trigger), []);
 
   // Appending pages doesn't move the existing rows. Let native grid place them
   // without measuring every card during the user's scroll gesture.
@@ -41,7 +41,6 @@ export const StoreCatalogue = memo(function StoreCatalogue({
         pending={pendingApps?.has(app.urn)}
         quickInstall={canInstall && !installedApps?.has(app.urn) && !pendingApps?.has(app.urn)}
         installLoading={installLoadingUrn === app.urn}
-        installDisabled={Boolean(installLoadingUrn)}
         onInstall={onInstall ? requestInstall : undefined}
       />
     </div>
@@ -53,3 +52,33 @@ export const StoreCatalogue = memo(function StoreCatalogue({
     </div>
   );
 });
+
+export function StoreCatalogueSkeleton() {
+  return (
+    <div className="orbis-store-grid" aria-hidden="true" inert>
+      {Array.from({ length: 10 }, (_, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: Static placeholder slots have no data identity.
+        <div className="orbis-store-grid-item" key={index}>
+          <div className="app-tile orbis-store-tile orbis-store-tile-catalogue">
+            <span className="orbis-skeleton orbis-store-placeholder-logo" />
+            <div className="orbis-store-tile-copy">
+              <div className="orbis-store-tile-title">
+                <h3>
+                  <span className="orbis-skeleton orbis-store-placeholder-title" />
+                </h3>
+              </div>
+              <div className="orbis-store-tile-description">
+                <span className="orbis-skeleton" />
+                <span className="orbis-skeleton" />
+              </div>
+              <div className="orbis-store-tile-footer">
+                <span />
+                <span className="orbis-skeleton orbis-store-install-slot" />
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

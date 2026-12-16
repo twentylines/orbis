@@ -87,8 +87,8 @@
 @media (prefers-reduced-motion: reduce) {
   .desktop-dock {
     --orbis-dock-shared-glass: hidden;
-    --orbis-dock-local-glass: var(--desktop-chrome);
-    --orbis-dock-local-filter: var(--desktop-glass-chrome-filter);
+    --orbis-dock-local-glass: var(--desktop-dock-surface);
+    --orbis-dock-local-filter: var(--desktop-dock-filter);
   }
   .desktop .desktop-dock :is(.desktop-dock-scroll-top, .desktop-dock-reveal, .desktop-dock-top-space) {
     transition: none;
@@ -96,8 +96,8 @@
 }
 :root[data-orbis-motion="reduced"] .desktop-dock {
   --orbis-dock-shared-glass: hidden;
-  --orbis-dock-local-glass: var(--desktop-chrome);
-  --orbis-dock-local-filter: var(--desktop-glass-chrome-filter);
+  --orbis-dock-local-glass: var(--desktop-dock-surface);
+  --orbis-dock-local-filter: var(--desktop-dock-filter);
 }
 :root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])
   .desktop

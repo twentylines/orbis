@@ -1,5 +1,11 @@
-.desktop .desktop-route-page:is([data-section-phase="card"], [data-card-revealing]) {
+/* The glass foreground already clips travel. Toggling a second clip on the
+   entire window during navigation invalidates its wallpaper layer. */
+:root:not([data-orbis-header-glass="true"]) .desktop .desktop-route-page[data-section-phase="card"],
+.desktop .desktop-route-page[data-card-revealing] {
   overflow: clip;
+}
+.desktop-view-home {
+  position: relative;
 }
 .desktop-view-home :is(.workspace-heading, .workspace-widget, .workspace-app, .workspace-editor) {
   animation: none;
@@ -23,8 +29,6 @@
   display: block;
   height: 14px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
-  animation: orbis-route-placeholder 1.6s ease-in-out infinite alternate;
 }
 .desktop-route-loading-lines span:nth-child(2) {
   width: 82%;
@@ -40,17 +44,4 @@
   width: 22px;
   height: 22px;
   flex: none;
-}
-@keyframes orbis-route-placeholder {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-route-loading-lines span {
-    animation: none;
-  }
 }

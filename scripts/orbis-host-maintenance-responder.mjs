@@ -293,6 +293,9 @@ const types = {
 };
 
 export function permittedDuringMaintenance(method, pathname) {
+  if (method === 'GET' && /^\/api\/system-reset\/unlock\/?$/.test(pathname)) return true;
+  if (method === 'POST' && /^\/api\/system-reset\/(?:unlock|session|lock)\/?$/.test(pathname)) return true;
+  if (method === 'GET' && /^\/api\/(?:host-updates\/versions|system\/sentinel(?:\/update-progress)?)\/?$/.test(pathname)) return true;
   if (
     method === 'GET' &&
     /^\/api\/(?:health|user-context|installation\/status|system\/build|host-updates\/status|system-backups\/restores|auth\/passkeys\/availability)\/?$/.test(
@@ -316,6 +319,78 @@ export function assetName(raw, accept = '') {
   if (pathname === '/recovery/') return 'recovery/index.html';
   const relative = pathname.replace(/^\/+/, '');
   return !relative || (!path.extname(relative) && accept.includes('text/html')) ? 'index.html' : relative;
+}
+
+async function serveAsset(request, response, directory) {
+  const name = assetName(request.url, request.headers.accept);
+  const file = path.join(directory, name);
+  if (!file.startsWith(`${directory}/`)) throw new Error('Unavailable');
+  const details = await fs.lstat(file);
+  if (!details.isFile() || details.isSymbolicLink() || details.size > 32 * 1024 * 1024 || (await fs.realpath(file)) !== file)
+    throw new Error('Unavailable');
+  const body = request.method === 'HEAD' ? undefined : await fs.readFile(file);
+  response.writeHead(200, {
+    'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
+    'Cache-Control': 'no-store',
+    'Content-Length': details.size,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(body);
+}
+
+// Exchange a fixed, size-bounded document. No browser path, cookie or
+// authorization header is relayed to either privileged socket.
+export async function readConsolePage(read = readLocalDocument) {
+  for (const [socket, route] of [
+    [sentinelSocket, '/sentinel/api/v1/console'],
+    [socketPath, '/v1/sentinel/console'],
+  ]) {
+    try {
+      const page = await read(socket, route);
+      if (
+        page?.version === 1 &&
+        typeof page.html === 'string' &&
+        page.html.startsWith('<!doctype html>') &&
+        Buffer.byteLength(page.html) <= 1024 * 1024 &&
+        Object.keys(page).sort().join() === 'html,version'
+      )
+        return page.html;
+    } catch {
+      /* A component may be upgrading. */
+    }
+  }
+  return null;
+}
+
+async function readLocalDocument(socket, route) {
+  const before = await coreProgressSocketIdentity(socket);
+  const body = await new Promise((resolve, reject) => {
+    const request = http.get({ socketPath: socket, path: route, agent: false, signal: AbortSignal.timeout(1500) }, (reply) => {
+      const length = Number(reply.headers['content-length']);
+      if (
+        reply.statusCode !== 200 ||
+        reply.headers['content-type'] !== 'application/json' ||
+        !Number.isInteger(length) ||
+        length <= 0 ||
+        length > 1280 * 1024
+      ) {
+        reply.destroy();
+        return reject(new Error('Unavailable'));
+      }
+      const parts = [];
+      let size = 0;
+      reply.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > length) reply.destroy(new Error('Unavailable'));
+        else parts.push(chunk);
+      });
+      reply.on('error', reject);
+      reply.on('end', () => (size === length && reply.complete ? resolve(Buffer.concat(parts)) : reject(new Error('Unavailable'))));
+    });
+    request.on('error', reject);
+  });
+  if (before !== (await coreProgressSocketIdentity(socket))) throw new Error('Unavailable');
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
 }
 
 async function rootState(route) {
@@ -400,8 +475,43 @@ function controllerQueueReady({ hostname = 'runtipi', port = 3000 } = {}) {
   });
 }
 
+// This document can arrive in chunks while the dashboard is restarting.
+// Apply the tab's palette and scale before the parser reaches any artwork.
+function prepareUpdatePage() {
+  const root = document.documentElement;
+  try {
+    const theme = JSON.parse(sessionStorage.getItem('orbis-update-theme-v1'));
+    if (theme?.id === root.dataset.jobId) {
+      for (const [name, value] of [
+        ['--tint', theme.tint],
+        ['--orbit-accent', theme.accent],
+      ]) {
+        if (typeof value === 'string' && /^(?:#[0-9a-f]{6}|rgba?\([0-9., %/]{5,48}\))$/i.test(value)) root.style.setProperty(name, value);
+      }
+      if (Number.isFinite(theme.fontSize) && theme.fontSize >= 10 && theme.fontSize <= 36) root.style.setProperty('font-size', `${theme.fontSize}px`);
+      if (theme.still === true) root.dataset.still = '';
+    }
+  } catch {
+    // The page has its own palette if browser storage is disabled.
+  }
+  root.dataset.assembling = '';
+  document.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      delete root.dataset.assembling;
+      watchCoreUpdate();
+    },
+    { once: true },
+  );
+}
+
 function watchCoreUpdate() {
-  const { jobId, targetTag } = document.querySelector('main').dataset;
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'F8' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    location.assign('/recovery/');
+  });
+  const { jobId, targetTag } = document.documentElement.dataset;
   const status = document.querySelector('#status');
   const detail = document.querySelector('#detail');
   const progress = document.querySelector('progress');
@@ -498,29 +608,57 @@ function watchCoreUpdate() {
   const downgrading = document.title === 'Downgrading Orbis';
   const phaseLabels = {
     preparing: downgrading ? 'Preparing downgrade' : 'Preparing update',
-    downloading: 'Downloading files',
+    downloading: 'Downloading Orbis',
     'updating-sentinel': 'Updating Sentinel',
     'updating-host': 'Updating Orbis Host',
-    installing: downgrading ? 'Downgrading Orbis' : 'Installing update',
+    installing: downgrading ? 'Downgrading Orbis' : 'Installing Orbis',
     restarting: 'Restarting Orbis',
     starting: 'Starting Orbis',
-    verifying: 'Checking whether Orbis is ready',
-    recovering: 'Recovering the previous release',
+    verifying: downgrading ? 'Finishing the downgrade' : 'Finishing the update',
+    recovering: 'Restoring the previous version',
   };
   const phaseNames = Object.keys(phaseLabels);
+  const storageSlot = 'orbis-operation-continuity-v1';
+  function showStage(phase, hidden = false) {
+    if (!steps) return;
+    const step = { 'updating-sentinel': 1, 'updating-host': 2, installing: 3, restarting: 4, starting: 4, verifying: 5 }[phase] ?? 0;
+    steps.hidden = hidden;
+    for (const [index, item] of Array.from(steps.children).entries()) {
+      item.dataset.state = index < step ? 'done' : index === step ? 'current' : 'next';
+      if (!hidden && index === step) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    }
+  }
 
-  const loopback = (host) => /(^|\.)localhost\.?$/.test(host) || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+  // Only carry over the visible stage. Cached data must never drive recovery,
+  // progress ordering or a return to the dashboard.
   try {
-    const theme = JSON.parse(sessionStorage.getItem('orbis-update-theme-v1'));
-    if (theme?.id === jobId) {
-      const root = document.documentElement;
-      if (typeof theme.tint === 'string' && /^(?:#[0-9a-f]{6}|rgb\([0-9., %/]{5,48}\))$/i.test(theme.tint))
-        root.style.setProperty('--tint', theme.tint);
-      if (theme.still === true) root.dataset.still = '';
+    const marker = JSON.parse(sessionStorage.getItem(storageSlot));
+    const age = Date.now() - marker?.savedAt;
+    if (
+      marker?.version === 1 &&
+      marker.jobId === jobId &&
+      marker.targetTag === targetTag &&
+      marker.operation === (downgrading ? 'downgrade' : 'update') &&
+      marker.phase === 'running' &&
+      Number.isSafeInteger(marker.savedAt) &&
+      age >= 0 &&
+      age < 30_000
+    ) {
+      const aliases = { updating: 'installing', offline: 'restarting', checking: 'verifying' };
+      const phase = Object.hasOwn(aliases, marker.corePhase) ? aliases[marker.corePhase] : marker.corePhase;
+      if (phaseNames.includes(phase) && phase !== 'recovering') {
+        showStage(phase);
+        show(status, phaseLabels[phase]);
+        show(detail, phase === 'preparing' ? 'Checking the release and available storage.' : '');
+        progress.setAttribute('aria-label', status.textContent);
+      }
     }
   } catch {
-    // The page has its own palette if browser storage is disabled.
+    // A fresh tab can start from the live feed alone.
   }
+
+  const loopback = (host) => /(^|\.)localhost\.?$/.test(host) || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
   try {
     const saved = sessionStorage.getItem('orbis-update-sentinel-portal-v1');
     if (saved && saved.length <= 2048) {
@@ -554,6 +692,10 @@ function watchCoreUpdate() {
         redirect: 'error',
         signal: deadline?.signal ?? AbortSignal.timeout(2500),
       });
+      if (response.status === 503 && response.headers.get('x-orbis-suspended') === '1') {
+        location.replace('/');
+        return null;
+      }
       if (probePage) return response.ok && !response.headers.has('x-orbis-update');
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return null;
       const text = await response.text();
@@ -573,12 +715,22 @@ function watchCoreUpdate() {
   }
 
   function show(element, text) {
-    if (element.textContent !== text) element.textContent = text;
+    if (element.textContent === text) return;
+    element.textContent = text;
+    if (element === status && canTravel())
+      element.animate?.(
+        [
+          { opacity: 0, translate: '0 3px' },
+          { opacity: 1, translate: '0 0' },
+        ],
+        { duration: 250, easing: 'ease-out' },
+      );
   }
 
   let lastProgress;
   let lastPhase = -1;
   let unavailableSince;
+  let waitingForReturnSince;
   async function updateProgress() {
     const sample = await readJson('/api/system/core-update-progress');
     let job = sample?.version === 1 && sample.job?.id === jobId && sample.job.targetTag === targetTag ? sample.job : null;
@@ -596,13 +748,23 @@ function watchCoreUpdate() {
         job = lastProgress.job;
       else lastPhase = forward ? rank : job.state === 'complete' ? phaseNames.indexOf('verifying') : -1;
     }
+    // The job can settle before the proxy hands this route back to Orbis.
+    // Keep the recovery scene in place during that handoff, but offer help
+    // if the dashboard does not actually come back.
+    const returning = job?.state === 'failed' && job.phase === 'recovering';
+    if (returning) waitingForReturnSince ??= Date.now();
+    const restored = job?.state === 'failed' && (await controllerReady());
+    if (returning && (restored || Date.now() - waitingForReturnSince < 15_000)) {
+      job = { ...job, state: 'recovering' };
+    }
     let message = '';
     let statusText = 'Checking update progress';
     let measured = false;
     if (job) {
       unavailableSince = undefined;
       if (job.state === 'complete') statusText = phaseLabels.verifying;
-      else if (job.state === 'failed' || job.state === 'interrupted') statusText = 'Update needs attention';
+      else if (job.state === 'failed') statusText = downgrading ? 'Downgrade failed' : 'Update failed';
+      else if (job.state === 'interrupted') statusText = downgrading ? 'Downgrade interrupted' : 'Update interrupted';
       else if (job.state === 'recovering') statusText = phaseLabels.recovering;
       else if (job.state === 'queued') statusText = phaseLabels.preparing;
       else if (job.state === 'running' && phaseNames.includes(job.phase)) statusText = phaseLabels[job.phase];
@@ -614,9 +776,8 @@ function watchCoreUpdate() {
       if (download?.schema === 'orbis.download-progress.v1') {
         if (download.alreadyCached) {
           statusText = phaseLabels.preparing;
-          message = 'Update files are already available locally.';
         } else if (download.phase === 'extracting') {
-          statusText = 'Extracting update files';
+          statusText = 'Unpacking files';
           if (download.layersTotal > 0) {
             progress.max = download.layersTotal;
             progress.value = download.layersComplete;
@@ -624,19 +785,19 @@ function watchCoreUpdate() {
           }
           message =
             download.layersTotal > 0
-              ? `${download.layersComplete} of ${download.layersTotal} layers ready`
-              : `${download.layersComplete} image ${download.layersComplete === 1 ? 'layer' : 'layers'} ready`;
+              ? `${download.layersComplete} of ${download.layersTotal} unpacked`
+              : `${download.layersComplete} ${download.layersComplete === 1 ? 'part' : 'parts'} unpacked`;
         } else {
           const { currentBytes: current, totalBytes: total } = download;
           const done = download.phase === 'complete';
-          if (done) statusText = 'Update files downloaded';
+          if (done) statusText = 'Download complete';
           measured = download.totalKnown === true && Number.isSafeInteger(total) && total > 0 && total >= current;
           if (measured) {
             progress.max = total;
             progress.value = current;
             message = `${formatBytes(current)} of ${formatBytes(total)} downloaded`;
           } else if (Number.isSafeInteger(current) && current >= 0) {
-            message = `${formatBytes(current)} downloaded (${done ? 'total unavailable' : 'total pending'})`;
+            message = `${formatBytes(current)} downloaded`;
           }
         }
       }
@@ -645,34 +806,23 @@ function watchCoreUpdate() {
         progress.value = job.component.completed;
         measured = true;
       }
-      const step =
-        job.state === 'complete'
-          ? 5
-          : job.state === 'queued'
-            ? 0
-            : ({ 'updating-sentinel': 1, 'updating-host': 2, installing: 3, restarting: 4, starting: 4, verifying: 5 }[job.phase] ?? 0);
-      if (steps) {
-        steps.hidden = ['failed', 'interrupted', 'recovering'].includes(job.state) || job.phase === 'recovering';
-        for (const [index, item] of Array.from(steps.children).entries()) {
-          item.dataset.state = index < step ? 'done' : index === step ? 'current' : 'next';
-          if (!steps.hidden && index === step) item.setAttribute('aria-current', 'step');
-          else item.removeAttribute('aria-current');
-        }
-      }
-      if (job.phase === 'preparing') message = 'Checking the release and available storage.';
-      if (['failed', 'interrupted'].includes(job.state)) message = 'Check recovery before starting another update.';
-      if (job.state === 'complete') message = 'Orbis will reopen when the controller is healthy.';
+      showStage(
+        job.state === 'complete' ? 'verifying' : job.phase,
+        ['failed', 'interrupted', 'recovering'].includes(job.state) || job.phase === 'recovering',
+      );
+      if (job.state === 'queued' || (job.state === 'running' && job.phase === 'preparing')) message = 'Checking the release and available storage.';
+      if (job.state === 'complete' || job.state === 'recovering' || (job.state === 'running' && job.phase === 'recovering'))
+        message = 'Orbis will reopen automatically.';
       lastProgress = { job, statusText, message, measured, needsAttention: job.state === 'failed' || job.state === 'interrupted' };
     } else if (lastProgress) {
-      statusText = 'Reconnecting to update progress';
-      message = `The last confirmed status was “${lastProgress.statusText}”.${lastProgress.message ? ` ${lastProgress.message}` : ''}`;
+      statusText = 'Reconnecting';
+      message = lastProgress.measured && lastProgress.message ? lastProgress.message : `Last step · ${lastProgress.statusText}`;
       measured = lastProgress.measured;
     } else {
-      message = 'Orbis will reopen automatically when it is ready.';
+      message = 'Orbis will reopen automatically.';
     }
     show(status, statusText);
     show(detail, message);
-    detail.hidden = !message;
     transfer.dataset.measured = String(measured);
     transfer.dataset.active = String(!lastProgress?.needsAttention);
     progress.hidden = Boolean(lastProgress?.needsAttention);
@@ -680,14 +830,23 @@ function watchCoreUpdate() {
     progress.setAttribute('aria-label', statusText);
     if (!job) unavailableSince ??= Date.now();
     const offerRecovery = lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000);
-    sentinel.hidden = !offerRecovery || !sentinelAvailable;
+    const keyRecovery = !sentinelAvailable && job?.state === 'interrupted' && location.protocol === 'https:';
+    if (!sentinelAvailable) sentinel.href = '/recovery/';
+    sentinel.hidden = !offerRecovery || keyRecovery;
     if (recovery) {
-      recovery.hidden = sentinelAvailable || job?.state !== 'interrupted' || location.protocol !== 'https:';
+      recovery.hidden = !keyRecovery;
       if (dialog.open && job && job.state !== 'interrupted') dialog.close();
-      if (!sentinelAvailable && job?.state === 'interrupted' && location.protocol !== 'https:')
-        show(detail, 'Open your secure Orbis address to recover this update.');
     }
-    if (back) back.hidden = job?.state !== 'failed' || !(await controllerReady());
+    // A failed attempt can finish with the original release verified. Wait
+    // for the actual dashboard route before leaving the maintenance scene.
+    if (back) back.hidden = !restored || returning;
+    if (restored && returning) {
+      show(status, 'Orbis is ready');
+      show(detail, downgrading ? 'Downgrade failed. Your version is unchanged.' : 'Update failed. Your version is unchanged.');
+      sentinel.hidden = true;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return true;
+    }
     return job?.state === 'complete';
   }
 
@@ -700,10 +859,13 @@ function watchCoreUpdate() {
     return healthyQueue(health) && (await readJson(location.href, true));
   }
 
+  function canTravel() {
+    return document.documentElement.dataset.still === undefined && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches;
+  }
+
   function returnToOrbis() {
     try {
       sessionStorage.removeItem('orbis-update-theme-v1');
-      const storageSlot = 'orbis-operation-continuity-v1';
       const marker = JSON.parse(sessionStorage.getItem(storageSlot));
       if (marker?.version === 1 && marker.jobId === jobId && marker.targetTag === targetTag && ['update', 'downgrade'].includes(marker.operation))
         sessionStorage.removeItem(storageSlot);
@@ -727,6 +889,15 @@ function watchCoreUpdate() {
     // An answering controller can still be the source release. Only check its
     // readiness after this page sees the bound update reach a terminal state.
     if ((await updateProgress()) && (await controllerReady())) {
+      if (canTravel()) {
+        document.documentElement.dataset.departing = 'true';
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+      }
+      try {
+        sessionStorage.setItem('orbis-update-arrival', String(Date.now()));
+      } catch {
+        /* Optional visual continuity. */
+      }
       returnToOrbis();
       return;
     }
@@ -740,24 +911,7 @@ function watchCoreUpdate() {
   void check();
 }
 
-const updateStyle = `
-  :root { --tint: #8ba6ce; --light: color-mix(in srgb, var(--tint) 16%, white); color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #edf0f3; }
-  body {
-    min-block-size: 100vh;
-    min-block-size: 100svh;
-    box-sizing: border-box;
-    margin: 0;
-    display: grid;
-    place-items: center;
-    container-type: inline-size;
-    grid-template-rows: minmax(1.5rem, 1fr) auto minmax(1.5rem, 1fr) auto;
-    grid-template-columns: minmax(0, 1fr);
-    padding: clamp(1rem, 5vw, 2rem);
-    padding-bottom: max(env(safe-area-inset-bottom), clamp(1.25rem, 6svh, 3.5rem));
-    background: #000;
-    isolation: isolate;
-  }
-.orbit-sky {
+const starFieldStyle = `.orbit-sky {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -778,85 +932,160 @@ const updateStyle = `
     radial-gradient(circle, var(--tint) 0 .8px, transparent 1.7px) 60px 20px / 331px 379px;
   mask-image: radial-gradient(ellipse at center, transparent 13%, #000 62%);
   opacity: .65;
-  animation: orbit-flight 36s -12s linear infinite;
+  animation: orbit-flight 62s -22s linear infinite;
 }
-.orbit-sky::after { animation-delay: -30s; rotate: 163deg; }
+.orbit-sky::before { animation: none; opacity: 0.38; }
+.orbit-sky::after { animation-delay: -53s; rotate: 163deg; }
 @keyframes orbit-flight {
   0% { opacity: 0; transform: translate3d(-2%,1%,-13vmax); }
-  25%, 70% { opacity: .75; }
+  25%, 70% { opacity: .54; }
   100% { opacity: 0; transform: translate3d(2%,-1%,20vmax); }
 }
+`;
+
+const updateStyle = `
+  :root { --tint: #8ba6ce; --light: color-mix(in srgb, var(--tint) 16%, white); color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #edf0f3; }
+  :root[data-assembling] :is(main, #steps) { visibility: hidden; }
+  body {
+    min-block-size: 100vh;
+    min-block-size: 100svh;
+    box-sizing: border-box;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    container-type: inline-size;
+    grid-template-rows: minmax(min-content, 1fr) auto;
+    gap: 24px;
+    grid-template-columns: minmax(0, 1fr);
+    padding: clamp(1rem, 5vw, 2rem);
+    padding-bottom: max(env(safe-area-inset-bottom), clamp(1.25rem, 6svh, 3.5rem));
+    background: #000;
+    isolation: isolate;
+  }
+${starFieldStyle}
+/* Both the atmosphere and the light rotate around the same planet centre. */
 .orbit-limb {
+  --radius: max(112vw, 102vh);
+  --air: color-mix(in srgb, var(--tint) 88%, white);
+  --flare: color-mix(in srgb, var(--orbit-accent, var(--tint)) 60%, var(--rim));
+  --sun: color-mix(in srgb, var(--flare) 12%, white);
+  --horizon: circle var(--radius) at 65% calc(32% + var(--radius));
   position: absolute;
   z-index: 1;
-  left: 82%;
-  top: 71%;
-  width: 148vmax;
-  height: 54vmax;
-  translate: -50% -36%;
-  rotate: -12deg;
-  transform-origin: 50% 36%;
-  mask-image: linear-gradient(90deg, transparent 25%, #0004 35%, #000b 45%, black 50%, #0008 60%, transparent 75%);
-  animation: orbit-rise 22s ease-in-out infinite alternate;
-}
-.orbit-limb::after {
-  content: "";
-  position: absolute;
-  inset: 36% -10% auto;
-  height: 108vmax;
-  border-radius: 50%;
-  background: #000;
-  border-top: .7px solid color-mix(in srgb, var(--rim) 56%, black);
-  box-shadow:
-    0 -0.5px 0.7px #fff9,
-    0 -1.5px 2.5px var(--rim),
-    0 -3px 7px color-mix(in srgb, var(--tint) 70%, transparent),
-    0 -7px 18px color-mix(in srgb, var(--tint) 30%, transparent),
-    0 -18px 53px color-mix(in srgb, var(--tint) 14%, transparent);
+  left: 75%;
+  top: 63%;
+  width: 112vw;
+  height: calc(78vh + 16vw);
+  translate: -65% -32%;
+  rotate: -14deg;
+  transform-origin: 65% 32%;
+  animation: orbit-rise 42s -13s ease-in-out infinite alternate;
 }
 .orbit-limb::before {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 36%;
+  left: 65%;
+  top: 32%;
+  width: 88vmin;
+  height: 44vmin;
   translate: -50% -50%;
-  z-index: 1;
-  mask-image: linear-gradient(#000 49%, #000d 50%, transparent 50.5%);
-  width: 72vmin;
-  height: 72vmin;
-  animation: orbit-corona 6.8s -1.5s ease-in-out infinite;
+  z-index: 2;
+  --centre: 50% calc(50% + var(--radius));
+  --arc: circle var(--radius) at var(--centre);
+  transform-origin: var(--centre);
+  /* A sunrise just beyond the limb. The inner mask occludes the disc,
+     allowing only a narrow band of scattered light onto the night side. */
   background:
-    radial-gradient(ellipse 21% 0.42% at center, #fff 12%, #fffa 42%, transparent),
-    radial-gradient(ellipse 36% 1% at center, white, transparent 84%),
-    radial-gradient(circle, white 0 1.25%, #fffe 1.4%, transparent 2.25%),
-    radial-gradient(ellipse 42% 7% at center, white, var(--rim) 8%, color-mix(in srgb, var(--tint) 29%, transparent) 36%, transparent 94%),
-    radial-gradient(circle, var(--rim), color-mix(in srgb, var(--tint) 50%, transparent) 7%, color-mix(in srgb, var(--tint) 10%, transparent) 20%, transparent 54%);
+    radial-gradient(circle 0.88vmin at 50% calc(50% + 0.31vmin), white 40%, var(--sun) 65%, transparent 100%),
+    radial-gradient(ellipse 4vmin 2.2vmin, var(--sun), color-mix(in srgb, var(--rim) 36%, transparent) 38%, transparent),
+    radial-gradient(
+      var(--arc),
+      transparent calc(100% - 1.2vmin),
+      color-mix(in srgb, var(--sun) 56%, transparent) calc(100% - 0.24vmin),
+      var(--sun) 100%,
+      color-mix(in srgb, var(--rim) 54%, transparent) calc(100% + 0.26vmin),
+      transparent calc(100% + 1.8vmin)
+    ),
+    radial-gradient(ellipse 48% 50%, var(--air), transparent);
+  mask-image:
+    radial-gradient(var(--arc), transparent calc(100% - 1.7vmin), #0004 calc(100% - 0.45vmin), black 100%),
+    radial-gradient(ellipse closest-side, black 1%, #000a 10%, #0004 27%, #0001 54%, transparent 96%);
+  mask-composite: intersect;
+  animation: orbit-corona 29s -9s ease-in-out infinite alternate;
+}
+.orbit-limb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #000 2%, #000b 16%, #0005 37%, transparent 62% 67%, #0006 93%, #000),
+    radial-gradient(
+      var(--horizon),
+      #000 calc(100% - 34vmin),
+      color-mix(in srgb, var(--tint) 7%, black) calc(100% - 13vmin),
+      color-mix(in srgb, var(--tint) 16%, black) calc(100% - 4vmin),
+      color-mix(in srgb, var(--tint) 36%, black) calc(100% - 1.1vmin),
+      color-mix(in srgb, var(--air) 80%, black) calc(100% - 0.48vmin),
+      var(--rim) calc(100% - 1px),
+      color-mix(in srgb, var(--air) 75%, white) 100%,
+      color-mix(in srgb, var(--rim) 50%, transparent) calc(100% + 1.25px),
+      color-mix(in srgb, var(--air) 46%, transparent) calc(100% + max(2px, 0.32vmin)),
+      color-mix(in srgb, var(--air) 16%, transparent) calc(100% + 1.2vmin),
+      color-mix(in srgb, var(--air) 4%, transparent) calc(100% + 2.8vmin),
+      transparent calc(100% + 8vmin)
+    );
+  mask-image: linear-gradient(90deg, transparent, black 18% 94%, transparent);
+}
+/* Stretch a static, anisotropic cloud field along the tangent. The two
+   falloffs keep the night side black and the sunlit rim sharp. */
+.orbit-clouds {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  mask-image:
+    radial-gradient(var(--horizon), transparent calc(100% - 32vmin), #0005 calc(100% - 13vmin), black calc(100% - 3vmin), transparent 100%),
+    radial-gradient(ellipse 48% 50% at 65% 32%, #000a, transparent 90%);
+  mask-composite: intersect;
+}
+.orbit-clouds svg {
+  color: var(--rim);
+  position: absolute;
+  top: 32%;
+  width: 100%;
+  height: 65%;
+}
+@media (max-aspect-ratio: 6/5) {
+  .orbit-limb { top: 69%; left: 78%; rotate: -23deg; }
 }
 @media (max-aspect-ratio: 4/5) {
-  .orbit-limb { left: 85%; top: 71%; rotate: -10deg; }
+  .orbit-limb { top: 76%; left: 79%; rotate: -34deg; width: 150vw; }
 }
-@media (max-height: 36rem) {
-  .orbit-limb { left: 94%; top: 78%; rotate: -20deg; }
+@media (max-height: 36rem) and (orientation: landscape) {
+  .orbit-limb { top: 64%; left: 85%; rotate: -14deg; }
 }
 @keyframes orbit-corona {
-  0%, 100% { opacity: .78; transform: scale(.91, .94); }
-  43% { opacity: 1; transform: scale(1.08, 1.04); }
-  72% { opacity: .86; transform: scale(.98, .96); }
-  83% { opacity: .91; transform: scale(1.01, 1); }
+  from {
+    opacity: 0.84;
+    transform: rotate(-1.35deg);
+  }
+  to {
+    opacity: 0.98;
+    transform: rotate(1.8deg);
+  }
 }
 @keyframes orbit-rise {
-  from { transform: translate3d(-3vw,2vh,0) rotate(1deg); }
-  to { transform: translate3d(1vw,-2vh,2vmax) rotate(-2deg); }
+  from { transform: translate3d(-2vw, 1.6vh, 0) rotate(0.8deg); }
+  to { transform: translate3d(2vw, -1.6vh, 0) rotate(-1deg); }
 }
   main {
     display: grid; justify-items: center; gap: 1rem;
-    grid-row: 2; inline-size: min(100%, 29rem); text-align: center; overflow-wrap: anywhere;
+    grid-row: 1; inline-size: min(100%, 29rem); text-align: center; overflow-wrap: anywhere;
   }
   .mark { inline-size: clamp(4rem, 12vmin, 6rem); color: var(--light); }
   h1 { margin: 0; font-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem); font-weight: 600; letter-spacing: -.025em; line-height: 1.2; }
 #steps {
   display: grid;
-  grid-row: 4;
+  grid-row: 2;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1.1rem 0.75rem;
   width: min(100%, 42rem);
@@ -906,19 +1135,65 @@ const updateStyle = `
   @media (prefers-reduced-motion: reduce) {
     .orbit-limb, .orbit-limb::before, .orbit-sky::before, .orbit-sky::after { animation: none; }
   }
+/* Leave the steady stars in place while two nearer planes pass the camera. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-departing="true"] .orbit-passage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  [data-departing="true"] .orbit-passage::before,
+  [data-departing="true"] .orbit-passage::after {
+    content: "";
+    position: absolute;
+    inset: -18%;
+    background:
+      radial-gradient(circle, white 0 0.65px, transparent 1.25px) 7px 28px / 137px 179px,
+      radial-gradient(circle, var(--rim) 0 0.8px, transparent 1.6px) 44px 8px / 229px 169px,
+      radial-gradient(circle, white 0 0.5px, transparent 1px) 20px 42px / 93px 113px;
+    mask-image: radial-gradient(ellipse, transparent 3%, black 35%, transparent 72%);
+    animation: orbit-pass 940ms cubic-bezier(0.48, 0.06, 0.43, 1) both;
+  }
+  [data-departing="true"] .orbit-passage::after {
+    rotate: 74deg;
+    animation-delay: 145ms;
+  }
+  [data-departing="true"] .orbit-sky:has(.orbit-passage) .orbit-limb {
+    translate: -54% 55%;
+    scale: 0.68;
+    opacity: 0;
+    transition: translate 1s cubic-bezier(0.54, 0, 0.32, 1), scale 1s ease-in, opacity 580ms 385ms ease-in;
+  }
+  .recovery-scene:is([data-variant="update"], [data-variant="downgrade"])[data-departing="true"] :is(.recovery-scene-content, .recovery-update-stages),
+  :root[data-departing="true"] body > :is(main, #steps) {
+    opacity: 0;
+    animation: orbit-leave 460ms ease-in both;
+  }
+}
+@keyframes orbit-pass {
+  0% { opacity: 0; transform: scale(0.65); }
+  33% { opacity: 0.86; }
+  100% { opacity: 0; transform: scale(2.65); }
+}
+@keyframes orbit-leave {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
   .readout {
     display: grid;
     justify-items: center;
     align-content: start;
     gap: 0.45rem;
     inline-size: 100%;
-    min-block-size: 4.8rem;
+    min-block-size: 7rem;
     font-variant-numeric: tabular-nums;
   }
   p { margin: 0; }
   #status { color: #d7dde4; font-weight: 550; }
-  #detail { text-align: center; width: 100%; color: #c4c4c7; font-size: 0.9375rem; text-wrap: balance; min-block-size: 2.5em; }
+  #detail { text-align: center; width: 100%; color: #c4c4c7; font-size: 0.9375rem; text-wrap: balance; }
+  #detail:empty { display:none; }
   .transfer {
+    max-inline-size: 360px;
     position: relative;
     overflow: hidden;
     inline-size: 100%;
@@ -1011,7 +1286,7 @@ const updateStyle = `
   }
   #steps[hidden], #sentinel[hidden], [hidden] { display: none; }
 `;
-const updateScript = `${healthyQueue.toString()}\n(${watchCoreUpdate.toString()})();`;
+const updateScript = `${healthyQueue.toString()}\n${watchCoreUpdate.toString()}\n(${prepareUpdatePage.toString()})();`;
 const cspHash = (value) => `'sha256-${createHash('sha256').update(value).digest('base64')}'`;
 const updatePolicy = `default-src 'none'; img-src 'self'; script-src ${cspHash(updateScript)}; style-src ${cspHash(updateStyle)}; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`;
 
@@ -1019,10 +1294,25 @@ function updateDocument(request, response, binding, state) {
   const heading = state === 'downgrading' ? 'Downgrading Orbis' : 'Updating Orbis';
   const version = /^v(\d+\.\d+\.\d+)/.exec(binding.targetTag)?.[1];
   const body = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${heading}</title><style>${updateStyle}</style></head><body>
-<div class="orbit-sky" aria-hidden="true"><div class="orbit-limb"></div></div>
-<main data-job-id="${binding.id}" data-target-tag="${binding.targetTag}">
+<html lang="en" data-job-id="${binding.id}" data-target-tag="${binding.targetTag}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${heading}</title><script>${updateScript}</script><style>${updateStyle}</style></head><body>
+<div class="orbit-sky" aria-hidden="true"><div class="orbit-limb">
+  <div class="orbit-clouds">
+    <svg viewBox="0 0 1100 360" preserveAspectRatio="none">
+      <defs>
+        <filter id="planet-clouds" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency=".019 .16" numOctaves="4" seed="41" />
+          <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2 2 1 0 -2.48" result="cloudMask" />
+          <feFlood flood-color="currentColor" />
+          <feComposite in2="cloudMask" operator="in" />
+        </filter>
+      </defs>
+      <rect width="1100" height="360" filter="url(#planet-clouds)" />
+    </svg>
+  </div>
+</div><div class="orbit-passage"></div></div>
+<main>
 <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
   <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.2">
     <path id="arm" d="M32.19 27C31.93 26.82 31.25 26.2 30.65 25.92C30.06 25.65 29.34 25.44 28.61 25.37C27.87 25.31 27.03 25.34 26.23 25.54C25.42 25.73 24.55 26.05 23.76 26.53C22.97 27.01 22.17 27.64 21.49 28.39C20.81 29.15 20.17 30.07 19.7 31.07C19.23 32.08 18.85 33.24 18.66 34.43C18.48 35.63 18.44 36.95 18.6 38.24C18.77 39.54 19.12 40.91 19.68 42.2C20.23 43.49 20.99 44.81 21.94 45.98C22.89 47.15 24.05 48.28 25.36 49.21C26.67 50.14 28.19 50.96 29.79 51.54C31.39 52.12 33.18 52.54 34.98 52.68C36.78 52.81 38.71 52.74 40.58 52.38C42.45 52.02 44.4 51.4 46.2 50.52C48 49.63 49.8 48.47 51.38 47.08C52.96 45.69 54.47 44.01 55.69 42.17C56.91 40.33 58.2 37.06 58.7 36.03"/>
@@ -1033,8 +1323,8 @@ function updateDocument(request, response, binding, state) {
 <h1>${version ? `Orbis ${version}` : heading}</h1>
 <div class="readout">
   <p id="status" role="status">Checking update progress</p>
-  <p id="detail">Orbis will reopen automatically when it is ready.</p>
   <div class="transfer" data-active="true" data-measured="false"><progress aria-label="Checking update progress"></progress></div>
+  <p id="detail">Orbis will reopen automatically.</p>
 </div>
 <a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a>
 <button id="recovery" type="button" aria-haspopup="dialog" hidden>Open Sentinel</button>
@@ -1048,7 +1338,7 @@ function updateDocument(request, response, binding, state) {
 <noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>
 </main>
 <ol id="steps" aria-label="Update stages"><li>Checks</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
-<script>${updateScript}</script></body></html>`;
+</body></html>`;
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -1215,6 +1505,51 @@ export function createMaintenanceServer(options = {}) {
     try {
       const url = new URL(request.url, 'http://localhost');
       const pathname = url.pathname;
+      // The recovery bundle lives in the retained image. Serve it before
+      // consulting Host or the controller, even while either is restarting.
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        if (pathname === '/recovery/') {
+          const page = await readConsolePage(options.readConsole);
+          const script = page?.match(/<script(?: type="module")?>([\s\S]*?)<\/script>/)?.[1];
+          if (script) {
+            response.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Length': Buffer.byteLength(page),
+              'Cache-Control': 'no-store',
+              'X-Orbis-Console': 'sentinel',
+              'Content-Security-Policy': `default-src 'none'; script-src ${cspHash(script)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+            });
+            return response.end(request.method === 'HEAD' ? undefined : page);
+          }
+        }
+        if (pathname === '/recovery') {
+          response.writeHead(307, { Location: '/recovery/', 'Cache-Control': 'no-store' });
+          return response.end();
+        }
+        if (/^\/recovery\/(?:index\.html|[a-zA-Z0-9_-]+\.(?:js|css|woff2))?$/.test(pathname)) return await serveAsset(request, response, directory);
+      }
+      if (binding && request.method === 'GET' && request.url === '/_orbis/sentinel-portal') {
+        // Public maintenance pages may only discover an activated HTTPS
+        // listener on this same host. Never return enrollment details.
+        try {
+          const access = await (options.readPortal ?? readLocalDocument)(socketPath, '/v1/sentinel/recovery-access');
+          const portal = new URL(access.portalUrl);
+          if (
+            access.version === 1 &&
+            access.state === 'configured' &&
+            access.unitState === 'active' &&
+            access.enrollment === 'activated' &&
+            portal.protocol === 'https:' &&
+            portal.port !== '0' &&
+            portal.hostname === new URL(`http://${request.headers.host}`).hostname &&
+            portal.href === `${portal.origin}/sentinel/recovery/`
+          )
+            return json(response, 200, { url: portal.href });
+        } catch {
+          /* Recovery stays available through the same-origin key form. */
+        }
+        return json(response, 200, { url: null });
+      }
       if (request.url === '/_orbis/sentinel-recovery') return await recoveryRequest(request, response);
       if (pathname === '/_orbis/private-update-readiness') {
         const supplied = request.headers['x-orbis-private-update-probe'];
@@ -1297,20 +1632,7 @@ export function createMaintenanceServer(options = {}) {
       if (!updateArtwork && (state.state === 'idle' || permittedDuringMaintenance(request.method, pathname))) return forward(request, response);
       if (pathname.startsWith('/api/') || !readOnly)
         return json(response, 503, { code: 'ORBIS_RESTORATION_IN_PROGRESS', message: 'Restoration is in progress.' });
-      const name = assetName(request.url, request.headers.accept);
-      const file = path.join(directory, name);
-      if (!file.startsWith(`${directory}/`)) throw new Error('Unavailable');
-      const details = await fs.lstat(file);
-      if (!details.isFile() || details.isSymbolicLink() || details.size > 32 * 1024 * 1024 || (await fs.realpath(file)) !== file)
-        throw new Error('Unavailable');
-      const body = request.method === 'HEAD' ? undefined : await fs.readFile(file);
-      response.writeHead(200, {
-        'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
-        'Cache-Control': 'no-store',
-        'Content-Length': details.size,
-        'X-Content-Type-Options': 'nosniff',
-      });
-      response.end(body);
+      return await serveAsset(request, response, directory);
     } catch {
       if (response.headersSent) response.destroy();
       else json(response, 503, { code: 'ORBIS_MAINTENANCE', message: 'The server is reconnecting.' });
@@ -1366,8 +1688,7 @@ if (process.env.ORBIS_MAINTENANCE_RESPONDER === '1') {
 
 // The suspension responder has no mounts, controller session, Host socket or
 // Docker access. Its only signal to the Sentinel wake service is its own exit.
-export function createSuspensionServer(wake) {
-  const key = randomBytes(32).toString('hex');
+export function createSuspensionServer(wake, { key, page, policy } = suspensionScreen()) {
   let starting = false;
   return http.createServer({ headersTimeout: 5000, requestTimeout: 8000 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1388,44 +1709,95 @@ export function createSuspensionServer(wake) {
       res.writeHead(503).end();
       return;
     }
-    const nonce = randomBytes(18).toString('base64');
-    res.setHeader(
-      'Content-Security-Policy',
-      `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-    );
+    res.setHeader('Content-Security-Policy', policy);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbis is suspended</title><style nonce="${nonce}">
-body{margin:0;display:grid;place-items:center;min-height:100svh;background:#000;color:#f5f5f7;text-align:center;font:500 1.125rem/1.45 system-ui,sans-serif}
+    res.end(page);
+  });
+}
+
+function suspensionScreen() {
+  const key = randomBytes(32).toString('hex');
+  const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbis is suspended</title><style>
+${starFieldStyle}
+.orbit-sky{--tint:#8ba6ce;position:fixed;visibility:hidden}
+body:has(button:disabled) .orbit-sky{visibility:visible;animation:starlight 5s .45s ease-out both}
+@keyframes starlight{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){body:has(button:disabled) .orbit-sky,.orbit-sky::after{animation:none}}
+body{isolation:isolate;margin:0;display:grid;place-items:center;min-height:100svh;background:#000;color:#f5f5f7;text-align:center;font:500 1.125rem/1.45 system-ui,sans-serif}
 main{padding:2rem 1rem}button{display:grid;place-items:center;width:6rem;height:6rem;margin:auto;border:1px solid #ffffff38;border-radius:50%;color:inherit;background:#ffffff0d;cursor:pointer}
-button:hover{background:#ffffff19}button:focus-visible{outline:2px solid;outline-offset:6px}h1{font:inherit;margin:1.6rem 0 0}
+button:hover{background:#ffffff19}button:focus-visible{outline:2px solid;outline-offset:6px}
+h1{font:600 clamp(1.4rem, 1.1rem + 1vw, 1.9rem)/1.2 system-ui,sans-serif;letter-spacing:-.025em;text-wrap:balance;margin:1rem 0 0}
 button:disabled{background:transparent;border-color:#333;border-top-color:currentColor;cursor:wait;animation:spin 1s linear infinite}
 button:disabled svg{visibility:hidden}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){button:disabled{animation:none}}
-</style><main><button type="button" aria-label="Start Orbis"><svg viewBox="0 0 24 24" width="44" height="44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M12 2v9M6.4 5.3a9 9 0 1 0 11.2 0"/></svg></button><h1 role="status">Orbis is suspended</h1></main>
-<script nonce="${nonce}">
+</style><div class="orbit-sky" aria-hidden="true"></div><main><button type="button" aria-label="Start Orbis"><svg viewBox="0 0 24 24" width="44" height="44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M12 2v9M6.4 5.3a9 9 0 1 0 11.2 0"/></svg></button><h1 role="status">Orbis is suspended</h1></main>
+<script>
 const button=document.querySelector('button'),title=document.querySelector('h1');
-async function check(){
-  try {
-    const res=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(4000)});
-    if(res.ok && (await res.json()).status==='ok'){location.replace('/');return}
-  } catch {}
-  setTimeout(check,button.disabled?1000:15000);
+try {
+  const raw=localStorage.getItem('server-desktop-preferences-v1');
+  const scale=raw && raw.length<=262144 && JSON.parse(raw)?.appearance?.textScale;
+  if(Number.isInteger(scale) && scale>=85 && scale<=150)document.documentElement.style.fontSize=scale+'%';
+} catch {}
+let channel,timer,checking=false,startedAt=0;
+function starting(){
+  startedAt=Date.now();button.disabled=true;title.textContent='Starting Orbis';
 }
+async function check(){
+  if(checking)return;
+  clearTimeout(timer);
+  checking=true;
+  try {
+    const res=await fetch('/api/health',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4000)});
+    if(res.ok && (await res.json()).status==='ok'){location.replace('/');return}
+    if(button.disabled && Date.now()-startedAt>4000 && res.status===503 && res.headers.get('x-orbis-suspended')==='1'){
+      button.disabled=false;title.textContent='Orbis is suspended';
+    }
+  } catch {}
+  finally {checking=false}
+  timer=setTimeout(check,button.disabled?1000:4000);
+}
+try{
+  channel=new BroadcastChannel('orbis-power');
+  channel.onmessage=({data})=>{if(data==='starting'){starting();check()}};
+  channel.postMessage('suspended');
+}catch{}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});
+window.addEventListener('pageshow',event=>{if(event.persisted)check()});
 button.onclick=async()=>{
-  button.disabled=true;title.textContent='Starting Orbis';
+  starting();
   try {
     const res=await fetch('/_orbis/wake',{method:'POST',headers:{'X-Orbis-Wake':'${key}'},signal:AbortSignal.timeout(6000)});
     if(res.status===403){location.reload();return}
     if(res.status!==202)throw Error();
+    channel?.postMessage('starting');
   } catch {button.disabled=false;title.textContent='Press power to try again'}
   check();
 };
-setTimeout(check,15000);
-</script></html>`);
-  });
+timer=setTimeout(check,4000);
+</script></html>`;
+  // The page is immutable for one suspension. Hash its exact inline resources
+  // so the tiny listener never has to template HTML or mint nonces.
+  const hash = (tag) =>
+    createHash('sha256')
+      .update(page.split(`<${tag}>`)[1].split(`</${tag}>`)[0])
+      .digest('base64');
+  const policy = `default-src 'none'; style-src 'sha256-${hash('style')}'; script-src 'sha256-${hash('script')}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
+  return { key, page, policy };
 }
 
 if (process.env.ORBIS_SENTINEL_SUSPEND === '1') {
-  const server = createSuspensionServer(() => setTimeout(() => process.exit(0), 300));
+  const screen = suspensionScreen();
+  const binary = '/usr/local/bin/orbis-wake';
+  // Previous signed images do not carry the listener. Retain their Node path.
+  if (
+    process.execve &&
+    (await fs.access(binary, fs.constants.X_OK).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    process.execve(binary, [binary], { ORBIS_PAGE: screen.page, ORBIS_KEY: screen.key, ORBIS_POLICY: screen.policy });
+  }
+  const server = createSuspensionServer(() => setTimeout(() => process.exit(0), 300), screen);
   server.listen(3000, '0.0.0.0');
 }

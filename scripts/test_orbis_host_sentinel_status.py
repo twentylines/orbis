@@ -40,6 +40,16 @@ class SentinelStatusTests(unittest.TestCase):
         self.owner.start()
         self.addCleanup(self.owner.stop)
 
+    def test_console_accepts_bounded_full_page_only_from_trusted_peer(self):
+        page = {'version': 1, 'html': '<!doctype html>' + 'x' * 900000}
+        self.start(json.dumps(page).encode())
+        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=True):
+            self.assertEqual(SERVICE._read_sentinel_local(self.path, 'console'), page)
+        self.assertTrue(self.requests[0].startswith(b'GET /sentinel/api/v1/console HTTP/1.1'))
+        with mock.patch.object(SERVICE, 'trusted_capture_peer', return_value=False):
+            with self.assertRaises(ValueError):
+                SERVICE._read_sentinel_local(self.path, 'console')
+
     def tearDown(self):
         self.stop.set()
         for listener in self.listeners:

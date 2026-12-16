@@ -10,9 +10,7 @@
   grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 16rem) minmax(11rem, 24rem) auto;
   align-items: stretch;
   gap: 10px;
-  padding-bottom: 20px;
   margin-bottom: 18px;
-  border-bottom: 1px solid var(--desktop-line);
 }
 .orbis-store-search {
   position: relative;
@@ -443,7 +441,6 @@
 @container (max-width: 38rem) {
   .orbis-store-toolbar {
     gap: 10px;
-    padding-bottom: 16px;
     margin-bottom: 14px;
   }
   .orbis-store-view-choice > button {
@@ -461,4 +458,22 @@
 }
 .orbis-store[data-reduced-motion="true"] .orbis-store-tile.app-tile {
   transition: none;
+}
+
+.orbis-store-placeholder-logo {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 22%;
+}
+.orbis-store-placeholder-title {
+  width: 62%;
+  height: 1em;
+  margin-block: 0.175em;
+}
+.orbis-store-tile-description .orbis-skeleton {
+  height: 0.8em;
+  margin-top: 0.45em;
+}
+.orbis-store-tile-description .orbis-skeleton + .orbis-skeleton {
+  width: 75%;
 }

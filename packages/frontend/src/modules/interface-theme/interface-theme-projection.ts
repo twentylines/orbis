@@ -28,6 +28,7 @@ export function projectInterfaceThemePreferences<T extends { preset: string; app
     };
     appearance.surfaceOpacity = number('panel-opacity', 0, 100);
     appearance.chromeOpacity = number('chrome-opacity', 0, 100);
+    appearance.dockOpacity = number('dock-opacity', 0, 100);
     appearance.glassBlur = number('panel-blur', 0, 40);
     appearance.chromeBlur = number('chrome-blur', 0, 64);
     appearance.glassTint = number('panel-tint', 0, 30);
@@ -78,6 +79,7 @@ export function interfaceThemeValuesFromLegacy(
     'material-mode': base.appearance.materialMode,
     'panel-opacity': base.appearance.surfaceOpacity,
     'chrome-opacity': base.appearance.chromeOpacity,
+    'dock-opacity': base.appearance.dockOpacity,
     'panel-blur': base.appearance.glassBlur,
     'chrome-blur': base.appearance.chromeBlur,
     'panel-tint': base.appearance.glassTint,

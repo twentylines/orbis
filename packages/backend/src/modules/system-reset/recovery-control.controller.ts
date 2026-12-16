@@ -1,8 +1,10 @@
-import { BadRequestException, Body, ConflictException, Controller, Header, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { DockerAppsService } from '../docker-apps/docker-apps.service';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { requireRecovery, sameOperator, unlockRecovery } from './recovery-session';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { acquireBackupMaintenance, backupMaintenanceActive, BackupDrainBusyError } from '@/common/backup-maintenance';
-import { readOperationStatus } from '@/common/restoration-status';
+import { notifyShutdown, readOperationStatus } from '@/common/restoration-status';
 import { AuthService } from '../auth/auth.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesService } from '../host-updates/host-updates.service';
@@ -13,7 +15,76 @@ export class RecoveryControlController {
   constructor(
     private readonly auth: AuthService,
     private readonly host: HostUpdatesService,
+    private readonly docker: DockerAppsService,
   ) {}
+
+  @Get('unlock')
+  @Header('Cache-Control', 'no-store')
+  async requirements(@Req() request: Request) {
+    await this.auth.operatorActionContext(request);
+    return { requiresTotp: Boolean(request.user?.totpEnabled) };
+  }
+
+  @Post('unlock')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async unlock(@Req() request: Request, @Body() body: unknown) {
+    const invalid = () => new BadRequestException('Enter your Orbis password.');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
+    const { password, totpCode } = body as Record<string, unknown>;
+    if (
+      Object.keys(body).some((key) => key !== 'password' && key !== 'totpCode') ||
+      typeof password !== 'string' ||
+      !password ||
+      password.length > 1024 ||
+      (totpCode !== undefined && (typeof totpCode !== 'string' || !/^\d{6}$/.test(totpCode)))
+    )
+      throw invalid();
+    const before = await this.auth.operatorActionContext(request);
+    await this.auth.verifySensitiveAction(before.userId, password, totpCode);
+    if (!sameOperator(before, await this.auth.operatorActionContext(request)) || request.aborted) throw invalid();
+    return unlockRecovery(before);
+  }
+
+  @Post('session')
+  @HttpCode(204)
+  async session(@Req() request: Request, @Body() body: { recoveryToken?: unknown }) {
+    requireRecovery(await this.auth.operatorActionContext(request), body?.recoveryToken);
+  }
+
+  @Post('lock')
+  @HttpCode(204)
+  async lock(@Req() request: Request, @Body() body: { recoveryToken?: unknown }) {
+    requireRecovery(await this.auth.operatorActionContext(request), body?.recoveryToken, true);
+  }
+
+  @Post('settings')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async settings(@Req() request: Request, @Body() body: { recoveryToken?: unknown; keepRunning?: unknown; docker?: unknown }) {
+    requireRecovery(await this.auth.operatorActionContext(request), body?.recoveryToken);
+    if (body.docker !== undefined) {
+      const invalid = () => new BadRequestException('Choose a Docker app.');
+      if (!body.docker || typeof body.docker !== 'object' || body.keepRunning !== undefined) throw invalid();
+      const { id, powerKey, stop } = body.docker as Record<string, unknown>;
+      if (typeof powerKey !== 'string' || !/^[a-f0-9]{64}$/.test(powerKey) || typeof stop !== 'boolean') throw invalid();
+      if (!stop) return this.host.recoverySettings(undefined, { powerKey });
+      if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw invalid();
+      return this.docker.withDockerApp(id, async () => {
+        const { app } = await this.docker.powerTarget(id, powerKey);
+        requireRecovery(await this.auth.operatorActionContext(request), body.recoveryToken);
+        return this.host.recoverySettings(undefined, { powerKey, name: app.name, ids: app.containers.map((container) => container.id) });
+      });
+    }
+    const keep = body.keepRunning;
+    if (
+      keep !== undefined &&
+      (!Array.isArray(keep) || keep.length > 128 || !keep.every((key) => typeof key === 'string' && key.length <= 256 && key.includes(':')))
+    )
+      throw new BadRequestException('Choose managed apps.');
+    return this.host.recoverySettings(keep);
+  }
 
   @Post('control')
   @Header('Cache-Control', 'no-store')
@@ -22,13 +93,16 @@ export class RecoveryControlController {
   async control(@Req() request: Request, @Body() body: unknown) {
     const invalid = () => new BadRequestException('Confirm one recovery action.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
-    const { action, password, totpCode, confirmation } = body as Record<string, unknown>;
+    const { action, password, totpCode, confirmation, recoveryToken } = body as Record<string, unknown>;
     if (
       (action !== 'restart' && action !== 'shutdown' && action !== 'suspend' && action !== 'stop-orbis' && action !== 'uninstall') ||
-      Object.keys(body).some((key) => !['action', 'password', 'totpCode', 'confirmation'].includes(key)) ||
-      typeof password !== 'string' ||
-      !password ||
-      password.length > 1024 ||
+      Object.keys(body).some(
+        (key) =>
+          !(recoveryToken === undefined ? ['action', 'password', 'totpCode', 'confirmation'] : ['action', 'confirmation', 'recoveryToken']).includes(
+            key,
+          ),
+      ) ||
+      (recoveryToken === undefined && (typeof password !== 'string' || !password || password.length > 1024)) ||
       (totpCode !== undefined && (typeof totpCode !== 'string' || !/^\d{6}$/.test(totpCode))) ||
       (action === 'uninstall'
         ? confirmation !== 'UNINSTALL ORBIS'
@@ -39,26 +113,33 @@ export class RecoveryControlController {
       throw invalid();
 
     const busy = () => new ConflictException('Wait for the current operation to finish.');
-    if (backupMaintenanceActive()) throw busy();
+    if (action !== 'suspend' && backupMaintenanceActive()) throw busy();
     const actor = await this.auth.operatorActionContext(request);
-    await this.auth.verifySensitiveAction(actor.userId, password, totpCode);
+    if (recoveryToken !== undefined) requireRecovery(actor, recoveryToken);
+    else await this.auth.verifySensitiveAction(actor.userId, password as string, totpCode);
+    // Wait out a brief maintenance lease within the existing drain deadline.
+    // Recheck the session below before handing one request to Host.
+    const drain = AbortSignal.timeout(32_000);
+    if (action === 'suspend') {
+      while (backupMaintenanceActive() && !request.aborted && !drain.aborted) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+      }
+      if (request.aborted || drain.aborted) throw busy();
+    }
     if (backupMaintenanceActive() || (await readOperationStatus()).state !== 'idle') throw busy();
     // The admission request is exempt from the mutation count, like reset.
-    const release = await acquireBackupMaintenance(AbortSignal.timeout(32_000)).catch((error) => {
+    const release = await acquireBackupMaintenance(drain).catch((error) => {
       if (error instanceof BackupDrainBusyError) throw busy();
       throw error;
     });
     try {
       const current = await this.auth.operatorActionContext(request);
-      if (
-        request.aborted ||
-        current.userId !== actor.userId ||
-        current.sessionBinding !== actor.sessionBinding ||
-        current.securityBinding !== actor.securityBinding ||
-        (await readOperationStatus()).state !== 'idle'
-      )
-        throw busy();
+      if (request.aborted || !sameOperator(current, actor) || (await readOperationStatus()).state !== 'idle') throw busy();
+      if (recoveryToken !== undefined) requireRecovery(current, recoveryToken);
       const receipt = await this.host.recoveryControl(action);
+      if (receipt.jobId && ((action === 'stop-orbis' && receipt.state === 'accepted') || (action === 'shutdown' && receipt.state === 'restarting'))) {
+        notifyShutdown(action);
+      }
       // Hold off new writes while Host stops this process. Always release on a rejected stop.
       setTimeout(release, 15_000).unref();
       return receipt;

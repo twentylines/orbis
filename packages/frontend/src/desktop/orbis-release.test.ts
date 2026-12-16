@@ -45,6 +45,21 @@ test('offers only a complete newer Orbis release with numeric prerelease orderin
   expect(newerOrbisRelease(undefined, undefined)).toBe(false);
 });
 
+test('shows GC between high-numbered betas and the final release in offers and history', () => {
+  for (const base of ['0.9.14', '9.9.14', '12.10.3']) {
+    const beta = release(`v${base}-beta.999`);
+    const gc = release(`v${base}-rc.1`);
+    const final = release(`v${base}`);
+    expect(formatOrbisVersion(gc.tag)).toBe(`${base} GC`);
+    expect(newerOrbisRelease(gc, beta.tag)).toBe(true);
+    expect(newerOrbisRelease(beta, gc.tag)).toBe(false);
+    expect(newerOrbisRelease(final, gc.tag)).toBe(true);
+    expect(newerOrbisRelease(gc, final.tag)).toBe(false);
+    const history = includedOrbisReleases(final, `v${base}-beta.998`, [beta, gc]);
+    expect(history.map((entry) => entry.tag)).toEqual([final.tag, gc.tag, beta.tag]);
+  }
+});
+
 test('groups only the skipped releases and target with the authoritative latest note first', () => {
   const latest = { ...release('v0.1.0-beta.90'), body: 'Latest checked note' };
   const grouped = includedOrbisReleases(latest, 'v0.1.0-beta.87', [

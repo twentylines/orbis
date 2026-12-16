@@ -133,3 +133,11 @@ test('one Orbis activity pill covers review, preflight, accepted progress and fa
   ]);
   expect(desktopActivityGroups([], names, null, null)).toEqual([]);
 });
+
+test('drive pill follows reported progress and separates simultaneous self-tests', () => {
+  const drive = { key: 'a', title: 'Self-test · sda', status: '10% complete', completed: 10 };
+  const group = (drives: (typeof drive)[]) => desktopActivityGroups([], new Map(), null, null, [], null, [], drives)[0];
+  expect(group([drive])).toMatchObject({ category: 'drives', detail: '10% complete', percentage: 10 });
+  expect(group([drive, { ...drive, key: 'b', completed: 42 }])).toMatchObject({ count: 2, percentage: undefined });
+  expect(group([])).toBeUndefined();
+});

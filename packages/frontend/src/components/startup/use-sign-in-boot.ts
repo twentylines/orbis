@@ -30,10 +30,17 @@ export function useSignInBoot() {
       exit.current?.cancel();
       exit.current = null;
       if (shown.current) await session.finish();
-    } else {
-      await exit.current?.finished;
-      const cover = document.querySelector('.orbis-login-surface');
-      await Promise.allSettled((cover?.getAnimations() ?? []).map((animation) => animation.finished));
+    } else if (exit.current) {
+      // Only the finite exit belongs to the handoff. Decorative or paused
+      // animations must never keep a verified user on the login screen.
+      let timer: number | undefined;
+      await Promise.race([
+        exit.current.finished,
+        new Promise<void>((done) => {
+          timer = window.setTimeout(done, 650);
+        }),
+      ]);
+      window.clearTimeout(timer);
       // Unmount releases the boot scene after navigation; readiness then reveals the new page.
     }
     if (!active.current) return;

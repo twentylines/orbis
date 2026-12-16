@@ -121,19 +121,19 @@ test('update downloads show measured sizes, unknown totals and cached files with
   expect(verified).toContain('value="100"');
   expect(verified).not.toContain('512 B');
   const disconnected = renderToStaticMarkup(<UpdateDownloadProgress value={value} lastReported />);
-  expect(disconnected).toContain('Last confirmed download');
+  expect(disconnected).toContain('Reconnecting');
   expect(disconnected).toContain('512 B of 1 KiB');
   expect(disconnected).toContain('value="50"');
   expect(render(value)).not.toContain('orbis-startup-mark');
   const unknown = render({ ...value, totalKnown: false, totalBytes: null });
-  expect(unknown).toContain('512 B downloaded (total pending)');
-  expect(render({ ...value, phase: 'complete', totalKnown: false, totalBytes: null })).toContain('512 B downloaded (total unavailable)');
+  expect(unknown).toContain('512 B downloaded');
+  expect(render({ ...value, phase: 'complete', totalKnown: false, totalBytes: null })).toContain('512 B downloaded');
   expect(unknown).not.toContain('value=');
-  const cached = render({ ...value, phase: 'complete', currentBytes: 0, totalBytes: 0, alreadyCached: true });
-  expect(cached).toContain('Update files are already downloaded.');
-  expect(cached).not.toContain('<progress');
-  expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).toContain('Unpacking update');
-  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('1 of 2 layers ready');
+  const cached = { ...value, phase: 'complete', currentBytes: 0, totalBytes: 0, alreadyCached: true };
+  expect(render(cached)).toBe('');
+  expect(renderToStaticMarkup(<UpdateDownloadProgress value={cached} verified />)).toBe('');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).toContain('Unpacking files');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('1 of 2 unpacked');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('value="50"');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersTotal: 0 })).not.toContain('value=');
   for (const changed of [{ currentBytes: -1 }, { totalBytes: 10 }, { totalKnown: false }, { layersComplete: 3 }, { updatedAt: Number.NaN }]) {

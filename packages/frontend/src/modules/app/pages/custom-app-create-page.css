@@ -5,11 +5,6 @@
   color: var(--desktop-ink);
 }
 
-/* The Create route supplies its own heading so Close sits with the task title. */
-.desktop-route-title:has(+ .desktop-route-content .custom-app-create-page) {
-  display: none;
-}
-
 .custom-app-create-header {
   display: grid;
   gap: 4px;

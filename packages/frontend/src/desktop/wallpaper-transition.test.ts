@@ -261,3 +261,55 @@ describe('wallpaper transition continuity', () => {
     expect(page.animations).toHaveLength(0);
   });
 });
+
+test('a small preset appears before the full wallpaper and cannot replace it afterwards', async () => {
+  const page = fixture();
+  page.model.loaded(0);
+  page.model.request('B', {}, false, 'preview B');
+  page.model.loaded(1);
+  expect(page.revealed).toEqual([0, 1]);
+  await page.finish();
+  expect(page.model.snapshot()).toMatchObject([{ source: 'preview B', displayed: true }, { source: 'B' }]);
+  page.model.loaded(2);
+  await page.finish();
+  expect(page.model.snapshot()).toMatchObject([{ source: 'B', displayed: true }]);
+  page.model.request('C', {}, false, 'preview C');
+  page.model.loaded(4);
+  page.model.loaded(3);
+  await page.finish();
+  expect(page.revealed).toEqual([0, 1, 2, 4]);
+  expect(page.model.snapshot()).toMatchObject([{ source: 'C', displayed: true }]);
+});
+
+test('rapid preset choices discard stale previews, including with reduced motion', () => {
+  const page = fixture();
+  page.model.loaded(0);
+  page.model.request('B', {}, true, 'preview B');
+  page.model.request('C', {}, true, 'preview C');
+  page.model.loaded(3);
+  page.model.loaded(1);
+  page.model.loaded(2);
+  expect(page.revealed).toEqual([0, 3]);
+  page.model.loaded(4);
+  expect(page.model.snapshot()).toMatchObject([{ source: 'C', displayed: true }]);
+  expect(page.animations).toHaveLength(0);
+});
+
+test('a fourth rapid choice gets its preview as soon as the previous blend releases its layers', async () => {
+  const page = fixture();
+  page.model.loaded(0);
+  page.model.request('B', {}, false, 'preview B');
+  page.model.loaded(1);
+  const b = page.images.get(1);
+  if (b) b.computed = 0.4;
+  page.model.request('C', {}, false, 'preview C');
+  page.model.loaded(3);
+  page.model.request('D', {}, false, 'preview D');
+  expect(page.model.snapshot()).toHaveLength(4);
+  await page.finish();
+  page.model.loaded(5);
+  expect(page.revealed.at(-1)).toBe(5);
+  page.model.loaded(6);
+  await page.finish();
+  expect(page.model.snapshot()).toMatchObject([{ source: 'D', displayed: true }]);
+});

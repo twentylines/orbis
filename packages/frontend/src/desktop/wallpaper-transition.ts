@@ -8,6 +8,7 @@ export class WallpaperTransition {
   private images = new Map<number, HTMLImageElement>();
   private sequence = 0;
   private latest = 0;
+  private preview: WallpaperFrame | null = null;
   private live = false;
   private reduced = false;
   private motion: { id: number; animation: Animation } | null = null;
@@ -44,7 +45,7 @@ export class WallpaperTransition {
     this.freeze();
   }
 
-  request(source: string, style: CSSProperties, reduced: boolean) {
+  request(source: string, style: CSSProperties, reduced: boolean, preview?: string) {
     if (!this.live) return;
     this.reduced = reduced;
     const current = this.frames.find((frame) => frame.id === this.latest);
@@ -56,6 +57,7 @@ export class WallpaperTransition {
       if (reduced && this.motion) this.finish(current.ready ? current.id : this.motion.id);
       return;
     }
+    this.preview = null;
     const visible = this.frames.filter((frame) => frame.displayed || frame.opacity > 0 || frame.id === this.motion?.id);
     if (!this.motion && visible.length === 1 && visible[0]?.displayed && visible[0].source === source) {
       this.latest = visible[0].id;
@@ -64,7 +66,13 @@ export class WallpaperTransition {
       return;
     }
     // Retain the visible composition; replace only an undecoded or queued choice.
-    this.frames = this.frames.filter((frame) => frame.displayed || frame.opacity > 0 || frame.id === this.motion?.id);
+    this.frames = visible;
+    // Keep the same four-layer budget during rapid selections. The small
+    // preset can appear while the responsive image is still downloading.
+    if (preview) {
+      this.preview = { id: ++this.sequence, source: preview, style, opacity: 0, displayed: false, ready: false };
+      if (visible.length < 3) this.frames.push(this.preview);
+    }
     this.latest = ++this.sequence;
     this.frames.push({ id: this.latest, source, style, opacity: 0, displayed: false, ready: false });
     this.render(this.snapshot());
@@ -79,7 +87,10 @@ export class WallpaperTransition {
     const frame = this.frames.find((frame) => frame.id === id);
     if (!this.live || !frame || frame.ready) return;
     frame.ready = true;
-    if (id === this.latest) this.start(id);
+    if (id === this.latest) {
+      this.preview = null;
+      this.start(id);
+    } else if (id === this.preview?.id) this.start(id);
   }
 
   error(id: number) {
@@ -121,7 +132,7 @@ export class WallpaperTransition {
     image.style.opacity = String(frame.opacity);
     this.render(this.snapshot());
     const animation = image.animate([{ opacity: frame.opacity }, { opacity: 1 }], {
-      duration: wallpaperFadeDuration,
+      duration: id === this.preview?.id ? 260 : wallpaperFadeDuration,
       easing: 'cubic-bezier(.22, .61, .36, 1)',
       fill: 'forwards',
     });
@@ -145,7 +156,11 @@ export class WallpaperTransition {
     this.motion = null;
     motion?.animation.cancel();
     const pending = id !== this.latest ? this.frames.find((item) => item.id === this.latest) : undefined;
-    this.frames = [{ ...frame, opacity: 1, displayed: true }, ...(pending ? [pending] : [])];
+    // A newer preview may still be decoding, or waiting for a free layer.
+    if (id === this.preview?.id || !pending) this.preview = null;
+    this.frames = [{ ...frame, opacity: 1, displayed: true }];
+    if (this.preview) this.frames.push(this.preview);
+    if (pending) this.frames.push(pending);
     this.render(this.snapshot());
     this.displayed(image);
     if (pending?.ready) this.start(pending.id);

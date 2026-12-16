@@ -162,7 +162,7 @@ export function DeviceHistoryWorkspace({
         <div data-device-page="forward">
           <button type="button" className="btn btn-secondary monitor-device-back" ref={back} onClick={() => setPage('return')}>
             <IconArrowLeft size={18} aria-hidden="true" />
-            Back to devices
+            <span className="orbis-control-label">Back to devices</span>
           </button>
           <HostDeviceHistoryView device={device} range={range} onDevice={setDevice} onRange={setRange} heading={heading} host={host} />
         </div>

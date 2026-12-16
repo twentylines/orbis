@@ -278,18 +278,20 @@ export function WallpaperSettings() {
             <div className="appearance-actions">
               <button type="button" disabled={busy} aria-describedby="wallpaper-upload-status" onClick={() => input.current?.click()}>
                 <IconUpload size={18} aria-hidden="true" />
-                {operation === 'checking'
-                  ? 'Checking image…'
-                  : operation === 'uploading'
-                    ? `Uploading${progress === null ? '…' : ` ${progress}%`}`
-                    : uploaded
-                      ? 'Replace image'
-                      : 'Upload image'}
+                <span className="orbis-control-label">
+                  {operation === 'checking'
+                    ? 'Checking image…'
+                    : operation === 'uploading'
+                      ? `Uploading${progress === null ? '…' : ` ${progress}%`}`
+                      : uploaded
+                        ? 'Replace image'
+                        : 'Upload image'}
+                </span>
               </button>
               {uploaded || value.wallpaperImage ? (
                 <button type="button" disabled={busy} onClick={() => void remove()}>
                   <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                  Remove uploaded image
+                  <span className="orbis-control-label">Remove uploaded image</span>
                 </button>
               ) : null}
               <input

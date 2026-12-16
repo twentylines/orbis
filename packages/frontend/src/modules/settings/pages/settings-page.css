@@ -134,9 +134,6 @@
   }
 }
 @media (max-width: 760px) {
-  .desktop-route-page[data-route-section="settings"] .settings-status-reserve {
-    display: none;
-  }
   .desktop-route-page[data-route-section="settings"] .desktop-page-toolbar {
     flex: 1 1 100%;
     flex-wrap: wrap;

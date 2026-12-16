@@ -1,3 +1,4 @@
+import { requireRecovery } from './recovery-session';
 import { credentialWriters } from '../sentinel-recovery/writer-gate';
 import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import { createHash, randomUUID } from 'node:crypto';
@@ -94,17 +95,21 @@ export class ResetService {
     const value = body as Record<string, unknown>;
     const accounts = resetChoice(value.accounts);
     const passwordMethod = value.method === 'password';
-    const allowed = ['accounts', 'confirmation', 'method', 'totpCode', ...(passwordMethod ? ['password'] : ['challengeId', 'response'])];
+    const sentinel = value.method === 'sentinel' && !recovery;
+    const allowed = sentinel
+      ? ['accounts', 'confirmation', 'method', 'recoveryToken']
+      : ['accounts', 'confirmation', 'method', 'totpCode', ...(passwordMethod ? ['password'] : ['challengeId', 'response'])];
     if (
       typeof value.confirmation !== 'string' ||
-      !/^reset orbis$/i.test(value.confirmation.trim()) ||
-      !['password', 'passkey'].includes(String(value.method)) ||
+      value.confirmation.trim().toUpperCase() !== (accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS') ||
+      (!sentinel && !passwordMethod && value.method !== 'passkey') ||
       Object.keys(value).some((key) => !allowed.includes(key))
     )
       throw invalid();
     if (value.totpCode !== undefined && (typeof value.totpCode !== 'string' || !/^\d{6}$/.test(value.totpCode))) throw invalid();
     const before = await this.auth.operatorActionContext(request);
-    if (passwordMethod) {
+    if (sentinel) requireRecovery(before, value.recoveryToken);
+    else if (passwordMethod) {
       if (typeof value.password !== 'string' || !value.password || value.password.length > 1024) throw invalid();
       await this.auth.verifySensitiveAction(before.userId, value.password, value.totpCode as string | undefined);
     } else

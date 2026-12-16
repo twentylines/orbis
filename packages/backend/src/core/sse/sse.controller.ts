@@ -58,7 +58,7 @@ export class SSEController {
     const stream = merge(
       observable,
       this.preferences.changesFor(request.user.id).pipe(map((event) => ({ ...event, type: 'desktop-preferences' }))),
-      client === '1' ? observeClientStatusChanges().pipe(map(() => ({ data: { changed: true }, type: 'client-status' }))) : EMPTY,
+      client === '1' ? observeClientStatusChanges().pipe(map((type) => ({ data: { changed: true }, type: type || 'client-status' }))) : EMPTY,
       client === '1' ? this.tasks.changesForClient().pipe(map(() => ({ data: { changed: true }, type: 'tasks-changed' }))) : EMPTY,
     );
     return this.liveSession(

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PropsWithChildren, type ReactNode } from 'react';
 import { revealPageFocus, useDesktopWindows } from './window-viewport';
+import { useCustomAppMotion } from './custom-app-motion';
 import { prefersReducedMotion } from './motion-setting';
+import { pageScrollSelector } from './dock-scroll-state';
 import { sectionMotionEasing, sectionMotionTiming, visibleSectionBounds } from './section-motion-geometry';
 import { useDesktopDisplay } from './preferences';
 import './route-surface.css';
@@ -9,8 +11,43 @@ import { RouteHeaderStatusContext } from './route-header-status';
 
 const sizes = new Map<string, number>();
 
+// A split pane can fill after its viewport has settled. Observe both sides
+// of that measurement, independently of the dock's auto-hide preference.
+function watchPaneOverflow(view: HTMLElement) {
+  let panes: Element[] = [];
+  const measure = () => {
+    const fits = panes.map((pane) => pane.scrollHeight <= pane.clientHeight);
+    for (const [index, pane] of panes.entries()) pane.toggleAttribute('data-pane-fits', fits[index]);
+  };
+  const resize = new ResizeObserver(measure);
+  const observe = () => {
+    resize.disconnect();
+    panes = Array.from(view.querySelectorAll(pageScrollSelector));
+    for (const pane of panes) {
+      resize.observe(pane);
+      for (const child of pane.children) resize.observe(child);
+    }
+  };
+  const changes = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.target instanceof Element && record.target.matches(pageScrollSelector)) return observe();
+      for (const node of [...record.addedNodes, ...record.removedNodes]) {
+        if (node instanceof Element && (node.matches(pageScrollSelector) || node.querySelector(pageScrollSelector))) return observe();
+      }
+    }
+  });
+  changes.observe(view, { childList: true, subtree: true });
+  observe();
+  return () => {
+    changes.disconnect();
+    resize.disconnect();
+    for (const pane of panes) pane.removeAttribute('data-pane-fits');
+  };
+}
+
 export function RouteSurface({ label, icon, section, children }: PropsWithChildren<{ label: string; icon: ReactNode; section: string }>) {
   const surface = useRef<HTMLElement>(null);
+  const changingForm = useCustomAppMotion(section, surface);
   const heading = useRef<HTMLElement>(null);
   const contentPane = useRef<HTMLDivElement>(null);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -23,7 +60,6 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   const desktop = useDesktopWindows();
   const routeSection = section.split('/')[1];
   const mainSection = /^\/(?:apps|app-store|settings|tasks|monitor|updates)(?:\/|$)/.test(section);
-  const fixedViewport = desktop && mainSection;
   const sizeKey = `${section}:${window.innerWidth}:${preferences.appearance.textScale}`;
   const reserve = useMemo(() => sizes.get(sizeKey) ?? Math.max(280, window.innerHeight - 210), [sizeKey]);
   useLayoutEffect(() => {
@@ -60,20 +96,22 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   useLayoutEffect(() => {
     const view = surface.current;
     const title = heading.current;
-    if (!fixedViewport || !view || !title) return;
+    if (!mainSection || !view || !title) return;
     const measure = (height = title.offsetHeight) => view.style.setProperty('--desktop-route-header-height', `${height}px`);
     measure();
     const observer = new ResizeObserver(([entry]) => measure(entry?.borderBoxSize?.[0]?.blockSize));
     observer.observe(title, { box: 'border-box' });
+    const stopWatching = watchPaneOverflow(view);
     return () => {
+      stopWatching();
       observer.disconnect();
       view.style.removeProperty('--desktop-route-header-height');
     };
-  }, [fixedViewport]);
+  }, [mainSection]);
   useLayoutEffect(() => {
     const view = surface.current;
     // These pages size their scrolling panes from the viewport, not their contents.
-    if (!view || fixedViewport) return;
+    if (!view || mainSection) return;
     const animateTo = (from: number, height: number, duration = sectionMotionTiming.surface as number) => {
       reveal.current?.animation.cancel();
       view.dataset.cardRevealing = 'true';
@@ -111,7 +149,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         deferred.current = false;
         return;
       }
-      if (mainSection || view.dataset.sectionPhase === 'card') return;
+      if (view.dataset.sectionPhase === 'card') return;
       const underway = reveal.current;
       if (underway && ['running', 'paused'].includes(underway.animation.playState)) {
         if (Math.abs(underway.target - height) > 1) {
@@ -160,7 +198,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
       reveal.current = null;
       delete view.dataset.cardRevealing;
     };
-  }, [fixedViewport, mainSection, sizeKey]);
+  }, [mainSection, sizeKey]);
   useLayoutEffect(
     () => () => {
       if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
@@ -176,12 +214,12 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
           className="desktop-view desktop-view-app desktop-route-window desktop-route-page"
           data-window-navigation="page"
           data-route-section={routeSection}
-          data-header-internal-scroll={fixedViewport || undefined}
+          data-header-internal-scroll={mainSection || undefined}
           style={{ '--orbis-route-reserve': `${reserve}px` } as CSSProperties}
           aria-label={label}
         >
           <div className="desktop-route-surface" aria-hidden="true" />
-          <div className="desktop-route-foreground">
+          <div className="desktop-route-foreground" inert={changingForm}>
             <header ref={heading} className="desktop-page-heading">
               <div className="desktop-page-label">
                 <div className="desktop-page-title">

@@ -102,7 +102,6 @@ export function TailscaleAccessControl() {
           className="desktop-icon-button desktop-tailscale-trigger"
           data-tailscale-indicator={indicator}
           aria-label={`Tailscale access. ${method}. ${statusText}.`}
-          title={`${method} · ${statusText}`}
         >
           <TailscaleGlyph connected={indicator === 'connected'} />
           {StatusIcon && (
@@ -122,14 +121,14 @@ export function TailscaleAccessControl() {
           <DropdownMenuItem key={itemMode} asChild>
             <a href={url} target="_blank" rel="noopener noreferrer">
               <IconBrowser size={17} aria-hidden="true" />
-              Open via {accessModeLabel[itemMode]}
+              <span className="orbis-control-label">Open via {accessModeLabel[itemMode]}</span>
             </a>
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem asChild>
           <Link to={tailscaleSettingsPath}>
             <IconSettings size={17} aria-hidden="true" />
-            Tailscale settings
+            <span className="orbis-control-label">Tailscale settings</span>
           </Link>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -217,7 +216,7 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
             <Button key={itemMode} asChild>
               <a href={url} target="_blank" rel="noopener noreferrer">
                 <IconBrowser size={17} aria-hidden="true" />
-                Open via {accessModeLabel[itemMode]}
+                <span className="orbis-control-label">Open via {accessModeLabel[itemMode]}</span>
               </a>
             </Button>
           ))}

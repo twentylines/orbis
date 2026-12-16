@@ -12,7 +12,7 @@ export function UpdateCheckButton({ checking, disabled, onCheck }: { checking: b
       }}
     >
       <IconRefresh size={18} aria-hidden="true" />
-      Check for updates
+      <span className="orbis-control-label">Check for updates</span>
     </button>
   );
 }

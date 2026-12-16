@@ -36,40 +36,41 @@
   font-weight: 500;
 }
 .system-dial {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: min(100%, 7.5rem);
-  padding-top: 0.1rem;
+  gap: 3%;
+  width: min(100%, 7rem);
   aspect-ratio: 1;
   border-radius: 50%;
   color: var(--desktop-ink);
-  background: conic-gradient(from -90deg, var(--desktop-accent) var(--dial-progress), var(--desktop-line) 0);
+  background: var(--desktop-surface);
+  --dial-ink: var(--desktop-accent);
 }
 .system-dial::before {
   content: "";
   position: absolute;
-  inset: 6px;
+  inset: 0;
   border-radius: inherit;
-  background: var(--desktop-surface);
+  background: conic-gradient(from -90deg, var(--dial-ink) var(--dial-progress), var(--desktop-line) 0);
+  mask-image: radial-gradient(circle closest-side, transparent calc(88% - 0.5px), black calc(88% + 0.5px));
 }
 .system-gauge[data-high="true"] .system-dial {
   color: var(--desktop-negative);
-  background: conic-gradient(from -90deg, var(--desktop-negative) var(--dial-progress), var(--desktop-line) 0);
+  --dial-ink: var(--desktop-negative);
 }
-.system-dial > * {
-  position: relative;
-}
+/* Size the reading against its own ring, including when GPUs share the row. */
 .system-dial svg {
+  width: 19cqi;
+  height: 19cqi;
   color: var(--desktop-status-muted);
 }
 .system-dial strong {
-  font-size: clamp(0.875rem, 1.5vw, 1.3125rem);
+  font-size: clamp(0.875rem, 19cqi, 1.25rem);
   line-height: 1;
-  translate: -0.05em 0;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.035em;
 }
@@ -113,15 +114,12 @@
   .system-gauges {
     gap: 8px;
   }
-  .system-dial::before {
-    inset: 5px;
-  }
 }
 
 .system-gauges:has(> :nth-child(4)):not(:has(> :nth-child(5))) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-@container (min-width: 24em) {
+@container (min-width: 20rem) {
   .system-gauges:has(> :nth-child(4)):not(:has(> :nth-child(5))) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }

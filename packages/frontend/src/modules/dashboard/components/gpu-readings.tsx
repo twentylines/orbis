@@ -22,7 +22,7 @@ export function GpuReadings({
     <section className={compact ? 'workspace-gpus' : 'monitor-gpus'} aria-label="GPU utilisation">
       {compact ? (
         <Link className="workspace-gpu-heading" to="/monitor?section=performance&metric=gpu">
-          <IconDeviceDesktopAnalytics size={17} aria-hidden="true" /> GPU
+          <IconDeviceDesktopAnalytics size={17} aria-hidden="true" /> <span className="orbis-control-label">GPU</span>
         </Link>
       ) : (
         <header className="monitor-resource-heading">

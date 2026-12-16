@@ -6,6 +6,7 @@ import process from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appJobResponseSchema } from '@runtipi/common/schemas/app-job';
+import { isPublishedOrbisReleaseTag, orbisVersionOrder } from '@runtipi/common/schemas/orbis-release-channel';
 import { type } from 'arktype';
 import jwt from 'jsonwebtoken';
 import { DATA_DIR } from './common/constants';
@@ -20,12 +21,13 @@ class AppJobError extends Error {}
 const operatorResetTimeoutMs = 195_000;
 
 const usage = `Usage:
-  orbis-cli reset-password
-  orbis-cli apps
-  orbis-cli app update all
-  orbis-cli app <start|stop|restart> <app-id>:<store-id>
-  orbis-cli app backup <app-id>:<store-id>
-  orbis-cli app update <app-id>:<store-id> [--no-backup]
+  orbis apps
+  orbis app <start|stop|restart> <app-id>:<store-id>
+  orbis app backup <app-id>:<store-id>
+  orbis app update <app-id>:<store-id> [--no-backup]
+  orbis app update all
+  orbis update --check
+  orbis reset-password
 
 Updates create an app backup by default. --no-backup skips the optional archive; migrations still create a recovery checkpoint.`;
 
@@ -173,7 +175,7 @@ function appRequest({
         path: route,
         method,
         agent: false,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(method === 'GET' ? 10_000 : 60_000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(method === 'GET' && route !== '/api/system/orbis-release' ? 10_000 : 60_000)]),
         headers: {
           Authorization: `Bearer ${cliToken(secret)}`,
           Accept: 'application/json',
@@ -192,7 +194,7 @@ function appRequest({
           let payload = '';
           for await (const chunk of response) {
             payload += chunk;
-            if (payload.length > (route === '/api/apps/installed' ? 8 * 1024 * 1024 : 4096))
+            if (payload.length > (route === '/api/apps/installed' || route === '/api/system/orbis-release' ? 8 * 1024 * 1024 : 4096))
               throw new Error('App job response exceeds the size limit.');
           }
           resolve({ status, payload: payload ? JSON.parse(payload) : undefined });
@@ -336,7 +338,30 @@ export async function manageApps(dataDir: string, action: string, app?: string, 
   );
 }
 
+export async function availableRelease(dataDir: string, installed = process.env.ORBIS_VERSION, port = 3000) {
+  const secret = readCliSecret(dataDir);
+  if (!secret) throw new AppJobError('Start Orbis before checking for updates.');
+  const { status, payload } = await appRequest({
+    port,
+    secret,
+    method: 'GET',
+    route: '/api/system/orbis-release',
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (status !== 200 || !isPublishedOrbisReleaseTag(installed)) throw new AppJobError('Could not check for Orbis updates.');
+  if (payload === null) return null;
+  const release = payload as { tag?: unknown; imageManifestUrl?: unknown } | undefined;
+  if (!isPublishedOrbisReleaseTag(release?.tag)) throw new AppJobError('The Orbis release could not be verified.');
+  if (orbisVersionOrder(release.tag, installed) !== 1) return null;
+  if (!release.imageManifestUrl) throw new AppJobError('The new release is still being published. Try again later.');
+  return { tag: release.tag };
+}
+
 async function main(args: string[]) {
+  if (args.length === 1 && args[0] === 'release') {
+    process.stdout.write(`${JSON.stringify(await availableRelease(DATA_DIR))}\n`);
+    return;
+  }
   if (args.length === 1 && args[0] === 'reset-password') {
     await resetOperatorPassword(DATA_DIR, await promptForPassword());
     process.stdout.write('The Orbis operator password was reset. Sign in with the new password and set up your sign-in methods again in Security.\n');

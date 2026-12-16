@@ -50,7 +50,19 @@ const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
   about: IconInfoCircle,
 };
 
-export function SettingsPanel({ active, children, id, label }: { active: boolean; children: ReactNode; id: string; label: string }) {
+export function SettingsPanel({
+  active,
+  children,
+  id,
+  label,
+  entering = false,
+}: {
+  entering?: boolean;
+  active: boolean;
+  children: ReactNode;
+  id: string;
+  label: string;
+}) {
   const parentVisible = useContext(WindowVisibilityContext);
   const reduced = useReducedMotion();
   return (
@@ -61,7 +73,7 @@ export function SettingsPanel({ active, children, id, label }: { active: boolean
           hidden={!active}
           aria-label={label}
           className="settings-category-panel"
-          initial={reduced ? false : { opacity: 0, x: 12 }}
+          initial={!entering || reduced ? false : { opacity: 0, x: 12 }}
           animate={{ opacity: active ? 1 : 0, x: active || reduced ? 0 : 12 }}
           transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 0.68, 0.2, 1] }}
         >
@@ -273,7 +285,13 @@ export function SettingsWorkspace({
           {settingsSections
             .filter((entry) => visited.has(entry.id) || entry.id === active)
             .map((entry) => (
-              <SettingsPanel key={entry.id} id={`settings-panel-${entry.id}`} label={entry.label} active={active === entry.id}>
+              <SettingsPanel
+                entering={!visited.has(entry.id)}
+                key={entry.id}
+                id={`settings-panel-${entry.id}`}
+                label={entry.label}
+                active={active === entry.id}
+              >
                 {panels[entry.id]}
               </SettingsPanel>
             ))}

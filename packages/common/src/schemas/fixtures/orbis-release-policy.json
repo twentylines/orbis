@@ -66,6 +66,11 @@
   "order": [
     { "first": "v0.9.13", "second": "v0.9.14-beta.1", "result": -1 },
     { "first": "v0.9.14-beta.10", "second": "v0.9.14-rc.1", "result": -1 },
+    { "first": "v0.9.14-beta.999", "second": "v0.9.14-rc.1", "result": -1 },
+    { "first": "v9.9.14-beta.999", "second": "v9.9.14", "result": -1 },
+    { "first": "v9.9.14-rc.1", "second": "v9.9.14", "result": -1 },
+    { "first": "v9.9.14", "second": "v9.9.15-beta.1", "result": -1 },
+    { "first": "v1.10.0-beta.1", "second": "v1.9.999", "result": 1 },
     { "first": "v0.9.14-rc.1", "second": "v0.9.14", "result": -1 },
     { "first": "v0.9.14", "second": "v0.9.14-beta.1", "result": 1 },
     { "first": "v1.0.1-beta.9", "second": "v1.0.1-beta.10", "result": -1 },

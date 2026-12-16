@@ -315,10 +315,20 @@ export async function acquireBackupMaintenance(signal: AbortSignal): Promise<() 
   }
 }
 
+// The console needs read-only Host status before it can display its unlock form.
+// They never admit the protected operation or write dashboard preferences.
+export function recoverySessionRoute(method: string, path: string) {
+  return (
+    (method === 'GET' && /^\/api\/(?:host-updates\/status|system-reset\/unlock)\/?$/.test(path)) ||
+    (method === 'POST' && /^\/api\/system-reset\/(?:unlock|session|lock)\/?$/.test(path))
+  );
+}
+
 export function backupMaintenanceMiddleware(request: Request, response: Response, next: NextFunction) {
   const pathname = request.originalUrl.split('?')[0] ?? '';
   if (pathname.startsWith('/api/system-backups')) response.setHeader('Cache-Control', 'no-store');
   if (!pathname.startsWith('/api/') || /^\/api\/health\/?$/.test(pathname)) return next();
+  if (recoverySessionRoute(request.method, pathname)) return next();
   if (captureRecoveryRequired || captureInitializing) {
     if (request.method === 'POST' && /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
       return next();

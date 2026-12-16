@@ -132,3 +132,18 @@ export const validateAppConfig = (values: Record<string, unknown>, fields: FormF
 
   return errors;
 };
+
+// Some catalogues supply resource sizes only as examples. Leave credentials,
+// addresses and free-form instructions for the user to fill in.
+export function installFieldDefault(field: FormField): FormField {
+  if (field.default !== undefined || !field.placeholder || field.options) return field;
+  const value = field.placeholder.trim();
+  const name = (field.label + ' ' + field.env_variable).replaceAll('_', ' ');
+  if (/\b(pin|password|code|secret|token|key|otp|login|user|username)\b/i.test(name)) return field;
+  const resource = /\b(cpu|cores?|ram|memory|disk|storage|size)\b/i.test(name);
+  if (field.type !== 'number' && !(field.type === 'text' && resource)) return field;
+  if (!/^\d+(?:\.\d+)?$/.test(value) || validateField(field, value)) return field;
+  if (field.type === 'number' && (Number(value) < (field.min ?? Number.NEGATIVE_INFINITY) || Number(value) > (field.max ?? Number.POSITIVE_INFINITY)))
+    return field;
+  return { ...field, default: value, placeholder: undefined };
+}

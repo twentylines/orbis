@@ -414,11 +414,11 @@
   font-weight: 600;
   color: var(--desktop-muted);
 }
-.drive-health-notice {
-  margin: 16px 0 0;
-  padding: 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--desktop-accent) 10%, transparent);
+.drive-test-progress {
+  display: grid;
+  gap: 0.45rem;
+  margin-block: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 .drive-health-command-error {
   display: flex;

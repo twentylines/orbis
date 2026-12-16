@@ -1,3 +1,4 @@
+import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { IconAlertTriangle, IconCircleCheck, IconPlayerStop, IconRefresh } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -68,7 +69,7 @@ export function HomeAttentionContent({
         </Link>
       ) : null}
       {loading ? (
-        <output className="home-attention-note">Loading application status…</output>
+        <LoadingRows label="Loading application status" rows={1} />
       ) : unavailable ? (
         <output className="home-attention-note">Application status is unavailable.</output>
       ) : null}

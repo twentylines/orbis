@@ -129,7 +129,7 @@ function PalettePreview({ document, values }: { document: ThemeFrameworkDocument
           .join(', ')}
       >
         {Object.entries(colours).map(([role, colour]) => (
-          <span key={role} style={{ backgroundColor: colour }} title={`${role} ${colour}`} />
+          <span key={role} style={{ backgroundColor: colour }} />
         ))}
       </div>
     </div>

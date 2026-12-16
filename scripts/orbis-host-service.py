@@ -783,9 +783,11 @@ class HostService:
                     self.busy = False
         threading.Thread(target=run, daemon=True).start()
 
-    def core_operation_maintenance(self, *, status_read=False):
+    def core_operation_maintenance(self, *, status_read=False, retry_cleanup=None):
         try:
             job = read_private(self.job_file)
+            if retry_cleanup is not None and job != retry_cleanup:
+                return {"state": "checking"}
             if job is None:
                 return {"state": "idle"}
             if job.get("schema") != "orbis.host-service-job.v1":
@@ -804,7 +806,7 @@ class HostService:
             if status_read and self.pending_pre_effect_maintenance(job):
                 self.start_status_observation(job)
                 return {"state": "recovery"}
-            if job.get("maintenanceSettled") is True:
+            if retry_cleanup is None and job.get("maintenanceSettled") is True:
                 if not job.get("overlayId") or job.get("overlayCleanupRequired") is True:
                     return {"state": "idle"}
                 try:
@@ -834,7 +836,8 @@ class HostService:
                     fresh["maintenanceSettled"] = False
                     write_private(self.job_file, fresh)
                     try:
-                        self.core_overlays().finish(fresh)
+                        if retry_cleanup is None or not self.core_overlays().settled(fresh):
+                            self.core_overlays().finish(fresh)
                         if not self.core_overlays().settled(fresh):
                             raise ValueError("maintenance routing still needs review")
                     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -849,21 +852,77 @@ class HostService:
         except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
             return {"state": "checking"}
 
+    def supervise_console(self, stop):
+        # Reconcile after activation and after a controller handoff. A previous
+        # listener continues to serve the last verified page during downtime.
+        active, checked = None, 0
+        while not stop.is_set():
+            try:
+                version = Path('/var/lib/orbis-sentinel/installed.json').stat().st_mtime_ns
+                job = self.read_core_operation_record(self.job_file, optional=True) or {}
+                key = (version, job.get('id'), job.get('state'))
+                if (key != active or time.monotonic() - checked > 300) and job.get('state') not in (
+                        'running', 'recovering', 'interrupted'):
+                    # Older versions have no console endpoint. Avoid polling
+                    # their socket or starting the service on every check.
+                    if not Path('/opt/orbis-sentinel/current/web/console-app.html').is_file():
+                        stop.wait(20)
+                        continue
+                    page = _read_sentinel_local(Path('/run/orbis-sentinel/api.sock'), 'console')
+                    if type(page) is dict and page.get('version') == 1 and type(page.get('html')) is str:
+                        with self.lock, HOST.host_lock(self.root):
+                            self.require_idle_core()
+                            self.require_healthy_core()
+                            self.core_overlays().ensure_console(self.recovery_controller_id(), page['html'])
+                        active, checked = key, time.monotonic()
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, http.client.HTTPException,
+                    subprocess.SubprocessError):
+                # Older Sentinel releases have no document. Their dashboard
+                # fallback stays available until the first coordinated upgrade.
+                pass
+            stop.wait(5 if active is None else 20)
+
     def supervise_completed_recovery(self, stop):
+        cleanup_id, attempts = None, 0
         settled = None
         upgrade = None
         while not stop.is_set():
             try:
                 job = self.read_core_operation_record(self.job_file, optional=True)
-                if (job and job.get('schema') == 'orbis.host-service-job.v1' and job.get('state') == 'complete'
-                        and job.get('maintenanceSettled') is True and not job.get('overlayCleanupRequired')
-                        and isinstance(job.get('worker'), dict)
-                        and re.fullmatch(r'[a-f0-9]{64}', str(job.get('componentReceiptSha256', '')))
-                        and job['componentReceiptSha256'] != settled):
-                    if upgrade is None:
-                        upgrade = load_script('orbis-host-service-upgrade.py', 'orbis_completed_recovery')
-                    if upgrade.prepare_completed_local_recovery(self, job):
-                        settled = job['componentReceiptSha256']
+                coordinated = (job and job.get('schema') == 'orbis.host-service-job.v1'
+                               and isinstance(job.get('worker'), dict))
+                if coordinated and job.get('id') and job.get('state') == 'running':
+                    # A maintenance responder may be the only remaining client.
+                    # Observe worker exit even if nobody requests dashboard Status.
+                    self.start_status_observation(job)
+                aborted = (coordinated and job.get('state') == 'failed' and job.get('preEffectAborted') is True
+                           and job.get('id') and job.get('overlayId') == job['id'])
+                if aborted or (coordinated and job.get('state') in {'complete', 'rolled-back'}
+                               and re.fullmatch(r'[a-f0-9]{64}', str(job.get('componentReceiptSha256', '')))
+                               and job.get('componentReceiptSha256') != settled):
+                    if job.get('overlayCleanupRequired'):
+                        # The installer may still hold the Host lock or the proxy may
+                        # still be converging. Retry on this worker's 20s cadence,
+                        # never on dashboard reads. Revalidate the full job each time.
+                        if cleanup_id != job.get('id'):
+                            cleanup_id, attempts = job.get('id'), 0
+                        if (cleanup_id and job.get('overlayId') == cleanup_id
+                                and job.get('maintenanceSettled') is True and attempts < 3):
+                            attempts += 1
+                            self.core_operation_maintenance(retry_cleanup=job)
+                    elif aborted:
+                        if self.pending_pre_effect_maintenance(job):
+                            self.start_status_observation(job)
+                    elif job.get('maintenanceSettled') is not True:
+                        # A worker can finish before the replacement Host observes a healthy
+                        # controller. Retry the guarded handoff even if no browser is polling.
+                        if job.get('id') and job.get('overlayId') == job['id']:
+                            self.core_operation_maintenance()
+                    elif job['state'] == 'complete':
+                        if upgrade is None:
+                            upgrade = load_script('orbis-host-service-upgrade.py', 'orbis_completed_recovery')
+                        if upgrade.prepare_completed_local_recovery(self, job):
+                            settled = job['componentReceiptSha256']
             except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
                 # The independent recovery preparation can retry without changing OTA progress or its receipt.
                 pass
@@ -1765,10 +1824,11 @@ class HostService:
         if (current.get("job") or {}).get("state") == "restarting":
             raise ValueError("the server is restarting; wait for it to reconnect")
 
-    def require_restart_ready(self) -> None:
+    def require_power_ready(self, *, suspending=False) -> None:
         self.require_restart_clear()
-        self.require_healthy_core()
-        self.require_package_clear()
+        self.require_healthy_core(suspending=suspending)
+        if not suspending:
+            self.require_package_clear()
         if self.maintenance_file.exists() or self.maintenance_file.is_symlink():
             raise ValueError("host helper maintenance is in progress")
         if self.busy:
@@ -1776,6 +1836,12 @@ class HostService:
         core_job = read_private(self.job_file)
         if core_job and core_job.get("state") in {"running", "recovering", "interrupted"}:
             raise ValueError("resolve the Orbis core update before restarting the server")
+        if suspending:
+            # An OS refresh or an old package error doesn't affect the wake listener.
+            # Keep Host available to any active package worker.
+            if not os.access("/usr/bin/systemd-run", os.X_OK) or not Path("/run/systemd/system").is_dir():
+                raise ValueError("The wake service requires systemd.")
+            return
         state = self.restart_status()
         if not state["available"]:
             raise ValueError(state["reason"])
@@ -1794,24 +1860,79 @@ class HostService:
                 return row["Id"]
         raise ValueError("Could not identify this Orbis dashboard.")
 
+    def recovery_settings(self, data):
+        if not isinstance(data, dict) or set(data) not in (set(), {'keepRunning'}, {'docker'}):
+            raise ValueError("Invalid Sentinel settings.")
+        with self.lock, HOST.host_lock(self.root):
+            cli = load_script("orbis-host-cli.py", "sentinel_cli")
+            groups = cli.app_inventory(self.context)
+            path = self.state_dir / 'sentinel-shutdown.json'
+            saved = cli.shutdown_policy(path)
+            docker_path = self.state_dir / 'sentinel-docker.json'
+            opted = cli.docker_policy(docker_path)
+            if 'docker' in data:
+                choice = data['docker']
+                if (not isinstance(choice, dict) or set(choice) not in ({'powerKey'}, {'powerKey', 'name', 'ids'})
+                        or not isinstance(choice['powerKey'], str) or not re.fullmatch('[a-f0-9]{64}', choice['powerKey'])):
+                    raise ValueError('Invalid Docker app.')
+                key = choice['powerKey']
+                if 'ids' in choice:
+                    opted[key] = {'ids': choice['ids'], 'name': choice['name']}
+                    cli.validate_docker_policy(opted)
+                    if set(cli.independent_states(choice['ids'], self.context)) != set(choice['ids']):
+                        raise ValueError('Docker inventory changed.')
+                else:
+                    opted.pop(key, None)
+                write_private(docker_path, opted)
+            if 'keepRunning' in data:
+                keep = cli.validate_exceptions(data['keepRunning'])
+                if set(keep) - set(groups) - set(saved):
+                    raise ValueError("App inventory changed.")
+                write_private(path, {'keepRunning': keep})
+                saved = keep
+            return {'keepRunning': saved,
+                    'stopDocker': [{'powerKey': key, 'name': app['name']} for key, app in opted.items()],
+                    'apps': [
+                {'urn': urn, 'running': any(state == 'running' for _, state in members)}
+                for urn, members in sorted(groups.items())]}
+
+    @contextmanager
+    def dashboard_control_guard(self, action):
+        suspending = action == "suspend"
+        with ExitStack() as guard:
+            # Retry only lock acquisition, never a submitted power operation.
+            for attempt in range(11):
+                try:
+                    guard.enter_context(HOST.host_lock(self.root))
+                    break
+                except ValueError as error:
+                    if not suspending or not isinstance(error.__cause__, BlockingIOError) or attempt == 10:
+                        raise
+                    time.sleep(.2)
+            if not suspending:
+                guard.enter_context(package_locks())
+            self.require_power_ready(suspending=suspending)
+            yield
+
     def recovery_control(self, action: str) -> tuple[dict, Callable[[], None]]:
         if action in ("restart", "shutdown"):
             plan = self.restart_plan(action)
             return self.restart_apply(plan["planId"], action)
         if action not in ("suspend", "stop-orbis", "uninstall"):
             raise ValueError("Choose one recovery action.")
-        with self.lock, HOST.host_lock(self.root), package_locks():
-            self.require_restart_ready()
+        with self.lock, self.dashboard_control_guard(action):
             target = self.recovery_controller_id()
             identifier = str(uuid.uuid4())
             if action == "stop-orbis":
                 # The existing CLI records the running apps and units for a later
                 # bare "orbis" invocation. It must outlive this Host process.
-                command = Path("/usr/local/bin/orbis")
+                # Use the CLI shipped with this Host, even on upgrades where the
+                # terminal command still points to a previous installation.
+                command = Path(__file__).with_name("orbis-host-cli.py")
                 if not command.is_file() or command.is_symlink() or command.stat().st_uid or command.stat().st_mode & 0o022:
                     raise ValueError("Orbis could not verify the shutdown command.")
                 subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-stop-" + identifier, "--collect",
-                                "--on-active=2s", "--timer-property=AccuracySec=1s", str(command), "shutdown"],
+                                "--on-active=2s", "--timer-property=AccuracySec=1s", "/usr/bin/python3", "-I", "-B", str(command), "shutdown"],
                                capture_output=True, timeout=6, check=True)
                 return {"jobId": identifier, "state": "accepted"}, lambda: None
             responder = None
@@ -1827,19 +1948,23 @@ class HostService:
             with self.lock:
                 self.busy = False
                 try:
-                    with HOST.host_lock(self.root), package_locks():
-                        self.require_restart_ready()
+                    with self.dashboard_control_guard(action):
                         if self.recovery_controller_id() != target:
                             raise ValueError("The dashboard changed.")
                         self.busy = True
                         docker = ["/usr/bin/docker", "--context", self.context]
                         if responder:
-                            # A separate service waits on just this responder. It can
-                            # wake just this controller, even if Host is restarted.
+                            # Active app relays depend on Host even with the dashboard off.
+                            relay = self.tailscale_tcp
+                            park = (relay is not None and not relay.listeners and not relay.udp.listeners
+                                    and (read_private(self.package_job_file) or {}).get('state') not in ('queued', 'running')
+                                    and not self.tailnet_setup_lock.locked()
+                                    and self.tailnet_setup['phase'] not in ('starting', 'installing', 'sign-in', 'connecting')
+                                    and not (self._download and self._download[1]['state'] == 'downloading'))
                             subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-sentinel-wake-" + identifier,
                                             "--collect", "--property=Type=exec", "--property=After=docker.service",
-                                            "/usr/bin/python3", "-I", "-B", str(Path(__file__).with_name("orbis-host-maintenance-overlay.py")),
-                                            self.context, target, responder], capture_output=True, timeout=8, check=True)
+                                            "/usr/bin/python3", "-I", "-B", "-S", str(Path(__file__).with_name("orbis-host-maintenance-overlay.py")),
+                                            str(os.getpid() if park else 0), self.context, target, responder], capture_output=True, timeout=8, check=True)
                         else:
                             subprocess.run([*docker, "stop", "--time", "45", target], capture_output=True, timeout=60, check=True)
                         if action == "uninstall":
@@ -1859,7 +1984,7 @@ class HostService:
         if action not in ("restart", "shutdown"):
             raise ValueError("Invalid power action.")
         with self.lock, HOST.host_lock(self.root), package_locks():
-            self.require_restart_ready()
+            self.require_power_ready()
             identifier = str(uuid.uuid4())
             created = time.time()
             record = {
@@ -1876,7 +2001,7 @@ class HostService:
         except (TypeError, ValueError) as error:
             raise ValueError("restart plan ID is invalid") from error
         with self.lock, HOST.host_lock(self.root), package_locks():
-            self.require_restart_ready()
+            self.require_power_ready()
             file = self.state_dir / f"restart-plan-{plan_id}.json"
             plan = read_private(file)
             if (
@@ -1987,13 +2112,13 @@ class HostService:
         except (ValueError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
             return False
 
-    def require_healthy_core(self) -> None:
+    def require_healthy_core(self, *, suspending=False) -> None:
         current = self.status()
         if not (
             current["enrolled"]
             and current["imageMatches"]
             and current["coreState"] == "running"
-            and current["coreHealth"] == "healthy"
+            and (suspending or current["coreHealth"] == "healthy")
         ):
             raise ValueError("host package changes require a healthy enrolled Orbis core")
 
@@ -2375,6 +2500,10 @@ class HostService:
             if job.get("snapshot") != str(snapshot):
                 return None
             protected_job = self.read_core_operation_record(self.job_file)
+            if (protected_job == job and job.get('preEffectAborted') is True and job.get('overlayId') == identifier
+                    and job.get('maintenanceSettled') is True and not job.get('overlayCleanupRequired')
+                    and self.core_overlays().settled(job)):
+                return 'aborted'
             journal = self.read_core_operation_record(UPDATE.journal_path(snapshot))
             if (protected_job == job and journal.get("stage") == "aborted"
                     and self.update_journal_matches(protected_job, journal)):
@@ -2418,6 +2547,10 @@ class HostService:
             runner = component_runner()
             progress = runner.read_progress(self, job)
             if progress is not None:
+                if (self.pending_pre_effect_maintenance(job)
+                        or (job['state'] == 'interrupted' and self.status_observation == identifier)):
+                    return {'version': 1, 'job': {'id': identifier, 'targetTag': target['tag'],
+                                                  'state': 'recovering', 'phase': 'recovering'}}
                 return progress
         journal = self.read_core_operation_record(UPDATE.journal_path(snapshot), optional=True)
         if journal is not None:
@@ -3083,6 +3216,9 @@ def _read_sentinel_local(socket_path, source):
     if source == 'status':
         request = b'GET /sentinel/api/v1/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
         maximum, timeout = 64 * 1024, 1
+    elif source == 'console':
+        request = b'GET /sentinel/api/v1/console HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
+        maximum, timeout = 1280 * 1024, 2
     elif source == 'progress':
         request = b'GET /sentinel/api/v1/progress HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
         maximum, timeout = 16 * 1024, 0.25
@@ -3110,7 +3246,7 @@ def _read_sentinel_local(socket_path, source):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as transport:
             transport.settimeout(max(0.001, deadline - time.monotonic()))
             transport.connect(str(socket_path))
-            if source in ('system-readings', 'progress') and not trusted_capture_peer(transport):
+            if source in ('system-readings', 'progress', 'console') and not trusted_capture_peer(transport):
                 raise ValueError('Sentinel readings peer is unavailable')
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -3141,14 +3277,14 @@ def _read_sentinel_local(socket_path, source):
             response.begin()
             lengths = response.headers.get_all('Content-Length', [])
             if (len(lengths) > 1 or (lengths and 'Transfer-Encoding' in response.headers)
-                    or (source in ('system-readings', 'progress') and
+                    or (source in ('system-readings', 'progress', 'console') and
                         (len(lengths) != 1 or 'Transfer-Encoding' in response.headers or 'Content-Encoding' in response.headers
                          or response.headers.get_all('Content-Type', []) != ['application/json']
-                         or not re.fullmatch(r'[0-9]{1,5}', lengths[0]) or int(lengths[0]) > maximum))):
+                         or not re.fullmatch(r'[0-9]{1,7}' if source == 'console' else r'[0-9]{1,5}', lengths[0]) or int(lengths[0]) > maximum))):
                 raise ValueError('Sentinel HTTP framing is ambiguous')
             body = response.read()
             if (response.status != 200 or len(body) > maximum or stream.tell() != len(wire)
-                    or (source in ('system-readings', 'progress') and len(body) != int(lengths[0]))):
+                    or (source in ('system-readings', 'progress', 'console') and len(body) != int(lengths[0]))):
                 raise ValueError('Sentinel response is unavailable')
         finally:
             response.close()
@@ -3773,6 +3909,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, AttributeError, ImportError):
                 progress = {'version': 1, 'available': False, 'jobs': []}
             self.send_json(200, progress)
+            return
+        if self.path == '/v1/sentinel/console':
+            if not trusted_capture_peer(self.connection):
+                self.send_json(403, {'error': 'Unavailable'})
+                return
+            try:
+                page = _read_sentinel_local(Path('/run/orbis-sentinel/api.sock'), 'console')
+                if (type(page) is not dict or set(page) != {'version', 'html'} or type(page['version']) is not int
+                        or page['version'] != 1 or type(page['html']) is not str or not page['html'].startswith('<!doctype html>')):
+                    raise ValueError('Invalid Sentinel console')
+            except (OSError, ValueError, TypeError, RecursionError, http.client.HTTPException):
+                self.send_json(503, {'error': 'Unavailable'})
+                return
+            self.send_json(200, page)
             return
         if self.path == '/v1/sentinel/status':
             if not trusted_capture_peer(self.connection):
@@ -4818,6 +4968,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 self.send_json(409, {"error": str(error) if isinstance(error, ValueError) else "Could not prepare the smartmontools installation."})
             return
+        if self.path == "/v1/recovery/settings":
+            if not trusted_capture_peer(self.connection):
+                self.send_json(403, {"error": "A trusted Orbis host connection is required."})
+                return
+            try:
+                self.send_json(200, self.server.service.recovery_settings(self.body(65536)))
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                self.send_json(409, {"error": "Refresh your managed apps and try again."})
+            return
         if self.path == "/v1/recovery/control":
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {"error": "A trusted Orbis host connection is required."})
@@ -4983,6 +5142,8 @@ def serve(socket_path: Path, service: HostService) -> None:
                                                       name="orbis-local-recovery-setup",
                                                       args=(recovery_stop,), daemon=True)
             local_recovery_thread.start()
+            threading.Thread(target=service.supervise_console, name="orbis-sentinel-console",
+                             args=(recovery_stop,), daemon=True).start()
         try:
             server.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:

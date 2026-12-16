@@ -1,0 +1,74 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { CommandSearch } from './command-search';
+import { dockerAppsKey } from './docker-inventory';
+
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true, locale: 'en' }, userSettings: { timeZone: 'UTC' } }) }));
+vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: vi.fn() }));
+vi.mock('./app-launcher', () => ({ useAppLauncher: () => vi.fn() }));
+vi.mock('./platform-access-context', () => ({ usePlatformAccess: () => ({}) }));
+vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => true }));
+vi.mock('@/modules/settings/hooks/use-setting-toggles', () => ({ useSettingToggles: () => ({}) }));
+vi.mock('./command-search-setting-choices', () => ({ SearchSettingChoices: () => null }));
+vi.mock('./command-search-palette', () => ({ SearchPalette: () => null }));
+vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
+  getInstalledAppsOptions: () => ({ queryKey: ['installed'], queryFn: async () => ({ installed: [] }) }),
+  searchAppsOptions: () => ({ queryKey: ['store'], queryFn: async () => ({ data: [] }) }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function Destination() {
+  const { pathname, search, hash } = useLocation();
+  return <output>{pathname + search + hash}</output>;
+}
+
+it('searches the shared Docker inventory in All and Apps and navigates to the exact stopped app', async () => {
+  const client = new QueryClient();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const app = {
+    id: 'abc',
+    name: 'House & Home',
+    running: 0,
+    containers: [{ name: 'test-calendar', service: 'scheduler', image: 'example/agenda', state: 'exited' }],
+  };
+  vi.mocked(dashboardFetch).mockResolvedValue(Response.json({ apps: [app] }));
+  const view = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CommandSearch />
+        <Destination />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(dashboardFetch).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: 'Search Orbis' }));
+  const input = await view.findByRole('searchbox');
+  const result = { name: 'House & Home, Stopped' };
+  await view.findByRole('button', result);
+  fireEvent.change(input, { target: { value: 'scheduler' } });
+  expect(view.getByRole('button', result)).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: 'Apps' }));
+  for (const value of ['House', 'agenda', 'test-calendar']) {
+    fireEvent.change(input, { target: { value } });
+    expect(view.getByRole('button', result)).toBeTruthy();
+  }
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(view.getByText('/apps?q=House%20%26%20Home#docker-abc')).toBeTruthy());
+  expect(client.getQueryData(dockerAppsKey)).toEqual({ apps: [app] });
+  expect(dashboardFetch).toHaveBeenCalledTimes(1);
+  client.clear();
+});

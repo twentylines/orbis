@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import * as Dialog from '@radix-ui/react-dialog';
-import { IconApps, IconMinus, IconPackage, IconServerCog, IconHistory, IconShield } from '@tabler/icons-react';
+import { IconDatabase, IconApps, IconMinus, IconPackage, IconServerCog, IconHistory, IconShield } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { getAppQueryKey, getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -11,6 +11,7 @@ import type { GetAppDto } from '@/api-client';
 import { useReducedMotion } from './motion-preferences';
 import { prefersReducedMotion } from './motion-setting';
 import { useHostUpdateWatch } from './host-update-watch';
+import { useDriveTestActivity } from './drive-test-activity';
 import { useTasks } from './tasks';
 import { useDesktopWindows } from './window-viewport';
 import { desktopActivityGroups, type DesktopActivity, type DesktopActivityItem } from './desktop-activity-state';
@@ -29,7 +30,9 @@ function focusDock() {
 
 function ActivityIcon({ kind, appUrn }: Pick<DesktopActivityItem, 'kind' | 'appUrn'>) {
   if (kind === 'app' && appUrn) return <AppLogo urn={appUrn} size={28} alt="" />;
-  const Icon = { app: IconApps, core: IconServerCog, packages: IconPackage, 'time-machine': IconHistory, sentinel: IconShield }[kind];
+  const Icon = { drives: IconDatabase, app: IconApps, core: IconServerCog, packages: IconPackage, 'time-machine': IconHistory, sentinel: IconShield }[
+    kind
+  ];
   return <Icon size={22} stroke={1.7} aria-hidden="true" />;
 }
 
@@ -68,7 +71,8 @@ export function DockActivity() {
       };
     },
   });
-  const groups = desktopActivityGroups(tasks.data?.tasks ?? [], names, watch, packageJob, checks, capture.activity, sentinel.jobs);
+  const drives = useDriveTestActivity(true);
+  const groups = desktopActivityGroups(tasks.data?.tasks ?? [], names, watch, packageJob, checks, capture.activity, sentinel.jobs, drives);
   const retainedGroups = useRef(new Map<string, (typeof groups)[number]>());
   for (const group of groups) retainedGroups.current.set(group.category, group);
   const activeCategories = new Set(groups.map((group) => group.category));
@@ -222,9 +226,9 @@ function ActivityPill({ activity, desktop }: { activity: DesktopActivity; deskto
                 <span className="desktop-activity-summary">
                   <strong data-initialising={displayed.items[0]?.state === 'initialising' || undefined}>{displayed.title}</strong>
                   <small>{displayed.detail}</small>
-                  {displayed.kind === 'time-machine' || displayed.kind === 'sentinel' ? (
+                  {displayed.kind === 'time-machine' || displayed.kind === 'sentinel' || displayed.kind === 'drives' ? (
                     <RecoveryProgressBar
-                      label={displayed.kind === 'sentinel' ? displayed.detail : 'Time Machine capture'}
+                      label={displayed.kind === 'time-machine' ? 'Time Machine capture' : displayed.title}
                       percentage={displayed.percentage}
                     />
                   ) : null}
@@ -296,6 +300,11 @@ function ActivityPill({ activity, desktop }: { activity: DesktopActivity; deskto
                           {displayed.items.some((item) => item.kind === 'core' || item.kind === 'packages' || item.kind === 'sentinel') ? (
                             <Link to="/updates" onClick={() => setOpen(false)}>
                               Updates
+                            </Link>
+                          ) : null}
+                          {displayed.kind === 'drives' ? (
+                            <Link to="/monitor?section=drives" onClick={() => setOpen(false)}>
+                              Drive health
                             </Link>
                           ) : null}
                           {displayed.kind === 'time-machine' ? (

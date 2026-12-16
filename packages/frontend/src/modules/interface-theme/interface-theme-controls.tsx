@@ -79,6 +79,7 @@ function readInheritedControls(): Record<string, number | string> {
   for (const [key, token] of [
     ['panel-opacity', '--desktop-surface'],
     ['chrome-opacity', '--desktop-chrome'],
+    ['dock-opacity', '--desktop-dock-surface'],
   ] as const) {
     const match = style.getPropertyValue(token).match(/,\s*([\d.]+)\s*\)$/);
     if (match) inherited[key] = Math.round(Number(match[1]) * 100);

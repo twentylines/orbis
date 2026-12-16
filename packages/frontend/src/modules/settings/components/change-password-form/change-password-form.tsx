@@ -39,11 +39,13 @@ export const ChangePasswordForm = () => {
 
   const {
     register,
+    getValues,
     handleSubmit,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: arktypeResolver(schema),
   });
+  const mismatch = Boolean(errors.newPasswordConfirm && getValues('newPassword') !== getValues('newPasswordConfirm'));
 
   const onSubmit = (values: FormValues) => {
     changePassword.mutate({ body: values });
@@ -61,8 +63,10 @@ export const ChangePasswordForm = () => {
       />
       <Input
         disabled={changePassword.isPending}
-        {...register('newPassword')}
+        {...register('newPassword', { deps: 'newPasswordConfirm' })}
         error={errors.newPassword?.message}
+        isInvalid={mismatch}
+        aria-describedby={mismatch ? 'newPasswordConfirm-error' : undefined}
         className="mt-3"
         type="password"
         label={t('SETTINGS_SECURITY_FORM_NEW_PASSWORD')}

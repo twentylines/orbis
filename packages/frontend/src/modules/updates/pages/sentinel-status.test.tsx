@@ -148,8 +148,8 @@ test('missing observations remain unknown rather than claiming the service is ab
 
 test('failed refreshes replace cached health with an explicit error and hide private diagnostics', () => {
   const markup = render({ value: healthy, error: new Error('/private/runtime/diagnostic') });
-  expect(markup).toContain('role="alert">Sentinel status could not be read.');
-  expect(markup).toContain('<output>Status unavailable</output>');
+  expect(markup).toContain('<dt>Status</dt><dd><span role="alert">Sentinel status could not be read.</span></dd>');
+  expect(markup).not.toContain('<output>Status unavailable</output>');
   expect(markup).not.toContain('Running');
   expect(markup).not.toContain('0.1.0-dev.11');
   expect(markup).not.toContain('/private');

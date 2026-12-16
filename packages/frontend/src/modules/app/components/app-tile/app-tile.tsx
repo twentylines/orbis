@@ -53,7 +53,7 @@ export const AppTile = memo(
               {status === 'running' && ['unhealthy', 'partial'].includes(health.state) ? (
                 <span className="app-tile-health-warning">
                   <span className="status-dot bg-danger" aria-hidden="true" />
-                  {health.label}
+                  <span className="orbis-control-label">{health.label}</span>
                 </span>
               ) : (
                 <AppStatus status={displayedAppStatus(status, health)} />
@@ -61,8 +61,8 @@ export const AppTile = memo(
             </div>
             {notice ? (
               <span className="app-tile-notice">
-                <notice.Icon size={13} aria-hidden="true" />
-                {notice.label}
+                <notice.Icon size={14} aria-hidden="true" />
+                <span className="orbis-control-label">{notice.label}</span>
               </span>
             ) : null}
           </div>

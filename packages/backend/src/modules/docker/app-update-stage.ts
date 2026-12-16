@@ -1352,6 +1352,30 @@ export class AppUpdateStage implements StagedAppImageUpdate {
         if (!selected || digest(await files.readOwned(selected.path, 128 * 1024)) !== this.state.freshInstall.imagePinsSha256) throw failed();
       } else await removeAppImagePins(this.input.directory, this.state.appUrn);
     }
+    await this.releaseGuard();
+  }
+
+  // This is neither a successful install nor a rollback. Keep the published
+  // package and image pins for the normal guarded uninstall to consume.
+  async releaseForUninstall(verifyNeverStarted: () => Promise<void>) {
+    return this.exclusive(async () => {
+      const state = await this.verifyFreshInstall();
+      if (
+        state.phase !== 'activation-attempted' ||
+        state.freshInstall?.phase !== 'baselined' ||
+        !state.freshInstall.imagePinsSha256 ||
+        state.rollback ||
+        state.retainedPinsSha256 !== null
+      )
+        throw failed();
+      await verifyNeverStarted();
+      await this.check();
+      await this.positions();
+      await this.releaseGuard();
+    });
+  }
+
+  private async releaseGuard() {
     // Publish terminal custody before releasing the app barrier; orphaned terminal staging stays private on interruption.
     await fs.unlink(this.guardPath);
     await files.syncDirectory(this.input.directory);

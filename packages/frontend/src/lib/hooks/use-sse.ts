@@ -68,6 +68,10 @@ export const useSSE = <T extends Topic>({
       const stop = openDashboardEventStream(url, {
         event: (event) => {
           if (disposed || stream !== stop) return;
+          if (topic === 'app' && (event.type === 'orbis-shutdown' || event.type === 'host-shutdown')) {
+            window.dispatchEvent(new Event(event.type));
+            return;
+          }
           const callbacks: Record<string, (() => void) | undefined> = {
             'desktop-preferences': handlers.current.onPreferencesChanged,
             'client-status': handlers.current.onClientStatusChanged,

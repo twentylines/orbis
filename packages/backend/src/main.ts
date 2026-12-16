@@ -9,6 +9,9 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
+import { SentinelService } from './modules/system/sentinel.service';
+import type { RequestHandler } from 'express';
+import { createHash } from 'node:crypto';
 import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
 import { installVerifiedIngress } from './common/verified-ingress';
@@ -135,7 +138,28 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe());
   app.enableCors();
   app.use(cookieParser());
-  if (process.env.NODE_ENV === 'production') app.use(compressedAssets(path.join(APP_DIR, 'assets', 'frontend')));
+  if (process.env.NODE_ENV === 'production') {
+    const sentinel = app.get(SentinelService);
+    const consoleRoute: RequestHandler = async (request, response, next) => {
+      if (request.path !== '/recovery/' || !['GET', 'HEAD'].includes(request.method)) return next();
+      const html = await sentinel.consoleDocument();
+      if (!html) return next(); // Older Sentinel releases retain the bundled console.
+      const script = html.match(/<script(?: type="module")?>([\s\S]*?)<\/script>/)?.[1];
+      if (!script) return next();
+      const hash = createHash('sha256').update(script).digest('base64');
+      response
+        .set('Cache-Control', 'no-store')
+        .set('X-Orbis-Console', 'sentinel')
+        .set(
+          'Content-Security-Policy',
+          `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+        )
+        .type('html')
+        .send(html);
+    };
+    app.use(consoleRoute);
+    app.use(compressedAssets(path.join(APP_DIR, 'assets', 'frontend')));
+  }
 
   await setupSwagger(app);
 

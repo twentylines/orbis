@@ -9,7 +9,7 @@ import type { LocalBackupSnapshot } from './system-backups.service';
 
 export const timeMachineBuiltinPhotographs = {
   frost: 'frost-v2.webp',
-  graphite: 'graphite-v2.webp',
+  graphite: 'graphite-v3.webp',
   forest: 'forest-v4.webp',
   stone: 'stone-v2.webp',
   ocean: 'ocean-v4.webp',

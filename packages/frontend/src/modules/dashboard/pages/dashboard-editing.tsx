@@ -128,7 +128,7 @@ export function ApplicationEditing({
                   ? 'No unpinned apps match this search.'
                   : apps.length
                     ? 'All installed apps are pinned.'
-                    : 'Install an app from the App Store before pinning it.'}
+                    : 'Install an app from the Store before pinning it.'}
               </p>
             ) : null
           ) : (

@@ -1,8 +1,10 @@
 import { linksChanged } from '@/desktop/app-event-cache';
 import { editLink, type GetLinksResponse } from '@/api-client';
 import { createLinkMutation, editLinkMutation, getGuestLinksQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import '../../app-form-confirm.css';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch';
 import { useAppContext } from '@/context/app-context';
@@ -14,7 +16,7 @@ import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -28,12 +30,13 @@ type FormValues = {
 };
 
 type AddLinkDialogProps = {
+  anchor: React.RefObject<HTMLElement | null>;
   isOpen: boolean;
   onClose: () => void;
   link?: CustomLink;
 };
 
-export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ isOpen, onClose, link }) => {
+export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, onClose, link }) => {
   const { t } = useTranslation();
   const { userSettings } = useAppContext();
   const { guestDashboard } = userSettings;
@@ -61,7 +64,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ isOpen, onClose, l
     iconUrl: type('string.url').or(type.unit('')),
   });
 
-  const formId = useId();
+  const form = useRef<HTMLFormElement>(null);
 
   const {
     register,
@@ -140,80 +143,108 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ isOpen, onClose, l
   });
 
   const onSubmit = (data: FormValues) => {
+    if (mutationExecuting || (autosaveVisibility && visibility.pending)) return;
     const { title, url, description, iconUrl } = data;
     const metadata = { title, description, url, iconUrl };
     const fullForm = { ...metadata, isVisibleOnGuestDashboard: editor.visibilityChoice };
     if (link) {
-      if (autosaveVisibility && visibility.pending) return;
       saveLink.mutate({ body: autosaveVisibility ? metadata : fullForm, path: { id: link.id } });
     } else {
       addLink.mutate({ body: fullForm });
     }
   };
 
+  const close = () => {
+    if (!mutationExecuting) onClose();
+  };
   return (
-    <Dialog open={isOpen} onOpenChange={mutationExecuting ? undefined : onClose}>
-      <DialogContent size="sm" className="orbis-link-dialog">
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <AnchoredDialogContent
+        action
+        alignChoices
+        size="md"
+        anchor={anchor}
+        closeDisabled={mutationExecuting}
+        aria-describedby={undefined}
+        className="app-form-confirm orbis-link-dialog"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          form.current?.querySelector('input')?.focus({ preventScroll: true });
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{link ? t('LINKS_EDIT_TITLE') : t('LINKS_ADD_TITLE')}</DialogTitle>
         </DialogHeader>
-        <DialogDescription asChild>
-          <form noValidate onSubmit={handleSubmit((values) => onSubmit(values))} id={formId}>
-            <Input
-              disabled={mutationExecuting}
-              {...register('title')}
-              maxLength={20}
-              label={t('LINKS_FORM_LINK_TITLE')}
-              placeholder="Orbis demo"
-              error={errors.title?.message}
-            />
-            <Input
-              disabled={mutationExecuting}
-              type="text"
-              {...register('description')}
-              maxLength={50}
-              className="mt-3"
-              label={t('LINKS_FROM_LINK_DESCRIPTION')}
-              placeholder="My super app"
-              error={errors.description?.message}
-            />
-            <Input
-              disabled={mutationExecuting}
-              {...register('url')}
-              className="mt-3"
-              label={t('LINKS_FORM_LINK_URL')}
-              placeholder="https://example.com"
-              error={errors.url?.message}
-            />
+        <ActionConfirmationChoices
+          cancelLabel={t('APP_ACTION_CANCEL')}
+          confirmLabel={link ? 'Save' : 'Add'}
+          pending={mutationExecuting}
+          disabled={autosaveVisibility && visibility.pending}
+          cancelDisabled={mutationExecuting}
+          onCancel={close}
+          onConfirm={() => form.current?.requestSubmit()}
+        />
+        <form className="orbis-dialog-section app-form-fields" noValidate ref={form} onSubmit={handleSubmit(onSubmit)}>
+          <button
+            type="submit"
+            hidden
+            aria-label={link ? 'Save' : 'Add'}
+            disabled={mutationExecuting || (autosaveVisibility && visibility.pending)}
+          />
+          <Input
+            disabled={mutationExecuting}
+            {...register('title')}
+            maxLength={20}
+            label={t('LINKS_FORM_LINK_TITLE')}
+            placeholder="Calendar"
+            error={errors.title?.message}
+          />
+          <Input
+            disabled={mutationExecuting}
+            type="text"
+            {...register('description')}
+            maxLength={50}
+            className="mt-3"
+            label={t('LINKS_FROM_LINK_DESCRIPTION')}
+            placeholder="Team schedule"
+            error={errors.description?.message}
+          />
+          <Input
+            disabled={mutationExecuting}
+            {...register('url')}
+            className="mt-3"
+            label={t('LINKS_FORM_LINK_URL')}
+            placeholder="https://example.com"
+            error={errors.url?.message}
+          />
 
-            <Input
-              disabled={mutationExecuting}
-              {...register('iconUrl')}
-              className="mt-3"
-              label={t('LINKS_FORM_ICON_URL')}
-              placeholder={t('LINKS_FORM_ICON_PLACEHOLDER')}
-              error={errors.iconUrl?.message}
-            />
-            {guestDashboard &&
-              (autosaveVisibility ? (
-                <AutosavedSettingSwitch className="mt-3" label={t('LINKS_FORM_VISIBLE_ON_GUEST_DASHBOARD')} toggle={visibility} showStatus />
-              ) : (
-                <Switch
-                  disabled={mutationExecuting}
-                  checked={editor.visibilityChoice}
-                  onCheckedChange={(checked) => setEditor((current) => ({ ...current, visibilityChoice: checked }))}
-                  className="mt-3"
-                  label={t('LINKS_FORM_VISIBLE_ON_GUEST_DASHBOARD')}
-                />
-              ))}
-          </form>
-        </DialogDescription>
-        <DialogFooter>
-          <Button type="submit" intent="success" disabled={mutationExecuting || (autosaveVisibility && visibility.pending)} form={formId}>
-            {link ? 'Save' : 'Add'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+          <Input
+            disabled={mutationExecuting}
+            {...register('iconUrl')}
+            className="mt-3"
+            label={t('LINKS_FORM_ICON_URL')}
+            placeholder={t('LINKS_FORM_ICON_PLACEHOLDER')}
+            error={errors.iconUrl?.message}
+          />
+          {guestDashboard &&
+            (autosaveVisibility ? (
+              <AutosavedSettingSwitch className="mt-3" label={t('LINKS_FORM_VISIBLE_ON_GUEST_DASHBOARD')} toggle={visibility} showStatus />
+            ) : (
+              <Switch
+                disabled={mutationExecuting}
+                checked={editor.visibilityChoice}
+                onCheckedChange={(checked) => setEditor((current) => ({ ...current, visibilityChoice: checked }))}
+                className="mt-3"
+                label={t('LINKS_FORM_VISIBLE_ON_GUEST_DASHBOARD')}
+              />
+            ))}
+        </form>
+      </AnchoredDialogContent>
     </Dialog>
   );
 };

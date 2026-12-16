@@ -8,7 +8,7 @@ import { taskProgressLabel } from './task-progress';
 export type PackageActivityJob = { id: string; kind?: 'refresh' | 'smart-tools' | 'setup'; state: string; operationCount?: number; message?: string };
 export type DesktopActivityItem = {
   id: string;
-  kind: 'app' | 'core' | 'packages' | 'time-machine' | 'sentinel';
+  kind: 'drives' | 'app' | 'core' | 'packages' | 'time-machine' | 'sentinel';
   title: string;
   detail: string;
   state: string;
@@ -128,6 +128,7 @@ export function desktopActivityGroups(
   checks: Parameters<typeof desktopActivity>[4] = [],
   capture?: { id: string; title: string; detail: string; stage: string; percentage?: number } | null,
   sentinel: SentinelUpdateJob[] = [],
+  drives: readonly { key: string; title: string; status: string; completed?: number }[] = [],
 ) {
   const groups: (DesktopActivity & { category: string })[] = [];
   const add = (category: string, activity: DesktopActivity | null) => {
@@ -183,6 +184,16 @@ export function desktopActivityGroups(
       }),
     });
   }
+  const drive = drives[0];
+  if (drive)
+    add('drives', {
+      kind: 'drives',
+      title: drives.length === 1 ? drive.title : 'Drive self-tests',
+      detail: drives.length === 1 ? drive.status : `${drives.length} drives`,
+      percentage: drives.length === 1 ? drive.completed : undefined,
+      count: drives.length,
+      items: drives.map((item) => ({ id: item.key, kind: 'drives', title: item.title, detail: item.status, state: 'running' })),
+    });
   const actions = new Set(tasks.filter((task) => ['queued', 'running'].includes(task.status)).map((task) => task.action));
   for (const action of actions)
     add(

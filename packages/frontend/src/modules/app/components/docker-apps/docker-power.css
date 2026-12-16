@@ -1,0 +1,46 @@
+.docker-power button,
+.docker-management .docker-log-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+.docker-power svg,
+.docker-log-action svg {
+  flex: none;
+  display: block;
+}
+.docker-power button[aria-busy="true"],
+.docker-management .docker-log-action[aria-busy="true"] {
+  cursor: progress;
+  opacity: 1;
+}
+/* Keep the icon and original label in layout so the card never resizes. */
+.docker-power button.btn[data-error] {
+  position: relative;
+  background: var(--desktop-danger-fill, #ffaaa5);
+  border-color: transparent;
+  color: var(--desktop-danger-ink, #381211);
+}
+.docker-power button[data-error] > :not([role="alert"]) {
+  visibility: hidden;
+}
+.docker-power button [role="alert"] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-orbis-motion="reduced"]) .docker-busy {
+    animation: docker-turn 0.85s linear infinite;
+    transform-origin: center;
+  }
+}
+@keyframes docker-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}

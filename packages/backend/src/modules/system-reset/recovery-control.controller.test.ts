@@ -1,13 +1,15 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { RecoveryControlController } from './recovery-control.controller';
-import { backupMaintenanceActive } from '@/common/backup-maintenance';
+import { acquireBackupMaintenance, backupMaintenanceActive } from '@/common/backup-maintenance';
 const status = vi.hoisted(() => vi.fn());
-vi.mock('@/common/restoration-status', () => ({ readOperationStatus: status }));
+const shutdown = vi.hoisted(() => vi.fn());
+vi.mock('@/common/restoration-status', () => ({ readOperationStatus: status, notifyShutdown: shutdown }));
 const actor = { userId: 1, sessionBinding: 'current', securityBinding: 'current' };
 const auth = { operatorActionContext: vi.fn(), verifySensitiveAction: vi.fn() };
-const host = { recoveryControl: vi.fn() };
-const controller = new RecoveryControlController(auth as never, host as never);
+const host = { recoveryControl: vi.fn(), recoverySettings: vi.fn() };
+const docker = { withDockerApp: vi.fn(), powerTarget: vi.fn() };
+const controller = new RecoveryControlController(auth as never, host as never, docker as never);
 const request = {} as Request;
 const body = { action: 'uninstall', password: 'example', confirmation: 'UNINSTALL ORBIS', totpCode: '123456' };
 beforeEach(() => {
@@ -39,12 +41,31 @@ it('blocks changed operators and overlapping operations', async () => {
   expect(host.recoveryControl).not.toHaveBeenCalled();
   expect(backupMaintenanceActive()).toBe(false);
 });
+it('waits for maintenance and suspends once without another confirmation', async () => {
+  vi.useFakeTimers();
+  const release = await acquireBackupMaintenance(new AbortController().signal);
+  try {
+    const { recoveryToken } = await controller.unlock(request, { password: 'fixture' });
+    host.recoveryControl.mockResolvedValue({ state: 'accepted', jobId: 'job' });
+    const result = controller.control(request, { action: 'suspend', recoveryToken });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(host.recoveryControl).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(result).resolves.toMatchObject({ state: 'accepted' });
+    expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith('suspend');
+  } finally {
+    vi.advanceTimersByTime(16000);
+    vi.useRealTimers();
+  }
+});
+
 it.each(['suspend', 'stop-orbis', 'restart', 'shutdown', 'uninstall'])('reauthenticates before %s and forwards no secrets', async (action) => {
   vi.useFakeTimers();
   try {
     host.recoveryControl.mockImplementation(async () => {
       expect(backupMaintenanceActive()).toBe(true);
-      return { state: 'accepted', jobId: 'job' };
+      return { state: action === 'shutdown' || action === 'restart' ? 'restarting' : 'accepted', jobId: 'job' };
     });
     await controller.control(request, {
       ...body,
@@ -53,9 +74,64 @@ it.each(['suspend', 'stop-orbis', 'restart', 'shutdown', 'uninstall'])('reauthen
     });
     expect(auth.verifySensitiveAction).toHaveBeenCalledExactlyOnceWith(1, 'example', '123456');
     expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith(action);
+    if (action === 'shutdown' || action === 'stop-orbis') expect(shutdown).toHaveBeenCalledExactlyOnceWith(action);
+    else expect(shutdown).not.toHaveBeenCalled();
     vi.advanceTimersByTime(16000);
     expect(backupMaintenanceActive()).toBe(false);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('binds the unlock to the authenticated session, security state and operator and revokes it on lock', async () => {
+  const { recoveryToken } = await controller.unlock(request, { password: 'fixture', totpCode: '123456' });
+  expect(auth.verifySensitiveAction).toHaveBeenCalledExactlyOnceWith(1, 'fixture', '123456');
+  for (const change of [{ userId: 2 }, { sessionBinding: 'another' }, { securityBinding: 'rotated' }]) {
+    auth.operatorActionContext.mockResolvedValueOnce({ ...actor, ...change });
+    await expect(controller.settings(request, { recoveryToken })).rejects.toThrow();
+  }
+  await expect(controller.settings(request, { recoveryToken, keepRunning: ['invalid'] })).rejects.toThrow();
+  expect(host.recoverySettings).not.toHaveBeenCalled();
+  await controller.settings(request, { recoveryToken, keepRunning: ['adguard:local'] });
+  expect(host.recoverySettings).toHaveBeenCalledExactlyOnceWith(['adguard:local']);
+  await expect(controller.control(request, { action: 'uninstall', recoveryToken })).rejects.toThrow();
+  await controller.session(request, { recoveryToken });
+  await controller.lock(request, { recoveryToken });
+  await expect(controller.session(request, { recoveryToken })).rejects.toThrow();
+  await expect(controller.control(request, { action: 'suspend', recoveryToken })).rejects.toThrow();
+  expect(host.recoveryControl).not.toHaveBeenCalled();
+});
+it('checks the password once and expires recovery independently of the Orbis session', async () => {
+  vi.useFakeTimers();
+  try {
+    const grant = await controller.unlock(request, { password: 'fixture' });
+    host.recoveryControl.mockResolvedValue({ state: 'accepted', jobId: 'job' });
+    const action = { action: 'suspend', recoveryToken: grant.recoveryToken };
+    await controller.control(request, action);
+    vi.advanceTimersByTime(16000);
+    await controller.control(request, action);
+    expect(auth.verifySensitiveAction).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(grant.lifetime);
+    await expect(controller.control(request, action)).rejects.toThrow();
+    expect(host.recoveryControl).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('only saves host targets resolved from a fresh inventory in an unlocked recovery session', async () => {
+  const { recoveryToken } = await controller.unlock(request, { password: 'fixture' });
+  const powerKey = 'a'.repeat(64);
+  const id = 'b'.repeat(64);
+  const choice = { id, powerKey, stop: true, ids: ['untrusted'] };
+  await expect(controller.settings(request, { docker: choice })).rejects.toThrow();
+  await expect(controller.settings(request, { recoveryToken, docker: { ...choice, stop: 1 } })).rejects.toThrow();
+  expect(host.recoverySettings).not.toHaveBeenCalled();
+  docker.withDockerApp.mockImplementation((_, run) => run());
+  docker.powerTarget.mockResolvedValue({ app: { name: 'Photos', containers: [{ id: 'resolved' }] } });
+  await controller.settings(request, { recoveryToken, docker: choice });
+  expect(docker.powerTarget).toHaveBeenCalledWith(id, powerKey);
+  expect(host.recoverySettings).toHaveBeenCalledWith(undefined, { powerKey, name: 'Photos', ids: ['resolved'] });
+  await controller.settings(request, { recoveryToken, docker: { powerKey, stop: false } });
+  expect(host.recoverySettings).toHaveBeenLastCalledWith(undefined, { powerKey });
 });

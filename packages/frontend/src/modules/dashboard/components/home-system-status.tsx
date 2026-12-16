@@ -30,7 +30,7 @@ export function NetworkSummary({ network, visible }: { network: ReturnType<typeo
   return (
     <section className="workspace-network" aria-label={network?.label ?? 'Network'}>
       <span className="workspace-network-heading">
-        <IconArrowsDownUp size={17} aria-hidden="true" /> {network?.label ?? 'Network'}
+        <IconArrowsDownUp size={17} aria-hidden="true" /> <span className="orbis-control-label">{network?.label ?? 'Network'}</span>
       </span>
       {network ? (
         <strong className="workspace-network-interface">
@@ -117,7 +117,7 @@ export function HomeSystemStatus() {
           />
           <div className="workspace-uptime">
             <span>
-              <IconClock size={18} aria-hidden="true" /> Uptime
+              <IconClock size={18} aria-hidden="true" /> <span className="orbis-control-label">Uptime</span>
             </span>
             <strong>{system.data ? formatUptime(system.data.cpu.uptimeSeconds) : '—'}</strong>
           </div>

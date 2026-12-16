@@ -1200,3 +1200,12 @@
     }
   }
 }
+
+.monitor-summary-stat .orbis-skeleton {
+  display: inline-block;
+  vertical-align: middle;
+  width: min(100%, 4em);
+}
+.monitor-summary-stat .monitor-summary-detail .orbis-skeleton {
+  width: 75%;
+}

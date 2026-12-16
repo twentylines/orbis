@@ -27,7 +27,6 @@ export function ActionConfirmationChoices({
         variant="outline"
         data-confirmation-cancel
         aria-label={cancelLabel}
-        title={cancelLabel}
         disabled={cancelDisabled}
         onClick={onCancel}
       >
@@ -38,7 +37,6 @@ export function ActionConfirmationChoices({
         size="icon"
         intent="primary"
         aria-label={confirmLabel}
-        title={confirmLabel}
         aria-busy={pending}
         disabled={pending || disabled}
         onClick={onConfirm}

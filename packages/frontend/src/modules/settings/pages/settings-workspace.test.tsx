@@ -5,7 +5,7 @@ import { DialogContent, DialogVisibilityContext } from '@/components/ui/Dialog/D
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { SettingsPanel, SettingsSearch, SettingsWorkspace } from './settings-workspace';
-import { SettingsSaveProvider, SettingsSavingIndicator, settingsHeaderActionPortal } from './settings-save';
+import { SettingsDirtyIndicator, SettingsSaveProvider, SettingsSavingIndicator, settingsHeaderActionPortal } from './settings-save';
 import { settingsCatalogue, settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
 
 function VisibilityProbe() {
@@ -191,4 +191,17 @@ test('save activity retains its reserved content while the polite announcement f
   expect(pending).toContain('class="visually-hidden">Saving changes…</span>');
   expect(idle).toContain('aria-live="polite"');
   expect(pending).toContain('aria-live="polite"');
+});
+
+test('sync failure replaces saved feedback in the same status pill and distinguishes unsaved changes', () => {
+  const render = (cacheAvailable: boolean) =>
+    renderToStaticMarkup(<SettingsDirtyIndicator dirty={false} saved sync={{ state: 'error', cacheAvailable }} />);
+  const cached = render(true);
+  expect(cached).toContain('Local only');
+  expect(cached).toContain('saved in this browser only');
+  expect(cached).not.toContain('>Saved<');
+  const lost = render(false);
+  expect(lost).toContain('Not saved');
+  expect(lost).not.toContain('Local only');
+  expect(lost).toContain('will be lost');
 });

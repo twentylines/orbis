@@ -1,5 +1,5 @@
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
-import { stopApp, restartApp } from '@/api-client';
+import { cancelAppJob, stopApp, restartApp } from '@/api-client';
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
@@ -12,29 +12,34 @@ import type React from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
-interface Props {
-  action: 'stop' | 'restart';
+type Props = ({ action: 'stop' | 'restart'; requestId?: never } | { action: 'cancel-download'; requestId: string }) & {
   anchor: React.RefObject<HTMLElement | null>;
   point?: ConfirmationPoint;
   menuItem?: React.RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
-}
+};
 
-export const AppLifecycleDialog = ({ action, anchor, point, menuItem, info, isOpen, onClose }: Props) => {
+export const AppLifecycleDialog = ({ action, requestId, anchor, point, menuItem, info, isOpen, onClose }: Props) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
   const stopping = action === 'stop';
   const mutation = useMutation({
     meta: { invalidates: appMutationInvalidation(info.urn, true) },
-    mutationFn: async () => (await (stopping ? stopApp : restartApp)({ path: { urn: info.urn }, throwOnError: true })).data,
+    mutationFn: async () => {
+      if (action === 'cancel-download') {
+        await cancelAppJob({ path: { urn: info.urn, requestId }, throwOnError: true });
+        return;
+      }
+      await (stopping ? stopApp : restartApp)({ path: { urn: info.urn }, throwOnError: true });
+    },
     onError: (error: TranslatableError) => {
-      toast.error(t(error.message, error.intlParams));
+      toast.error(action === 'cancel-download' ? 'Could not stop the download. Check Task centre.' : t(error.message, error.intlParams));
     },
     onMutate: () => {
-      setOptimisticStatus(stopping ? 'stopping' : 'restarting', info.urn);
+      if (action !== 'cancel-download') setOptimisticStatus(stopping ? 'stopping' : 'restarting', info.urn);
       onClose();
     },
   });
@@ -51,11 +56,13 @@ export const AppLifecycleDialog = ({ action, anchor, point, menuItem, info, isOp
         aria-describedby={undefined}
       >
         <DialogHeader>
-          <DialogTitle>{t(stopping ? 'APP_STOP_FORM_TITLE' : 'APP_RESTART_FORM_TITLE', { name: info.name })}</DialogTitle>
+          <DialogTitle>
+            {action === 'cancel-download' ? 'Stop download?' : t(stopping ? 'APP_STOP_FORM_TITLE' : 'APP_RESTART_FORM_TITLE', { name: info.name })}
+          </DialogTitle>
         </DialogHeader>
         <ActionConfirmationChoices
           cancelLabel={t('CANCEL')}
-          confirmLabel={t(stopping ? 'APP_STOP_FORM_SUBMIT' : 'APP_RESTART_FORM_SUBMIT')}
+          confirmLabel={action === 'cancel-download' ? 'Stop download' : t(stopping ? 'APP_STOP_FORM_SUBMIT' : 'APP_RESTART_FORM_SUBMIT')}
           onCancel={onClose}
           onConfirm={() => mutation.mutate()}
         />

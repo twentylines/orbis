@@ -12,6 +12,8 @@ The host service verifies the release tag, source commit and immutable image dig
 
 During an update, keep the dashboard tab open. The same address switches to a maintenance page while Core restarts. It uses fresh Sentinel readings for the current job and release, with the Host or update worker as a fallback. During download, the page shows transferred bytes out of the compressed image size, excluding layers Docker already has. If the registry and Docker layer list cannot be matched, it reports the bytes observed and leaves the total pending. Unpacking shows completed layers. Installation, restart and verification follow reported steps. Orbis reopens after the update result and dashboard readiness checks agree. Before updating, choose **Settings → About → Save recovery key** over HTTPS to [save an offline recovery key](INSTALLATION.md#local-recovery-for-an-interrupted-update). If an update is interrupted, reopen the same secure address and choose **Open Sentinel**.
 
+With the Beta 5 host command, run `orbis update --check` on the server to see the available Orbis release. Run `orbis update` in a terminal to review it and confirm installation. You can follow progress in the dashboard. `orbis update all` still updates apps only.
+
 Core updates require an authenticated operator, a healthy enrolled image and the Orbis host service. If an older installation cannot start an update from the browser, rerun the current installer on that server:
 
 ```sh
@@ -29,6 +31,8 @@ The default installer keeps serving the last verified Stable option until a repl
 An interrupted update must be inspected or recovered before another update starts. A request timing out does not mean the update stopped; check the recorded job before trying again. Keep the server's private backup and recovery journals until the updated server is healthy. The upstream Runtipi installer and CLI update command do not apply the Orbis release protocol.
 
 ### Release channels
+
+Orbis compares the major, minor and patch numbers first. Within each version, every beta comes before the Golden Candidate (GC), followed by the final release. For example, `0.9.14 beta 999` < `0.9.14 GC` < `0.9.14` < `0.9.15 beta 1`.
 
 Settings shows the server's **Stable** or **Nightly** channel. Stable receives final releases. Nightly also receives beta and release-candidate builds, which may contain unfinished features or regressions. Selecting Nightly opens a warning and requires confirmation; it does not immediately install an update. Channel changes require an operator and a current host service.
 

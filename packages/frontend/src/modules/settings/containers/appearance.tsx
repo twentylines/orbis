@@ -13,7 +13,7 @@ import { WallpaperSettings } from './wallpaper-settings';
 import { ColourSettings, MaterialSettings } from './material-settings';
 import { preferenceCacheLimit } from '@/desktop/appearance-cache';
 import { AppOpeningSettings } from '@/desktop/app-opening-settings';
-import { presetLabels, visibleThemePresets } from '@/desktop/wallpaper-presets';
+import { presetLabels, presetWallpaperPreviews, visibleThemePresets } from '@/desktop/wallpaper-presets';
 import { AppearanceRange } from './appearance-controls';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
@@ -30,8 +30,8 @@ const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> =
   graphite: 'Neutral grey',
   forest: 'Sage green',
   stone: 'Beige',
-  ocean: 'Blue green',
-  blush: 'Petal pink',
+  ocean: 'Teal',
+  blush: 'Dusty mauve',
   burgundy: 'Wine red',
   amber: 'Golden yellow',
   orange: 'Tangerine',
@@ -103,8 +103,7 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 }
 
 export const Appearance = () => {
-  const { preferences, activeThemePack, frameworkAppearanceMode, cacheAvailable, update, commit, reset, syncState, updateAppearance } =
-    useDesktopPreferences();
+  const { preferences, activeThemePack, frameworkAppearanceMode, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
   const themed = Boolean(activeThemePack) || frameworkAppearanceMode === 'framework';
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
@@ -170,12 +169,6 @@ export const Appearance = () => {
 
   return (
     <div className="appearance">
-      {syncState === 'loading' ? <output className="appearance-note">Loading your preferences…</output> : null}
-      {syncState === 'error' ? (
-        <output className="appearance-note">
-          {cacheAvailable ? 'Sync unavailable. Changes are cached in this browser.' : 'Sync unavailable. Changes will be lost when this page closes.'}
-        </output>
-      ) : null}
       <section className="appearance-section" aria-labelledby="appearance-server-name">
         <div>
           <h2 id="appearance-server-name">Server name</h2>
@@ -245,6 +238,9 @@ export const Appearance = () => {
                 }
                 onClick={() => changePreset(value)}
               >
+                {preferences.wallpaperMode === 'theme' && !themed && (
+                  <img hidden alt="" fetchPriority="low" decoding="async" src={presetWallpaperPreviews[value]} />
+                )}
                 <span className="appearance-swatch" aria-hidden="true">
                   <span className="appearance-swatch-light" />
                   <span className="appearance-swatch-dark" />

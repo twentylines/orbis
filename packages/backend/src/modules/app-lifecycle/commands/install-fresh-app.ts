@@ -1,3 +1,4 @@
+import { AppJobService } from '../services/app-job.service';
 import { completeFreshInstall } from './resume-fresh-install';
 import fs, { constants } from 'node:fs/promises';
 import path from 'node:path';
@@ -146,15 +147,29 @@ export async function installFreshApp(input: {
     const environment = await input.moduleRef.get(AppHelpers, { strict: false }).renderAppEnv(input.appUrn, info, input.form);
     const subnet = await subnets.planUpdateSubnet(input.appUrn, app.subnet);
     await stage.recordFreshSubnet(subnet);
-    await stage.stageTarget(
-      new DockerComposeBuilder().getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info),
-      environment,
-    );
+    const builder = await DockerComposeBuilder.forApp(input.docker, input.form, config.get('internalIp'));
+    await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);
-    plan = await docker.prepareStagedAppUpdate(input.appUrn, stage.id, input.docker, { freshInstall: true, stage });
+    const controller = new AbortController();
+    plan = await docker.prepareStagedAppUpdate(input.appUrn, stage.id, input.docker, { freshInstall: true, stage, signal: controller.signal });
     await stage.recordFreshPullPlan(plan.inputsSha256, await plan.freshPullConfiguration());
     await input.report('pulling_images');
-    await stage.recordPulledImages(await plan.pull());
+    const jobs = input.moduleRef.get(AppJobService, { strict: false });
+    try {
+      const images = await jobs.pullInstall(input.appUrn, input.requestId, controller, plan.pull);
+      await stage.recordPulledImages(images);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+      // Compose has exited. No volume, container, migration or subnet was
+      // created. Retire only the verified private stage and reservation.
+      try {
+        await owned();
+        await stage.restoreMetadata();
+        return { success: false, cancelled: true, statePreserved: true, message: 'Download cancelled.' };
+      } catch {
+        return { success: false, cancelled: true, message: 'Download stopped. Install cleanup needs review.' };
+      }
+    }
     await owned();
     if (!(await plan.isCurrent())) throw fail();
     await subnets.reserveUpdateSubnet(input.appUrn, app.subnet, subnet);

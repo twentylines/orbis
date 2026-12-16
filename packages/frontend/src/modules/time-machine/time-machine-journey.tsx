@@ -631,7 +631,7 @@ export function TimeMachineJourney({
           <DialogTitle>
             <span className="tm-heading-content">
               <IconHistory size="1em" aria-hidden="true" />
-              Time Machine
+              <span className="orbis-control-label">Time Machine</span>
             </span>
           </DialogTitle>
         </DialogHeader>

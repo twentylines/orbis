@@ -176,7 +176,8 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
       ? await this.appRepository.deleteInstallReservation(app)
       : await this.appRepository.finishInstallReservation(app, appStatus);
     if (!settled) throw new Error('The app install reservation changed before completion. Review the app task.');
-    if (result.success) this.statusManager.emitEvent({ appUrn, event: 'install_success', appStatus });
+    if (result.cancelled && unchanged) this.statusManager.emitEvent({ appUrn, event: 'status_change' });
+    else if (result.success) this.statusManager.emitEvent({ appUrn, event: 'install_success', appStatus });
     else
       this.statusManager.emitEvent({
         appUrn,

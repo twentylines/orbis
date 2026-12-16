@@ -1,8 +1,7 @@
-import { SentinelActivation } from './sentinel-activation';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import type { HostSensors, HostTelemetry } from '@runtipi/common/schemas';
-import { IconBrandGithub } from '@tabler/icons-react';
+import { IconBrandGithub, IconChevronRight } from '@tabler/icons-react';
 import { useId } from 'react';
 import { Button } from '@/components/ui/Button';
 import { InstalledVersions } from '@/components/installed-versions/installed-versions';
@@ -59,7 +58,7 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
   const localPortal = configured?.portalUrl === localRecoveryPortal;
   const portalReady = configured?.unitState === 'active' && stage === 'activated';
   const canOpenPortal = portalReady && (!localPortal || localConnection);
-  const requiresHttps = !secureConnection && canOpenPortal;
+  const requiresHttps = !secureConnection && (canOpenPortal || stage === 'key-prepared');
   function recoveryLabel() {
     if (recoveryAccessNeedsSignIn(recovery.error)) return 'Sign in again to check recovery access.';
     return canOpenPortal
@@ -86,9 +85,9 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
             </>
           ) : null}
           {recoveryAccessNeedsSignIn(recovery.error) ? null : (
-            <Button asChild variant="outline">
-              <a href="/recovery/" target="_blank" rel="noopener noreferrer">
-                Open Sentinel
+            <Button asChild variant="outline" className="settings-open-sentinel">
+              <a href="/recovery/" target="_blank" rel="noopener noreferrer" aria-label="Open Sentinel">
+                <IconChevronRight size={20} aria-hidden="true" />
               </a>
             </Button>
           )}
@@ -96,7 +95,7 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
       </div>
       {requiresHttps ? (
         <div className="settings-recovery-guidance">
-          <p>Sign in to Orbis over HTTPS to pause Orbis for recovery.</p>
+          <p>{canOpenPortal ? 'Sign in to Orbis over HTTPS to pause Orbis for recovery.' : 'Sign in over HTTPS to finish portal setup.'}</p>
           <a href={secureAccessPath}>Set up HTTPS</a>
         </div>
       ) : null}
@@ -107,9 +106,6 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
           <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} />
         </details>
       ) : null}
-      {recoveryAccessNeedsSignIn(recovery.error) ? null : (
-        <SentinelActivation active={active} secure={secureConnection} portalReady={canOpenPortal} />
-      )}
       <SecondaryRecoveryAccess active={active} />
     </section>
   );

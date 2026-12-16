@@ -52,7 +52,7 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
       <Link className="desktop-update-app-info" to={appPath}>
         <AppLogo urn={info.urn} size={42} alt="" />
         <span>
-          <strong title={info.name}>{info.name}</strong>
+          <strong>{info.name}</strong>
           <small>
             Version {app.version}
             {isAppUpdateAvailable(item) ? ` to ${metadata.latestVersion}` : ''}

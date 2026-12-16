@@ -1,5 +1,5 @@
 import { expect, mock } from 'bun:test';
-import { act } from 'react';
+import { act, useEffect, type PropsWithChildren } from 'react';
 import { createRoot } from 'react-dom/client';
 
 const values = new Map<string, string>();
@@ -45,7 +45,6 @@ doc.defaultView = win;
 Object.assign(globalThis, { window: win, document: doc, sessionStorage: storage, IS_REACT_ACT_ENVIRONMENT: true });
 
 let childRenders = 0;
-let startupRenders = 0;
 const scenes: Array<{ open: boolean; title: string; status?: string; detail?: string; variant: string; progress?: number }> = [];
 mock.module('react-router', () => ({
   useLocation: () => ({ pathname: '/dashboard' }),
@@ -58,11 +57,17 @@ mock.module('react-router', () => ({
 }));
 mock.module('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
 mock.module('@/components/recovery-progress/use-operation-departure', () => ({ useOperationDeparture: () => ({ departing: false }) }));
-mock.module('@/components/startup/startup-surface', () => ({
-  StartupSurface: () => {
-    startupRenders++;
-    return null;
+let loaderMounts = 0;
+mock.module('@/components/startup/startup-boundary', () => ({
+  StartupBoundary: ({ children }: PropsWithChildren) => {
+    useEffect(() => {
+      loaderMounts++;
+    }, []);
+    return children;
   },
+}));
+mock.module('@/components/startup/startup-surface', () => ({
+  StartupSurface: () => null,
 }));
 mock.module('@/components/recovery-progress/recovery-scene', () => ({
   RecoveryScene: (value: (typeof scenes)[number]) => {
@@ -85,13 +90,36 @@ const { duringCoreUpdateRequest, forgetSubmittedCoreUpdate, forgetAcceptedCoreUp
   await import('@/desktop/core-update-request');
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 let liveProgress = false;
+const cachedDownload = {
+  schema: 'orbis.download-progress.v1',
+  phase: 'complete',
+  currentBytes: 0,
+  totalKnown: true,
+  totalBytes: 0,
+  alreadyCached: true,
+  layersComplete: 0,
+  layersTotal: 0,
+  updatedAt: 1700000000,
+};
+let cached = false;
 let progressId = id;
 let progressState = 'running';
 Object.assign(globalThis, {
   fetch: (path: string) =>
     liveProgress && path === '/api/system/core-update-progress'
       ? Promise.resolve(
-          new Response(JSON.stringify({ version: 1, job: { id: progressId, targetTag: 'v0.9.2', state: progressState, phase: 'starting' } })),
+          new Response(
+            JSON.stringify({
+              version: 1,
+              job: {
+                id: progressId,
+                targetTag: 'v0.9.2',
+                state: progressState,
+                phase: cached ? 'downloading' : 'starting',
+                download: cached ? cachedDownload : undefined,
+              },
+            }),
+          ),
         )
       : new Promise(() => undefined),
 });
@@ -124,13 +152,15 @@ function Child() {
   const previousFetch = globalThis.fetch;
   const targetTag = 'v0.9.2';
   let hostReads = 0;
+  let queueUp = false;
   const marker = { version: 1, jobId: id, operation: 'update', savedAt: Date.now(), phase: 'booting', targetTag, corePhase: 'ready' };
   storage.setItem(operationContinuityStorageName, JSON.stringify(marker));
   Object.assign(globalThis, {
     fetch: async (path: string) => {
       if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'idle' });
       if (path === '/api/system/build') return Response.json({ version: targetTag });
-      if (path !== '/api/host-updates/status' || ++hostReads > 1) return new Response(null, { status: 503 });
+      if (path === '/api/health') return Response.json({ status: 'ok', details: { queue: { status: queueUp ? 'up' : 'down' } } });
+      if (path !== '/api/host-updates/status' || ++hostReads > 2) return new Response(null, { status: 503 });
       return Response.json({
         available: true,
         enrolled: true,
@@ -150,10 +180,19 @@ function Child() {
       </OperationBoundary>,
     );
   });
+  // Completed install and matching build are insufficient until Orbis can accept work.
+  expect(childRenders).toBe(0);
+  expect(storage.getItem(operationContinuityStorageName)).not.toBeNull();
+  expect(loaderMounts).toBe(1);
+  expect(scenes.some((scene) => scene.open)).toBe(false);
+  queueUp = true;
+  await act(async () => refocus?.());
   expect(childRenders).toBeGreaterThan(0);
   expect(refocus).toBeDefined();
   await act(async () => refocus?.());
-  expect(hostReads).toBe(1);
+  expect(hostReads).toBe(2);
+  expect(loaderMounts).toBe(1);
+  expect(scenes.some((scene) => scene.open)).toBe(false);
   expect(scenes.at(-1)?.open).toBe(false);
   expect(storage.getItem(operationContinuityStorageName)).toBeNull();
   await act(async () => boot.unmount());
@@ -162,11 +201,14 @@ function Child() {
   void loadOperationStatus(true);
 }
 const results = [];
-for (const kind of ['active', 'terminal-hint', 'reported', 'expired', 'unrelated-restore'] as const) {
-  liveProgress = kind === 'reported';
+for (const kind of ['active', 'terminal-hint', 'reported', 'cached', 'failed', 'interrupted', 'expired', 'unrelated-restore'] as const) {
+  cached = kind === 'cached';
+  const stopped = kind === 'failed' || kind === 'interrupted';
+  progressState = stopped ? kind : 'running';
+  liveProgress = kind === 'reported' || cached || stopped;
   values.clear();
   scenes.length = 0;
-  startupRenders = 0;
+  loaderMounts = 0;
   childRenders = 0;
   const marker = {
     version: 1,
@@ -186,15 +228,25 @@ for (const kind of ['active', 'terminal-hint', 'reported', 'expired', 'unrelated
     );
   });
   const open = scenes.filter((value) => value.open).at(-1);
-  if (kind === 'active' || kind === 'terminal-hint' || kind === 'reported') {
+  if (stopped) {
+    expect(open?.status).toBe(kind === 'failed' ? 'Update failed' : 'Update interrupted');
+    expect(open?.detail).toBeUndefined();
+    expect(childRenders).toBe(0);
+  } else if (kind === 'cached') {
+    expect(open?.status).toBe('Preparing update');
+    expect(open?.detail).toBeUndefined();
+    expect(open?.progress).toBeUndefined();
+    expect(childRenders).toBe(0);
+  } else if (kind === 'active' || kind === 'terminal-hint' || kind === 'reported') {
     expect(open?.title).toBe('Orbis 0.9.2');
-    expect(open?.status).toBe(kind === 'reported' ? 'Starting Orbis' : 'Reconnecting to update progress');
+    expect(open?.status).toBe(kind === 'reported' ? 'Starting Orbis' : 'Reconnecting');
     expect(open?.variant).toBe('update');
     expect(open?.progress).toBeUndefined();
     expect(childRenders).toBe(0);
   } else {
     expect(open).toBeUndefined();
-    expect(startupRenders).toBeGreaterThan(0);
+    expect(loaderMounts).toBe(1);
+    expect(childRenders).toBe(0);
   }
   await act(async () => {
     root.unmount();
@@ -226,17 +278,18 @@ await act(async () => {
     { targetTag: 'v0.9.2' },
   );
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Preparing update' });
+const preparationReadout = { title: 'Orbis 0.9.2', variant: 'update', detail: 'Checking the release and available storage.' };
+expect(lastOpen()).toMatchObject({ ...preparationReadout, status: 'Preparing update' });
 await act(async () => {
   sent();
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Suspending Orbis' });
+expect(lastOpen()).toMatchObject({ ...preparationReadout, status: 'Suspending Orbis' });
 await act(async () => {
   publishAcceptedCoreUpdate({ id, targetTag: 'v0.9.2' });
   complete();
   await starting;
 });
-expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Preparing update' });
+expect(lastOpen()).toMatchObject({ ...preparationReadout, status: 'Preparing update' });
 expect(scenes.slice(scenes.findIndex((scene) => scene.open)).every((scene) => scene.open)).toBe(true);
 await act(async () => {
   root.unmount();
@@ -275,9 +328,9 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
     );
   });
   const matched = kind === 'matched-progress' || kind === 'matched-terminal';
-  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Verifying Orbis' : 'Preparing update';
+  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Finishing the update' : 'Preparing update';
   expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status, variant: 'update' });
-  if (!matched) expect(lastOpen()?.detail).toBe('Checking whether Orbis Host accepted the request.');
+  if (!matched) expect(lastOpen()?.detail).toBe('Checking update status.');
   expect(Boolean(readSubmittedCoreUpdate())).toBe(!matched);
   expect(childRenders).toBe(0);
   await act(async () => {
@@ -327,7 +380,7 @@ for (const source of ['progress', 'host'] as const) {
       ),
     ).rejects.toThrow('Waiting for Orbis');
   });
-  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking whether Orbis Host accepted the request.' });
+  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking update status.' });
   matched = true;
   await act(async () => refocus?.());
   expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status: 'Starting Orbis' });

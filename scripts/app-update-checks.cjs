@@ -10,7 +10,7 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
     compose: '/api/apps/media:test/compose-diff',
     update: '/api/app-lifecycle/media:test/update',
   };
-  const steps = ['Information', 'Configuration', 'Compose file', 'Backup'];
+  const steps = ['Information', 'Configuration', 'Compose file'];
   const config = { current: 'SERVICE_LABEL=old', new: 'SERVICE_LABEL=new' };
   const compose = {
     current: JSON.stringify({ services: { web: { image: 'example/media:1.2.3' } } }),
@@ -219,15 +219,11 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
       assert.equal(await wizard().getByRole('status').innerText(), 'Loading', 'loading must use a translated status');
       await footerFits(mode, 'compose-loading');
       await shot(mode, 'compose-loading');
-      await wizard().getByRole('button', { name: 'Next', exact: true }).click();
-      assert.equal(await active(), steps[3]);
-      assert.equal(await backup().getAttribute('aria-checked'), 'true', 'backup must default to true');
+      assert.equal(await backup().count(), 0, 'backup preference belongs in Settings');
       assert.equal(await submit().isDisabled(), true, 'pending Compose must block Update');
       const blockedAt = mutations.length;
       await submit().evaluate((node) => node.click());
       assert.equal(mutations.length, blockedAt);
-      await backup().click();
-      assert.equal(await backup().getAttribute('aria-checked'), 'false');
       const reviewCount = reviews.length;
       if (desktopWindows) {
         await page.getByRole('button', { name: 'Minimize Applications', exact: true }).click();
@@ -235,8 +231,7 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
         await page.getByRole('button', { name: 'Restore Applications', exact: true }).click();
         await wizard().waitFor();
       }
-      assert.equal(await active(), steps[3]);
-      assert.equal(await backup().getAttribute('aria-checked'), 'false', 'the pending review must retain the backup choice');
+      assert.equal(await active(), steps[2]);
       assert.equal(reviews.length, reviewCount, 'the selected pending review must not reload');
       assert.equal(await submit().isDisabled(), true);
       composeGate.release();
@@ -248,9 +243,6 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
       await expectReadonlyReview();
       await footerFits(mode, 'compose-ready');
       await shot(mode, 'compose-ready');
-      await step(steps[3]);
-      await footerFits(mode, 'backup-ready');
-      await shot(mode, 'backup');
 
       rejectUpdate = true;
       updateGate = gate();
@@ -258,13 +250,12 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
       await submit().click();
       await page.waitForFunction(() => document.querySelector('[data-testid="app-update"]')?.getAttribute('aria-busy') === 'true');
       assert.equal(mutations.length, pendingAt + 1);
-      assert.equal(mutations.at(-1).body.performBackup, false);
+      assert.equal(mutations.at(-1).body.performBackup, true);
       for (const trigger of await triggers().all()) {
         assert.equal(await trigger.isDisabled(), true, 'pending mutation must disable every step trigger');
         await trigger.evaluate((node) => node.click());
       }
-      assert.equal(await active(), steps[3], 'disabled step triggers must not activate');
-      assert.equal(await backup().isDisabled(), true);
+      assert.equal(await active(), steps[2], 'disabled step triggers must not activate');
       assert.equal(await wizard().getByRole('button', { name: 'Cancel', exact: true }).isDisabled(), true);
       assert.equal(await wizard().getByRole('button', { name: 'Back', exact: true }).isDisabled(), true);
       await footerFits(mode, 'update-pending');
@@ -274,19 +265,17 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
       await page.getByText('Fixture update rejected', { exact: true }).waitFor();
       await page.waitForFunction(() => document.querySelector('[data-testid="app-update"]')?.getAttribute('aria-busy') === 'false');
       assert.equal(new URL(page.url()).pathname, updatePath, 'HTTP rejection must keep the wizard open');
-      assert.equal(await active(), steps[3]);
-      assert.equal(await backup().getAttribute('aria-checked'), 'false');
+      assert.equal(await active(), steps[2]);
       assert.equal(await submit().isEnabled(), true);
       await shot(mode, 'rejected');
       rejectUpdate = false;
       await submit().click();
       await page.waitForURL(`${base}/apps`);
-      assert.equal(mutations.at(-1).body.performBackup, false, 'unchecked backup must reach the accepted mutation');
+      assert.equal(mutations.at(-1).body.performBackup, true, 'retry must preserve the server backup policy');
 
       await open();
-      await step(steps[3]);
+      await step(steps[2]);
       await page.waitForFunction(() => !document.querySelector('[data-testid="app-update"] .app-update-navigation button:last-child').disabled);
-      assert.equal(await backup().getAttribute('aria-checked'), 'true');
       await submit().click();
       await page.waitForURL(`${base}/apps`);
       assert.equal(mutations.at(-1).body.performBackup, true, 'default backup must reach the accepted mutation');
@@ -294,13 +283,13 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
       for (const error of failures) {
         failure = error;
         await open();
-        await step(steps[3]);
+        await step(steps[2]);
         await wizard().getByRole('alert').waitFor();
         assert.equal(await submit().isDisabled(), true, `${error} must block Update`);
         if (error === 'config-missing-new' || error === 'compose-null-new') {
           await step(error === 'config-missing-new' ? steps[1] : steps[2]);
           assert.equal(await wizard().locator('.cm-content').count(), 0, 'missing review content must not render an empty editor');
-          await step(steps[3]);
+          await step(steps[2]);
         }
         const beforeRetry = mutations.length;
         await submit().evaluate((node) => node.click());
@@ -331,13 +320,12 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
         }
         await wizard().getByRole('alert').waitFor({ state: 'hidden' });
         await page.waitForFunction(() => !document.querySelector('[data-testid="app-update"] .app-update-navigation button:last-child').disabled);
-        assert.equal(await active(), steps[3], 'Retry must preserve the selected step');
-        assert.equal(await backup().getAttribute('aria-checked'), 'true');
+        assert.equal(await active(), steps[2], 'Retry must preserve the selected step');
         assert.equal(mutations.length, beforeRetry, 'Retry review must not submit an update');
       }
       failure = null;
       await open();
-      await step(steps[3]);
+      await step(steps[2]);
       await page.waitForFunction(() => !document.querySelector('[data-testid="app-update"] .app-update-navigation button:last-child').disabled);
       const settingsChunk = (url) => url.origin === new URL(base).origin && /\/settings-page-[^/]+\.js$/.test(url.pathname);
       const settingsGate = gate();
@@ -394,7 +382,7 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
         : ['page-home-other-tool'];
       for (const departure of departures) {
         await open();
-        await step(steps[3]);
+        await step(steps[2]);
         await page.waitForFunction(() => !document.querySelector('[data-testid="app-update"] .app-update-navigation button:last-child').disabled);
         updateGate = gate();
         const count = mutations.length;
@@ -460,7 +448,6 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
           await page.getByRole('button', { name: 'Restore Applications', exact: true }).click();
           await wizard().locator('.app-update-submitted').waitFor();
           assert.equal(await submit().isDisabled(), true, 'accepted update must not be submitted twice after restore');
-          assert.equal(await backup().isDisabled(), true);
           await submit().evaluate((node) => node.click());
           assert.equal(mutations.length, count + 1);
           await footerFits(mode, `${departure}-accepted-restored`);
@@ -483,7 +470,7 @@ module.exports = async function inspectAppUpdate({ page, base, capture, modes = 
         retryRecoversFailures: failures.length,
         refetchBlocksUpdate: true,
         rejectedUpdateRetainsWizardAndChoice: true,
-        backupTrueAndFalse: true,
+        serverBackupPolicy: true,
         acceptedUpdatesNavigate: true,
         minimizeRestore: desktopWindows ? true : 'not applicable: document-page navigation',
         acceptedWhileMinimizedDoesNotNavigate: desktopWindows ? true : 'not applicable: document-page navigation',

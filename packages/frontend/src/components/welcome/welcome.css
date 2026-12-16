@@ -704,7 +704,7 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   }
   .desktop-auth-setup .orbis-setup-stage {
     max-height: none;
-    overflow: visible;
+    overflow: clip visible;
   }
 }
 

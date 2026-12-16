@@ -1,20 +1,12 @@
-import { useEffect, useState } from 'react';
-
-export function DelayedRouteLoading({ label = 'Loading page…', delay = 300 }: { label?: string; delay?: number }) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), delay);
-    return () => window.clearTimeout(timer);
-  }, [delay]);
-  if (!visible) return null;
+export function DelayedRouteLoading({ label = 'Loading page…' }: { label?: string }) {
   return (
-    <output className="desktop-route-loading">
+    <output className="desktop-route-loading" data-section-loading>
       <span className="desktop-route-loading-lines" aria-hidden="true">
-        <span />
-        <span />
-        <span />
+        <span className="orbis-skeleton" />
+        <span className="orbis-skeleton" />
+        <span className="orbis-skeleton" />
       </span>
-      <span>{label}</span>
+      <span className="visually-hidden">{label}</span>
     </output>
   );
 }

@@ -95,9 +95,6 @@
   line-height: 1.45;
   white-space: normal;
 }
-.orbis-menu-item > :not(svg) {
-  transform: translateY(-0.1em);
-}
 .orbis-dropdown-menu .dropdown-divider {
   height: 1px;
   margin: 6px 4px;
@@ -130,9 +127,6 @@
 }
 .orbis-select-item {
   gap: 12px;
-}
-.orbis-select-item > :is(.orbis-select-item-text, .orbis-select-item-indicator) {
-  transform: translateY(-0.0625rem);
 }
 body:has(.orbis-theme) :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
   outline: none;

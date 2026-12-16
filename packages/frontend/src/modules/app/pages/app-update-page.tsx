@@ -3,7 +3,6 @@ import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { ScrollArea } from '@/components/ui/ScrollArea';
 import { StepContent, Stepper, StepTrigger, StepTriggerList } from '@/components/ui/Stepper/Stepper';
-import { Switch } from '@/components/ui/Switch';
 import { unifiedMergeView } from '@codemirror/merge';
 import { CodeEditor } from '@/components/code-editor/code-editor';
 import { useQuery } from '@tanstack/react-query';
@@ -66,7 +65,6 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
 
   const { app, info, metadata } = appData;
 
-  const [backupApp, setBackupApp] = useState(location.state?.performBackup !== false);
   const [currentStep, setCurrentStep] = useState(0);
 
   const review = useAppUpdateReview(info.urn);
@@ -105,7 +103,6 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
       { id: 'info', title: t('APP_UPDATE_INFORMATION_TITLE') },
       { id: 'config', title: t('APP_UPDATE_CONFIGURATION_TITLE') },
       { id: 'compose', title: t('APP_UPDATE_COMPOSE_TITLE') },
-      { id: 'backup', title: t('APP_UPDATE_BACKUP_TITLE') },
     ];
   }, [t]);
 
@@ -177,16 +174,6 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
                   </ScrollArea>
                 )}
               </StepContent>
-              <StepContent step={steps.findIndex((s) => s.id === 'backup')}>
-                <div className="text-muted">{t('APP_UPDATE_BACKUP_SUBTITLE')}</div>
-                <Switch
-                  checked={backupApp}
-                  onCheckedChange={setBackupApp}
-                  disabled={update.isPending || update.isSuccess}
-                  label={t('APP_UPDATE_FORM_BACKUP')}
-                  className="mt-3 mb-0"
-                />
-              </StepContent>
             </div>
           </Stepper>
         </motion.div>
@@ -226,7 +213,7 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
                 onClick={() =>
                   update.mutate({
                     path: { urn: info.urn },
-                    body: { performBackup: backupApp },
+                    body: { performBackup: true },
                   })
                 }
                 intent="success"

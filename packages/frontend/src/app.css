@@ -567,6 +567,9 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
   }
 }
 
+.reset-sky {
+  --reset-nebula: url("/startup/interstellar-v2-1920.webp");
+}
 .orbis-startup-overlay,
 .orbis-update-surface {
   position: fixed;

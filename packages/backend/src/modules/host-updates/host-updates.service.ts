@@ -247,6 +247,7 @@ export class HostUpdatesService {
       | '/v1/restart/plan'
       | '/v1/restart/apply'
       | '/v1/recovery/control'
+      | '/v1/recovery/settings'
       | '/v1/drives/test'
       | '/v1/tailscale/setup'
       | '/v1/controller-config/capture'
@@ -1099,6 +1100,13 @@ export class HostUpdatesService {
         job: null,
       };
     }
+  }
+
+  recoverySettings(keepRunning?: string[], docker?: { powerKey: string; name?: string; ids?: string[] }) {
+    return this.call<{ keepRunning: string[]; apps: { urn: string; running: boolean }[]; stopDocker?: { powerKey: string; name: string }[] }>(
+      '/v1/recovery/settings',
+      { keepRunning, docker },
+    );
   }
 
   recoveryControl(action: 'suspend' | 'stop-orbis' | 'uninstall' | 'restart' | 'shutdown') {

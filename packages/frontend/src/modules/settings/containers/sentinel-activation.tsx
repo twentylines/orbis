@@ -51,7 +51,7 @@ async function access(body: { action: 'status' } | { action: 'change'; previous:
   return fingerprint as string | null;
 }
 
-export function SentinelActivation({ active, secure, portalReady = false }: { active: boolean; secure: boolean; portalReady?: boolean }) {
+export function SentinelActivation({ active, secure }: { active: boolean; secure: boolean }) {
   const status = useQuery({
     queryKey: ['sentinel-update-key'],
     queryFn: ({ signal }) => access({ action: 'status' }, signal),
@@ -107,11 +107,9 @@ export function SentinelActivation({ active, secure, portalReady = false }: { ac
       setBusy(false);
     }
   };
-  if (portalReady && !enabled) return null;
   return (
     <div className="settings-recovery-summary sentinel-activation">
       <div>
-        <h4>Offline update recovery</h4>
         <output aria-live="polite">
           {message ||
             (secure

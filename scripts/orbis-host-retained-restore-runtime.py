@@ -708,9 +708,12 @@ class DockerRestoreRuntime:
                 labels[prefix + 'tls'] = 'true'
         code_file = Path(__file__).with_name('orbis-host-maintenance-responder.mjs')
         with self.a.protected_directory(code_file.parent, private=False) as directory:
-            with self.a.protected_file(directory, code_file.name, 64 * 1024, private=False) as code:
+            # The standalone page includes its styles and scripts. Keep the
+            # single node -e argument comfortably below Linux's 128 KiB limit.
+            with self.a.protected_file(directory, code_file.name, 96 * 1024, private=False) as code:
                 code = code.decode('utf8')
         environment = ['NODE_ENV=production', 'ORBIS_MAINTENANCE_RESPONDER=1']
+        security = ['no-new-privileges:true']
         health = {'Test': ['NONE']}
         port_bindings = {}
         if record.get('componentProgress') == 'orbis.component-browser-progress.v1':
@@ -724,6 +727,15 @@ class DockerRestoreRuntime:
                 raise fail()
             binding = '\n'.join((operation, source['digest'], target['digest'])).encode('ascii')
             environment.append(f'ORBIS_CORE_PROGRESS_BINDING={operation}:{target_tag}:{hashlib.sha256(binding).hexdigest()}')
+            # The default container_t domain cannot connect to the Host or
+            # worker sockets on Fedora. Reuse only Orbis's installed type from
+            # the verified controller snapshot. Docker allocates fresh MCS
+            # categories. Never inherit label=disable or other security opts.
+            controller = record['source'].get('container', {})
+            controller_type = 'label=type:orbis_controller.process'
+            if (controller_type in (controller.get('HostConfig', {}).get('SecurityOpt') or [])
+                    and (controller.get('ProcessLabel') or '').startswith('system_u:system_r:orbis_controller.process:')):
+                security.append(controller_type)
             health = {'Test': ['CMD', 'node', '--input-type=module', '-e',
                                "const r=await fetch('http://127.0.0.1:3000/_orbis/responder-readiness',"
                                "{signal:AbortSignal.timeout(1000)});if(r.status!==204)process.exit(1);"],
@@ -741,7 +753,7 @@ class DockerRestoreRuntime:
                 'Healthcheck': health,
                 'HostConfig': {'NetworkMode': configuration['network'], 'RestartPolicy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0},
                                'ReadonlyRootfs': True, 'Privileged': False, 'AutoRemove': False, 'PublishAllPorts': False, 'PortBindings': port_bindings,
-                               'CapDrop': ['ALL'], 'CapAdd': [], 'SecurityOpt': ['no-new-privileges:true'], 'Memory': 256 * 1024 * 1024,
+                               'CapDrop': ['ALL'], 'CapAdd': [], 'SecurityOpt': security, 'Memory': 256 * 1024 * 1024,
                                'PidsLimit': 64, 'LogConfig': {'Type': 'none', 'Config': {}},
                                'Mounts': [{'Type': 'bind', 'Source': '/run/orbis', 'Target': '/run/orbis', 'ReadOnly': True, 'BindOptions': {'Propagation': 'rprivate'}}]},
                 'NetworkingConfig': {'EndpointsConfig': {configuration['network']: {}}}}

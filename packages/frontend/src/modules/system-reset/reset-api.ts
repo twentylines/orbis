@@ -27,16 +27,21 @@ export async function resetProofMethod(
 }
 const acceptedSchema = type({ '+': 'reject', id: 'string.uuid', state: "'resetting'" });
 export type AcceptedReset = typeof acceptedSchema.infer;
+type RecoveryProof = { method: 'sentinel'; recoveryToken: string; totpCode?: never };
 type PasswordProof = { method: 'password'; password: string; totpCode?: string };
 type PasskeyProof = { method: 'passkey'; challengeId: string; response: AuthenticationResponseJSON; totpCode?: string };
-export function validResetConfirmation(value: string) {
-  return /^reset orbis$/i.test(value.trim());
+export function resetPhrase(accounts: ResetAccounts | null) {
+  return accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS';
 }
-export function resetPayload(accounts: ResetAccounts, confirmation: string, proof: PasswordProof | PasskeyProof) {
-  if (!['keep', 'remove'].includes(accounts) || !validResetConfirmation(confirmation)) throw new Error('Type RESET ORBIS to confirm.');
+export function validResetConfirmation(value: string, accounts: ResetAccounts | null) {
+  return !!accounts && value.trim().toUpperCase() === resetPhrase(accounts);
+}
+export function resetPayload(accounts: ResetAccounts, confirmation: string, proof: PasswordProof | PasskeyProof | RecoveryProof) {
+  if (!['keep', 'remove'].includes(accounts) || !validResetConfirmation(confirmation, accounts))
+    throw new Error(`Type ${resetPhrase(accounts)} to confirm.`);
   if (proof.method === 'password' && (!proof.password || proof.password.length > 1024)) throw new Error('Enter your current account password.');
   if (proof.totpCode !== undefined && !/^\d{6}$/.test(proof.totpCode)) throw new Error('Enter the six-digit authentication code.');
-  return { accounts, confirmation: 'RESET ORBIS', ...proof };
+  return { ...proof, accounts, confirmation: confirmation.trim().toUpperCase() };
 }
 async function request(path: '' | '/recover' | '/passkey-options', body: unknown, signal: AbortSignal) {
   const response = await dashboardFetch(`/api/system-reset${path}`, {
@@ -80,7 +85,7 @@ async function request(path: '' | '/recover' | '/passkey-options', body: unknown
 export async function submitReset(
   accounts: ResetAccounts,
   confirmation: string,
-  proof: PasswordProof | PasskeyProof,
+  proof: PasswordProof | PasskeyProof | RecoveryProof,
   signal: AbortSignal,
   recovery = false,
 ): Promise<AcceptedReset> {

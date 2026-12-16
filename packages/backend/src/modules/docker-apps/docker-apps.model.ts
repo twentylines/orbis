@@ -38,7 +38,7 @@ export const protectedDockerContainer = (container: Dockerode.ContainerInfo) => 
   const service = labels['com.docker.compose.service'];
   const project = labels['com.docker.compose.project'];
   return (
-    container.Names.some((name) => coreNames.has(name.replace(/^\//, ''))) ||
+    container.Names.some((name) => coreNames.has(name.replace(/^\//, '')) || /^\/?orbis-retained-/.test(name)) ||
     (['runtipi', 'orbis'].includes(project ?? '') && coreNames.has(service ?? '')) ||
     (controllerImage.test(container.Image) && (!service || coreNames.has(service))) ||
     ['controller', 'installer'].includes(labels['io.orbis.role'] ?? '') ||
@@ -64,7 +64,22 @@ export function dockerAppSummary(id: string, containers: Dockerode.ContainerInsp
   const labels = first.Config.Labels ?? {};
   const automatic = containers.some((item) => item.HostConfig.AutoRemove);
   const transitioning = containers.some((item) => !['running', 'exited', 'created', 'paused', 'restarting'].includes(item.State.Status));
+  const independent = containers.every((item) => {
+    const tags = item.Config.Labels ?? {};
+    return (
+      !/^\/?(?:orbis|runtipi)(?:-|$)/.test(item.Name) &&
+      !['orbis', 'runtipi'].includes(tags['com.docker.compose.project'] ?? '') &&
+      !controllerImage.test(item.Config.Image) &&
+      !tags['runtipi.appurn'] &&
+      tags['runtipi.managed']?.toLowerCase() !== 'true' &&
+      !tags['io.orbis.role'] &&
+      !tags['com.docker.swarm.service.id'] &&
+      tags['com.docker.compose.oneoff']?.toLowerCase() !== 'true'
+    );
+  });
   return {
+    // A recreated Compose project retains its group ID but must receive fresh consent.
+    powerKey: independent && !automatic && !transitioning ? dockerAppHash([id, containers.map((item) => [item.Id, item.Name])]) : undefined,
     id,
     name: labels['com.docker.compose.project'] || first.Name.replace(/^\//, ''),
     source: containers.some((item) => item.Config.Labels?.['runtipi.managed']?.toLowerCase() === 'true') ? 'runtipi' : 'docker',

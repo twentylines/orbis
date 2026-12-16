@@ -202,3 +202,33 @@ test('an expanded review grows upward from the button bottom as inspection detai
   expect(cramped.top + cramped.maxHeight).toBe(viewport.bottom - 8);
   expect(cramped.left).toBe(viewport.left + 8);
 });
+
+test('download confirmations keep the choice row at the trigger when details flip above it', () => {
+  const viewport = { left: 0, top: 0, right: 720, bottom: 800 };
+  const content = { width: 300, height: 180 };
+  const choices = { x: 236, y: 36 };
+  for (const y of [85, 480, 755]) {
+    const button = { left: 540, top: y - 22, right: 584, bottom: y + 22 };
+    const placed = placeAnchoredConfirmation(button, content, viewport, undefined, true, choices);
+    expect(placed.side).toBe(y === 755 ? 'top' : 'bottom');
+    expect(placed.top + (placed.side === 'top' ? content.height - choices.y : choices.y)).toBe(y);
+    expect(placed.left + choices.x).toBe(562);
+  }
+  const corner = { left: 675, top: 756, right: 719, bottom: 800 };
+  const clamped = placeAnchoredConfirmation(corner, content, viewport, undefined, true, choices);
+  expect(clamped.left + content.width).toBe(viewport.right - 8);
+  expect(clamped.top + content.height).toBe(viewport.bottom - 8);
+});
+
+test('Store confirmation keeps its opening edge as the form replaces the loading state', () => {
+  const button = { left: 350, right: 450, top: 480, bottom: 520 };
+  const bounds = { left: 0, right: 800, top: 0, bottom: 800 };
+  const choices = { x: 260, y: 40 };
+  const first = placeAnchoredConfirmation(button, { width: 320, height: 420 }, bounds, undefined, true, choices);
+  expect(first.side).toBe('top');
+  for (const height of [140, 320, 220, 450]) {
+    const next = placeAnchoredConfirmation(button, { width: 320, height }, bounds, undefined, true, choices, first.side);
+    expect(next.side).toBe(first.side);
+    expect(next.top + height).toBe(first.top + 420);
+  }
+});

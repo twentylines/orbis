@@ -76,7 +76,7 @@ export function SearchCalculatorResult({
     <section className="desktop-search-calculator" aria-label="Calculator" aria-live="polite">
       <h3>
         <IconCalculator size={18} aria-hidden="true" />
-        {result.currency ? 'Currency conversion' : 'Calculator'}
+        <span className="orbis-control-label">{result.currency ? 'Currency conversion' : 'Calculator'}</span>
       </h3>
       {result.copyValue ? (
         <button type="button" data-search-result onClick={onCopy} onKeyDown={onKeyDown} aria-label={`Copy result: ${result.label}`}>

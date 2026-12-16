@@ -71,8 +71,10 @@ def beneath(value: str, root: str) -> bool:
 
 def image_brand(reference: object) -> str | None:
     reference = text(reference)
-    base = reference.split("@", 1)[0].split(":", 1)[0]
-    return IMAGE_BASES.get(base)
+    # A colon in the registry address is a port. Only the last path
+    # component can carry an image tag.
+    prefix, slash, image = reference.partition("@")[0].rpartition("/")
+    return IMAGE_BASES.get(prefix + slash + image.partition(":")[0])
 
 
 class DockerReader:

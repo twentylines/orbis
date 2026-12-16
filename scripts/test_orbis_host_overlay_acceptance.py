@@ -28,6 +28,60 @@ REAL_HOST_LOCK = H.host_lock
 D = M.DRIVER
 
 
+class IndependentConsoleTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.overlay = M.CoreOverlay.__new__(M.CoreOverlay)
+        self.overlay.context = 'default'
+        self.overlay.state = Path(directory.name)
+        self.overlay.runtime = mock.Mock()
+        self.target = 'a' * 64
+        self.listener = 'b' * 64
+        self.source = {'Image': 'sha256:' + 'c' * 64}
+        self.page = '<!doctype html><script type="module">start()</script>'
+        self.overlay.runtime.overlay_preflight.return_value = {
+            'network': 'orbis', 'routers': {'main': {
+                'rule': 'Host(`example.test`) && PathPrefix(`/`)', 'priority': 41, 'tls': True, 'entrypoint': 'websecure'}}}
+
+    def test_serve_only_sentinel_document_above_the_reviewed_route(self):
+        self.overlay.runtime.inspect.side_effect = [self.source, {'State': {'Running': True}}]
+        with mock.patch.object(M.subprocess, 'check_output', side_effect=['', self.listener]) as docker:
+            self.overlay.ensure_console(self.target, self.page)
+        command = docker.call_args.args[0]
+        self.assertEqual(command[-1], self.source['Image'])
+        self.assertIn('io.orbis.role=controller', command)
+        self.assertIn('--read-only', command)
+        self.assertIn('--cap-drop=ALL', command)
+        self.assertIn('ORBIS_CONSOLE=1', command)
+        self.assertFalse(any('.sock' in value or 'ORBIS_KEY' in value for value in command))
+        prefix = 'traefik.http.routers.orbis-sentinel-console-main.'
+        self.assertIn(prefix + 'rule=(Host(`example.test`) && PathPrefix(`/`)) && (Path(`/recovery/`) || Path(`/recovery`))', command)
+        self.assertIn(prefix + 'tls=true', command)
+        self.assertIn(prefix + 'priority=42', command)
+        path = self.overlay.state / 'sentinel-console.html'
+        self.assertEqual(path.read_text(), self.page)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
+        existing = {'Image': self.source['Image'], 'Name': '/orbis-sentinel-console', 'State': {'Running': True},
+                    'Config': {'Entrypoint': ['/usr/local/bin/orbis-wake'],
+                               'Labels': dict(command[i + 1].split('=', 1) for i, v in enumerate(command) if v == '--label')}}
+        # Switching to a dashboard without orbis-wake must leave this listener alone.
+        self.source['Image'] = 'sha256:' + 'd' * 64
+        self.overlay.runtime.inspect.side_effect = [self.source, existing]
+        with mock.patch.object(M.subprocess, 'check_output', return_value=self.listener) as docker:
+            self.overlay.ensure_console(self.target, self.page)
+        self.assertEqual(docker.call_count, 1)
+
+    def test_refuse_unrelated_container_or_ambiguous_document(self):
+        self.overlay.runtime.inspect.side_effect = [self.source, {'Name': '/orbis-sentinel-console', 'Config': {'Labels': {}}}]
+        with mock.patch.object(M.subprocess, 'check_output', return_value=self.listener) as docker:
+            for page in ('', self.page * 2, self.page + ' ' * 1048576, self.page):
+                with self.assertRaises(ValueError):
+                    self.overlay.ensure_console(self.target, page)
+        self.assertEqual(docker.call_count, 1)
+        self.assertFalse((self.overlay.state / 'sentinel-console.html').exists())
+
+
 class SuspensionTests(unittest.TestCase):
     def setUp(self):
         self.target, self.responder, self.db, self.queue = (c * 64 for c in 'abcd')
@@ -44,6 +98,24 @@ class SuspensionTests(unittest.TestCase):
         with mock.patch.object(M.subprocess, 'check_output', side_effect=[json.dumps(self.containers), json.dumps([self.network])]):
             return M.suspension_peers(self.docker, self.target)
 
+    def test_slow_power_listener_is_probed_again_without_creating_a_second_responder(self):
+        overlay = mock.Mock(context='default')
+        identifier = uuid.uuid4()
+        service = 'orbis-sentinel-' + identifier.hex
+        overlay.runtime.inspect.return_value = {'Image': 'controller'}
+        overlay.runtime.overlay_preflight.return_value = {
+            'proxyId': 'proxy', 'network': 'internal',
+            'routers': {'web': {'rule': 'dashboard', 'entrypoint': 'web', 'priority': 20, 'tls': False}}}
+        overlay.runtime.proxy_routers.return_value = {
+            service + '-web@docker': {'status': 'enabled', 'service': service, 'rule': 'dashboard', 'priority': 20, 'entryPoints': ['web']}}
+        with (mock.patch.object(M.subprocess, 'check_output', return_value=self.responder) as create,
+              mock.patch.object(M.subprocess, 'run', side_effect=[SimpleNamespace(returncode=n) for n in (1, 0)]) as probe,
+              mock.patch.object(M.time, 'sleep')):
+            self.assertEqual(M.CoreOverlay.prepare_suspend(overlay, str(identifier), self.target), self.responder)
+            create.assert_called_once()
+            self.assertEqual(probe.call_count, 2)
+            overlay.remove_suspend.assert_not_called()
+
     def test_stop_only_private_services(self):
         self.assertEqual(self.peers(), (self.db, self.queue))
         self.network['Containers']['e' * 64] = {}
@@ -54,6 +126,93 @@ class SuspensionTests(unittest.TestCase):
         self.containers[1]['HostConfig']['PortBindings'] = {}
         self.containers[2]['Config']['Labels']['com.docker.compose.project.working_dir'] = '/other'
         self.assertEqual(self.peers(), ())
+
+    def test_only_park_initiating_host_with_socket_activated_sentinel(self):
+        with (mock.patch.object(M.subprocess, 'check_output', return_value='123\n'),
+              mock.patch.object(M.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as active):
+            self.assertEqual(M.sleep_units(None), ())
+            self.assertEqual(M.sleep_units(99), ())
+            active.assert_not_called()
+            self.assertEqual(M.sleep_units(123), (M.SENTINEL_UNIT, M.HOST_UNIT))
+            active.return_value.returncode = 3
+            self.assertEqual(M.sleep_units(123), ())
+
+    def test_responder_exit_and_cli_resume_need_no_persistent_docker_client(self):
+        with (mock.patch.object(M.subprocess, 'check_output', return_value='123'),
+              mock.patch.object(M.os, 'pidfd_open', create=True, return_value=91),
+              mock.patch.object(M.os, 'close') as close, mock.patch.object(M.select, 'poll') as poll,
+              mock.patch.object(M.subprocess, 'Popen') as child):
+            poll.return_value.poll.side_effect = [[], [], [(91, 1)], []]
+            running = mock.Mock(side_effect=[M.subprocess.TimeoutExpired('inspect', 8), False, True])
+            for _ in range(2):
+                M.wait_for_power(self.docker, self.target, self.responder, running)
+            self.assertEqual(running.call_args_list, [mock.call(self.target)] * 3)
+            self.assertEqual(close.call_args_list, [mock.call(91)] * 2)
+            child.assert_not_called()
+
+    def test_systemd_wake_tracks_only_the_responder_scope(self):
+        with mock.patch.object(M.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertFalse(M.arm_wake('invalid context', self.target, self.responder, (), ()))
+            run.assert_not_called()
+            self.assertTrue(M.arm_wake('default', self.target, self.responder, (self.db, self.queue), (M.HOST_UNIT,)))
+            cmd = run.call_args.args[0]
+            self.assertIn('--property=RemainAfterExit=yes', cmd)
+            self.assertIn('--property=BindsTo=docker-' + self.responder + '.scope', cmd)
+            self.assertEqual(cmd[-2].split()[-6:], ['--wake', 'default', self.target, 'parked', self.db, self.queue])
+            self.assertEqual(cmd[-1], '/usr/bin/true')
+            run.return_value.returncode = 3
+            self.assertFalse(M.arm_wake('default', self.target, self.responder, (), ()))
+            run.side_effect = [SimpleNamespace(returncode=0), M.subprocess.CalledProcessError(1, 'systemd-run')]
+            self.assertFalse(M.arm_wake('default', self.target, self.responder, (), ()))
+
+    def test_handoff_exits_without_a_waiter_or_early_resume(self):
+        with (mock.patch.object(M, 'suspension_peers', return_value=()),
+              mock.patch.object(M, 'container_running', return_value=True),
+              mock.patch.object(M, 'arm_wake', return_value=True),
+              mock.patch.object(M, 'wait_for_power') as wait, mock.patch.object(M, 'resume_dashboard') as resume,
+              mock.patch.object(M.subprocess, 'run') as run):
+            M.suspend_until_wake('default', self.target, self.responder)
+            run.assert_called_once_with([*self.docker, 'stop', '--time', '45', self.target], timeout=60, check=True)
+            wait.assert_not_called()
+            resume.assert_not_called()
+
+    def test_scope_exit_resumes_only_parked_services_and_never_waits_for_auto_remove(self):
+        with (mock.patch.object(M.subprocess, 'run', return_value=SimpleNamespace(stdout='stopping')) as run,
+              mock.patch.object(M, 'resume_dashboard') as resume):
+            M.wake('default', self.target, 'parked', self.db, self.queue)
+            resume.assert_not_called()
+            run.return_value.stdout = 'running'
+            M.wake('default', self.target, 'parked', self.db, self.queue)
+            resume.assert_called_once_with(self.docker, self.target, (self.db, self.queue), (M.SENTINEL_UNIT, M.HOST_UNIT))
+            M.wake('default', self.target, 'online')
+            resume.assert_called_with(self.docker, self.target, (), ())
+            self.assertEqual(run.call_count, 3)
+            with self.assertRaises(ValueError):
+                M.wake('default', self.target, 'parked', self.db)
+
+    def test_hidden_responder_pid_waits_for_power(self):
+        with (mock.patch.object(M.subprocess, 'check_output', return_value='0'),
+              mock.patch.object(M.time, 'sleep') as sleep):
+            running = mock.Mock(side_effect=[True, False, M.subprocess.CalledProcessError(1, 'inspect')])
+            M.wait_for_power(self.docker, self.target, self.responder, running)
+            sleep.assert_called_once_with(2)
+            self.assertEqual(running.call_args_list, [mock.call(self.responder), mock.call(self.target), mock.call(self.responder)])
+
+    def test_failed_host_stop_restores_services_and_dashboard(self):
+        calls = []
+        def run(command, **kwargs):
+            calls.append(command)
+            if command[-2:] == ['stop', M.HOST_UNIT]:
+                raise M.subprocess.TimeoutExpired(command, 60)
+        with (mock.patch.object(M, 'suspension_peers', return_value=()),
+              mock.patch.object(M, 'sleep_units', return_value=(M.SENTINEL_UNIT, M.HOST_UNIT)),
+              mock.patch.object(M.subprocess, 'check_output', side_effect=['true', 'true', 'false']),
+              mock.patch.object(M.subprocess, 'run', side_effect=run), self.assertRaises(M.subprocess.TimeoutExpired)):
+            M.suspend_until_wake('default', self.target, self.responder, 123)
+        self.assertEqual(calls[1][-2:], ['stop', M.SENTINEL_UNIT])
+        self.assertEqual(calls[3][-3:], ['start', M.HOST_UNIT, M.SENTINEL_UNIT])
+        self.assertEqual(calls[4][-2:], ['start', self.target])
+        self.assertEqual(calls[5][-3:], ['rm', '-f', self.responder])
 
     def test_partial_stop_still_restores_peers_before_dashboard(self):
         calls = []

@@ -12,7 +12,6 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
   const decoded = new WeakMap<HTMLImageElement, string>();
   const decoding = new WeakMap<HTMLImageElement, string>();
   const document = surface.ownerDocument;
-  const events = guest ? document : surface;
   const observer = new MutationObserver(check);
   let errorCheck: number | undefined;
   let visualTimeout: number | undefined;
@@ -24,9 +23,9 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
     observer.disconnect();
     window.clearTimeout(timeout);
     window.clearTimeout(visualTimeout);
-    events.removeEventListener('load', check, true);
+    document.removeEventListener('load', check, true);
     window.clearTimeout(errorCheck);
-    events.removeEventListener('error', afterError, true);
+    document.removeEventListener('error', afterError, true);
   }
   function afterError() {
     // The logo switches to its fallback in the image error handler.
@@ -35,10 +34,15 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
   }
   function check() {
     if (stopped) return;
-    // Suspense replaces the pending Guest shell, so observe its document and
-    // resolve the current surface rather than holding the removed fallback.
-    const home = guest ? document.querySelector('.desktop-guest') : (desktop.querySelector('.workspace') ?? desktop.querySelector('.cluster-home'));
-    if (!home && desktop.querySelector('.desktop-view-home .desktop-section-unavailable')) {
+    // Suspense and route revalidation can replace the entire desktop without
+    // changing the parent's ready flag. Never wait on the detached tree.
+    const current = desktop.isConnected === false ? document.querySelector('.desktop') : desktop;
+    if (!current) {
+      essentialsReady = false;
+      return;
+    }
+    const home = guest ? document.querySelector('.desktop-guest') : (current.querySelector('.workspace') ?? current.querySelector('.cluster-home'));
+    if (!home && (current.classList.contains('desktop-fallback') || current.querySelector('.desktop-view-home .desktop-section-unavailable'))) {
       stop();
       ready();
       return;
@@ -84,14 +88,14 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
     stop();
     ready();
   }
-  observer.observe(guest ? document.body : surface, {
+  observer.observe(document.body, {
     subtree: true,
     childList: true,
     attributes: true,
     attributeFilter: ['data-startup-ready', 'src'],
   });
-  events.addEventListener('load', check, true);
-  events.addEventListener('error', afterError, true);
+  document.addEventListener('load', check, true);
+  document.addEventListener('error', afterError, true);
   // Font readiness and image decode are independent. Prepare both together,
   // retaining the final gate so the workspace never reveals between them.
   check();

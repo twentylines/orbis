@@ -1103,12 +1103,14 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     let targetTag = this.state.orbis?.slot === slot && this.state.orbis.state === 'deferred' ? this.state.orbis.targetTag : undefined;
     try {
       const channel = (await this.channels.read()).channel;
-      if (targetTag && !releaseAllowedOnChannel(targetTag, channel)) targetTag = undefined;
+      const installed = valid(process.env.ORBIS_VERSION);
+      const isUpgrade = (tag: string) => installed !== null && releaseAllowedOnChannel(tag, channel) && gt(tag, installed);
+      // A manual install can overtake a deferred target between checks.
+      if (targetTag && !isUpgrade(targetTag)) targetTag = undefined;
       if (!targetTag) {
         await record({ slot, state: 'checking', at: Date.now(), message: 'Checking for a newer Orbis release.' });
         const latest = await this.releases.latest(channel);
-        const installed = process.env.ORBIS_VERSION;
-        if (!latest?.imageManifestUrl || !installed || !valid(installed) || !valid(latest.tag) || !gt(latest.tag, installed)) {
+        if (!latest?.imageManifestUrl || !isUpgrade(latest.tag)) {
           await record({ slot, state: 'no-update', at: Date.now(), message: 'Orbis is up to date.' });
           return;
         }

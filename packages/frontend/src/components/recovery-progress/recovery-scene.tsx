@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react';
+import { useId, useContext, type ReactNode } from 'react';
 import { DialogOpenContext } from '@/components/ui/Dialog/Dialog';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/Dialog';
 import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-preferences';
@@ -22,12 +22,28 @@ function RecoverySpace({
   variant: 'restore' | 'update' | 'downgrade' | 'restart' | 'onboarding';
   sharedBackdrop: boolean;
 }) {
+  const clouds = useId();
   const open = useContext(DialogOpenContext);
   if (sharedBackdrop) return null;
   if (variant === 'update' || variant === 'downgrade' || variant === 'restart')
     return (
       <div className="orbit-sky" aria-hidden="true">
-        <div className="orbit-limb" />
+        <div className="orbit-limb">
+          <div className="orbit-clouds">
+            <svg aria-hidden="true" viewBox="0 0 1100 360" preserveAspectRatio="none">
+              <defs>
+                <filter id={clouds} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency=".019 .16" numOctaves="4" seed="41" />
+                  <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2 2 1 0 -2.48" result="cloudMask" />
+                  <feFlood floodColor="currentColor" />
+                  <feComposite in2="cloudMask" operator="in" />
+                </filter>
+              </defs>
+              <rect width="1100" height="360" filter={`url(#${clouds})`} />
+            </svg>
+          </div>
+        </div>
+        <div className="orbit-passage" />
       </div>
     );
   return <DepthTravel active={active} departing={departing} distance={open ? 1 : 0} variant={variant} className="loading-galaxy-space" />;
@@ -67,7 +83,23 @@ export function RecoveryScene({
   const visible = useWindowVisible();
   const solid = useReducedTransparency();
   const reduced = useReducedMotion();
+  const updating = variant === 'update' || variant === 'downgrade';
   const percentage = formationProgress(progress);
+  const explanation = detail ? <p className="recovery-scene-detail">{detail}</p> : null;
+  const readout = (
+    <>
+      {status ? (
+        <output aria-live="polite">
+          <span key={status}>{status}</span>
+        </output>
+      ) : null}
+      {!updating && explanation}
+      {!progressContent && (active || progress !== undefined) ? (
+        <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
+      ) : null}
+      {updating && explanation}
+    </>
+  );
   return (
     <Dialog open={open} onOpenChange={() => undefined}>
       <DialogContent
@@ -96,11 +128,7 @@ export function RecoveryScene({
           )}
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="visually-hidden">Recovery status</DialogDescription>
-          {status ? <output aria-live="polite">{status}</output> : null}
-          {detail ? <p>{detail}</p> : null}
-          {!progressContent && (active || progress !== undefined) ? (
-            <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
-          ) : null}
+          {updating && !progressContent ? <div className="recovery-update-readout">{readout}</div> : readout}
           {progressContent}
           {actions ? <div className="recovery-scene-actions">{actions}</div> : null}
         </div>

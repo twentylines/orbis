@@ -12,7 +12,7 @@ import { LoggerService } from '../logger/logger.service';
 import { SSEController } from './sse.controller';
 import { SSEService } from './sse.service';
 import { MonitoringActivityService } from '../monitoring/monitoring-activity.service';
-import { notifyClientStatusChanged } from '@/common/restoration-status';
+import { notifyClientStatusChanged, notifyShutdown } from '@/common/restoration-status';
 import { acquireBackupMaintenance, BackupMaintenanceInterceptor } from '@/common/backup-maintenance';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { CacheService } from '../cache/cache.service';
@@ -114,6 +114,25 @@ describe('SSEController log query validation', () => {
     expect(guest).toEqual([]);
     for (const subscription of subscriptions) subscription.unsubscribe();
     expect(changed.observed).toBe(false);
+  });
+
+  it('delivers shutdown immediately while the controller is draining', async () => {
+    service.getTopicObservable.mockReturnValue(EMPTY);
+    const controller = new SSEController(service, preferences, activity, tasks, cache);
+    const events: unknown[] = [];
+    const stream = controller.appEvents({ user: { id: 1 } } as never, '1').subscribe((event) => events.push(event));
+    const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
+    try {
+      notifyShutdown('stop-orbis');
+      notifyShutdown('shutdown');
+      expect(events).toEqual([
+        { type: 'orbis-shutdown', data: { changed: true } },
+        { type: 'host-shutdown', data: { changed: true } },
+      ]);
+    } finally {
+      release();
+      stream.unsubscribe();
+    }
   });
 
   it('notifies both opted-in client streams after reset without exposing journal or account details', async () => {

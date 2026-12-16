@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { driveSelfTestIssue, requestDriveSelfTest } from './drive-self-test';
+import { driveSelfTestIssue, driveTestProgress, requestDriveSelfTest } from './drive-self-test';
 
 const drive = { id: `drive:${'a'.repeat(24)}`, kind: 'short' as const };
 
@@ -99,4 +99,14 @@ test('does not display a raw transport error or repeat an unconfirmed drive comm
   await expect(requestDriveSelfTest(drive, async () => Response.json({ message: 'private diagnostic' }, { status: 500 }))).rejects.toThrow(
     'Refresh drive health',
   );
+});
+
+test('drive progress reports completed work only for fresh, measured, running self-tests', () => {
+  const running = { running: true, remainingPercent: 90 };
+  expect(driveTestProgress(running, false)).toBe(10);
+  expect(driveTestProgress(running, true)).toBeUndefined();
+  expect(driveTestProgress({ ...running, running: false }, false)).toBeUndefined();
+  for (const remainingPercent of [null, -1, 101, Number.NaN]) {
+    expect(driveTestProgress({ running: true, remainingPercent }, false)).toBeUndefined();
+  }
 });

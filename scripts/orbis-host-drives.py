@@ -438,7 +438,8 @@ class DriveHealth:
             if self.sample and self.sample.get("toolsMissing") is True:
                 self.sample = None
                 self.last_attempt = float("-inf")
-            if not self.running and self.clock() - self.last_attempt >= 60:
+            testing = any(row["selfTest"]["running"] for row in (self.sample or {}).get("drives", []))
+            if not self.running and self.clock() - self.last_attempt >= (10 if testing else 60):
                 self.running = True
                 self.last_attempt = self.clock()
                 threading.Thread(target=self.refresh, daemon=True, name="orbis-drive-health").start()

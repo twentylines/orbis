@@ -1,4 +1,4 @@
-.desktop-system-bar > :not(.desktop-system-actions),
+.desktop-system-bar > :not(.desktop-system-actions, .desktop-system-material),
 .desktop-system-actions > :not(.desktop-toolbar-action),
 .desktop-system-actions .desktop-toolbar-content > * {
   opacity: 1;
@@ -7,7 +7,7 @@
     opacity 220ms ease-out,
     filter 280ms cubic-bezier(0.2, 0.65, 0.3, 1);
 }
-.desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) > :not(.desktop-system-actions),
+.desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) > :not(.desktop-system-actions, .desktop-system-material),
 .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-system-actions > :not(.desktop-toolbar-action),
 .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-toolbar-content > * {
   opacity: 0;

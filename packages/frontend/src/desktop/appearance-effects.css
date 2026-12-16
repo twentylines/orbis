@@ -37,11 +37,12 @@
   filter: none;
 }
 
-:root[data-orbis-palette-motion]::view-transition-old(*),
-:root[data-orbis-palette-motion]::view-transition-new(*) {
+:root[data-orbis-mode-fade]::view-transition-group(*),
+:root[data-orbis-mode-fade]::view-transition-old(*),
+:root[data-orbis-mode-fade]::view-transition-new(*) {
   animation-duration: 260ms;
   animation-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
 }
-:root[data-orbis-palette-motion]::view-transition {
+:root[data-orbis-mode-fade]::view-transition {
   pointer-events: none;
 }

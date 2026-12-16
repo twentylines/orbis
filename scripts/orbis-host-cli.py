@@ -4,44 +4,57 @@
 import fcntl
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 COMMAND = Path('/usr/local/bin/orbis')
 STATE = Path('/var/lib/orbis-cli')
+POLICY = Path('/var/lib/orbis/state/sentinel-shutdown.json')
 HOST = 'orbis-host.service'
 UNITS = {HOST, 'orbis-sentinel.service', 'orbis-sentinel.socket', 'orbis-local-ota.service',
          *(f'orbis-lan@{port}.{kind}' for kind in ('service', 'socket') for port in (80, 443))}
 CORE, DB, QUEUE, PROXY = 'runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'
 SERVICES = (DB, QUEUE, CORE, PROXY)
-HELP = """Orbis   /   Local operator
+APP_HELP = """  orbis apps                  List installed apps and IDs
+  orbis app start ID
+  orbis app stop ID
+  orbis app restart ID
+  orbis app backup ID
+  orbis app update ID         Back up and update an app
+  orbis app update ID --no-backup
+  orbis app update all        Queue eligible app updates
+
+Use app-id:store-id for ID. Run orbis apps to find it."""
+HELP = f"""Orbis   /   Local operator
 
   orbis                       Start or resume Orbis
   orbis suspend               Pause the dashboard and leave apps online
-  orbis shutdown              Stop Orbis, managed apps, Host and Sentinel
+  orbis shutdown              Stop Orbis and apps except those kept on in Sentinel
   orbis restart               Restart the dashboard
   orbis status                Show services and dashboard health
   orbis doctor                Check the local installation
   orbis recovery              Check or recover an interrupted update
   orbis recovery enroll       Set up browser recovery on a prepared host
   orbis url | version         Show the dashboard address or release
+  orbis update --check        Check for an Orbis update
+  orbis update                Review and confirm an Orbis update
   orbis logs [core|proxy|db|queue|host|sentinel] [-f]
 
-  orbis apps                  List installed apps and IDs
-  orbis app start|stop|restart ID
-  orbis backup ID             Back up an app
-  orbis update ID             Back up and update one app
-  orbis update all            Queue eligible app updates
   orbis reset-password        Reset the operator password interactively
 
-Use app-id:store-id for ID. Run orbis help to see this list.
+{APP_HELP}
+Shortcuts: orbis backup ID, orbis update ID, orbis update all.
+
 Shutdown leaves Linux and Docker running. It does not disable boot services."""
 
 
@@ -50,7 +63,7 @@ def run(*args, **options):
 
 
 def docker(*args, **options):
-    return run('docker', '--context', context, *args, **options)
+    return run('docker', '--context', options.pop('context_name', None) or context, *args, **options)
 
 
 def setting(path, key, default=None):
@@ -70,6 +83,122 @@ def address():
     return 'http://' + host + (f':{port}' if port != 80 else '')
 
 
+def interactive():
+    return sys.stdout.isatty() and os.getenv('TERM') != 'dumb'
+
+
+def ready():
+    url = address()
+    if interactive():
+        # OSC 8 is a link, never a request to launch a remote application.
+        print(f'  \033]8;;{url}\033\\Orbis is ready  {url}\033]8;;\033\\')
+    else:
+        print('Orbis is ready  ' + url)
+
+
+def local_start():
+    # Remain the desktop user. Only the service operation needs privileges.
+    result = subprocess.call(['/usr/bin/sudo', '--', str(COMMAND)])
+    if result:
+        return result
+    try:
+        if input('  Press Enter to open Orbis, or q to exit  ').strip() == '':
+            url = run('/usr/bin/sudo', '-n', '--', str(COMMAND), 'url', stderr=subprocess.DEVNULL)
+            subprocess.run(['/usr/bin/xdg-open', url], check=True)
+    except (KeyboardInterrupt, EOFError):
+        print()
+    except (OSError, subprocess.SubprocessError):
+        print('  Open the link above in your browser.')
+    return 0
+
+
+def startup_frame(tick, label, colour):
+    # Each Braille cell is a 2 × 4 dot grid. Sample the three logo arms at
+    # dot resolution so their motion doesn't jump a whole character at a time.
+    dots = [[0] * 14 for _ in range(7)]
+    for arm in range(3):
+        angle = math.tau * (arm / 3 + tick / 300)
+        for i in range(112):
+            t = i / 111
+            radius = 3 + 9.75 * t
+            a = angle - t * 3.25
+            dx, dy = math.cos(a), math.sin(a)
+            for r in (radius - .42, radius + .42):
+                x = round(13.5 + r * dx)
+                y = round(13.5 + r * dy)
+                dots[y // 4][x // 2] |= ((1, 2, 4, 64), (8, 16, 32, 128))[x % 2][y % 4]
+    dots[3][6] |= 48
+    dots[3][7] |= 6
+
+    def style(value, code):
+        return f'\033[{code}m{value}\033[0m' if colour else value
+
+    rows = []
+    for y, row in enumerate(dots):
+        stars = [' '] * 28
+        for j, (column, height) in enumerate(((2, 3), (5, 1), (4, 5), (22, 0), (25, 2), (23, 5))):
+            if y == height:
+                stars[column] = '···∙✦∙··  '[(tick // 8 + j * 3) % 10]
+        mark = ''.join(chr(0x2800 + cell) if cell else ' ' for cell in row)
+        line = style(''.join(stars[:7]), '2') + style(mark, '36') + style(''.join(stars[21:]), '2')
+        if y == 2:
+            line += style('Orbis', '1')
+        if y == 3:
+            line += label
+        rows.append(line)
+    return rows
+
+
+@contextmanager
+def startup_display():
+    def fits():
+        size = shutil.get_terminal_size()
+        return size.columns >= 60 and size.lines >= 9
+
+    if not interactive() or sys.stdout.encoding.lower() != 'utf-8' or not fits():
+        yield lambda label: print(label, flush=True)
+        return
+
+    # Reserve the space once. Every phase updates the same scene. Never hide
+    # the cursor or change terminal modes, even if startup is interrupted.
+    colour = not os.getenv('NO_COLOR')
+    done = threading.Event()
+    started = time.monotonic()
+    label = 'Starting Orbis services'
+    plain = False
+
+    def stage(text):
+        nonlocal label
+        label = text
+        if plain:
+            print(text, flush=True)
+
+    def draw():
+        nonlocal plain
+        while not done.is_set():
+            if not fits():
+                # Reflow can move the prompt. Never clear previous shell output.
+                plain = True
+                print('\n' + label, flush=True)
+                return
+            tick = int((time.monotonic() - started) * 24)
+            rows = startup_frame(tick, label, colour)
+            print('\r\033[6A' + '\r\n'.join(row + '\033[K' for row in rows), end='', flush=True)
+            done.wait(1 / 24)
+
+    print('\n' * 6, end='', flush=True)
+    worker = threading.Thread(target=draw, daemon=True)
+    worker.start()
+    try:
+        yield stage
+    finally:
+        done.set()
+        worker.join()
+        if not plain:
+            clear = '\r' + '\033[2K\033[A' * 6 + '\033[2K' if fits() else '\n'
+            print(clear, end='', flush=True)
+
+
 @contextmanager
 def phase(label):
     done = threading.Event()
@@ -78,11 +207,12 @@ def phase(label):
         frames = ('⠋⠁', '⠙⠂', '⠹⠄', '⠸⡀', '⠴⠄', '⠦⠂', '⠧⠁', '⠏⠈')
         i = 0
         while not done.is_set():
-            print(f'\r  {frames[i % len(frames)]}  {label}', end='', flush=True)
+            frame = frames[i % len(frames)]
+            print(f'\r  {frame}  {label}', end='', flush=True)
             i += 1
             done.wait(.08)
 
-    animated = sys.stdout.isatty() and os.getenv('TERM') != 'dumb' and sys.stdout.encoding.lower() == 'utf-8'
+    animated = interactive() and sys.stdout.encoding.lower() == 'utf-8'
     if animated:
         worker = threading.Thread(target=spin, daemon=True)
         worker.start()
@@ -138,13 +268,115 @@ def inventory():
     return result
 
 
-def managed_apps():
-    template = '{{.ID}} {{.Label "runtipi.appurn"}} {{.Label "com.docker.compose.project"}}'
-    rows = docker('ps', '--no-trunc', '--filter', 'label=runtipi.managed=true',
-                  '--filter', 'label=runtipi.appurn', '--format', template)
-    return [fields[0] for row in rows.splitlines() if len(fields := row.split()) == 3
-            and ':' in fields[1] and fields[1].replace(':', '_') == fields[2]
-            and re.fullmatch('[a-f0-9]{64}', fields[0])]
+def app_groups(rows):
+    # Group whole Compose projects, including database and helper containers.
+    groups = {}
+    for row in rows.splitlines():
+        fields = row.split()
+        if (len(fields) == 4 and re.fullmatch('[a-f0-9]{64}', fields[0])
+                and ':' in fields[1] and fields[1].replace(':', '_') == fields[2]):
+            groups.setdefault(fields[1], []).append((fields[0], fields[3]))
+    return groups
+
+
+def app_inventory(context_name):
+    template = '{{.ID}} {{.Label "runtipi.appurn"}} {{.Label "com.docker.compose.project"}} {{.State}}'
+    return app_groups(docker('ps', '-a', '--no-trunc', '--filter', 'label=runtipi.managed=true',
+                             '--filter', 'label=runtipi.appurn', '--format', template, context_name=context_name))
+
+
+def shutdown_policy(path):
+    if path.is_symlink():
+        raise ValueError('Invalid Sentinel settings.')
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or set(data) != {'keepRunning'}:
+        raise ValueError('Invalid Sentinel settings.')
+    return validate_exceptions(data['keepRunning'])
+
+
+def validate_exceptions(values):
+    if (not isinstance(values, list) or len(values) > 128
+            or not all(isinstance(key, str) and 0 < len(key) <= 256 and ':' in key for key in values)
+            or len(set(values)) != len(values)):
+        raise ValueError('Choose managed apps to keep running.')
+    return sorted(values)
+
+
+def docker_policy(path):
+    if path.is_symlink():
+        raise ValueError('Invalid Docker settings.')
+    if not path.exists():
+        return {}
+    return validate_docker_policy(json.loads(path.read_text(encoding='utf-8')))
+
+
+def validate_docker_policy(data):
+    # Consent belongs to immutable container IDs, never to a reusable project name.
+    if not isinstance(data, dict) or len(data) > 128:
+        raise ValueError('Invalid Docker settings.')
+    seen = set()
+    for key, app in data.items():
+        if (not re.fullmatch('[a-f0-9]{64}', key) or not isinstance(app, dict)
+                or set(app) != {'name', 'ids'} or not isinstance(app['name'], str)
+                or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,255}', app['name'])
+                or not isinstance(app['ids'], list) or not app['ids']):
+            raise ValueError('Invalid Docker app.')
+        for identity in app['ids']:
+            if (not isinstance(identity, str) or not re.fullmatch('[a-f0-9]{64}', identity)
+                    or identity in seen or len(seen) >= 512):
+                raise ValueError('Invalid Docker container.')
+            seen.add(identity)
+    return data
+
+
+def independent_states(identities, context_name):
+    if not identities:
+        return {}
+    # Inspect only existing IDs. A deleted app must never block Orbis startup.
+    existing = set(docker('ps', '-a', '--no-trunc', '--format', '{{.ID}}', context_name=context_name).splitlines())
+    targets = sorted(existing.intersection(identities))
+    if not targets:
+        return {}
+    template = ('[{{json .Id}},{{json .Name}},{{json .State.Status}},{{json .HostConfig.AutoRemove}},'
+                '{{json .Config.Image}},{{json .Config.Labels}}]')
+    states = {}
+    for line in docker('container', 'inspect', '--format', template, *targets, context_name=context_name).splitlines():
+        identity, name, state, automatic, image, labels = json.loads(line)
+        name = name.lstrip('/')
+        labels = labels or {}
+        if (identity not in targets or automatic or name in SERVICES or name.startswith(('orbis-', 'runtipi-'))
+                or name == 'orbis' or image.startswith(('ghcr.io/twentylines/orbis:', 'ghcr.io/twentylines/orbis@',
+                                                       'ghcr.io/runtipi/runtipi:', 'ghcr.io/runtipi/runtipi@'))
+                or labels.get('com.docker.compose.project') in ('runtipi', 'orbis')
+                or labels.get('runtipi.managed', '').lower() == 'true'
+                or labels.get('com.docker.compose.oneoff', '').lower() == 'true'
+                or any(labels.get(key) for key in ('runtipi.appurn', 'io.orbis.role', 'com.docker.swarm.service.id'))):
+            continue
+        states[identity] = state
+    return states
+
+
+def independent_shutdown(previous):
+    opted = docker_policy(POLICY.with_name('sentinel-docker.json'))
+    states = independent_states([i for app in opted.values() for i in app['ids']], context)
+    # A partially replaced project needs a fresh selection. Never start stopped siblings.
+    return sorted(i for app in opted.values() if all(member in states for member in app['ids'])
+                  for i in app['ids'] if states[i] == 'running' or i in previous)
+
+
+def managed_apps(previous=()):
+    protected = shutdown_policy(POLICY)
+    # Recheck exceptions on retries, even for IDs in a partial shutdown.
+    result = set(previous)
+    for urn, containers in app_inventory(context).items():
+        for identity, state in containers:
+            if urn in protected:
+                result.discard(identity)
+            elif state in ('running', 'paused', 'restarting'):
+                result.add(identity)
+    return sorted(result)
 
 
 def health(identity):
@@ -175,14 +407,72 @@ def stop_containers(identities):
     raise RuntimeError('Some Orbis containers are still running. Check orbis status.')
 
 
+def wake_suspended(target):
+    # Let the suspension worker restore its own dependencies before any CLI
+    # action. Otherwise its delayed wake can undo a subsequent full shutdown.
+    if not re.fullmatch('[a-f0-9]{64}', target):
+        return False
+    sleep = 'orbis-sentinel-sleep-' + target + '.service'
+    units = run('systemctl', 'list-units', '--state=active,deactivating', '--plain', '--no-legend',
+                '--no-pager', sleep, 'orbis-sentinel-wake-*.service')
+    for line in units.splitlines():
+        unit = line.split()[0]
+        if unit == sleep:
+            scope = run('systemctl', 'show', '--value', '-p', 'BindsTo', unit)
+            bound = re.fullmatch(r'docker-([a-f0-9]{64})[.]scope', scope)
+            if not bound or bound[1] == target:
+                raise RuntimeError('The suspension page could not be identified.')
+            responder = bound[1]
+            break
+    else:
+        return wake_legacy_worker(target, units)
+    if run('systemctl', 'show', '--value', '-p', 'ActiveState', unit) == 'active':
+        docker('stop', '--time', '2', responder, timeout=370)
+    wait_for_wake(unit, target)
+    return True
+
+
+def wait_for_wake(unit, target):
+    deadline = time.monotonic() + 370
+    while run('systemctl', 'list-units', '--state=active,deactivating', '--plain', '--no-legend', '--no-pager', unit):
+        if time.monotonic() > deadline:
+            raise RuntimeError('Orbis is still starting.')
+        time.sleep(.5)
+    wait_ready(target)
+
+
+def wake_legacy_worker(target, units):
+    for line in units.splitlines():
+        unit = line.split()[0]
+        match = re.fullmatch(r'orbis-sentinel-wake-([a-f0-9-]{36})[.]service', unit)
+        if not match:
+            continue
+        pid = run('systemctl', 'show', '--value', '-p', 'MainPID', unit)
+        if not pid.isdecimal() or int(pid) <= 1:
+            continue
+        args = Path('/proc', pid, 'cmdline').read_bytes().decode().rstrip('\0').split('\0')
+        if args[-3:-1] != [context, target] or not re.fullmatch('[a-f0-9]{64}', args[-1]):
+            continue
+        responder = args[-1]
+        if docker('inspect', '--format', '{{.Name}}', responder) != '/orbis-sentinel-' + match[1].replace('-', ''):
+            raise RuntimeError('The suspension page could not be identified.')
+        docker('stop', '--time', '2', responder)
+        wait_for_wake(unit, target)
+        return True
+    return False
+
+
 def stop(full, stack, units, saved):
     if HOST in units:
         require_idle()
     elif not saved:
         raise RuntimeError('Orbis Host is unavailable. Check orbis status before stopping.')
     if full:
+        external = independent_shutdown(saved.get('docker', []))
         saved = {'units': sorted(set(units) | set(saved.get('units', []))),
-                 'apps': sorted(set(managed_apps()) | set(saved.get('apps', [])))}
+                 'apps': managed_apps(saved.get('apps', []))}
+        if external:
+            saved['docker'] = external
         temp = STATE / 'resume.tmp'
         temp.write_text(json.dumps(saved))
         temp.replace(STATE / 'resume.json')
@@ -192,6 +482,8 @@ def stop(full, stack, units, saved):
     if full:
         with phase('Stopping managed apps and services'):
             targets = [stack[name][0] for name in (PROXY, QUEUE, DB) if stack[name][1] == 'running']
+            if saved.get('docker'):
+                stop_containers(saved['docker'])
             stop_containers(saved['apps'])
             stop_containers(targets)
             if units:
@@ -199,25 +491,100 @@ def stop(full, stack, units, saved):
     print('Orbis shut down.' if full or saved else 'Orbis suspended.')
 
 
-def start(stack, units, saved):
+def start(stack, units, saved, *, animate=True):
+    cold = animate and bool(saved) and stack[CORE][1] != 'running'
+
     missing = sorted((set(saved.get('units', [])) | {HOST}) - set(units))
-    with phase('Starting Orbis services'):
+    docker_warning = False
+    with startup_display() if cold else nullcontext(lambda _: None) as progress:
+        progress('Starting Orbis services')
         if missing:
             run('systemctl', 'start', *missing, timeout=180)
         deps = [stack[n][0] for n in (DB, QUEUE) if stack[n][1] != 'running']
         if deps:
             docker('start', *deps)
         wait_ready(stack[DB][0])
-    if saved.get('apps'):
-        with phase('Resuming managed apps'):
+        if saved.get('apps'):
+            progress('Resuming managed apps')
             docker('start', *saved['apps'], timeout=180)
-    with phase('Connecting to the dashboard'):
+        if saved.get('docker'):
+            progress('Resuming selected Docker apps')
+            try:
+                states = independent_states(saved['docker'], context)
+                resume = [key for key, state in states.items() if state == 'exited']
+                if resume:
+                    docker('start', *resume, timeout=180)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                docker_warning = True
+        progress('Connecting to the dashboard')
         for name in (CORE, PROXY):
             if stack[name][1] != 'running':
                 docker('start', stack[name][0])
         wait_ready(stack[CORE][0])
+    if docker_warning:
+        print('Check Docker apps in Orbis. Some could not restart.')
     (STATE / 'resume.json').unlink(missing_ok=True)
-    print('Orbis is ready  ' + address())
+    ready()
+
+
+def core_offer(status):
+    # The dashboard owns channel selection and release ordering.
+    offer = json.loads(docker('exec', CORE, 'orbis-cli', 'release'))
+    if offer is None:
+        return None
+    policy = runpy.run_path('/opt/orbis/host-service/orbis-release-policy.py')
+    if (not isinstance(offer, dict) or set(offer) != {'tag'} or not policy['is_published_release_tag'](offer['tag'])
+            or policy['version_order'](offer['tag'], status['currentTag']) != 1):
+        raise ValueError('The release does not follow the installed version.')
+    return offer
+
+
+def update_request(action, payload):
+    return json.loads(run('curl', '-fsS', '--max-time', '120', '--unix-socket', '/run/orbis/host.sock',
+                          '-H', 'Content-Type: application/json', '--data', json.dumps(payload),
+                          'http://localhost/v1/' + action, timeout=125))
+
+
+def update_orbis(check_only):
+    status = host_info()
+    if not (status.get('enrolled') and status.get('imageMatches') and status.get('coreHealth') == 'healthy'):
+        raise RuntimeError('Check the installation with orbis doctor before updating.')
+    offer = core_offer(status)
+    if offer is None:
+        print('Orbis is up to date.')
+        return 0
+    tag = offer.get('tag')
+    build = offer.get('buildNumber')
+    print('Update available  Orbis ' + tag + (f'  Build {build}' if build else ''))
+    if check_only or not sys.stdin.isatty():
+        return 0
+    with phase('Checking the release and available storage'):
+        plan = update_request('plan', {'tag': tag})
+        if (not plan.get('canDownload') or plan.get('currentTag') != status['currentTag']
+                or plan.get('targetTag') != tag or not plan.get('planId')
+                or (offer.get('digest') and plan.get('targetDigest') != offer['digest'])):
+            raise RuntimeError('The release changed. Check for updates again.')
+    if plan.get('appsMustBeStopped') is not False:
+        raise RuntimeError('Review the apps that need to stop in Updates before installing.')
+    if input('Orbis will restart. Install now? [y/N] ').strip().lower() not in ('y', 'yes'):
+        return 0
+    with phase('Downloading Orbis'):
+        deadline = time.monotonic() + 14 * 60
+        while True:
+            state = update_request('download', {'planId': plan['planId']}).get('state')
+            if state == 'ready':
+                break
+            if state != 'downloading' or time.monotonic() >= deadline:
+                raise RuntimeError('Download did not finish. No update was started.')
+            time.sleep(1)
+    try:
+        job = update_request('apply', {'planId': plan['planId']})
+    except (ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError('Check progress in Updates before trying again.') from error
+    if job.get('jobId') != plan['planId'] or job.get('state') != 'running':
+        raise RuntimeError('Check progress in Updates before trying again.')
+    print('Updating Orbis  ' + address() + '/updates')
+    return 0
 
 
 def app_command(args):
@@ -252,6 +619,9 @@ def main(args):
     if command in ('help', '--help', '-h'):
         print(HELP)
         return 0
+    if command == 'app' and rest in ([], ['help'], ['-h'], ['--help']):
+        print(APP_HELP)
+        return 0
     if command in ('--version', '-v'):
         command = 'version'
     if command not in ('start', 'resume', 'shutdown', 'suspend', 'restart', 'version', 'status', 'doctor',
@@ -260,6 +630,10 @@ def main(args):
     if rest and command not in ('logs', 'app', 'update', 'backup') and args != ['recovery', 'enroll']:
         raise ValueError('Unexpected argument. Run orbis help.')
     if os.geteuid() != 0:
+        if (not args and interactive() and sys.stdin.isatty() and not os.getenv('SSH_CONNECTION')
+                and not os.getenv('SSH_TTY') and (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY'))
+                and Path('/usr/bin/xdg-open').is_file()):
+            return local_start()
         os.execv('/usr/bin/sudo', ['sudo', '--', str(COMMAND), *args])
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin'
     os.umask(0o077)
@@ -280,6 +654,8 @@ def main(args):
     if command in ('apps', 'app', 'update', 'backup', 'reset-password'):
         if inventory()[CORE][1] != 'running':
             raise RuntimeError('Run orbis to start the dashboard first.')
+        if command == 'update' and rest in ([], ['--check']):
+            return update_orbis(check_only=bool(rest))
         return app_command((['app'] if command in ('update', 'backup') else []) + args)
     if command in ('status', 'doctor', 'version'):
         stack, units = inventory(), active_units()
@@ -306,6 +682,11 @@ def main(args):
         stack, units = inventory(), active_units()
         path = STATE / 'resume.json'
         saved = json.loads(path.read_text()) if path.exists() else {}
+        if not saved and stack[CORE][1] == 'exited' and command != 'suspend' and wake_suspended(stack[CORE][0]):
+            stack, units = inventory(), active_units()
+            if command in ('start', 'resume', 'restart'):
+                ready()
+                return 0
         if command == 'suspend':
             receipt = json.loads(run('curl', '-fsS', '--max-time', '60', '--unix-socket', '/run/orbis/host.sock',
                                      '-H', 'Content-Type: application/json', '--data', '{"action":"suspend"}',
@@ -319,7 +700,7 @@ def main(args):
             if command != 'restart':
                 return 0
             stack = inventory()
-        start(stack, units, saved)
+        start(stack, units, saved, animate=command == 'start')
     return 0
 
 

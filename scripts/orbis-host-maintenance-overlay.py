@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
 """Durable progress responder for scoped controller updates on standard Traefik."""
-import importlib.util
-import copy
-import hashlib
-import itertools
 import json
 import os
 import re
-import secrets
-import stat
+import select
 import subprocess
 import time
-import uuid
-from pathlib import Path
 
 
 def load(name, key):
@@ -22,8 +15,20 @@ def load(name, key):
     return module
 
 
-DRIVER = load('orbis-host-retained-restore-runtime.py', 'orbis_driver_for_core_overlay')
-DISCOVERY = load('orbis-host-discovery.py', 'orbis_discovery_for_core_overlay')
+# The standalone wake worker never installs, inspects or recovers an update.
+# Keep the restore drivers and their dependency trees out of its address space.
+if __name__ != '__main__':
+    import copy
+    import hashlib
+    import importlib.util
+    import itertools
+    import secrets
+    import stat
+    import uuid
+    from pathlib import Path
+
+    DRIVER = load('orbis-host-retained-restore-runtime.py', 'orbis_driver_for_core_overlay')
+    DISCOVERY = load('orbis-host-discovery.py', 'orbis_discovery_for_core_overlay')
 SCHEMA = 'orbis.core-maintenance-overlay.v1'
 ACCEPTANCE = 'orbis.core-maintenance-acceptance.v1'
 CORE_DATA_DIRECTORIES = ('/app-data', '/data/apps', '/data/user-config', '/data/state', '/data/repos')
@@ -44,6 +49,71 @@ class CoreOverlay:
         self.authority = self.host.AUTHORITY
         self.P = self.host.IDENTITY.PUBLICATION
         self.runtime = DRIVER.DockerRestoreRuntime(self)
+
+    def ensure_console(self, target, html):
+        # Only the document returned by the local, peer-checked Sentinel socket
+        # may be published. No socket, host credentials or app data in this service.
+        import base64
+        import tempfile
+        body = html.encode('utf-8')
+        scripts = re.findall(rb'<script type="module">([\s\S]*?)</script>', body)
+        if not body.startswith(b'<!doctype html>') or len(body) > 1024 * 1024 or len(scripts) != 1:
+            raise ValueError('Invalid recovery document')
+        script = base64.b64encode(hashlib.sha256(scripts[0]).digest()).decode()
+        policy = (f"default-src 'none'; script-src 'sha256-{script}'; style-src 'unsafe-inline'; "
+                  "font-src data:; img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+                  "frame-ancestors 'none'; form-action 'none'")
+        source = self.runtime.inspect(target)
+        config = self.runtime.overlay_preflight(source, policy='controller-overlay.v1')
+        docker = ['/usr/bin/docker', '--context', self.context]
+        service = 'orbis-sentinel-console'
+        network = config['network']
+        labels = {'traefik.enable': 'true', 'traefik.docker.network': network,
+                  'traefik.http.services.' + service + '.loadbalancer.server.port': '3000'}
+        for name, router in config['routers'].items():
+            prefix = 'traefik.http.routers.' + service + '-' + name + '.'
+            labels.update({prefix + 'rule': '(' + router['rule'] + ') && (Path(`/recovery/`) || Path(`/recovery`))',
+                           prefix + 'entrypoints': router['entrypoint'], prefix + 'service': service,
+                           prefix + 'priority': str(router['priority'] + 1)})
+            if router['tls']:
+                labels[prefix + 'tls'] = 'true'
+        digest = hashlib.sha256(body).hexdigest()
+        labels['io.orbis.sentinel.console'] = digest
+        labels['io.orbis.role'] = 'controller'
+        current = subprocess.check_output([*docker, 'ps', '-aq', '--no-trunc', '--filter', 'name=^/' + service + '$'],
+                                          timeout=8, text=True).strip()
+        if current:
+            old = self.runtime.inspect(current)
+            tag = old['Config']['Labels'].get('io.orbis.sentinel.console', '')
+            if (old['Name'] != '/' + service or not re.fullmatch('[a-f0-9]{64}', tag)
+                    or old['Config']['Entrypoint'] != ['/usr/local/bin/orbis-wake']):
+                raise ValueError('Recovery listener name is in use')
+            # The listener is owned by Sentinel. Its content and routing, not
+            # the current dashboard image, determine when it needs replacing.
+            # Earlier Orbis releases may not even contain the console binary.
+            if old['State']['Running'] and labels.items() <= old['Config']['Labels'].items():
+                return
+        # Label a disposable public copy for SELinux. Never relabel the signed
+        # release, which stays private and can rotate while the listener runs.
+        path = self.state / 'sentinel-console.html'
+        with tempfile.NamedTemporaryFile(dir=self.state, delete=False) as out:
+            out.write(body)
+            out.flush()
+            os.fsync(out.fileno())
+            os.fchmod(out.fileno(), 0o444)
+        os.replace(out.name, path)
+        command = [*docker, 'run', '-d', '--restart=unless-stopped', '--pull=never', '--network', network,
+                   '--name', service, '--user=65534:65534', '--read-only', '--cap-drop=ALL',
+                   '--security-opt=no-new-privileges', '--pids-limit=16', '--memory=16m', '--no-healthcheck',
+                   '--log-driver=none', '-v', str(path) + ':/sentinel.html:ro,Z', '-e', 'ORBIS_CONSOLE=1',
+                   '-e', 'ORBIS_POLICY=' + policy, '--entrypoint=/usr/local/bin/orbis-wake']
+        for key, value in labels.items():
+            command.extend(['--label', key + '=' + value])
+        if current:
+            subprocess.check_output([*docker, 'rm', '-f', current], timeout=15)
+        listener = subprocess.check_output([*command, source['Image']], timeout=20, text=True).strip()
+        if not re.fullmatch('[a-f0-9]{64}', listener) or not self.runtime.inspect(listener)['State']['Running']:
+            raise ValueError('Recovery listener did not start')
 
     def prepare_suspend(self, identifier, target):
         # Reuse the verified dashboard rules, with no route to a privileged API.
@@ -83,9 +153,20 @@ class CoreOverlay:
                        for name, router in config['routers'].items()):
                     probe = ("const r=await fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(2000)});"
                              "if(r.headers.get('x-orbis-suspended')!=='1')process.exit(1)")
-                    subprocess.run([*docker, 'exec', responder, 'node', '--input-type=module', '-e', probe],
-                                   check=True, timeout=5, capture_output=True)
-                    return responder
+                    # Docker can advertise the router before the listener binds.
+                    # Retry only the readiness check inside the same container.
+                    deadline = time.monotonic() + 5
+                    for attempt in range(3):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        result = subprocess.run([*docker, 'exec', responder, 'node', '--input-type=module', '-e', probe],
+                                                timeout=remaining, capture_output=True)
+                        if result.returncode == 0:
+                            return responder
+                        if attempt < 2:
+                            time.sleep(.25)
+                    break
                 time.sleep(.25)
             raise ValueError('The suspension page did not become ready')
         except Exception:
@@ -781,48 +862,171 @@ def resume_peers(docker, peers):
             time.sleep(1)
 
 
-def suspend_until_wake(context, target, responder):
+HOST_UNIT = 'orbis-host.service'
+SENTINEL_UNIT = 'orbis-sentinel.service'
+
+
+def sleep_units(host_pid):
+    """Only park the initiating Host and socket-activated Sentinel. Keep both sockets."""
+    if not host_pid:
+        return ()
+    try:
+        pid = subprocess.check_output(['/usr/bin/systemctl', 'show', '-p', 'MainPID', '--value', HOST_UNIT],
+                                      timeout=5, text=True).strip()
+        if pid != str(host_pid) or not pid.isdecimal() or int(pid) <= 1:
+            return ()
+        for unit in ('orbis-sentinel.socket', SENTINEL_UNIT):
+            if subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', unit], timeout=5).returncode:
+                return ()
+        return SENTINEL_UNIT, HOST_UNIT
+    except (OSError, subprocess.SubprocessError):
+        return ()
+
+
+def wait_for_power(docker, target, responder, running):
+    """Wait on the local responder process, without keeping a Docker CLI resident."""
+    def pid():
+        return int(subprocess.check_output([*docker, 'inspect', '--format', '{{.State.Pid}}', responder],
+                                           timeout=8, text=True, stderr=subprocess.DEVNULL))
+    descriptor = None
+    try:
+        try:
+            identity = pid()
+            if identity <= 1:
+                raise ValueError('Responder PID unavailable')
+            descriptor = os.pidfd_open(identity)
+            # Bind to the same container even if it exited during pidfd_open.
+            if pid() != identity:
+                return
+        except (AttributeError, OSError, ValueError, subprocess.SubprocessError):
+            # Old kernels and rootless Docker can hide the responder PID.
+            # An auto-removed responder also means the power button was pressed.
+            while True:
+                try:
+                    if not running(responder) or running(target):
+                        return
+                except subprocess.CalledProcessError:
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
+                time.sleep(2)
+        poller = select.poll()
+        poller.register(descriptor, select.POLLIN)
+        while not poller.poll(30_000):
+            try:
+                if running(target):
+                    return
+            except subprocess.SubprocessError:
+                # A failed inspection is not a wake request. The responder is
+                # still alive and its exit will signal the descriptor.
+                continue
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def arm_wake(context, target, responder, peers, units):
+    """Keep only a systemd dependency while asleep. No resident waiting process."""
+    # ExecStop is parsed by systemd. Never interpolate arbitrary install paths,
+    # Docker contexts, unit names or unvalidated container identities.
+    script = os.path.abspath(__file__)
+    if (not re.fullmatch(r'/[a-zA-Z0-9_./-]+', script) or not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*', context)
+            or not all(re.fullmatch('[a-f0-9]{64}', value) for value in (target, responder, *peers))):
+        return False
+    scope = 'docker-' + responder + '.scope'
+    resume = ' '.join(['/usr/bin/python3', '-I', '-B', '-S', script, '--wake',
+                       context, target, 'parked' if units else 'online', *peers])
+    try:
+        if subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', scope], timeout=5).returncode:
+            return False
+        # Docker removes the scope when the responder exits, including on a
+        # crash. BindsTo then invokes ExecStop once. CLI resume stops the same
+        # unit and waits for recovery. Older systemd uses the pidfd fallback.
+        subprocess.run(['/usr/bin/systemd-run', '--collect', '--unit=orbis-sentinel-sleep-' + target,
+                        '--property=Type=oneshot', '--property=RemainAfterExit=yes',
+                        '--property=BindsTo=' + scope, '--property=After=docker.service ' + scope,
+                        '--property=TimeoutStopSec=360', '--property=ExecStop=' + resume,
+                        '/usr/bin/true'], timeout=10, capture_output=True, check=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def resume_dashboard(docker, target, peers, units):
+    try:
+        resume_peers(docker, peers)
+    finally:
+        try:
+            if units:
+                subprocess.run(['/usr/bin/systemctl', 'start', *reversed(units)], timeout=90, check=True)
+        finally:
+            if not container_running(docker, target):
+                subprocess.run([*docker, 'start', target], timeout=60, check=True)
+
+
+def container_running(docker, identity):
+    return subprocess.check_output([*docker, 'inspect', '--format', '{{.State.Running}}', identity],
+                                   timeout=8, text=True).strip() == 'true'
+
+
+def wake(context, target, state, *peers):
+    if (len(peers) not in (0, 2) or state not in ('parked', 'online')
+            or not all(re.fullmatch('[a-f0-9]{64}', value) for value in (target, *peers))):
+        raise ValueError('Invalid wake request')
+    # A machine shutdown also stops transient units. Leave boot to the normal
+    # boot services rather than starting containers during poweroff.
+    if subprocess.run(['/usr/bin/systemctl', 'is-system-running'], capture_output=True,
+                      text=True, timeout=5).stdout.strip() == 'stopping':
+        return
+    docker = ['/usr/bin/docker', '--context', context]
+    # The responder was launched with --rm. Its scope is waiting for this
+    # callback, so waiting for Docker to remove it here would deadlock.
+    resume_dashboard(docker, target, peers, (SENTINEL_UNIT, HOST_UNIT) if state == 'parked' else ())
+
+
+def suspend_until_wake(context, target, responder, host_pid=None):
     """Keep the independent Sentinel page up until power, CLI resume or responder failure."""
     if not all(re.fullmatch('[a-f0-9]{64}', value) for value in (target, responder)) or target == responder:
         raise ValueError('Invalid container identity')
     docker = ['/usr/bin/docker', '--context', context]
-    try:
-        def running(identity):
-            return subprocess.check_output([*docker, 'inspect', '--format', '{{.State.Running}}', identity],
-                                           timeout=8, text=True).strip() == 'true'
+    def running(identity):
+        return container_running(docker, identity)
 
+    armed = False
+    try:
         if not running(responder) or not running(target):
             return
         peers = suspension_peers(docker, target)
-        stopped = ()
+        stopped = units = ()
         try:
             subprocess.run([*docker, 'stop', '--time', '45', target], timeout=60, check=True)
             if peers and running(responder) and not running(target):
                 # A partial stop also needs both services restored on exit.
                 stopped = peers
                 subprocess.run([*docker, 'stop', '--time', '45', *peers], timeout=110, check=True)
-            with subprocess.Popen([*docker, 'wait', responder], stdout=subprocess.DEVNULL) as waiter:
-                try:
-                    while True:
-                        try:
-                            waiter.wait(timeout=30)
-                            break
-                        except subprocess.TimeoutExpired:
-                            if running(target):
-                                return
-                finally:
-                    if waiter.poll() is None:
-                        waiter.terminate()
+            units = sleep_units(host_pid)
+            if units:
+                # Host's paired feeds follow PartOf/BindsTo. Sentinel remains
+                # reachable via socket activation, including during a long sleep.
+                # Stop telemetry first so that it cannot immediately reactivate Host.
+                for unit in units:
+                    subprocess.run(['/usr/bin/systemctl', 'stop', unit], timeout=60, check=True)
+            armed = arm_wake(context, target, responder, stopped, units)
+            if not armed:
+                wait_for_power(docker, target, responder, running)
         finally:
-            try:
-                resume_peers(docker, stopped)
-            finally:
-                if not running(target):
-                    subprocess.run([*docker, 'start', target], timeout=60, check=True)
+            if not armed:
+                resume_dashboard(docker, target, stopped, units)
     finally:
-        subprocess.run([*docker, 'rm', '-f', responder], capture_output=True, timeout=15, check=False)
+        if not armed:
+            subprocess.run([*docker, 'rm', '-f', responder], capture_output=True, timeout=15, check=False)
 
 
 if __name__ == '__main__':
     import sys
-    suspend_until_wake(*sys.argv[1:])
+    if sys.argv[1:2] == ['--wake']:
+        wake(*sys.argv[2:])
+    elif len(sys.argv) == 5:
+        suspend_until_wake(*sys.argv[2:], host_pid=int(sys.argv[1]))
+    else:
+        suspend_until_wake(*sys.argv[1:])

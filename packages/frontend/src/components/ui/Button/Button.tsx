@@ -3,6 +3,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { type VariantProps, cva } from 'class-variance-authority';
 import clsx from 'clsx';
 import type * as React from 'react';
+import { Children } from 'react';
 
 const buttonVariants = cva('', {
   variants: {
@@ -74,7 +75,16 @@ export interface ButtonProps extends React.ComponentProps<'button'>, VariantProp
   loading?: boolean;
 }
 
-const Button = ({ className, variant, size, intent, asChild = false, disabled, loading, ...props }: ButtonProps) => {
+// Isolate a single icon caption for optical centering. Preserve bare text,
+// rich labels and slotted elements without splitting them across flex gaps.
+function buttonLabel(children: React.ReactNode) {
+  if (!Array.isArray(children)) return children;
+  const captions = children.filter((child) => typeof child === 'number' || (typeof child === 'string' && child.trim()));
+  if (captions.length !== 1) return children;
+  return Children.map(children, (child) => (child === captions[0] ? <span className="orbis-control-label">{child}</span> : child));
+}
+
+const Button = ({ className, variant, size, intent, asChild = false, disabled, loading, children, ...props }: ButtonProps) => {
   const Comp = asChild ? Slot : 'button';
   const isDisabled = disabled || loading;
 
@@ -85,7 +95,9 @@ const Button = ({ className, variant, size, intent, asChild = false, disabled, l
       aria-busy={loading}
       className={clsx(buttonVariants({ variant, size, intent, className }), { disabled: isDisabled, 'btn-loading': loading }, className)}
       {...props}
-    />
+    >
+      {asChild || variant === 'link' ? children : buttonLabel(children)}
+    </Comp>
   );
 };
 

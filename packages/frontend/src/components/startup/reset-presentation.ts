@@ -6,6 +6,8 @@ export class ResetAuthorization {
   private since?: number | 'prompted';
 
   observe(snapshot: OperationSnapshot, now = Date.now()) {
+    // Losing a poll must never dismiss an open confirmation or erase typed input.
+    if (this.since === 'prompted' && (snapshot.unavailable || !snapshot.supported || snapshot.state === 'checking')) return;
     if (
       snapshot.state !== 'resetting' ||
       snapshot.stage !== 'recovering' ||

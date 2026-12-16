@@ -26,6 +26,13 @@ body:has(.orbis-theme) .form-select[aria-haspopup="menu"]:is(:focus-visible, [ar
   border-color: var(--desktop-focus);
   box-shadow: none;
 }
+body:has(.orbis-theme) .desktop-auth .desktop-auth-stage input[aria-invalid="true"],
+body:has(.orbis-theme) input.form-control[type="password"][aria-invalid="true"]:not([data-focus-surface="parent"]) {
+  border-color: var(--desktop-negative);
+  box-shadow: none;
+  background: color-mix(in srgb, var(--desktop-negative) 5%, var(--desktop-surface));
+  padding-right: 1rem;
+}
 body:has(.orbis-theme) .btn:is(:focus-visible, [aria-haspopup="menu"][aria-expanded="true"]) {
   background-color: var(--tblr-btn-hover-bg, color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface)));
   border-color: var(--tblr-btn-hover-border-color, var(--desktop-line));

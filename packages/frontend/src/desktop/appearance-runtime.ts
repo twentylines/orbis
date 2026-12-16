@@ -71,6 +71,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     'home-surface',
     'chrome',
     'chrome-rgb',
+    'dock-surface',
+    'dock-backdrop-brightness',
+    'bar-brightness',
     'muted',
     'accent',
     'action',
@@ -141,6 +144,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const legacyMaterial = [
     numeric('surfaceOpacity', 0, 100),
     numeric('chromeOpacity', 0, 100),
+    numeric('dockOpacity', 0, 100),
     numeric('glassBlur', 0, 40),
     numeric('chromeBlur', 0, 64),
     numeric('glassTint', 0, 30),
@@ -148,6 +152,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const customMaterial = options.materialMode === 'custom' || (options.materialMode !== 'default' && legacyMaterial);
   const opacity = customMaterial ? numeric('surfaceOpacity', 0, 100) : null;
   const chromeOpacity = customMaterial ? numeric('chromeOpacity', 0, 100) : null;
+  const dockOpacity = customMaterial ? numeric('dockOpacity', 0, 100) : null;
   const tint = oled || !customMaterial ? 0 : (numeric('glassTint', 0, 30) ?? 0) / 100;
   const blur = customMaterial ? numeric('glassBlur', 0, 40) : null;
   const themeColour = typeof options.themeColour === 'string' && /^#[a-f0-9]{6}$/i.test(options.themeColour) ? colour(options.themeColour) : null;
@@ -179,7 +184,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   }
   if (opacity !== null) surface[3] = opacity / 100;
   if (chromeOpacity !== null) chrome[3] = chromeOpacity / 100;
-  const defaultChromeOpacity = dark ? 0.28 : 0.8;
+  const defaultChromeOpacity = framework ? (dark ? 0.28 : 0.8) : 0.47;
+  const defaultDockOpacity = framework ? Math.min(base('chrome')[3], defaultChromeOpacity) : 0.6;
+  const dockAlpha = solid ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
   if (solid) surface[3] = chrome[3] = panel[3] = 1;
@@ -216,7 +223,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     chrome[0] = chrome[1] = chrome[2] = 8;
     set('chrome-rgb', '8, 8, 8');
   }
-  const guardedGlass = !solid && (chromeOpacity !== null || dark);
+  const guardedGlass = !solid && (!framework || chromeOpacity !== null || dark);
   const chromePaint: Rgba = guardedGlass ? [chrome[0], chrome[1], chrome[2], 1] : chrome;
   const tintedPaint = mix(chromePaint, preset, chromeTint);
   const darkChrome = dark && !oled;
@@ -229,7 +236,6 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const hasChromeContrast = (paint: Rgba, brightness: number) =>
     controlBackgrounds(paint, brightness, highlight).every((background) => contrast(chromeInk, background) >= 4.65);
   // Start with the original scene and only dim as much as the controls need.
-  let brightness = 1;
   let chromeAdjusted = false;
   // Bound the tint once at full opacity. For custom glass, any remaining glare
   // comes from the backdrop, including light page content under sticky chrome.
@@ -244,22 +250,31 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     const reference: Rgba = guardedGlass ? [tintedChrome[0], tintedChrome[1], tintedChrome[2], 1] : tintedChrome;
     if (hasChromeContrast(reference, 1)) break;
   }
-  if (guardedGlass && !hasChromeContrast(tintedChrome, brightness)) {
+  const backdropBrightness = (paint: Rgba) => {
+    if (!guardedGlass || hasChromeContrast(paint, 1)) return 1;
     let lower = 0;
     let upper = 100;
     while (upper - lower > 1) {
       const percent = Math.floor((lower + upper) / 2);
-      if (hasChromeContrast(tintedChrome, percent / 100)) lower = percent;
+      if (hasChromeContrast(paint, percent / 100)) lower = percent;
       else upper = percent;
     }
-    brightness = lower / 100;
-  }
+    return lower / 100;
+  };
+  const brightness = backdropBrightness(tintedChrome);
+  // The dock samples the page beneath it. Use its own contrast guard so
+  // changing top bar opacity never changes the dock's backdrop.
+  const dockPaint: Rgba = [tintedChrome[0], tintedChrome[1], tintedChrome[2], dockAlpha];
+  // Anchor contrast at the default. Recomputing it from each slider value
+  // would darken the backdrop as the user makes the dock more transparent.
+  const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], defaultDockOpacity]);
+  if (dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
   if (brightness < 1) {
     set('chrome-backdrop-brightness', `brightness(${brightness})`);
     set('tray-chrome-filter', 'var(--desktop-glass-chrome-filter)');
   }
   const chromeBackgrounds = controlBackgrounds(tintedChrome, brightness, highlight);
-  // Popups need their own glass: dark navigation's brightness guard erases
+  // Popups need their own glass: navigation's brightness guard erases
   // backdrop detail, and Bar and Dock controls should not disable menu blur.
   const menuTint = dark && !framework ? mix(tintedSurface, black, 0.55) : tintedSurface;
   const menuSurface = [...menuTint.slice(0, 3), solid ? 1 : Math.max(0.74, Math.min(0.78, tintedSurface[3]))] as Rgba;
@@ -276,6 +291,10 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     set('panel-dark', css([...mix(panel, preset, tint).slice(0, 3), panel[3]] as Rgba));
   }
   if (materialChanged || darkChrome || chromeAdjusted || defaultChromeChanged || chromeTint > 0) set('chrome', css(tintedChrome));
+  if (dockAlpha !== tintedChrome[3]) set('dock-surface', css(dockPaint));
+  // Fade out the bar's smoked tint towards transparent. Inverting the
+  // brightness as opacity changes would make the slider appear stuck.
+  if (tintedChrome[3] < 0.47) set('bar-brightness', String(1 - (0.54 * tintedChrome[3]) / 0.47));
   root.dataset.orbisHeaderGlass = String(!solid && blur !== 0);
   if (solid || blur === 0) set('glass-filter', 'none');
   else if (blur !== null) set('glass-filter', `blur(${blur}px) saturate(1.2)`);
@@ -284,12 +303,13 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   else if (chromeBlur !== null) set('chrome-filter', `blur(${chromeBlur}px) saturate(1.2)`);
   else if (dark) set('chrome-filter', 'blur(24px) saturate(1.2)');
 
-  if (brightness < 1 && (chromeBlur === 0 || (chromeBlur === null && blur === 0))) set('glass-chrome-blur', 'blur(0px)');
+  // Keep the filter list valid when combined with a separate wallpaper blur.
+  if (!solid && (chromeBlur === 0 || (chromeBlur === null && !dark && blur === 0))) set('glass-chrome-blur', 'blur(0px)');
 
   const accent = typeof options.accent === 'string' && /^#[a-f0-9]{6}$/i.test(options.accent) ? colour(options.accent) : themeColour;
   set('chrome-muted', css(readable(mix(chromeInk, originalChrome, 0.25), chromeBackgrounds, true)));
   set('chrome-focus', css(readable(accent ?? base('focus'), chromeBackgrounds, true, 3.1)));
-  if (framework) set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, true, 3.1)));
+  set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, true, 3.1)));
   root.dataset.orbisColourCustom = materialChanged || accent ? 'true' : 'false';
   if (!materialChanged && !accent && !paneChanged) {
     commit();

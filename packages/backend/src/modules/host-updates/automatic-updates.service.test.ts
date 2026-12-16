@@ -289,6 +289,29 @@ describe('server automatic update scheduling', () => {
     expect(releases.latest).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['v0.9.14-beta.999', 'v0.9.14-rc.1'],
+    ['v9.9.14-beta.999', 'v9.9.14'],
+    ['v2.12.3-rc.1', 'v2.12.3'],
+    ['v2.12.3', 'v2.12.3'],
+  ])('discards a deferred %s after a manual install of %s', async (targetTag, currentTag) => {
+    releases.latest.mockResolvedValue({ tag: targetTag, imageManifestUrl: 'manifest' });
+    host.plan.mockResolvedValueOnce({ ...plan, targetTag });
+    host.status.mockResolvedValueOnce(healthy).mockResolvedValueOnce({ ...healthy, coreHealth: 'starting' });
+    await automatic.update(settings());
+    quiet();
+    await automatic.tick();
+    expect((await automatic.read()).lastAttempt).toMatchObject({ state: 'deferred', targetTag });
+
+    vi.stubEnv('ORBIS_VERSION', currentTag);
+    host.status.mockResolvedValue({ ...healthy, currentTag });
+    host.plan.mockResolvedValue({ ...plan, currentTag, targetTag });
+    await automatic.tick();
+    expect(host.plan).toHaveBeenCalledTimes(1);
+    expect(host.apply).not.toHaveBeenCalled();
+    expect((await automatic.read()).lastAttempt?.state).toBe('no-update');
+  });
+
   it('persists downgrade pause and prevents an already-planning automatic update from applying', async () => {
     let resolvePlan!: (value: typeof plan) => void;
     host.plan.mockImplementationOnce(

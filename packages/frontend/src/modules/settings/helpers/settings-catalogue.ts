@@ -314,6 +314,14 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     advanced: true,
   },
   {
+    id: 'app-update-backups',
+    label: 'Back up apps before updating',
+    section: 'updates',
+    anchor: 'setting-app-update-backups',
+    aliases: 'automatic application updates backup before updating',
+    operator: true,
+  },
+  {
     id: 'store-app-updates',
     label: 'Automatic app updates',
     section: 'updates',

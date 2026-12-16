@@ -16,7 +16,8 @@ import { getInstalledAppsOptions, searchAppsOptions } from '@/api-client/@tansta
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import * as Dialog from '@radix-ui/react-dialog';
-import { IconSearch, IconSettings, IconX } from '@tabler/icons-react';
+import { dockerCardId, dockerInventory, dockerStatus, revealDockerCard, selectDockerApps } from './docker-inventory';
+import { IconBrandDocker, IconSearch, IconSettings, IconX } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
@@ -74,7 +75,7 @@ type SearchScope = (typeof searchScopes)[number][0];
 const destinationDetails: Record<string, string> = {
   Workspace: 'Launch apps and see current server status',
   Apps: 'Manage installed apps, settings and external links',
-  'App Store': 'Find and install server apps',
+  Store: 'Find and install server apps',
   Monitor: 'CPU, memory, containers and host processes',
   Updates: 'Orbis, apps and operating system updates',
   Settings: 'Appearance, account and server preferences',
@@ -94,7 +95,7 @@ const destinationDetails: Record<string, string> = {
   Customise: 'Colours, wallpaper, text size and workspace',
   Security: 'Password, passkeys and two-factor authentication',
   General: 'Server, time zone and network preferences',
-  'App stores': 'Manage app repositories and sources',
+  'Store settings': 'Manage app repositories and sources',
   'System logs': 'Read Orbis and server diagnostics',
 };
 const appPath = (urn: string, catalogue = false) => {
@@ -170,6 +171,9 @@ export function CommandSearch() {
     setCopyFeedback({ query, message: copied ? 'Result copied' : 'Copy was unavailable. Select the result to copy it manually.' });
   };
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open && !closing, staleTime: 15000 });
+  const searchApps = scope === 'all' || scope === 'apps';
+  const includeDocker = open && searchApps && !utilityQuery;
+  const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
     enabled: open && !closing && !utilityQuery && debounced.length > 0 && (scope === 'all' || scope === 'store'),
@@ -228,7 +232,7 @@ export function CommandSearch() {
         ]),
       ) as Keyframe;
       const results = dropdown.current && getComputedStyle(dropdown.current);
-      const resultPose = results ? { opacity: results.opacity, transform: results.transform } : null;
+      const resultPose = results ? { opacity: results.opacity } : null;
       const veilOpacity = backdrop.current ? getComputedStyle(backdrop.current).opacity : '0';
       closingRef.current = false;
       pendingPath.current = null;
@@ -239,7 +243,7 @@ export function CommandSearch() {
         const enter = element.animate([pose, expandedPose.current], timing);
         enter.id = 'orbis-search-bar-open';
         motions.current = [enter];
-        if (dropdown.current && resultPose) motions.current.push(dropdown.current.animate([resultPose, { opacity: 1, transform: 'none' }], timing));
+        if (dropdown.current && resultPose) motions.current.push(dropdown.current.animate([resultPose, { opacity: 1 }], timing));
         if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: veilOpacity }, { opacity: 1 }], timing));
         const started = document.timeline.currentTime;
         if (started !== null) for (const motion of motions.current) motion.startTime = started;
@@ -263,7 +267,8 @@ export function CommandSearch() {
     const path = pendingPath.current;
     pendingPath.current = null;
     if (path && path !== currentPath) void navigate(path);
-  }, [currentPath, navigate]);
+    else if (path) revealDockerCard(hash);
+  }, [currentPath, hash, navigate]);
 
   const close = useCallback(
     (path?: string) => {
@@ -293,7 +298,7 @@ export function CommandSearch() {
       };
       const originStyle = getComputedStyle(opener);
       const resultPose = dropdown.current ? getComputedStyle(dropdown.current) : null;
-      const resultFrom = resultPose ? { opacity: resultPose.opacity, transform: resultPose.transform } : null;
+      const resultFrom = resultPose ? { opacity: resultPose.opacity } : null;
       const backdropFrom = backdrop.current ? getComputedStyle(backdrop.current).opacity : '1';
       cancelMotions();
       const options = { duration: 360, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'forwards' as const };
@@ -317,7 +322,7 @@ export function CommandSearch() {
       exit.id = 'orbis-search-bar-close';
       motions.current = [exit];
       if (dropdown.current && resultFrom) {
-        motions.current.push(dropdown.current.animate([resultFrom, { opacity: 0, transform: 'translateY(-8px)' }], { ...options, duration: 180 }));
+        motions.current.push(dropdown.current.animate([resultFrom, { opacity: 0 }], { ...options, duration: 180 }));
       }
       if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: backdropFrom }, { opacity: 0 }], options));
       const started = document.timeline.currentTime;
@@ -386,18 +391,13 @@ export function CommandSearch() {
       enter.id = 'orbis-search-bar-open';
       motions.current = [enter];
       if (dropdown.current) {
-        const results = dropdown.current.animate(
-          [
-            { opacity: 0, transform: 'translateY(-8px)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          {
-            duration: 340,
-            delay: 100,
-            easing: 'cubic-bezier(.32, 0, .18, 1)',
-            fill: 'backwards',
-          },
-        );
+        // Keep the glass and one-pixel card borders on their final pixel grid.
+        const results = dropdown.current.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 360,
+          delay: 100,
+          easing: 'cubic-bezier(.32, 0, .18, 1)',
+          fill: 'backwards',
+        });
         results.id = 'orbis-search-results-open';
         motions.current.push(results);
       }
@@ -544,15 +544,29 @@ export function CommandSearch() {
       : [];
   const destinationGroup = { name: query ? 'Pages and tools' : scope === 'all' ? 'Quick destinations' : 'Pages and tools', items: sections };
   const settingsGroup = { name: 'Settings', items: settingResults };
-  const appGroup = { name: 'Installed apps', items: scope === 'all' || scope === 'apps' ? installedResults : [] };
+  const dockerResults: SearchResult[] = includeDocker
+    ? selectDockerApps(docker.data?.apps ?? [], { search: intent?.query ?? query, category: '', sort: 'az' })
+        .slice(0, query || scope === 'apps' ? 24 : 6)
+        .map(({ entry }) => ({
+          id: entry.id,
+          path: `/apps?q=${encodeURIComponent(entry.name)}#${dockerCardId(entry.id)}`,
+          label: entry.name,
+          detail: dockerStatus(entry),
+          icon: <IconBrandDocker size={24} aria-hidden="true" />,
+        }))
+    : [];
+  const appGroups = [
+    { name: 'Installed apps', items: searchApps ? installedResults : [] },
+    { name: 'Docker apps', items: dockerResults },
+  ];
   const groups = [
-    ...(query ? [appGroup] : []),
+    ...(query ? appGroups : []),
     ...(sections.some((section) => section.label.toLocaleLowerCase() === needle)
       ? [destinationGroup, settingsGroup]
       : [settingsGroup, destinationGroup]),
-    ...(query ? [] : [appGroup]),
+    ...(query ? [] : appGroups),
     { name: 'Actions', items: scope === 'actions' ? actionResults : [] },
-    { name: 'App Store', items: scope === 'all' || scope === 'store' ? storeResults : [] },
+    { name: 'Store', items: scope === 'all' || scope === 'store' ? storeResults : [] },
   ];
   const firstResult = defaultSearchResult(groups.flatMap((group) => group.items));
   const activateResult = (result: SearchResult) => activateSearchResult(result, openApp, close);
@@ -704,7 +718,11 @@ export function CommandSearch() {
                         ))}
                     </SelectionGroup>
                   </div>
-                  <div id="desktop-search-results" className="desktop-search-results" aria-busy={loadingStore || installed.isPending}>
+                  <div
+                    id="desktop-search-results"
+                    className="desktop-search-results"
+                    aria-busy={loadingStore || installed.isPending || (includeDocker && docker.isPending)}
+                  >
                     {calculator ? (
                       <SearchCalculatorResult
                         result={calculator}
@@ -818,10 +836,10 @@ export function CommandSearch() {
                           </button>
                         </p>
                       ) : null}
-                      {loadingStore ? <p>Searching the App Store…</p> : null}
+                      {loadingStore ? <p>Searching the Store…</p> : null}
                       {searchingStore && !utilityQuery && query && debounced === query && catalogue.isError ? (
                         <p>
-                          The App Store could not be searched.{' '}
+                          The Store could not be searched.{' '}
                           <button type="button" onClick={() => void catalogue.refetch()}>
                             Try again
                           </button>
@@ -832,6 +850,7 @@ export function CommandSearch() {
                       presets.length === 0 &&
                       !loadingStore &&
                       !installed.isPending &&
+                      !(includeDocker && docker.isPending) &&
                       !installed.isError &&
                       (!query || !catalogue.isError) ? (
                         <p>No matches for “{query}”. Try an app name or a section such as Updates.</p>

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { prefersReducedMotion } from './motion-setting';
-import { sectionMotionEasing, sectionMotionTiming } from './section-motion-geometry';
+import { sectionTravelEasing, sectionMotionTiming } from './section-motion-geometry';
 
 type Pose = { left: number; top: number; width: number; height: number };
 const framesFor = (from: Pose, to: Pose) => {
@@ -80,7 +80,7 @@ export function DockSelection({ path, reduced }: { path?: string; reduced: boole
       origin = null;
       if (!animate || !from || instant || samePose(from, next)) return;
       origin = { left: from.left / width, top: from.top / height, width: from.width / width, height: from.height / height };
-      motion = element.animate(framesFor(from, next), { duration: sectionMotionTiming.surface, easing: sectionMotionEasing });
+      motion = element.animate(framesFor(from, next), { duration: sectionMotionTiming.travel, easing: sectionTravelEasing });
       motion.id = 'orbis-dock-selection';
     };
     measure.current = update;

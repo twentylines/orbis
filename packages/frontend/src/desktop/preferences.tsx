@@ -453,8 +453,9 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     };
     transitionAppearance(
       apply,
-      // The wallpaper already owns the crossfade. Commit its palette with the revealed frame.
-      appearancePainted.current && !automaticColours && !frameworkPalette && root.dataset.orbisFramework !== 'true',
+      // A mode switch blends the whole workspace, including wallpaper-derived colours.
+      appearancePainted.current &&
+        (root.dataset.desktopMode !== effectiveMode || (!automaticColours && !frameworkPalette && root.dataset.orbisFramework !== 'true')),
       JSON.stringify([
         effectiveMode,
         displayed.preset,
@@ -465,6 +466,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         frameworkPalette,
         automaticColours,
       ]),
+      effectiveMode,
+      automaticColours?.preset ?? displayed.preset,
     );
     appearancePainted.current = true;
     const queries = ['(prefers-reduced-motion: reduce)', '(prefers-reduced-transparency: reduce)'].flatMap((query) => {

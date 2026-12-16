@@ -21,7 +21,11 @@ const TAILSCALE_RECOVERY_STATUS_ENDPOINT = '/v1/sentinel/tailscale-recovery-stat
 const LOCAL_RECOVERY_PORTAL = 'https://localhost:9443/sentinel/recovery/';
 const UPDATE_KEY = '/v1/sentinel/update-key';
 const UPDATE_PROGRESS_ENDPOINT = '/v1/sentinel/update-progress';
+const DIRECT_CONSOLE_ENDPOINT = '/sentinel/api/v1/console';
+const CONSOLE_ENDPOINT = '/v1/sentinel/console';
 type ReadEndpoint =
+  | typeof DIRECT_CONSOLE_ENDPOINT
+  | typeof CONSOLE_ENDPOINT
   | typeof ENDPOINT
   | typeof HOST_ENDPOINT
   | typeof RECOVERY_ACCESS_ENDPOINT
@@ -196,6 +200,26 @@ export class SentinelService {
     });
     this.pending = { key, promise };
     return promise.then((value) => ({ ...value }));
+  }
+
+  async consoleDocument() {
+    const routes = [
+      [process.env.ORBIS_SENTINEL_SOCKET, DIRECT_CONSOLE_ENDPOINT],
+      [process.env.ORBIS_HOST_SOCKET, CONSOLE_ENDPOINT],
+    ] as const;
+    for (const [socket, route] of routes) {
+      if (!socket) continue;
+      const page = await this.readProtected(socket, route, 1280 * 1024);
+      if (
+        exactObject(page, ['version', 'html']) &&
+        page.version === 1 &&
+        typeof page.html === 'string' &&
+        page.html.startsWith('<!doctype html>') &&
+        Buffer.byteLength(page.html) <= 1024 * 1024
+      )
+        return page.html;
+    }
+    return null;
   }
 
   async readUpdateProgress(): Promise<SentinelUpdateProgress> {

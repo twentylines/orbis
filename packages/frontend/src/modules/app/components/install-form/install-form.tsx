@@ -14,7 +14,7 @@ import { Controller, useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'react-tooltip';
-import { hiddenTypes, validateAppConfig } from './form-validators';
+import { hiddenTypes, installFieldDefault, validateAppConfig } from './form-validators';
 import { catalogueInstallDefaults } from '../../helpers/catalogue-compatibility';
 import { InstallFormField } from './install-form-field';
 
@@ -128,7 +128,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
           loading={loading}
           initialValue={(initialValues ? initialValues[field.env_variable] : field.default) as string}
           register={register}
-          field={field}
+          field={initialValues ? field : installFieldDefault(field)}
           control={control}
           key={field.env_variable}
           error={errors[field.env_variable]?.message}

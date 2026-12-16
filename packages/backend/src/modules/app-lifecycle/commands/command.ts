@@ -85,7 +85,7 @@ export class AppLifecycleCommand {
     try {
       const architecture = configService.get('architecture');
 
-      const dockerComposeBuilder = new DockerComposeBuilder();
+      const dockerComposeBuilder = await DockerComposeBuilder.forApp(this.docker, form, configService.get('internalIp'));
       const subnet = await subnetManager.allocateSubnet(appUrn);
       const info =
         form.openPort && form.port === undefined

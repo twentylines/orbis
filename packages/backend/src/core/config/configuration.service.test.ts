@@ -53,6 +53,22 @@ it('discards retired reporting settings from saved preferences and older client 
   }
 });
 
+it('persists the app backup preference without changing unrelated settings', async () => {
+  const service: ConfigurationService = Object.assign(Object.create(ConfigurationService.prototype), {
+    config: { userSettings: { guestDashboard: false, backupBeforeAppUpdate: true } },
+  });
+  const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify({ guestDashboard: false }));
+  const write = vi.spyOn(fs.promises, 'writeFile').mockResolvedValue(undefined);
+  try {
+    await service.setUserSettings({ backupBeforeAppUpdate: false });
+    expect(JSON.parse(String(write.mock.calls[0]?.[1]))).toEqual({ guestDashboard: false, backupBeforeAppUpdate: false });
+    expect(service.get('userSettings').backupBeforeAppUpdate).toBe(false);
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+  }
+});
+
 describe('isValidIpOrCidr', () => {
   it('accepts valid IPv4 and IPv6 addresses', () => {
     expect(isValidIpOrCidr('192.0.2.10')).toBe(true);

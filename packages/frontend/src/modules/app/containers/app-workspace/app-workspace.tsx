@@ -48,7 +48,7 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
         }
       >
         <IconArrowLeft size={16} aria-hidden="true" />
-        {fromStore ? t('HEADER_APP_STORE') : t('HEADER_APPS')}
+        <span className="orbis-control-label">{fromStore ? t('HEADER_APP_STORE') : t('HEADER_APPS')}</span>
       </Link>
       <header className="app-workspace-hero">
         <div className="app-workspace-logo">{logo ?? <AppLogo urn={info.urn} size={96} alt="" />}</div>

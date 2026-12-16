@@ -5,7 +5,8 @@ Preset wallpapers are natural 16:9 crops of the linked photographs, encoded as W
 | Theme | Files | Photographer | Original photograph and license |
 | --- | --- | --- | --- |
 | Frost | `frost-v2.webp`, `frost-v2-preview.webp` | Bernd Thaller | [Blue Iceberg, Fjallsárlón](https://commons.wikimedia.org/wiki/File:Blue_Iceberg.jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
-| Graphite | `graphite-v2.webp`, `graphite-v2-preview.webp` | Robert Montgomery | [Black Sand Beach, Iceland](https://commons.wikimedia.org/wiki/File:Black_Sand_Beach,_Iceland_-_Flickr_-_Rmonty119.jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Graphite | `graphite-v3.webp`, `graphite-v3-preview.webp` | KC Shum | [Mountains in low-lying fog](https://unsplash.com/photos/dramatic-black-and-white-mountains-with-low-lying-fog-uzITKrjKeBc), [Unsplash License](https://unsplash.com/license) |
+| Graphite (previous) | `graphite-v2.webp`, `graphite-v2-preview.webp` | Robert Montgomery | [Black Sand Beach, Iceland](https://commons.wikimedia.org/wiki/File:Black_Sand_Beach,_Iceland_-_Flickr_-_Rmonty119.jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
 | Forest | `forest-v3.webp`, `forest-v3-preview.webp` | Ali Kazal | [Misty pines in Quebec](https://unsplash.com/photos/green-pine-trees-on-foggy-weather-7b39feeIMO0), [Unsplash License](https://unsplash.com/license) |
 | Stone | `stone-v2.webp`, `stone-v2-preview.webp` | Bob Wick / Bureau of Land Management | [Red Sandstone](https://commons.wikimedia.org/wiki/File:Red_Sandstone_(45446834555).jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
 | Ocean | `ocean-v4.webp`, `ocean-v4-preview.webp` | Monya Prinsloo | [Aerial ocean waves, Cape Town](https://unsplash.com/photos/aerial-view-of-ocean-waves-HZmRQsyvGHA), [Unsplash License](https://unsplash.com/license) |

@@ -1,0 +1,8 @@
+/* Both the incoming page and the absolutely positioned departing page
+   belong to the same clipping box, even on composited WebKit layers. */
+.orbis-slide-pages {
+  position: relative;
+  min-width: 0;
+  overflow: clip;
+  contain: paint;
+}

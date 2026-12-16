@@ -1,3 +1,4 @@
+import { useDriveTestActivity } from './drive-test-activity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
 import { useAppContext } from '@/context/app-context';
@@ -83,6 +84,7 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
     staleTime: 10_000,
     retry: false,
   });
+  const drives = useDriveTestActivity();
   const host = useHostUpdateWatch();
   const sentinel = useSentinelUpdateProgress(open);
   if (user.operator !== true || sessionAbortSignal.aborted)
@@ -133,20 +135,22 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
     sentinel: sentinel.jobs,
   });
   return {
-    records: records.map((record) => ({
-      ...record,
-      stale:
-        record.stale ||
-        (record.feed === 'exports'
-          ? exports.isError
-          : record.feed === 'imports'
-            ? imports.isError
-            : record.feed === 'restore'
-              ? restore.isError
-              : record.feed === 'points'
-                ? points.isError
-                : false),
-    })),
+    records: drives.concat(
+      records.map((record) => ({
+        ...record,
+        stale:
+          record.stale ||
+          (record.feed === 'exports'
+            ? exports.isError
+            : record.feed === 'imports'
+              ? imports.isError
+              : record.feed === 'restore'
+                ? restore.isError
+                : record.feed === 'points'
+                  ? points.isError
+                  : false),
+      })),
+    ),
     notices,
     loading:
       enabled &&

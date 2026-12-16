@@ -1365,6 +1365,33 @@ class RetainedRestoreTests(unittest.TestCase):
             with authority.restore_generation(bundle, selector['descriptorDigest'], root, 'fixture', host.enrollment_bytes(root)):
                 pass
 
+    def test_progress_responder_uses_only_active_orbis_controller_selinux_type(self):
+        runtime = D.DockerRestoreRuntime(self.manager)
+        current = {'digest': 'sha256:' + 'a' * 64}
+        controller = {'HostConfig': {}}
+        record = {'id': self.request['restoreId'], 'nonce': 'b' * 64, 'schema': 'orbis.core-maintenance-overlay.v1',
+                  'current': current, 'target': {'tag': 'v0.9.14-beta.5', 'digest': 'sha256:' + 'b' * 64},
+                  'source': {'publication': current, 'container': controller, 'imageId': current['digest'],
+                             'overlay': {'network': 'managed', 'routers': {}}},
+                  'componentProgress': 'orbis.component-browser-progress.v1'}
+        option = 'label=type:orbis_controller.process'
+        label = 'system_u:system_r:orbis_controller.process:s0:c42,c994'
+        base = ['no-new-privileges:true']
+        for configured, active, expected in (
+                (None, '', base), ([option], '', base), (['label=disable'], label, base),
+                ([option], 'system_u:system_r:container_t:s0', base),
+                ([option, 'seccomp=unconfined', 'label=level:s0:c42,c994'], label, base + [option])):
+            with self.subTest(configured=configured, active=active):
+                controller['HostConfig']['SecurityOpt'] = configured
+                controller['ProcessLabel'] = active
+                host = runtime.overlay_body(record)['HostConfig']
+                self.assertEqual(host['SecurityOpt'], expected)
+                self.assertTrue(host['ReadonlyRootfs'])
+                self.assertEqual(host['CapDrop'], ['ALL'])
+                self.assertTrue(host['Mounts'][0]['ReadOnly'])
+        del record['componentProgress']
+        self.assertEqual(runtime.overlay_body(record)['HostConfig']['SecurityOpt'], base)
+
     def test_overlay_preflight_rejects_direct_ports_and_builds_only_reviewed_router_scope(self):
         runtime = D.DockerRestoreRuntime(self.manager)
         folder = self.root / 'traefik'

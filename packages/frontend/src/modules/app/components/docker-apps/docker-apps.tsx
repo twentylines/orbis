@@ -1,11 +1,13 @@
-import { usePreparedReview } from '@/components/ui/Dialog/use-prepared-review';
+import { DockerManagement } from './docker-management';
+import { DockerPower } from './docker-power';
+import { dockerCardId, dockerInventory, dockerStatus, readDocker, revealDockerCard, selectDockerApps } from '@/desktop/docker-inventory';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DockerAdoptionDialog } from './docker-adoption-dialog';
 import { useAppContext } from '@/context/app-context';
-import { type ComponentProps, useRef, useState } from 'react';
+import { type ComponentProps, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconBrandDocker, IconRefresh, IconTrash } from '@tabler/icons-react';
-import type { DockerApp, DockerAppRemoval, DockerApps } from '@runtipi/common/schemas';
+import type { DockerApp, DockerAppRemoval } from '@runtipi/common/schemas';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -13,16 +15,9 @@ import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogCont
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { containerTelemetryKey } from '@/desktop/containers';
 import './docker-apps.css';
-import { selectLibraryApps, type LibraryFilters } from '@/desktop/app-library';
+import type { LibraryFilters } from '@/desktop/app-library';
 
-const inventoryKey = ['docker-apps'] as const;
 const uninstallKey = ['docker-app-uninstall'] as const;
-async function read<T>(url: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
-  const response = await dashboardFetch(url, { ...init, credentials: 'include', signal, cache: 'no-store' });
-  if (!response.ok) throw new Error('Docker apps could not be loaded. Refresh to try again.');
-  return response.json();
-}
-
 async function removeDockerApp(plan: DockerAppRemoval) {
   const response = await dashboardFetch(`/api/docker-apps/${plan.app.id}/uninstall`, {
     method: 'POST',
@@ -36,34 +31,44 @@ async function removeDockerApp(plan: DockerAppRemoval) {
   }
 }
 
-export function DockerAppsSection({ filters = { search: '', category: '', sort: 'az' } }: { filters?: LibraryFilters }) {
+export function DockerAppsSection({ filters = { search: '', category: '', sort: 'az' }, target }: { filters?: LibraryFilters; target?: string }) {
   const visible = useWindowVisible();
   const { user } = useAppContext();
+  const [managementKey, setManagementKey] = useState<string>();
   const [adoption, setAdoption] = useState<DockerApp | null>(null);
   const queryClient = useQueryClient();
+  const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [reviewTargets, setReviewTargets] = useState<DockerApp[]>([]);
   const [anchoredReview, setAnchoredReview] = useState(false);
   const section = useRef<HTMLElement>(null);
   const reviewOpener = useRef<HTMLButtonElement>(null);
   const completedAppIds = useRef(new Set<string>());
+  const [refreshing, setRefreshing] = useState(false);
   const inventory = useQuery({
-    queryKey: inventoryKey,
-    queryFn: ({ signal }) => read<DockerApps>('/api/docker-apps', signal),
+    ...dockerInventory,
     enabled: visible,
     refetchInterval: 15000,
     refetchIntervalInBackground: false,
-    staleTime: 10000,
   });
+  async function refreshInventory() {
+    setRefreshing(true);
+    try {
+      await inventory.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+  const managing = managementKey && inventory.data?.apps.find((app) => app.powerKey === managementKey);
   const review = useQuery({
     queryKey: ['docker-app-removal', ...reviewTargets.map(({ id }) => id)],
     queryFn: async ({ signal }) => {
       const ids = reviewTargets.map(({ id }) => id);
-      if (ids.length === 1 && ids[0]) return [await read<DockerAppRemoval>(`/api/docker-apps/${encodeURIComponent(ids[0])}/uninstall`, signal)];
+      if (ids.length === 1 && ids[0]) return [await readDocker<DockerAppRemoval>(`/api/docker-apps/${encodeURIComponent(ids[0])}/uninstall`, signal)];
       const plans: DockerAppRemoval[] = [];
       for (let start = 0; start < ids.length; start += 512) {
         const batch = ids.slice(start, start + 512);
-        const reviews = await read<DockerAppRemoval[]>('/api/docker-apps/removal-reviews', signal, {
+        const reviews = await readDocker<DockerAppRemoval[]>('/api/docker-apps/removal-reviews', signal, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: batch }),
@@ -76,6 +81,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     enabled: visible && reviewTargets.length > 0,
     networkMode: 'always',
     staleTime: 0,
+    gcTime: 0,
     retry: false,
   });
   const uninstall = useMutation({
@@ -117,7 +123,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     },
     onError: (error) => toast.error(error.message),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: inventoryKey });
+      void queryClient.invalidateQueries({ queryKey: dockerInventory.queryKey });
       void queryClient.invalidateQueries({ queryKey: containerTelemetryKey });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
@@ -136,7 +142,9 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     setReviewTargets(apps);
   };
   const closeReview = () => setReviewTargets([]);
-  const showReview = usePreparedReview(reviewTargets.length > 0, !review.isFetching && !review.isPending, reviewOpener, closeReview);
+  const showReview = reviewTargets.length > 0;
+  // Animate from the click using inventory details. Only a fresh review can authorize removal.
+  const details = review.data ?? reviewTargets.map((app) => ({ app, storage: undefined }));
   const reviewContentProps = {
     type: 'danger',
     size: 'md',
@@ -152,11 +160,11 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   const multiple = reviewTargets.length > 1;
   const ReviewHeading = multiple ? 'h4' : 'h3';
   const count = inventory.data?.apps.reduce((sum, app) => sum + app.containers.length, 0) ?? 0;
-  const matching = selectLibraryApps(
-    (inventory.data?.apps ?? []).map((entry) => ({ key: entry.id, name: entry.name, entry })),
-    filters,
-    {},
-  );
+  const matching = selectDockerApps(inventory.data?.apps ?? [], filters);
+  const targetId = target && matching.find(({ key }) => target === `#${dockerCardId(key)}`)?.key;
+  useLayoutEffect(() => {
+    if (targetId && target) revealDockerCard(target);
+  }, [targetId, target]);
 
   const reviewContent = (
     <>
@@ -176,13 +184,13 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         <DialogDescription className="docker-app-removal-summary">
           Removes containers and any data stored only inside them while keeping mounted folders and Docker volumes.
         </DialogDescription>
-        <div className="docker-app-review-body">
+        <div className="docker-app-review-body" aria-busy={review.isFetching}>
           {review.isError ? (
             <p className="workspace-message is-error" role="alert">
               An app could not be inspected. Refresh the review before uninstalling.
             </p>
           ) : null}
-          {review.data?.map(({ app, storage }) => (
+          {details.map(({ app, storage }) => (
             <section key={app.id} className="docker-app-reviewed" aria-label={multiple ? app.name : undefined}>
               {multiple ? <h3 className="docker-app-identifier">{app.name}</h3> : null}
               <ReviewHeading>Containers to remove</ReviewHeading>
@@ -195,17 +203,21 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                 ))}
               </ul>
               <ReviewHeading>Storage retained</ReviewHeading>
-              {storage.length ? (
-                <ul className="docker-app-storage-list">
-                  {storage.map((mount) => (
-                    <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
-                      <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
-                      <code className="docker-app-identifier">{mount.name}</code>
-                    </li>
-                  ))}
-                </ul>
+              {storage ? (
+                storage.length ? (
+                  <ul className="docker-app-storage-list">
+                    {storage.map((mount) => (
+                      <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
+                        <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
+                        <code className="docker-app-identifier">{mount.name}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No persistent storage mounts were detected.</p>
+                )
               ) : (
-                <p>No persistent storage mounts were detected.</p>
+                <output>{review.isError ? 'Storage details unavailable.' : 'Checking storage…'}</output>
               )}
               {app.unavailableReason ? (
                 <p role="alert" className="workspace-message">
@@ -252,21 +264,36 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
       <header className="docker-apps-heading">
         <div>
           <h2 id="docker-apps-title">Docker apps</h2>
-          <p>Apps detected outside your Orbis app library.</p>
         </div>
         <div className="docker-apps-heading-actions">
           {inventory.data?.apps.length ? (
-            <Button className="docker-uninstall" onClick={(event) => openReview(selectedApps, event.currentTarget)} disabled={!selectedApps.length}>
-              <IconTrash size={18} aria-hidden="true" /> Uninstall selected{selectedApps.length ? ` (${selectedApps.length})` : ''}
+            <Button
+              aria-pressed={selecting}
+              onClick={() => {
+                setSelecting(!selecting);
+                setSelectedIds([]);
+              }}
+            >
+              {selecting ? 'Cancel' : 'Select'}
             </Button>
           ) : null}
-          <Button onClick={() => inventory.refetch()} disabled={inventory.isFetching}>
-            <IconRefresh size={18} aria-hidden="true" /> Refresh
+          {selecting && inventory.data?.apps.length ? (
+            <Button className="docker-uninstall" onClick={(event) => openReview(selectedApps, event.currentTarget)} disabled={!selectedApps.length}>
+              <IconTrash size={18} aria-hidden="true" />
+              <span className="orbis-control-label">Uninstall selected{selectedApps.length ? ` (${selectedApps.length})` : ''}</span>
+            </Button>
+          ) : null}
+          <Button onClick={refreshInventory} disabled={refreshing} aria-busy={refreshing}>
+            <IconRefresh className={refreshing ? 'docker-busy' : undefined} size={18} aria-hidden="true" /> Refresh
           </Button>
         </div>
       </header>
-      {inventory.isPending ? <output>Checking Docker apps…</output> : null}
-      {inventory.isError ? (
+      {inventory.isPending ? (
+        <output className="docker-inventory-pending">
+          <span className="visually-hidden">Checking Docker apps…</span>
+        </output>
+      ) : null}
+      {inventory.isError && !inventory.isFetching ? (
         <p className="workspace-message is-error" role="alert">
           Docker apps could not be loaded. Refresh to try again.
         </p>
@@ -283,47 +310,66 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
               {matching.length === 0 ? <p className="docker-apps-empty">No Docker apps match these filters.</p> : null}
               <ul className="docker-apps-grid">
                 {matching.map(({ entry: app }) => (
-                  <li key={app.id} className="docker-app-card">
+                  <li key={app.id} id={dockerCardId(app.id)} className="docker-app-card" tabIndex={targetId === app.id ? -1 : undefined}>
                     <span className="docker-app-icon">
                       <IconBrandDocker size={28} stroke={1.5} aria-hidden="true" />
                     </span>
                     <div className="docker-app-copy">
                       <h3>{app.name}</h3>
                       <p>
-                        {app.running} running · {app.containers.length} {app.containers.length === 1 ? 'container' : 'containers'}
+                        <span className="docker-card-status" data-running={app.running > 0}>
+                          {dockerStatus(app)}
+                        </span>
+                        {app.containers.length > 1 ? ` · ${app.containers.length} containers` : null}
                       </p>
                       {app.source === 'runtipi' ? <p className="docker-app-origin">Runtipi configuration not imported</p> : null}
                     </div>
+                    {user.operator && app.powerKey ? <DockerPower key={app.powerKey} app={app} disabled={pendingUninstalls.has(app.id)} /> : null}
                     <div className="docker-app-card-actions">
-                      <label className="docker-app-select">
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${app.name}`}
-                          checked={checkedApps.has(app.id)}
-                          disabled={!app.removable || pendingUninstalls.has(app.id)}
-                          onChange={(event) => {
-                            const checked = event.currentTarget.checked;
-                            setSelectedIds((ids) => (checked ? [...ids, app.id] : ids.filter((id) => id !== app.id)));
-                          }}
-                        />
-                        Select
-                      </label>
-                      {user.operator && app.source === 'docker' ? (
-                        <Button onClick={() => setAdoption(app)} aria-label={`Adopt ${app.name}`}>
-                          Adopt
-                        </Button>
-                      ) : null}
-                      <Button
-                        onClick={(event) => openReview([app], event.currentTarget, true)}
-                        disabled={pendingUninstalls.has(app.id)}
-                        aria-label={`Uninstall ${app.name}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={showReview && anchoredReview && reviewTargets[0]?.id === app.id}
-                        className="docker-uninstall"
-                        data-docker-app-id={app.id}
-                      >
-                        <IconTrash size={18} aria-hidden="true" /> Uninstall
-                      </Button>
+                      {selecting ? (
+                        <label className="docker-app-select">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${app.name}`}
+                            checked={checkedApps.has(app.id)}
+                            disabled={!app.removable || pendingUninstalls.has(app.id)}
+                            onChange={(event) => {
+                              const checked = event.currentTarget.checked;
+                              setSelectedIds((ids) => (checked ? [...ids, app.id] : ids.filter((id) => id !== app.id)));
+                            }}
+                          />
+                          <span className="orbis-control-label">Select</span>
+                        </label>
+                      ) : (
+                        <div className="docker-app-actions">
+                          {user.operator && app.powerKey ? (
+                            <Button
+                              aria-label={`Manage ${app.name}`}
+                              aria-haspopup="dialog"
+                              disabled={pendingUninstalls.has(app.id)}
+                              onClick={() => setManagementKey(app.powerKey)}
+                            >
+                              <span className="orbis-control-label">Manage</span>
+                            </Button>
+                          ) : null}
+                          {user.operator && app.source === 'docker' ? (
+                            <Button onClick={() => setAdoption(app)} aria-haspopup="dialog" aria-label={`Adopt ${app.name}`}>
+                              <span className="orbis-control-label">Adopt</span>
+                            </Button>
+                          ) : null}
+                          <Button
+                            onClick={(event) => openReview([app], event.currentTarget, true)}
+                            disabled={pendingUninstalls.has(app.id)}
+                            aria-label={`Uninstall ${app.name}`}
+                            aria-haspopup="dialog"
+                            aria-expanded={showReview && anchoredReview && reviewTargets[0]?.id === app.id}
+                            className="docker-uninstall"
+                            data-docker-app-id={app.id}
+                          >
+                            <IconTrash size={18} aria-hidden="true" /> Uninstall
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -332,6 +378,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
           )}
         </>
       ) : null}
+      {managing && user.operator ? <DockerManagement app={managing} onClose={() => setManagementKey(undefined)} /> : null}
       {adoption ? <DockerAdoptionDialog key={adoption.id} app={adoption} onClose={() => setAdoption(null)} /> : null}
       <Dialog
         open={showReview}

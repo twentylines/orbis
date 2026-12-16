@@ -36,11 +36,13 @@ export const RegisterForm: React.FC<IProps> = ({ onSubmit, loading }) => {
 
   const {
     register,
+    getValues,
     handleSubmit,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: arktypeResolver(schema),
   });
+  const mismatch = Boolean(errors.passwordConfirm && getValues('password') !== getValues('passwordConfirm'));
 
   return (
     <>
@@ -58,9 +60,11 @@ export const RegisterForm: React.FC<IProps> = ({ onSubmit, loading }) => {
           autoComplete="username"
         />
         <Input
-          {...register('password')}
+          {...register('password', { deps: 'passwordConfirm' })}
           label={t('AUTH_FORM_PASSWORD')}
           error={errors.password?.message}
+          isInvalid={mismatch}
+          aria-describedby={mismatch ? 'passwordConfirm-error' : undefined}
           disabled={loading}
           type="password"
           className="mb-3"

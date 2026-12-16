@@ -55,7 +55,7 @@ export const TotpForm = (props: Props) => {
           {loading && (
             <output className="desktop-auth-verifying">
               <IconLoader2 size={16} aria-hidden="true" />
-              Verifying code…
+              <span className="orbis-control-label">Verifying code…</span>
             </output>
           )}
           <AuthError id="authenticator-feedback" message={error} />

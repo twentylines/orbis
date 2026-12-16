@@ -44,7 +44,7 @@ export default function SettingsPage() {
   const viewHash = pendingLocation?.hash ?? location.hash;
   const { userSettings, user } = useAppContext();
   const { sessionAbortSignal } = useUserContext();
-  const { syncState } = useDesktopPreferences();
+  const { syncState, cacheAvailable } = useDesktopPreferences();
   const savingToggle = useSettingsToggleSaving();
   const visible = useWindowVisible();
   const platformAccess = usePlatformAccess();
@@ -121,7 +121,11 @@ export default function SettingsPage() {
   );
   return (
     <div className="desktop-settings" ref={root}>
-      <SettingsSaveProvider backgroundSaving={syncState === 'saving' || savingToggle} signal={sessionAbortSignal}>
+      <SettingsSaveProvider
+        backgroundSaving={syncState === 'saving' || savingToggle}
+        signal={sessionAbortSignal}
+        sync={current === 'customise' ? { state: syncState, cacheAvailable } : undefined}
+      >
         <AppUpdatePolicyProvider>
           <SettingsWorkspace
             current={current}

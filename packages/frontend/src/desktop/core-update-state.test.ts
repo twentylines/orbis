@@ -37,6 +37,13 @@ describe('safety checkpoint progress', () => {
       expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
     },
   );
+  test.each(['handoff-ready', 'installing'])('%s clears the previous detail without repeating the title', (phase) => {
+    const watch = advanceCoreUpdate(accepted(), {
+      type: 'status',
+      status: status('running', { job: { id, targetTag, state: 'running', phase } }),
+    });
+    expect(watch).toMatchObject({ phase: 'updating', message: '' });
+  });
   test('checkpoint text cannot override a failed or unrelated update', () => {
     const failed = advanceCoreUpdate(accepted(), {
       type: 'status',
@@ -62,7 +69,7 @@ test('an interrupted unbacked cutover stops observation without promising restor
     status: status('running', { coreState: 'exited', job: { id, targetTag, state: 'running', phase: 'recovery-required', backupPolicy: 'none' } }),
     buildTag: targetTag,
   });
-  expect(watch).toMatchObject({ phase: 'failed', message: coreUpdatePhaseMessage('recovery-required') });
+  expect(watch).toMatchObject({ phase: 'failed', outcome: 'interrupted', message: coreUpdatePhaseMessage('recovery-required') });
   expect(coreWatchIsActive(watch)).toBe(false);
   expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
 });
@@ -191,7 +198,8 @@ test('durable restart and healthcheck phases replace installation copy without c
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
   }
   expect(coreUpdateTitle('starting')).toBe('Starting Orbis');
-  expect(coreUpdateTitle('checking')).toBe('Verifying Orbis');
+  expect(coreUpdateTitle('checking')).toBe('Finishing the update');
+  expect(coreUpdateTitle('checking', 'downgrade')).toBe('Finishing the downgrade');
   expect(coreUpdateTitle('ready')).toBe('Orbis is ready');
   expect(
     advanceCoreUpdate(accepted(), {
@@ -278,6 +286,13 @@ test('rollback proof must be fresh, enrolled, healthy and bound to the exact job
     expect(watch?.phase).toBe('failed');
     expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
   }
+});
+
+test('recovery headings distinguish the operation and how it stopped', () => {
+  expect(coreUpdateTitle('failed')).toBe('Update failed');
+  expect(coreUpdateTitle('interrupted')).toBe('Update interrupted');
+  expect(coreUpdateTitle('failed', 'downgrade')).toBe('Downgrade failed');
+  expect(coreUpdateTitle('interrupted', 'downgrade')).toBe('Downgrade interrupted');
 });
 
 test('only positively aborted failures can return; interrupted or missing stages remain recovery outcomes', () => {

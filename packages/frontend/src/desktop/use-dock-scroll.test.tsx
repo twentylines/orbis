@@ -3,10 +3,12 @@ import { useRef } from 'react';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 import { dockCollapseForMonitorChart } from './dock-scroll-state';
 import { useDockScroll } from './use-dock-scroll';
+import { useTabFocus } from './use-tab-focus';
 
 vi.mock('./window-viewport', () => ({ useDesktopWindows: () => true }));
 
 function Desktop({ route, mode = 'auto' }: { route: string; mode?: 'auto' | 'scroll' }) {
+  useTabFocus();
   const ref = useRef<HTMLElement>(null);
   const dock = useDockScroll(ref, route, true, mode);
   return (
@@ -82,5 +84,22 @@ test('only page travel compacts and reopens the menu bar', () => {
   scroll(notes, 0);
   expect(nav.dataset.compact).toBe('true');
   scroll(page, 0);
+  expect(nav.dataset.compact).toBe('false');
+});
+
+test('restoring a tab does not expand a compact dock, but keyboard navigation still does', () => {
+  const view = render(<Desktop route="/dashboard" />);
+  const nav = view.getByRole('navigation');
+  const item = view.getByText('Monitor');
+  fireEvent.pointerDown(item);
+  act(() => item.focus());
+  act(() => vi.advanceTimersByTime(2600));
+  expect(nav.dataset.compact).toBe('true');
+  fireEvent.focus(window);
+  fireEvent.focusIn(item);
+  fireEvent.resize(window);
+  expect(nav.dataset.compact).toBe('true');
+  fireEvent.keyDown(document, { key: 'Tab' });
+  fireEvent.focusIn(item);
   expect(nav.dataset.compact).toBe('false');
 });

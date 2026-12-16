@@ -1,6 +1,17 @@
 export type SectionBounds = { left: number; top: number; width: number; height: number };
 
-export const sectionMotionTiming = { surface: 500, content: 500 } as const;
+export const sectionMotionTiming = { surface: 500, travel: 360 } as const;
+export const sectionTravelEasing = 'cubic-bezier(.2, .78, .22, 1)';
+
+export function sectionTravel(direction: number, width: number, glass = false): Keyframe[] {
+  const distance = direction * Math.min(20, width * 0.032);
+  // A transform on Home would make the viewport-fixed wallpaper relative to
+  // the moving view, then jump back to the viewport at the end of travel.
+  if (glass) return [{ left: `${distance}px` }, { left: '0px' }];
+  // Fading the whole content tree also fades the fills of every nested card.
+  return [{ transform: `translate3d(${distance}px, 0, 0)` }, { transform: 'translate3d(0, 0, 0)' }];
+}
+
 export const dockMotionDuration = 540;
 export const sectionMotionEasing = 'cubic-bezier(.32, .08, .24, 1)';
 

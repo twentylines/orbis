@@ -22,10 +22,19 @@
             </g>
             <circle cx="32" cy="32" r="3.2" fill="currentColor"/>
           </svg><span>Orbis Sentinel</span></div>
-      <a href="/settings?tab=about">Return to Orbis</a>
+      <div id="host-slot"></div><div class="bar-tools"><div id="lock-slot"></div><a href="/settings?tab=about">Return to Orbis</a></div>
     </header>
     <main id="content" tabindex="-1">
-      <div id="recovery-content"><p role="status">Connecting to Sentinel…</p></div>
+      <div id="recovery-content">
+        <div class="unlock-stage">
+          <section class="unlock-panel" aria-busy="true">
+            <h1>Unlock Sentinel</h1>
+            <p>Enter your Orbis password to access recovery.</p>
+            <div class="pending-password" aria-hidden="true"></div>
+            <button type="button" disabled>Connecting…</button>
+          </section>
+        </div>
+      </div>
     </main>
   </body>
 </html>

@@ -1,4 +1,5 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { driveHealthOptions, watchDriveTests } from '@/desktop/drive-test-activity';
+import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,11 +7,11 @@ import { AnimatePresence, motion } from 'framer-motion';
 import * as Accordion from '@radix-ui/react-accordion';
 import { IconCheck, IconDatabase, IconRefresh, IconAlertTriangle } from '@tabler/icons-react';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
-import type { DriveHealth, DriveHealthSample, DriveHealthState } from '@runtipi/common/schemas/drive-health';
+import type { DriveHealth, DriveHealthState } from '@runtipi/common/schemas/drive-health';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useOptionalCluster } from '@/desktop/cluster';
-import { driveSelfTestIssue, requestDriveSelfTest } from '@/desktop/drive-self-test';
+import { driveSelfTestIssue, driveTestProgress, requestDriveSelfTest } from '@/desktop/drive-self-test';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useAppContext } from '@/context/app-context';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
@@ -68,20 +69,19 @@ export function DriveHealthView() {
   const [search, setSearch] = useState('');
   const [attention, setAttention] = useState(false);
   const [confirmation, setConfirmation] = useState<{ drive: DriveHealth; kind: 'short' | 'extended' | 'abort' } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  const queryKey = ['drive-health', path] as const;
-  const query = useQuery<DriveHealthSample>({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('Drive health could not be loaded.');
-      return response.json();
-    },
+  const options = driveHealthOptions(path);
+  const query = useQuery({
+    ...options,
     enabled: visible,
     refetchInterval: (query) =>
-      query.state.data?.available ? 30_000 : query.state.data?.reason === 'Collecting drive health readings.' ? 5000 : 60_000,
-    refetchIntervalInBackground: false,
+      query.state.data?.available
+        ? query.state.data.stale || query.state.data.drives.some((drive) => drive.selfTest.running)
+          ? 10_000
+          : 30_000
+        : query.state.data?.reason === 'Collecting drive health readings.'
+          ? 5000
+          : 60_000,
   });
   const test = useMutation({
     meta: { invalidates: false },
@@ -90,12 +90,13 @@ export function DriveHealthView() {
     retry: false,
     onError: () => {
       // A lost acknowledgement may still mean the device started its test.
-      void client.invalidateQueries({ queryKey, exact: true });
+      void client.invalidateQueries({ queryKey: options.queryKey, exact: true });
     },
-    onSuccess: (message) => {
-      setNotice(message);
+    onSuccess: () => {
+      watchDriveTests(path, true);
+      client.setQueryData(options.queryKey, (sample) => (sample?.available ? { ...sample, stale: true } : sample));
       setConfirmation(null);
-      void client.invalidateQueries({ queryKey, exact: true });
+      void client.invalidateQueries({ queryKey: options.queryKey, exact: true });
     },
   });
   useLayoutEffect(() => {
@@ -112,6 +113,14 @@ export function DriveHealthView() {
   const match = createSearchMatcher(search);
   const drives = data?.drives.filter((drive) => (!attention || needingAttention.includes(drive)) && match(drive.model, drive.device) > 0) ?? [];
   const active = drives.find((drive) => drive.id === selected) ?? drives[0];
+  const progress = active && driveTestProgress(active.selfTest, delayed);
+  // Retire the acknowledgement as soon as the drive has reported again.
+  // A later connectivity loss must not replay an old start/stop message.
+  const { isSuccess, reset } = test;
+  useLayoutEffect(() => {
+    if (isSuccess && !delayed) reset();
+  }, [isSuccess, delayed, reset]);
+  const pendingTest = test.isSuccess && test.variables.drive.id === active?.id && delayed;
   const requestTest = (drive: DriveHealth, kind: 'short' | 'extended' | 'abort') => {
     test.reset();
     setConfirmation({ drive, kind });
@@ -122,13 +131,13 @@ export function DriveHealthView() {
         <div>
           <h2 id="drive-health-title">
             <IconDatabase size={22} aria-hidden="true" />
-            Drive health
+            <span className="orbis-control-label">Drive health</span>
           </h2>
           <p>Physical disks · SMART, NVMe and memory cards</p>
         </div>
         <button type="button" className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
           <IconRefresh size={18} aria-hidden="true" />
-          Refresh
+          <span className="orbis-control-label">Refresh</span>
         </button>
       </header>
       {query.isPending ? <output>Reading drive health…</output> : null}
@@ -282,14 +291,29 @@ export function DriveHealthView() {
                     {active.selfTest.supported || active.selfTest.running || active.tests.length ? (
                       <section className="drive-health-tests" aria-label="Drive self-tests">
                         <h4>Self-tests</h4>
-                        <p>
-                          {active.selfTest.running
-                            ? `A test is running${active.selfTest.remainingPercent === null ? '.' : ` · ${active.selfTest.remainingPercent}% remaining.`}`
-                            : active.selfTest.supported
+                        {active.selfTest.running || pendingTest ? (
+                          <div className="drive-test-progress">
+                            <output>
+                              {pendingTest
+                                ? test.variables?.kind === 'abort'
+                                  ? 'Stopping self-test…'
+                                  : 'Starting self-test…'
+                                : delayed
+                                  ? 'Waiting for drive readings'
+                                  : progress === undefined
+                                    ? 'Testing drive'
+                                    : `Self-test · ${progress}% complete`}
+                            </output>
+                            <RecoveryProgressBar label="Self-test progress" percentage={progress} />
+                          </div>
+                        ) : (
+                          <p>
+                            {active.selfTest.supported
                               ? 'Run a device-supported test without taking the disk offline.'
                               : 'Self-tests are not available through this device or host connection.'}
-                        </p>
-                        {active.selfTest.supported && user?.operator ? (
+                          </p>
+                        )}
+                        {pendingTest ? null : active.selfTest.supported && user?.operator ? (
                           <div className="drive-health-actions">
                             {active.selfTest.running ? (
                               <button className="btn" type="button" onClick={() => requestTest(active, 'abort')}>
@@ -309,7 +333,7 @@ export function DriveHealthView() {
                         ) : active.selfTest.supported ? (
                           <p>An operator account is required to run a self-test.</p>
                         ) : null}
-                        {delayed && !active.selfTest.running && active.selfTest.supported && user?.operator ? (
+                        {!pendingTest && delayed && !active.selfTest.running && active.selfTest.supported && user?.operator ? (
                           <p>Refresh drive health successfully before starting a self-test.</p>
                         ) : null}
                         {active.tests.length ? (
@@ -454,7 +478,6 @@ export function DriveHealthView() {
           )}
         </>
       ) : null}
-      {notice ? <output className="drive-health-notice">{notice}</output> : null}
       <Dialog
         open={confirmation !== null}
         onOpenChange={(open) => {

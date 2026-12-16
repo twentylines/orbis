@@ -10,7 +10,9 @@ test('requires an explicit account choice and the confirmation words, ignoring c
     expect(resetPayload('keep', confirmation, proof)).toEqual({ accounts: 'keep', confirmation: 'RESET ORBIS', ...proof });
   for (const confirmation of ['reset orbis now', 'reset  orbis', 'resetorbis']) expect(() => resetPayload('keep', confirmation, proof)).toThrow();
   expect(() => resetPayload('invalid' as 'keep', 'RESET ORBIS', proof)).toThrow();
-  expect(resetPayload('remove', 'RESET ORBIS', proof)).toEqual({ accounts: 'remove', confirmation: 'RESET ORBIS', ...proof });
+  expect(() => resetPayload('remove', 'RESET ORBIS', proof)).toThrow();
+  expect(() => resetPayload('keep', 'REMOVE ACCOUNTS', proof)).toThrow();
+  expect(resetPayload('remove', ' remove accounts ', proof)).toEqual({ accounts: 'remove', confirmation: 'REMOVE ACCOUNTS', ...proof });
 });
 test('does not send malformed authentication codes or empty passwords', () => {
   expect(() => resetPayload('keep', 'RESET ORBIS', { ...proof, password: '' })).toThrow();

@@ -5,7 +5,7 @@ import { taskPhaseSchema, taskStatusSchema } from './task-history.js';
 export const appJobSchema = type({
   requestId: 'string.uuid',
   appUrn: arkAppUrn,
-  command: "'backup' | 'update'",
+  command: "'backup' | 'install' | 'update'",
   status: taskStatusSchema,
   phase: taskPhaseSchema.optional(),
   cancellable: 'boolean',

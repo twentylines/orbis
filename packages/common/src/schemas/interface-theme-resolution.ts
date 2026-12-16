@@ -47,7 +47,7 @@ export type ResolvedInterfaceThemeSettings = {
   fallback: 'invalid-identity' | 'unavailable' | InterfaceThemeIncompatibility | null;
 };
 
-const materialKeys = ['panel-opacity', 'chrome-opacity', 'panel-blur', 'chrome-blur', 'panel-tint'] as const;
+const materialKeys = ['panel-opacity', 'chrome-opacity', 'dock-opacity', 'panel-blur', 'chrome-blur', 'panel-tint'] as const;
 
 export function resolveInterfaceMaterialMode(
   overrides: ReadonlyMap<string, InterfaceThemeValue>,

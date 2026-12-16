@@ -287,6 +287,9 @@ it('publishes only sanitized no-store status and blocks unrelated API handlers',
   expect((await request(app.getHttpServer()).post('/api/auth/login')).status).toBe(201);
   expect((await request(app.getHttpServer()).get('/api/health')).status).toBe(200);
   expect((await request(app.getHttpServer()).get('/api/host-updates/status')).status).toBe(200);
+  expect((await request(app.getHttpServer()).get('/api/host-updates/versions')).status).toBe(200);
+  expect((await request(app.getHttpServer()).get('/api/system/sentinel/update-progress')).status).toBe(200);
+  expect((await request(app.getHttpServer()).post('/api/host-updates/versions/apply')).status).toBe(503);
   expect((await request(app.getHttpServer()).get('/api/system/build')).status).toBe(200);
   expect((await request(app.getHttpServer()).get('/api/system-backups/restores')).status).toBe(200);
   await app.close();
@@ -352,4 +355,19 @@ it('treats a configured unavailable host as checking while recognizing an older 
   await fs.chmod(socket, 0o600);
   expect(await readRootCoreState(socket)).toBeNull();
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+});
+
+it('admits Sentinel authentication during interrupted reset without admitting unrelated actions', async () => {
+  const module = await Test.createTestingModule({ imports: [ProbeModule] }).compile();
+  const app = module.createNestApplication();
+  app.use(createRestorationMiddleware(async () => ({ state: 'resetting', stage: 'recovering' })));
+  await app.init();
+  try {
+    const server = request(app.getHttpServer());
+    expect((await server.get('/api/system-reset/unlock')).status).toBe(200);
+    for (const route of ['unlock', 'session', 'lock']) expect((await server.post('/api/system-reset/' + route)).status).toBe(201);
+    for (const route of ['settings', 'control', 'unlock/extra']) expect((await server.post('/api/system-reset/' + route)).status).toBe(503);
+  } finally {
+    await app.close();
+  }
 });

@@ -1,7 +1,8 @@
 .orbis-switch.form-check {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--switch-label-gap, 10px);
+  min-height: 26px;
   min-width: 0;
   padding-left: 0;
 }
@@ -14,11 +15,11 @@
   float: none;
   flex: none;
   margin: 0;
-  width: 42px;
-  min-width: 42px;
-  height: 26px;
-  min-height: 26px;
-  padding: 3px;
+  width: var(--switch-width, 42px);
+  min-width: var(--switch-width, 42px);
+  height: 24px;
+  min-height: 24px;
+  padding: 2px 3px;
   border: 1px solid var(--desktop-line, var(--tblr-border-color));
   border-radius: 999px;
   background: color-mix(in srgb, var(--desktop-ink, #20252b) 12%, var(--desktop-surface, #f5f6f7));
@@ -27,6 +28,12 @@
   transition:
     background-color 180ms ease,
     border-color 180ms ease;
+}
+
+.orbis-switch > .switch-root::after {
+  content: "";
+  position: absolute;
+  inset: -2px -1px;
 }
 
 .orbis-switch > .form-check-label {
@@ -51,7 +58,7 @@
     background-color 180ms ease;
 }
 .switch-root[data-state="checked"] > .switch-thumb {
-  transform: translateX(16px);
+  transform: translateX(calc(var(--switch-width, 42px) - 26px));
   background: var(--desktop-action-ink, #fff);
 }
 .switch-root:focus-visible {

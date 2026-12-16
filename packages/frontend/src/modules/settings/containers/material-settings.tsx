@@ -140,7 +140,11 @@ export function MaterialSettings() {
   const dark = resolvedMode === 'dark';
   const oled = dark && value.oledDark;
   const opaque = oled || value.lowEffects || value.transparency === 'solid' || (value.transparency === 'system' && systemSolid);
-  const [defaultOpacity, setDefaultOpacity] = useState<{ panel: number | null; chrome: number | null }>({ panel: null, chrome: null });
+  const [defaults, setDefaults] = useState<{ panel: number | null; chrome: number | null; dock: number | null; chromeBlur?: number }>({
+    panel: null,
+    chrome: null,
+    dock: null,
+  });
   const previewPack = useRef<ThemePackAppearance | null>(null);
   const packId = activeThemePack?.id;
   const packVersion = activeThemePack?.version;
@@ -158,8 +162,12 @@ export function MaterialSettings() {
   useEffect(() => {
     if (!section.current || !showCustom || opaque) return;
     const style = getComputedStyle(section.current);
-    setDefaultOpacity({
+    const blur = style.getPropertyValue('--desktop-glass-chrome-blur').trim();
+    const radius = blur.match(/blur\((\d+)px\)/)?.[1];
+    setDefaults({
+      chromeBlur: blur === 'none' ? 0 : radius ? Number(radius) : undefined,
       panel: value.surfaceOpacity === null ? effectiveOpacity(style, '--desktop-pane-surface') : null,
+      dock: value.dockOpacity === null ? effectiveOpacity(style, '--desktop-dock-surface') : null,
       chrome: value.chromeOpacity === null ? effectiveOpacity(style, '--desktop-chrome') : null,
     });
   }, [
@@ -171,6 +179,9 @@ export function MaterialSettings() {
     activeThemePack?.version,
     value.surfaceOpacity,
     value.chromeOpacity,
+    value.dockOpacity,
+    value.chromeBlur,
+    value.glassBlur,
     value.glassTint,
     value.themeColour,
     displayedWallpaperColours,
@@ -219,18 +230,26 @@ export function MaterialSettings() {
                   <AppearanceRange
                     label="Panel opacity"
                     max={100}
-                    value={value.surfaceOpacity ?? defaultOpacity.panel ?? 90}
+                    value={value.surfaceOpacity ?? defaults.panel ?? 90}
                     disabled={opaque}
                     onPreview={preview('surfaceOpacity')}
                     onChange={(surfaceOpacity) => updateMaterial({ surfaceOpacity })}
                   />
                   <AppearanceRange
-                    label="Bar and dock opacity"
+                    label="Top bar opacity"
                     max={100}
-                    value={value.chromeOpacity ?? defaultOpacity.chrome ?? (dark ? 76 : 84)}
+                    value={value.chromeOpacity ?? defaults.chrome ?? 47}
                     disabled={opaque}
                     onPreview={preview('chromeOpacity')}
                     onChange={(chromeOpacity) => updateMaterial({ chromeOpacity })}
+                  />
+                  <AppearanceRange
+                    label="Dock opacity"
+                    max={100}
+                    value={value.dockOpacity ?? defaults.dock ?? 60}
+                    disabled={opaque}
+                    onPreview={preview('dockOpacity')}
+                    onChange={(dockOpacity) => updateMaterial({ dockOpacity })}
                   />
                   <AppearanceRange
                     label="Panel blur"
@@ -245,7 +264,7 @@ export function MaterialSettings() {
                     label="Bar and dock blur"
                     max={64}
                     unit="px"
-                    value={value.chromeBlur ?? value.glassBlur ?? (dark ? 14 : 16)}
+                    value={value.chromeBlur ?? defaults.chromeBlur ?? (dark ? 24 : 16)}
                     disabled={opaque}
                     onPreview={preview('chromeBlur')}
                     onChange={(chromeBlur) => updateMaterial({ chromeBlur })}
@@ -263,10 +282,24 @@ export function MaterialSettings() {
                 <div className="appearance-actions">
                   <button
                     type="button"
-                    disabled={[value.surfaceOpacity, value.chromeOpacity, value.glassBlur, value.chromeBlur, value.glassTint].every(
-                      (item) => item === null,
-                    )}
-                    onClick={() => updateMaterial({ surfaceOpacity: null, chromeOpacity: null, glassBlur: null, chromeBlur: null, glassTint: null })}
+                    disabled={[
+                      value.surfaceOpacity,
+                      value.chromeOpacity,
+                      value.dockOpacity,
+                      value.glassBlur,
+                      value.chromeBlur,
+                      value.glassTint,
+                    ].every((item) => item === null)}
+                    onClick={() =>
+                      updateMaterial({
+                        surfaceOpacity: null,
+                        chromeOpacity: null,
+                        dockOpacity: null,
+                        glassBlur: null,
+                        chromeBlur: null,
+                        glassTint: null,
+                      })
+                    }
                   >
                     Reset custom controls
                   </button>

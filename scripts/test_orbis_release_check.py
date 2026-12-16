@@ -25,6 +25,18 @@ class OrbisReleaseCheckTests(unittest.TestCase):
                     CHECK.check(tag)
             discover.assert_not_called()
 
+    def test_optional_offline_bundle_neither_replaces_nor_conflicts_with_the_core_manifest(self):
+        tag = "v0.9.14-beta.5"
+        base = f"https://github.com/twentylines/orbis/releases/download/{tag}/"
+        filename = f"orbis-{tag}-amd64.orbis"
+        bundle = {"name": filename, "browser_download_url": base + filename}
+        release = {"tag_name": tag, "draft": False, "assets": [bundle]}
+        with self.assertRaisesRegex(ValueError, "manifest asset"):
+            CHECK.release_asset(release, tag)
+        for name in ("qualified-release-manifest.json", "release-manifest.json"):
+            manifest = {"name": name, "browser_download_url": base + name}
+            self.assertEqual(CHECK.release_asset({**release, "assets": [bundle, manifest]}, tag), base + name)
+
     def test_requires_published_matching_github_asset(self):
         release = {"tag_name": TAG, "draft": False, "assets": [{"name": "release-manifest.json", "browser_download_url": ASSET}]}
         self.assertEqual(CHECK.release_asset(release, TAG), ASSET)

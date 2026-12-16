@@ -1,3 +1,4 @@
+import { routeScrollPane } from '@/desktop/window-viewport';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { motion } from 'framer-motion';
@@ -38,7 +39,7 @@ export function StoreViewTransition({ active, apps, themes }: { active: StoreVie
     if (!element || !visible) return;
     const scrollRoot = () => {
       const pane = element.closest<HTMLElement>('.store-catalogue-pane');
-      return pane && getComputedStyle(pane).overflowY === 'auto' ? pane : document.scrollingElement;
+      return pane && getComputedStyle(pane).overflowY === 'auto' ? pane : (routeScrollPane(element) ?? document.scrollingElement);
     };
     const scroller = scrollRoot();
     if (!scroller) return;

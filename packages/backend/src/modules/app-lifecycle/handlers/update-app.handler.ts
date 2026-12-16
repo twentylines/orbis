@@ -28,7 +28,9 @@ export class UpdateAppHandler implements ILifecycleHandler<UpdateAppParams> {
   ) {}
 
   async execute(appUrn: AppUrn, params?: UpdateAppParams): Promise<HandlerResult> {
-    const { performBackup } = params ?? { performBackup: false };
+    // Freeze the server policy when the job is admitted. Retries and resumes
+    // use the recorded decision, even if Settings changes mid-update.
+    const performBackup = params?.performBackup !== false && this.config.get('userSettings')?.backupBeforeAppUpdate !== false;
     const app = await this.appRepository.getAppByUrn(appUrn);
 
     if (!app) {

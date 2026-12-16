@@ -9,13 +9,35 @@ import { formatOrbisVersion } from '@/desktop/orbis-version';
 import './orbis-release-notes.css';
 
 function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease; children?: ReactNode; scrollable?: boolean }) {
+  const header = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const title = header.current;
+    const notes = content.current;
+    if (!scrollable || !title || !notes) return;
+    // The fixed version strip sits outside the native scroller. Keep trackpad
+    // gestures here on the same notes, even at the first or last line.
+    const scrollNotes = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || !event.cancelable || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      if (notes.scrollHeight <= notes.clientHeight) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? notes.clientHeight : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      notes.scrollTop += event.deltaY * unit;
+    };
+    title.addEventListener('wheel', scrollNotes, { passive: false });
+    return () => title.removeEventListener('wheel', scrollNotes);
+  }, [scrollable]);
   return (
     <article className="desktop-release-note">
-      <header>
+      <header ref={header}>
         <span>{formatOrbisVersion(release.tag)}</span>
         {release.publishedAt ? <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString()}</time> : null}
       </header>
-      <div className="desktop-release-note-content" {...(scrollable ? { role: 'region', 'aria-label': 'Release notes', tabIndex: 0 } : {})}>
+      <div
+        ref={content}
+        className="desktop-release-note-content"
+        {...(scrollable ? { role: 'region', 'aria-label': 'Release notes', tabIndex: 0 } : {})}
+      >
         {release.body ? (
           <Markdown
             content={release.body.trimStart().replace(/^#\s+Orbis[^\n]*\r?\n(?:\r?\n)*/i, '')}

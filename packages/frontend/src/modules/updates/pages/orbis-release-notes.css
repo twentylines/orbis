@@ -99,6 +99,11 @@
   overflow-wrap: anywhere;
   word-break: normal;
 }
+/* A blank line anywhere in a Markdown list wraps every item in a paragraph. */
+.desktop-release-note .desktop-update-markdown li > p:only-child {
+  margin-block: 0;
+  line-height: inherit;
+}
 .desktop-release-note .desktop-update-markdown :is(img, video) {
   max-width: 100%;
   height: auto;

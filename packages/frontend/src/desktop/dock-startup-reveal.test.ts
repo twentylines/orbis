@@ -27,7 +27,9 @@ test('startup reveal replays the existing bar and dock entrance without touching
     },
   };
   const root = {
-    querySelector: (selector: string) => ({ getAnimations: () => (selector === '.desktop-system-bar' ? [bar, other] : [dock]) }),
+    querySelector: (selector: string) => ({
+      getAnimations: ({ subtree }: GetAnimationsOptions) => (selector === '.desktop-system-bar' ? (subtree ? [bar, other] : [other]) : [dock]),
+    }),
   } as unknown as HTMLElement;
   replayStartupChrome(root, true);
   expect(bar.plays).toBe(0);

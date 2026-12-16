@@ -1,11 +1,9 @@
-import { usePreparedReview } from '@/components/ui/Dialog/use-prepared-review';
 import { IconListDetails } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { Switch } from '@/components/ui/Switch';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { useAppUpdateRequest, useAppUpdateReview } from './use-app-update';
@@ -28,30 +26,24 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
   const { t } = useTranslation();
   const navigate = useNavigate();
   const finishUpdate = useRef<(() => void) | null>(null);
-  const fullReview = useRef<{ performBackup: boolean } | null>(null);
+  const fullReview = useRef(false);
   useEffect(() => () => finishUpdate.current?.(), []);
-  const [performBackup, setPerformBackup] = useState(true);
   const review = useAppUpdateReview(urn, open);
-  const dismiss = () => {
-    setPerformBackup(true);
-    onClose();
-  };
   const update = useAppUpdateRequest(
     urn,
     () =>
       new Promise<void>((resolve) => {
         finishUpdate.current = resolve;
-        dismiss();
+        onClose();
       }),
   );
 
-  const showReview = usePreparedReview(open, review.ready || review.failed, anchor, onClose);
   const close = () => {
-    if (!update.isPending) dismiss();
+    if (!update.isPending) onClose();
   };
   return (
     <Dialog
-      open={showReview}
+      open={open}
       onOpenChange={(next) => {
         if (!next) close();
       }}
@@ -59,18 +51,20 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
       <AnchoredDialogContent
         size="sm"
         action
+        alignChoices
         {...(!currentVersion && { 'aria-describedby': undefined })}
         anchor={anchor}
         closeDisabled={update.isPending}
+        aria-busy={review.checking}
         className="app-update-action-review"
         onCloseAutoFocus={(event) => {
           finishUpdate.current?.();
           finishUpdate.current = null;
           const review = fullReview.current;
-          fullReview.current = null;
+          fullReview.current = false;
           if (review) {
             event.preventDefault();
-            navigate(reviewPath, { state: { from: returnPath, performBackup: review.performBackup } });
+            navigate(reviewPath, { state: { from: returnPath } });
           }
         }}
       >
@@ -90,16 +84,10 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
           disabled={!review.ready || busy}
           onCancel={close}
           onConfirm={() => {
-            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: { performBackup } });
+            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: { performBackup: true } });
           }}
         />
         <div className="orbis-dialog-section app-update-action-body">
-          <Switch
-            checked={performBackup}
-            onCheckedChange={setPerformBackup}
-            disabled={update.isPending}
-            label={t('APP_UPDATE_POPUP_BACKUP', { defaultValue: 'Back up first' })}
-          />
           {review.failed ? (
             <div className="app-update-action-error">
               <span role="alert">{t('APP_UPDATE_POPUP_REVIEW_ERROR', { defaultValue: "Couldn't load changes" })}</span>
@@ -112,16 +100,16 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
             <Link
               className="app-update-review-action"
               to={reviewPath}
-              state={{ from: returnPath, performBackup }}
+              state={{ from: returnPath }}
               onClick={(event) => {
                 if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
-                fullReview.current = { performBackup };
-                dismiss();
+                fullReview.current = true;
+                onClose();
               }}
             >
               <IconListDetails size={18} aria-hidden="true" />
-              {t('APP_UPDATE_FULL_REVIEW', { defaultValue: 'Full review' })}
+              <span className="orbis-control-label">{t('APP_UPDATE_FULL_REVIEW', { defaultValue: 'Full review' })}</span>
             </Link>
           ) : null}
         </div>

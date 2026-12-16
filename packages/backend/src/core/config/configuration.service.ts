@@ -10,7 +10,7 @@ import { type } from 'arktype';
 import dotenv from 'dotenv';
 import validator from 'validator';
 import { validationDiagnostic } from '@/common/helpers/validation-diagnostics';
-import { hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
+import { backupBeforeAppUpdateAtStartup, hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
 import { readCliSecret } from '@/common/helpers/permissions-helpers';
 import { LOG_LEVEL_ENUM, type LogLevel, LoggerService } from '../logger/logger.service';
 
@@ -172,6 +172,7 @@ export class ConfigurationService {
         advancedSettings: env.ADVANCED_SETTINGS.toLowerCase() === 'true',
         logLevel,
         maxBackups: env.MAX_BACKUPS,
+        backupBeforeAppUpdate: backupBeforeAppUpdateAtStartup(),
         themeBase: env.THEME_BASE,
         themeColor: env.THEME_COLOR,
         experimental: {
@@ -237,6 +238,7 @@ export class ConfigurationService {
       const parsed = runtimeUserSettingsSchema.assert(restored);
       this.config.userSettings = {
         ...parsed,
+        backupBeforeAppUpdate: parsed.backupBeforeAppUpdate !== false,
         themeBase: parsed.themeBase ?? 'light',
         themeColor: parsed.themeColor ?? 'blue',
       };

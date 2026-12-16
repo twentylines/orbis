@@ -22,6 +22,7 @@ test('theme intent offers direct palettes, including named and colour aliases', 
   expect(searchPalettePresets('themes')).toHaveLength(9);
   expect(searchPalettePresets('colour palettes')).toHaveLength(9);
   expect(searchPalettePresets('apply sage green theme')).toEqual(['forest']);
+  expect(searchPalettePresets('dusty mauve')).toEqual(['blush']);
   expect(searchPalettePresets('burgundy')).toEqual(['burgundy']);
   expect(searchPalettePresets('yellow')).toEqual(['amber']);
   expect(searchPalettePresets('performance')).toEqual([]);

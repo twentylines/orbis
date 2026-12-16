@@ -46,7 +46,11 @@ export function useStartupAppearanceReady(ready: boolean) {
   }, [ready, setReady]);
 }
 
-export function StartupBoundary({ children }: PropsWithChildren) {
+export function StartupBoundary({
+  children,
+  verifiedArrival = false,
+  pendingScene,
+}: PropsWithChildren<{ verifiedArrival?: boolean; pendingScene?: 'workspace' | 'setup' }>) {
   const [ready, setReady] = useState(false);
   const [appearanceReady, setAppearanceReady] = useState(true);
   const themeHandoff = useThemeApplyStartup();
@@ -73,6 +77,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
   const [firstSetup, setFirstSetup] = useState(false);
   const [setupStage, setSetupStage] = useState('Preparing Orbis');
   const [workspaceSlow, setWorkspaceSlow] = useState(false);
+  const workspacePrepared = useRef(false);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const finished = useRef<Array<() => void>>([]);
@@ -113,6 +118,18 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     if (transitionRef.current !== 'signing-in' && transitionRef.current !== 'preparing-orbis') setFirstSetup(value);
   }, []);
   const session = useMemo(() => ({ begin, finish, setFirstSetup: reportFirstSetup, setSetupStage }), [begin, finish, reportFirstSetup]);
+
+  // A stalled first route or session request can leave the loader mounted
+  // before any workspace exists. Only a verified, retired update can retry.
+  // The fresh document has no update receipt, so it cannot repeat this retry.
+  const returning = verifiedArrival && (operationBoot.operation === 'update' || operationBoot.operation === 'downgrade');
+  useEffect(() => {
+    if (!returning || phase !== 'loading' || sessionTransition) return;
+    const timer = window.setTimeout(() => {
+      if (!workspacePrepared.current) window.location.replace('/dashboard');
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [returning, phase, sessionTransition]);
 
   useEffect(() => {
     if (!creatingAccount || sessionPending || ready) return;
@@ -219,6 +236,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     const finishWhenReady = () => {
       if (!wallpapersReady || !workspaceReady || finishing || appearanceTransition.signal.aborted) return;
       finishing = true;
+      workspacePrepared.current = true;
       finishLoading();
     };
     const markWallpaperReady = () => {
@@ -236,7 +254,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       ? undefined
       : ordinaryHome && desktopTarget
         ? waitForStartupWallpaper(desktopTarget, homeWallpaperReady)
-        : waitForStartupWallpapers(targets, markWallpaperReady);
+        : waitForStartupWallpapers(targets, markWallpaperReady, returning ? 1500 : undefined);
     const stopWorkspace = waitForWorkspaceReady(
       desktopTarget,
       () => {
@@ -246,6 +264,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
       () => setWorkspaceSlow(true),
     );
     return () => {
+      workspacePrepared.current = false;
       appearanceTransition.abort();
       stopWaiting?.();
       stopWorkspace();
@@ -260,6 +279,7 @@ export function StartupBoundary({ children }: PropsWithChildren) {
     themeHandoff.pending,
     themeHandoff.active,
     operationBoot.operation,
+    returning,
     morph,
     sessionTransition,
     authDestination,
@@ -334,10 +354,11 @@ export function StartupBoundary({ children }: PropsWithChildren) {
           {phase === 'complete' ? null : (
             <StartupSurface
               ref={surface}
-              overlay
+              overlay={!pendingScene}
               initial
               freshAppearance={operationBoot.operation === 'restore'}
               setupSpace={
+                pendingScene === 'setup' ||
                 creatingAccount ||
                 sessionTransition === 'preparing-orbis' ||
                 showSetupSpace(firstSetup, sessionTransition, operationBoot.operation, themeHandoff.active)

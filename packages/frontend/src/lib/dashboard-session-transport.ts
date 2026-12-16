@@ -1,3 +1,5 @@
+import { observeSuspension } from './suspension';
+
 const SESSION_STORAGE_KEY = 'orbis.dashboard.authorization.v1';
 const SESSION_TRANSPORT_HEADER = 'x-orbis-session-transport';
 const SESSION_RESPONSE_HEADER = 'x-orbis-session-authorization';
@@ -41,6 +43,7 @@ export function createDashboardSessionTransport(origin: string, storage: () => S
 
   return {
     hasAuthorization: () => get() !== undefined,
+    canRestore: () => get() !== undefined && !storageFailed,
     request(request: Request) {
       const url = dashboardApi(request.url);
       if (!url) {
@@ -58,6 +61,7 @@ export function createDashboardSessionTransport(origin: string, storage: () => S
     },
     response(request: Request, response: Response) {
       const requested = dashboardApi(request.url);
+      if (requested) observeSuspension(response);
       if (!requested || !response.ok || response.redirected || !response.url) return response;
       const returned = dashboardApi(response.url);
       if (requested.href !== returned?.href) return response;
@@ -84,6 +88,10 @@ function currentTransport() {
     browserSession = { origin, transport: createDashboardSessionTransport(origin, () => window.localStorage) };
   }
   return browserSession.transport;
+}
+
+export function canRestoreDashboardSession() {
+  return currentTransport()?.canRestore() === true;
 }
 
 export function prepareDashboardRequest(request: Request) {

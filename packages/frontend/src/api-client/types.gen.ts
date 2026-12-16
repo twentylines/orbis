@@ -58,6 +58,7 @@ export type AppContextDto = {
         allowAutoThemes: boolean;
         appDataPath: string;
         appsRepoUrl: string;
+        backupBeforeAppUpdate?: boolean;
         demoMode: boolean;
         dnsIp: string;
         domain: string;
@@ -107,6 +108,7 @@ export type UserSettingsBody = {
     allowAutoThemes?: boolean;
     appDataPath?: string;
     appsRepoUrl?: string;
+    backupBeforeAppUpdate?: boolean;
     demoMode?: boolean;
     dnsIp?: string;
     domain?: string;
@@ -153,7 +155,7 @@ export type AppJobDto = {
     job: {
         appUrn: string;
         cancellable: boolean;
-        command: 'backup' | 'update';
+        command: 'backup' | 'install' | 'update';
         message: string;
         /**
          * a UUID
@@ -713,6 +715,7 @@ export type DesktopPreferencesDto = {
         darkMaterial?: {
             chromeBlur?: number | null;
             chromeOpacity?: number | null;
+            dockOpacity?: number | null;
             glassBlur?: number | null;
             glassTint?: number | null;
             materialMode?: 'custom' | 'default';
@@ -721,6 +724,7 @@ export type DesktopPreferencesDto = {
         } | null;
         dockAutoHide?: boolean;
         dockCompactOnScroll?: boolean;
+        dockOpacity?: number | null;
         dockPins?: Array<string>;
         dockPlacement?: 'bottom' | 'left' | 'right';
         dockSize?: 'comfortable' | 'compact' | 'large';
@@ -729,6 +733,7 @@ export type DesktopPreferencesDto = {
         lightMaterial?: {
             chromeBlur?: number | null;
             chromeOpacity?: number | null;
+            dockOpacity?: number | null;
             glassBlur?: number | null;
             glassTint?: number | null;
             materialMode?: 'custom' | 'default';

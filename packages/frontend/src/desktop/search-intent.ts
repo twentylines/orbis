@@ -26,7 +26,7 @@ const paletteAliases: Record<string, string> = {
   forest: 'green sage',
   stone: 'brown beige warm',
   ocean: 'blue teal',
-  blush: 'pink muted',
+  blush: 'pink muted dusty mauve',
   burgundy: 'red wine',
   amber: 'yellow gold golden',
   orange: 'tangerine',

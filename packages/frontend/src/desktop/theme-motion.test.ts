@@ -7,7 +7,7 @@ const source = new Bun.Transpiler({ loader: 'ts' }).transformSync(
     .replace(/^import .*;\n/, '')
     .replace(/^export /gm, ''),
 );
-function environment({ reduced = false, supportsLiveColours = true } = {}) {
+function environment({ reduced = false, supportsLiveColours = true, modeFade = false, webkit = false } = {}) {
   const properties = new Map([
     ['--desktop-accent', '#123456'],
     ['--desktop-pane-filter', 'blur(36px)'],
@@ -33,15 +33,22 @@ function environment({ reduced = false, supportsLiveColours = true } = {}) {
   const runtime = {
     document: {
       documentElement: root,
-      startViewTransition() {
+      startViewTransition(commit: () => void) {
         snapshots++;
-        throw new Error('Palette changes should keep the live glass');
+        if (!modeFade) throw new Error('View transitions unavailable');
+        return { finished: Promise.resolve().then(commit), skipTransition() {} };
       },
     },
-    CSS: supportsLiveColours ? { registerProperty() {} } : undefined,
+    CSS: supportsLiveColours ? { registerProperty() {}, supports: (name: string) => webkit && name === '-webkit-backdrop-filter' } : undefined,
     prefersReducedMotion: () => reduced,
     getComputedStyle: () => ({ getPropertyValue: (name: string) => properties.get(name) ?? '' }),
-    transitionAppearance: undefined as unknown as (apply: () => void, animate: boolean, identity?: string) => void,
+    transitionAppearance: undefined as unknown as (
+      apply: () => void,
+      animate: boolean,
+      identity?: string,
+      mode?: 'light' | 'dark',
+      preset?: string,
+    ) => void,
   };
   runInNewContext(source, runtime);
   return { run: runtime.transitionAppearance, snapshots: () => snapshots, animations, root, properties };
@@ -106,4 +113,119 @@ test('unchanged choices do not restart palette motion', () => {
   expect(e.properties.get('--desktop-accent')).toBe('#abcdef');
   expect(e.animations).toHaveLength(1);
   expect(e.animations[0]?.cancelled).toBe(false);
+});
+
+test('preset changes blend whole frames without repeatedly repainting inherited colours', async () => {
+  const e = environment({ modeFade: true });
+  e.root.dataset.desktopMode = 'dark';
+  e.root.dataset.desktopPreset = 'amber';
+  for (const preset of ['ocean', 'blush', 'blush']) {
+    e.run(
+      () => {
+        e.root.dataset.desktopPreset = preset;
+      },
+      true,
+      preset,
+      'dark',
+      preset,
+    );
+  }
+  await Promise.resolve();
+  expect(e.root.dataset.desktopPreset).toBe('blush');
+  expect(e.snapshots()).toBe(2);
+  expect(e.animations).toHaveLength(0);
+});
+
+test('one crossfade covers status and home together, including duplicate preference renders', async () => {
+  const e = environment({ modeFade: true });
+  e.root.dataset.desktopMode = 'dark';
+  const apply = () => {
+    e.root.dataset.desktopMode = 'light';
+    e.properties.set('--desktop-pane-surface', '#fff');
+    e.properties.set('--desktop-home-surface', '#eee');
+  };
+  e.run(apply, true, 'light', 'light');
+  e.run(apply, true, 'light', 'light');
+  expect(e.snapshots()).toBe(1);
+  expect(e.root.dataset.orbisModeFade).toBe('true');
+  await Promise.resolve();
+  expect(e.properties.get('--desktop-pane-surface')).toBe('#fff');
+  expect(e.properties.get('--desktop-home-surface')).toBe('#eee');
+  await Promise.resolve();
+  expect(e.root.dataset.orbisModeFade).toBeUndefined();
+});
+
+test('an immediate reversal cannot apply an older mode after the new choice', async () => {
+  const e = environment({ modeFade: true });
+  e.root.dataset.desktopMode = 'dark';
+  e.run(
+    () => {
+      e.root.dataset.desktopMode = 'light';
+    },
+    true,
+    'light',
+    'light',
+  );
+  e.run(
+    () => {
+      e.root.dataset.desktopMode = 'dark';
+    },
+    true,
+    'dark',
+    'dark',
+  );
+  await Promise.resolve();
+  expect(e.root.dataset.desktopMode).toBe('dark');
+  expect(e.root.dataset.orbisModeFade).toBeUndefined();
+});
+
+test('changing mode cancels live accent motion and falls back to a single paint if snapshots fail', () => {
+  const e = environment();
+  e.root.dataset.desktopMode = 'dark';
+  e.run(() => e.properties.set('--desktop-accent', '#654321'), true, 'accent', 'dark');
+  e.run(
+    () => {
+      e.root.dataset.desktopMode = 'light';
+      e.properties.set('--desktop-pane-surface', '#fff');
+      e.properties.set('--desktop-home-surface', '#eee');
+    },
+    true,
+    'light',
+    'light',
+  );
+  expect(e.animations).toHaveLength(1);
+  expect(e.animations[0]?.cancelled).toBe(true);
+  expect(e.root.dataset.orbisPaletteMotion).toBeUndefined();
+  expect(e.properties.get('--desktop-pane-surface')).toBe('#fff');
+  expect(e.properties.get('--desktop-home-surface')).toBe('#eee');
+});
+
+test('WebKit keeps live glass during preset and mode changes even when snapshots are available', () => {
+  const e = environment({ modeFade: true, webkit: true });
+  e.root.dataset.desktopMode = 'dark';
+  e.root.dataset.desktopPreset = 'forest';
+  e.run(
+    () => {
+      e.root.dataset.desktopPreset = 'stone';
+      e.properties.set('--desktop-accent', '#abcdef');
+    },
+    true,
+    'stone',
+    'dark',
+    'stone',
+  );
+  e.run(
+    () => {
+      e.root.dataset.desktopMode = 'light';
+      e.properties.set('--desktop-accent', '#654321');
+    },
+    true,
+    'stone-light',
+    'light',
+    'stone',
+  );
+  expect(e.snapshots()).toBe(0);
+  expect(e.animations).toHaveLength(2);
+  expect(e.animations[0]?.cancelled).toBe(true);
+  expect(e.root.dataset.desktopMode).toBe('light');
 });

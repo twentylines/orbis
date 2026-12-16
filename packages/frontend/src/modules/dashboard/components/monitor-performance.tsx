@@ -93,7 +93,7 @@ export function MonitorPerformance({
               )
             }
           >
-            <Icon size={18} aria-hidden="true" /> {label}
+            <Icon size={18} aria-hidden="true" /> <span className="orbis-control-label">{label}</span>
           </button>
         ))}
       </SelectionGroup>

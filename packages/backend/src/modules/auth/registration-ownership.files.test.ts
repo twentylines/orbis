@@ -48,6 +48,7 @@ async function fixture() {
   const state = {
     account: undefined as User | undefined,
     status: 200,
+    busyOnce: '',
     completedPrepare: false,
     drop: '' as string,
     changedCheck: false,
@@ -63,6 +64,11 @@ async function fixture() {
     const operation = (request.url ?? '').split('/').at(-1) ?? '';
     requests.push({ operation, body });
     events.push(operation);
+    if (operation === state.busyOnce) {
+      state.busyOnce = '';
+      response.writeHead(503).end();
+      return;
+    }
     if (operation === state.drop) {
       response.destroy();
       return;
@@ -130,13 +136,25 @@ it('requires pending Root preparation and revalidation before SQL, and completes
   expect(f.state.account?.username).toBe('home.user');
 });
 
+it.each(['ownership-prepare', 'ownership-check', 'ownership-complete'])('a brief Host lock during %s never duplicates registration', async (busy) => {
+  const f = await fixture();
+  f.state.busyOnce = busy;
+  await f.auth.register(input);
+  const attempts = f.requests.filter((r) => r.operation === busy);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(f.users.createFirstOperator).toHaveBeenCalledTimes(1);
+  expect(f.sessions.createSession).toHaveBeenCalledTimes(1);
+});
+
 it.each([404, 409, 503])('Root HTTP %s never becomes permission to register on an empty Main database', async (status) => {
   const f = await fixture();
   f.state.status = status;
   await expect(f.auth.register(input)).rejects.toBeInstanceOf(OwnershipWriteError);
   expect(f.users.createFirstOperator).not.toHaveBeenCalled();
   expect(f.sessions.createSession).not.toHaveBeenCalled();
-  expect(f.requests).toHaveLength(1);
+  expect(f.requests).toHaveLength(status === 503 ? 4 : 1);
+  for (const attempt of f.requests) expect(attempt).toEqual(f.requests[0]);
 });
 
 it('completed preparation is replay evidence and does not grant first-account writes', async () => {

@@ -3,7 +3,36 @@ import { prefersReducedMotion } from './motion-setting';
 
 const action = 'button, a[href], summary, [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch]';
 
+// Browsers replay focusin on the same control when a tab regains focus.
+// Mark just that event, leaving subsequent keyboard navigation untouched.
+const restoredFocus = new WeakSet<Event>();
+export const isRestoredFocus = (event: Event) => restoredFocus.has(event);
+
 export function useTabFocus() {
+  useEffect(() => {
+    let previous: Element | null = null;
+    const remember = () => {
+      previous = document.activeElement;
+    };
+    const clear = () => {
+      previous = null;
+    };
+    const check = (event: FocusEvent) => {
+      if (previous && previous === event.target && !event.relatedTarget) restoredFocus.add(event);
+      clear();
+    };
+    window.addEventListener('focus', remember);
+    window.addEventListener('focusin', check, true);
+    window.addEventListener('pointerdown', clear, true);
+    window.addEventListener('keydown', clear, true);
+    return () => {
+      window.removeEventListener('focus', remember);
+      window.removeEventListener('focusin', check, true);
+      window.removeEventListener('pointerdown', clear, true);
+      window.removeEventListener('keydown', clear, true);
+    };
+  }, []);
+
   useEffect(() => {
     const root = document.documentElement;
     const ring = document.createElement('span');

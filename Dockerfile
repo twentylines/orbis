@@ -37,6 +37,13 @@ RUN case "${TARGETARCH}" in \
     printf '%s  %s\n' "${expected}" docker-binary | sha256sum -c - && \
     chmod +x docker-binary
 
+# ---- SUSPENDED POWER PAGE ----
+FROM ${ALPINE_IMAGE} AS wake_builder
+RUN apk add --no-cache gcc musl-dev libevent-dev libevent-static
+COPY packages/backend/scripts/orbis-wake.c /src/orbis-wake.c
+RUN cc -std=c11 -Os -Wall -Wextra -Werror -fstack-protector-strong -static -s \
+    -Wl,-z,noexecstack -o /orbis-wake /src/orbis-wake.c -levent
+
 # ---- RUNNER BASE ----
 FROM ${ALPINE_IMAGE} AS runner_base
 
@@ -91,6 +98,8 @@ LABEL io.orbis.credential-writer-protocol="orbis.credentials.v1"
 
 WORKDIR /app
 
+COPY --from=wake_builder /orbis-wake /usr/local/bin/orbis-wake
+RUN --network=none --mount=type=bind,source=packages/backend/scripts/verify-orbis-wake.mjs,target=/verify-wake.mjs node /verify-wake.mjs
 COPY --from=builder /app/runtime-node-modules ./node_modules
 COPY --from=builder /app/packages/backend/scripts/verify-node-security.cjs ./verify-node-security.cjs
 COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cjs ./verify-runtime-dependencies.cjs

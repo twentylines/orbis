@@ -164,7 +164,18 @@ describe('UpdateAppHandler settings preservation', () => {
     expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
     expect(fixture.getStored()).toEqual({ ...fixture.original, version: 2, status: 'running', pendingRestart: false });
     expect(fixture.appRepository.updateAppById).toHaveBeenCalledExactlyOnceWith(12, { status: 'updating' });
-    expect(fixture.appEventsQueue.publish.mock.calls[0]?.[0]).toMatchObject({ performBackup: false });
+    expect(fixture.appEventsQueue.publish.mock.calls[0]?.[0]).toMatchObject({ performBackup: true });
+  });
+
+  it.each([
+    [true, true, true],
+    [false, true, false],
+    [true, false, false],
+  ])('resolves server backup preference %s and request %s at admission', async (enabled, requested, expected) => {
+    const fixture = await createFixture(null, 'running');
+    fixture.config.get.calledWith('userSettings').mockReturnValue(fromPartial({ backupBeforeAppUpdate: enabled }));
+    await fixture.handler.execute(appUrn, { performBackup: requested });
+    expect(fixture.appEventsQueue.publish.mock.calls[0]?.[0]).toMatchObject({ performBackup: expected });
   });
 
   it('reports an unresolved worker failure without making up a stopped deployment', async () => {

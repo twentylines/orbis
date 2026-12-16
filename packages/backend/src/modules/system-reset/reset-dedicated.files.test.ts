@@ -20,7 +20,12 @@ vi.mock('@/common/restoration-status', () => ({ readOperationStatus: status, not
 
 const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.repeat(64) };
 const request = {} as Request;
-const body = (accounts = 'keep') => ({ accounts, confirmation: 'RESET ORBIS', method: 'password', password: 'fixture-pass' });
+const body = (accounts = 'keep') => ({
+  accounts,
+  confirmation: accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS',
+  method: 'password',
+  password: 'fixture-pass',
+});
 const journal = (overrides: Partial<Extract<ResetJournal, { version: 1 }>> = {}): ResetJournal => ({
   version: 1,
   id: randomUUID(),

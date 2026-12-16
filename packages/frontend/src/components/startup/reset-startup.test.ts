@@ -2,9 +2,15 @@ import { expect, test } from 'bun:test';
 import {
   beginResetStartup,
   completeResetStartup,
+  minimumResetSkyDuration,
   readResetStartupPhase,
+  releaseResetSky,
+  resetElapsed,
+  resetParticleTime,
+  remainingResetSky,
   resetStartupBootstrap,
   resetStartupPending,
+  startResetSky,
   subscribeResetStartup,
 } from './reset-startup';
 
@@ -50,11 +56,44 @@ test('accepted reset covers synchronously before onboarding changes and survives
     const reloaded = { dataset: {} as Record<string, string> };
     new Function('sessionStorage', 'document', resetStartupBootstrap)(storage, { documentElement: reloaded });
     expect(reloaded.dataset.orbisResetPhase).toBe('accepted');
+    expect(values.has('orbis-reset-sky-start')).toBe(false);
+    expect(remainingResetSky()).toBe(0);
+    startResetSky();
+    values.set('orbis-reset-sky-start', String(Date.now() - 3000));
+    expect(resetParticleTime(8000)).toBe(resetParticleTime(4350));
+    expect(resetParticleTime(90_000)).toBe(resetParticleTime(4350));
+    releaseResetSky();
+    expect(resetParticleTime(19_350)).toBe(resetParticleTime(4350));
+    expect(resetParticleTime(minimumResetSkyDuration)).toBe(1);
+    expect(remainingResetSky()).toBeGreaterThan(21_000);
+    root.dataset.orbisMotion = 'reduced';
+    expect(remainingResetSky()).toBe(0);
+    delete root.dataset.orbisMotion;
+    expect(values.has('orbis-reset-sky-start')).toBe(true);
+    const before = Date.now() - minimumResetSkyDuration;
+    values.set('orbis-reset-sky-start', String(before));
+    beginResetStartup('accepted');
+    startResetSky();
+    expect(resetElapsed()).toBeGreaterThanOrEqual(minimumResetSkyDuration);
+    expect(remainingResetSky()).toBe(0);
     beginResetStartup('handoff');
     expect(readResetStartupPhase()).toBe('handoff');
     completeResetStartup();
     expect(readResetStartupPhase()).toBeNull();
     expect(values.size).toBe(0);
+    expect(resetElapsed()).toBe(0);
+    startResetSky();
+    values.set('orbis-reset-sky-start', String(Date.now() - 90_000));
+    releaseResetSky();
+    expect(resetParticleTime(90_000)).toBe(resetParticleTime(4350));
+    const remaining = remainingResetSky();
+    expect(remaining).toBeGreaterThan(4900);
+    expect(remaining).toBeLessThanOrEqual(5050);
+    startResetSky();
+    values.set('orbis-reset-sky-start', String(Date.now() - 92_000));
+    releaseResetSky();
+    expect(remainingResetSky()).toBeLessThan(3100);
+    completeResetStartup();
   } finally {
     stop();
     for (const [name, previous] of saved) {

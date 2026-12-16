@@ -11,9 +11,7 @@ export default function ResetPasswordPage() {
       </h2>
       <p className="desktop-auth-help">A server administrator can run this command on the Docker host to reset the Orbis operator password.</p>
       <pre className="desktop-auth-recovery-command">
-        <code>
-          sudo docker exec -it runtipi <span className="text-nowrap">orbis-cli</span> <span className="text-nowrap">reset-password</span>
-        </code>
+        <code>orbis reset-password</code>
       </pre>
       <AuthBack to={`/login${query ? `?${query}` : ''}`} />
     </div>

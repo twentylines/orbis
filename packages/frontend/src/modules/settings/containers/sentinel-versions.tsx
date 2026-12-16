@@ -1,3 +1,4 @@
+import { SentinelSelect } from './sentinel-select';
 import { recoveryReleaseOperation, type OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -24,21 +25,12 @@ type Review = {
 
 export const versionQueryKey = ['sentinel-versions'];
 
-export function SentinelVersions({
-  blocked,
-  onBack,
-  onSubmitting,
-}: {
-  blocked: boolean;
-  onBack: () => void;
-  onSubmitting: (value: boolean) => void;
-}) {
+export function SentinelVersions({ token, blocked, onSubmitting }: { token: string; blocked: boolean; onSubmitting: (value: boolean) => void }) {
   const [tag, setTag] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
   const catalog = useQuery({
     queryKey: versionQueryKey,
-    enabled: !blocked,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
@@ -73,7 +65,7 @@ export function SentinelVersions({
       await duringCoreUpdateRequest(
         async (submitted) => {
           submitted(planId);
-          const result = await applyCoreUpdate(planId, targetTag, 'versions/apply');
+          const result = await applyCoreUpdate(planId, targetTag, 'versions/apply', token);
           if (result.jobId !== planId) throw new Error();
           const storage = operationContinuityStorage();
           if (storage) armStartedOperation(planId, operation, storage, Date.now(), targetTag);
@@ -97,8 +89,9 @@ export function SentinelVersions({
   const busy = apply.isPending || plan.isPending;
   const ready = review && choice && review.targetTag === choice.tag && review.currentTag === data?.installed && review.operation === choice.operation;
   return (
-    <section className="control-review" aria-label="Orbis versions">
-      <h2>Orbis versions</h2>
+    <section className="control-review" aria-label="Switch Orbis version">
+      <h2>Switch Orbis version</h2>
+      {blocked ? <output>Finish recovery in Controls before installing another version.</output> : null}
       {uncertain ? (
         <>
           <output>Check whether the installation started before trying again.</output>
@@ -106,8 +99,6 @@ export function SentinelVersions({
             View updates
           </a>
         </>
-      ) : blocked ? (
-        <output>Wait until Orbis is healthy and idle to change versions.</output>
       ) : catalog.isError ? (
         <>
           <p role="alert">Versions could not be loaded.</p>
@@ -139,30 +130,26 @@ export function SentinelVersions({
           ) : (
             <>
               {choices.length ? (
-                <label>
-                  Choose a version
-                  <select
-                    value={choice?.tag ?? ''}
-                    disabled={busy}
-                    onChange={(event) => {
-                      setTag(event.target.value);
-                      plan.reset();
-                      apply.reset();
-                    }}
-                  >
-                    <option value="">Select a release</option>
-                    {choices.map((entry) => (
-                      <option key={entry.tag} value={entry.tag}>
-                        {formatOrbisVersion(entry.tag)} · {entry.operation === 'downgrade' ? 'Downgrade' : 'Update'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <SentinelSelect
+                  label="Choose a version"
+                  value={choice?.tag ?? ''}
+                  disabled={busy}
+                  placeholder="Select a release"
+                  options={choices.map((entry) => ({
+                    value: entry.tag,
+                    label: `${formatOrbisVersion(entry.tag)} · ${entry.operation === 'downgrade' ? 'Downgrade' : 'Update'}`,
+                  }))}
+                  onValueChange={(value) => {
+                    setTag(value);
+                    plan.reset();
+                    apply.reset();
+                  }}
+                />
               ) : (
                 <p>No other eligible versions are available.</p>
               )}
               <p>
-                Versions start at {data.minimum}.{data.channel === 'nightly' ? ' Earlier betas are available only within your current version.' : ''}
+                Requires Orbis {data.minimum} or later.{data.channel === 'nightly' ? ' Beta releases are limited to your current version.' : ''}
               </p>
               {data.complete ? null : <output>Only part of the release history is available.</output>}
               {plan.isError ? (
@@ -180,11 +167,13 @@ export function SentinelVersions({
       ) : (
         <output>Checking available versions…</output>
       )}
-      <div className="return-actions">
-        <button type="button" className="quiet" disabled={apply.isPending} onClick={ready ? () => plan.reset() : onBack}>
-          {ready ? 'Cancel' : 'Back to overview'}
-        </button>
-        {!uncertain && !blocked && !catalog.isError && choices.length > 0 ? (
+      {!uncertain && !blocked && !catalog.isError && choices.length > 0 ? (
+        <div className="return-actions">
+          {ready ? (
+            <button type="button" className="quiet" disabled={apply.isPending} onClick={() => plan.reset()}>
+              Cancel
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={!choice || busy || catalog.isFetching}
@@ -201,8 +190,8 @@ export function SentinelVersions({
           >
             {busy ? (apply.isPending ? 'Starting…' : 'Checking…') : ready && !expired ? action : 'Review version'}
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </section>
   );
 }

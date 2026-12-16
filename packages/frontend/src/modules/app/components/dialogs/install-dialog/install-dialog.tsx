@@ -4,12 +4,12 @@ import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/u
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { ScrollArea } from '@/components/ui/ScrollArea';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
-import type { AppInfo } from '@/types/app.types';
+import type { AppInfo, AppInfoSimple } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
 import { InstallFormButtons } from '../../install-form-buttons/install-form-buttons';
@@ -19,34 +19,49 @@ import { ClusterInstallDialog } from '@/desktop/cluster-install';
 import { useAppContext } from '@/context/app-context';
 import { catalogueInstallAllowed } from '../../../helpers/catalogue-compatibility';
 
-interface IProps {
-  info: AppInfo;
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import '../../app-form-confirm.css';
+
+type IProps = {
   isOpen: boolean;
   onClose: () => void;
-}
+} & (
+  | { info: AppInfo; anchor?: never; preview?: never }
+  | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
+);
 
-export const InstallDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
+export const InstallDialog: React.FC<IProps> = (props) => {
+  const { info, isOpen, onClose } = props;
   const cluster = useOptionalCluster();
   const { user } = useAppContext();
   if (user.operator && cluster?.data?.role === 'admin' && cluster.data.servers.length > 1) {
-    return <ClusterInstallDialog urn={info.urn} serverId={cluster.data.localId} name={info.name} isOpen={isOpen} onClose={onClose} />;
+    return info ? <ClusterInstallDialog urn={info.urn} serverId={cluster.data.localId} name={info.name} isOpen={isOpen} onClose={onClose} /> : null;
   }
-  return <LocalInstallDialog info={info} isOpen={isOpen} onClose={onClose} />;
+  return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose }) => {
+  const urn = preview ? preview.urn : info.urn;
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
   const formId = useId();
+  const [reserveForm, setReserveForm] = useState(false);
+  useEffect(() => {
+    if (!anchor || !isOpen || info) return;
+    // Once the loading layout is visible, keep its footprint for this request.
+    const timer = window.setTimeout(() => setReserveForm(true), 180);
+    return () => window.clearTimeout(timer);
+  }, [anchor, isOpen, info]);
 
   const installMutation = useMutation({
-    meta: { invalidates: installationInvalidation(info.urn) },
+    meta: { invalidates: installationInvalidation(urn) },
     ...installAppMutation(),
     onError: (e: TranslatableError) => {
       toast.error(t(e.message, e.intlParams));
     },
     onSuccess: () => {
-      setOptimisticStatus('installing', info.urn);
+      setOptimisticStatus('installing', urn);
       onClose();
     },
   });
@@ -60,6 +75,87 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
     };
   };
 
+  const submit = (data: FormValues) => {
+    if (!info || !isOpen || installMutation.isPending) return;
+    if (!catalogueInstallAllowed(info)) {
+      toast.error('This app is unavailable for installation.');
+      return;
+    }
+    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data) });
+  };
+  const content = info && (
+    <>
+      {info.force_pull && (
+        <Alert variant="warning">
+          <AlertIcon>
+            <IconAlertCircle stroke={2} />
+          </AlertIcon>
+          <div>
+            <AlertHeading>{t('WARNING')}</AlertHeading>
+            <AlertDescription>
+              <Trans i18nKey={'APP_INSTALL_FORM_FORCE_PULL_WARNING'} values={{ tag: info.version }} components={{ code: <code /> }} />
+            </AlertDescription>
+          </div>
+        </Alert>
+      )}
+      <InstallForm onSubmit={submit} formFields={info.form_fields} info={info} formId={formId} loading={installMutation.isPending} />
+    </>
+  );
+
+  if (anchor) {
+    const busy = installMutation.isPending;
+    const close = () => {
+      if (!busy) onClose();
+    };
+    return (
+      <Dialog
+        open={isOpen}
+        onOpenChange={(next) => {
+          if (!next) close();
+        }}
+      >
+        <AnchoredDialogContent
+          topLayer={false}
+          action
+          alignChoices
+          size="md"
+          anchor={anchor}
+          closeDisabled={busy}
+          className="app-form-confirm store-install-confirm"
+        >
+          <DialogHeader>
+            <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info?.name ?? preview.name })}</DialogTitle>
+          </DialogHeader>
+          <DialogDescription>
+            {info ? `${t('APP_DETAILS_VERSION')} ${info.version}` : <span className="orbis-skeleton install-version-placeholder" />}
+          </DialogDescription>
+          <ActionConfirmationChoices
+            cancelLabel={t('APP_ACTION_CANCEL')}
+            confirmLabel={t('APP_INSTALL_FORM_SUBMIT_INSTALL')}
+            pending={!info || busy}
+            cancelDisabled={busy}
+            onCancel={close}
+            onConfirm={() => {
+              const element = document.getElementById(formId);
+              if (info && !busy && element instanceof HTMLFormElement) element.requestSubmit();
+            }}
+          />
+          <div className="orbis-dialog-section app-form-fields store-install-fields" aria-busy={!info} data-reserved={reserveForm || undefined}>
+            {content ?? (
+              <div className="install-options-placeholder" aria-hidden="true">
+                <span className="orbis-skeleton" />
+                <span className="orbis-skeleton" />
+                <span className="orbis-skeleton" />
+                <span className="orbis-skeleton" />
+                <span className="orbis-skeleton" />
+              </div>
+            )}
+          </div>
+        </AnchoredDialogContent>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent>
@@ -67,33 +163,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, isOpen, onClose }) => {
           <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
         <ScrollArea maxheight={500}>
-          <DialogDescription>
-            {info.force_pull && (
-              <Alert variant="warning">
-                <AlertIcon>
-                  <IconAlertCircle stroke={2} />
-                </AlertIcon>
-                <div>
-                  <AlertHeading>{t('WARNING')}</AlertHeading>
-                  <AlertDescription>
-                    <Trans i18nKey={'APP_INSTALL_FORM_FORCE_PULL_WARNING'} values={{ tag: info.version }} components={{ code: <code /> }} />
-                  </AlertDescription>
-                </div>
-              </Alert>
-            )}
-            <InstallForm
-              onSubmit={(data) => {
-                if (!catalogueInstallAllowed(info)) {
-                  toast.error('This app is unavailable for installation.');
-                  return;
-                }
-                installMutation.mutate({ path: { urn: info.urn }, body: normalizeFormValues(data) });
-              }}
-              formFields={info.form_fields}
-              info={info}
-              formId={formId}
-            />
-          </DialogDescription>
+          <DialogDescription>{content}</DialogDescription>
         </ScrollArea>
         <DialogFooter>
           <InstallFormButtons loading={installMutation.isPending} formId={formId} />

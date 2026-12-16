@@ -663,12 +663,7 @@ const requestId = (value) => {
     const open = async () => {
       await page.goto(`${base}/apps/orbis-qa/rehearsal-app/update`, { waitUntil: 'domcontentloaded' });
       await wizard().waitFor();
-      assert.deepEqual(await wizard().locator('.breadcrumb > li > button').allTextContents(), [
-        'Information',
-        'Configuration',
-        'Compose file',
-        'Backup',
-      ]);
+      assert.deepEqual(await wizard().locator('.breadcrumb > li > button').allTextContents(), ['Information', 'Configuration', 'Compose file']);
       assert.equal(await active(), 'Information');
     };
     const step = async (name) => {
@@ -731,19 +726,13 @@ const requestId = (value) => {
       await wizard().locator('.cm-content').first().waitFor();
       assert.ok((await reviewText()).includes(targetImage), 'Compose review does not show the v3 image');
       await capture(`${viewport.name}-compose`);
-      await step('Backup');
-      assert.equal(await backup().getAttribute('aria-checked'), 'true', 'Backup must default to enabled');
-      await backup().click();
-      assert.equal(await backup().getAttribute('aria-checked'), 'false');
+      assert.equal(await backup().count(), 0);
       await page.getByRole('button', { name: 'Minimize Applications', exact: true }).click();
       await page.locator('.desktop-route-window').waitFor({ state: 'hidden' });
       await page.getByRole('button', { name: 'Restore Applications', exact: true }).click();
       await wizard().waitFor();
-      assert.equal(await active(), 'Backup');
-      assert.equal(await backup().getAttribute('aria-checked'), 'false', 'Minimize/restore lost the backup choice');
-      await backup().click();
-      assert.equal(await backup().getAttribute('aria-checked'), 'true');
-      await capture(`${viewport.name}-backup`);
+      assert.equal(await active(), 'Compose file');
+      await capture(`${viewport.name}-restored`);
       assert.equal(updateRequests.length, 0, 'Review and minimize/restore must not submit an update');
       assert.equal(unexpectedMutations.length, 0, 'Review attempted an unexpected mutation');
     }
@@ -897,7 +886,7 @@ const requestId = (value) => {
         cloneSha: expectedSha,
         installedV2Unchanged: true,
       },
-      review: { widths: [1440, 390, 320], cancelWithoutPatch: true, defaultBackup: true, minimizeRestoreChoice: true },
+      review: { widths: [1440, 390, 320], cancelWithoutPatch: true, defaultBackup: true, minimizeRestoreReview: true },
       upgrade: {
         requests: updateRequests.length,
         performBackup: true,

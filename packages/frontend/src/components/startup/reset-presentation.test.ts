@@ -25,6 +25,8 @@ test('a sustained uncommitted reset can ask for authorization only once per inte
   expect(tracker.observe(pending, 0)).toBeUndefined();
   expect(tracker.observe(pending, 14_999)).toBeUndefined();
   expect(tracker.observe(pending, 15_000)).toBe(true);
+  expect(tracker.observe({ ...pending, unavailable: true }, 20_000)).toBeUndefined();
+  expect(tracker.observe({ ...pending, state: 'checking' }, 30_000)).toBeUndefined();
   expect(tracker.observe(pending, 45_000)).toBeUndefined();
   expect(tracker.observe({ ...pending, state: 'idle' }, 50_000)).toBe(false);
 });

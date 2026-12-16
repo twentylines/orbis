@@ -146,7 +146,7 @@ export class DockerAdoptionService {
     const signal = AbortSignal.timeout(20 * 60 * 1000);
     try {
       unlock = await this.mutex.acquire(appUrn);
-      return await this.external.withAdoptionSource(id, async () => {
+      return await this.external.withDockerApp(id, async () => {
         await assertExternalAdoptionSourceAvailable(this.dataDir, id, reviewId);
         const witness = await this.openWitness(appUrn, signal);
         const operation: { claim?: Awaited<ReturnType<typeof holdDockerAdoption>> } = {};
@@ -251,7 +251,7 @@ export class DockerAdoptionService {
     let unlock: (() => void) | undefined;
     try {
       unlock = await this.mutex.acquire(appUrn);
-      return await this.external.withAdoptionSource(id, async () => {
+      return await this.external.withDockerApp(id, async () => {
         const pending = await readPendingDockerAdoption(this.dataDir, id);
         if (!pending) return { cancelled: true };
         if (pending.target !== appUrn || pending.reviewId !== reviewId) throw adoptionError('The cancellation does not match the pending adoption.');

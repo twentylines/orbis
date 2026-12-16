@@ -5,7 +5,7 @@ import { IconActivity, IconCpu, IconDatabase, IconDeviceDesktopAnalytics, IconNe
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { dockCollapseForMonitorChart } from '@/desktop/dock-scroll-state';
-import { revealPageFocus } from '@/desktop/window-viewport';
+import { revealPageFocus, routeScrollPane } from '@/desktop/window-viewport';
 
 export const monitorSections = [
   { value: 'overview', label: 'Overview', Icon: IconDeviceDesktopAnalytics },
@@ -93,7 +93,7 @@ function positionChart(target: HTMLElement) {
   const document = target.ownerDocument;
   const panel = target.closest<HTMLElement>('[role="tabpanel"]');
   const pane = panel?.parentElement;
-  const inner = pane && ['auto', 'scroll'].includes(getComputedStyle(pane).overflowY) ? pane : null;
+  const inner = pane && ['auto', 'scroll'].includes(getComputedStyle(pane).overflowY) ? pane : routeScrollPane(target);
   const scroller = inner ?? document.scrollingElement;
   scroller?.scrollTo({ top: 0, behavior: 'instant' });
   const paneBounds = inner?.getBoundingClientRect();

@@ -18,15 +18,9 @@ export function useOrbisUpdateOffer(observeOnly = false) {
   const latest = channels.isError || releases.isError ? undefined : releases.data?.[0];
   const installed = build.data?.version;
   const base = build.data?.runtipiCompatibility?.replace(/^v/, '') ?? '';
-  const enabled = Boolean(
-    visible &&
-      !busy &&
-      user.operator &&
-      !build.isError &&
-      !unavailable &&
-      base &&
-      coreHostCanPlan(host, installed) &&
-      newerOrbisRelease(latest, installed),
+  // Pause queries while hidden without removing the cached notice from the bar.
+  const eligible = Boolean(
+    !busy && user.operator && !build.isError && !unavailable && base && coreHostCanPlan(host, installed) && newerOrbisRelease(latest, installed),
   );
   const eligibility = useQuery({
     ...orbisUpdateEligibilityOptions(
@@ -36,7 +30,7 @@ export function useOrbisUpdateOffer(observeOnly = false) {
       base,
       host?.capabilities?.includes('runtipi-412-update.v1') === true,
     ),
-    enabled: enabled && !observeOnly,
+    enabled: visible && eligible && !observeOnly,
   });
-  return { busy, release: enabled && eligibility.isSuccess && eligibility.data.hostUpdateSupported ? latest : undefined, installed };
+  return { busy, release: eligible && eligibility.isSuccess && eligibility.data.hostUpdateSupported ? latest : undefined, installed };
 }

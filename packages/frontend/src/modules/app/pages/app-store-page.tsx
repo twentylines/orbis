@@ -26,7 +26,7 @@ import { storeView } from '../components/store-discover/store-curation';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
 import { StoreViewTransition } from '../components/store-discover/store-view-transition';
-import { StoreCatalogue } from './store-catalogue';
+import { StoreCatalogue, StoreCatalogueSkeleton } from './store-catalogue';
 import { nextStorePreviewHistory, type StorePreviewHistory } from './store-preview-navigation';
 import { useStorePreview } from './store-preview-context';
 import './app-store-page.css';
@@ -74,20 +74,23 @@ function LocalStore() {
     return { installedApps, pendingApps };
   }, [installed.data, tasks.data]);
   const queryClient = useQueryClient();
-  const [install, setInstall] = useState<{ info: AppInfo; open: boolean } | null>(null);
-  const [installLoadingUrn, setInstallLoadingUrn] = useState<string | null>(null);
+  const [install, setInstall] = useState<{ request: number; app: AppInfoSimple; info?: AppInfo; open: boolean } | null>(null);
+  const installAnchor = useRef<HTMLButtonElement>(null);
+  const installLoadingUrn = install?.open && !install.info ? install.app.urn : null;
   const installGeneration = useRef(0);
   const installScope = `${visible}:${location.pathname}:${location.search}`;
   const scopeNow = useRef(installScope);
   const previousScope = useRef(installScope);
   scopeNow.current = installScope;
+  const closeInstall = useCallback(() => {
+    installGeneration.current++;
+    setInstall((value) => (value ? { ...value, open: false } : null));
+  }, []);
   useEffect(() => {
     if (previousScope.current === installScope) return;
     previousScope.current = installScope;
-    installGeneration.current++;
-    setInstall((value) => (value ? { ...value, open: false } : value));
-    setInstallLoadingUrn(null);
-  }, [installScope]);
+    closeInstall();
+  }, [installScope, closeInstall]);
   useEffect(
     () => () => {
       installGeneration.current++;
@@ -96,11 +99,12 @@ function LocalStore() {
   );
   const { refetch: refreshTasks } = tasks;
   const openInstall = useCallback(
-    async (app: AppInfoSimple) => {
+    async (app: AppInfoSimple, trigger: HTMLButtonElement) => {
       if (!user.operator || !visible || installLoadingUrn) return;
       const scope = installScope;
       const generation = ++installGeneration.current;
-      setInstallLoadingUrn(app.urn);
+      installAnchor.current = trigger;
+      setInstall({ request: generation, app, open: true });
       try {
         const [details, freshTasks] = await Promise.all([
           queryClient.fetchQuery({ ...getAppOptions({ path: { urn: app.urn } }), staleTime: 0 }),
@@ -121,12 +125,14 @@ function LocalStore() {
           toast.error('This app is unavailable for installation.');
           return;
         }
-        setInstall({ info: details.info, open: true });
+        setInstall({ request: generation, app, info: details.info, open: true });
       } catch {
         if (generation === installGeneration.current && scopeNow.current === scope)
           toast.error('Installation options could not be loaded. Try again.');
       } finally {
-        if (generation === installGeneration.current && scopeNow.current === scope) setInstallLoadingUrn(null);
+        if (generation === installGeneration.current && scopeNow.current === scope) {
+          setInstall((value) => (value && !value.info ? { ...value, open: false } : value));
+        }
       }
     },
     [user.operator, visible, installLoadingUrn, installScope, queryClient, refreshTasks],
@@ -348,7 +354,7 @@ function LocalStore() {
                 </div>
                 {hasFilters ? (
                   <button type="button" onClick={clearFilters}>
-                    Clear filters <IconX size={16} aria-hidden="true" />
+                    <span className="orbis-control-label">Clear filters</span> <IconX size={16} aria-hidden="true" />
                   </button>
                 ) : null}
               </div>
@@ -369,7 +375,7 @@ function LocalStore() {
                 </div>
               ) : null}
               {!data && !isError ? (
-                <AppStorePageSuspense />
+                <StoreCatalogueSkeleton />
               ) : apps.length ? (
                 <>
                   <StoreCatalogue
@@ -409,10 +415,12 @@ function LocalStore() {
       />
       {install ? (
         <InstallDialog
-          key={install.info.urn}
+          key={install.request}
+          preview={install.app}
+          anchor={installAnchor}
           info={install.info}
           isOpen={install.open}
-          onClose={() => setInstall((value) => (value ? { ...value, open: false } : value))}
+          onClose={closeInstall}
         />
       ) : null}
     </section>

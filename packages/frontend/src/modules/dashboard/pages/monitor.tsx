@@ -185,21 +185,22 @@ function ServerMonitor() {
               </button>
             </div>
           ) : null}
-          {telemetry.isPending ? <p>Loading system status…</p> : null}
           <section className="desktop-host-overview" data-multiple-servers={(cluster?.servers.length ?? 0) > 1} aria-label="Current system readings">
             <div className="desktop-host-overview-copy" key={selectedId}>
-              <dl className="monitor-summary-grid">
+              <dl className="monitor-summary-grid" aria-busy={telemetry.isPending}>
                 <div className="monitor-summary-stat" data-high={highUsage(cpuPercent)}>
                   <dt>
                     <MonitorChartLink resource="cpu">
                       <IconCpu size={18} aria-hidden="true" />
-                      CPU
+                      <span className="orbis-control-label">CPU</span>
                     </MonitorChartLink>
                   </dt>
                   <dd className="monitor-summary-value" data-unavailable={cpuPercent === null}>
-                    {percent(cpuPercent)}
+                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(cpuPercent)}
                   </dd>
-                  <dd className="monitor-summary-model">{sample?.cpu.model || 'CPU model not reported'}</dd>
+                  <dd className="monitor-summary-model">
+                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : sample?.cpu.model || 'CPU model not reported'}
+                  </dd>
                   <dd className="monitor-summary-detail">Total utilisation</dd>
                   <dd className="workspace-meter" aria-hidden="true">
                     <span style={{ width: width(cpuPercent) }} />
@@ -209,13 +210,17 @@ function ServerMonitor() {
                   <dt>
                     <MonitorChartLink resource="memory">
                       <IconDeviceDesktopAnalytics size={18} aria-hidden="true" />
-                      Memory
+                      <span className="orbis-control-label">Memory</span>
                     </MonitorChartLink>
                   </dt>
                   <dd className="monitor-summary-value" data-unavailable={memoryPercent === null}>
-                    {percent(memoryPercent)}
+                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(memoryPercent)}
                   </dd>
-                  {memoryPercent !== null ? (
+                  {telemetry.isPending ? (
+                    <dd className="monitor-summary-detail">
+                      <span className="orbis-skeleton" aria-hidden="true" />
+                    </dd>
+                  ) : memoryPercent !== null ? (
                     <dd className="monitor-summary-detail">
                       {bytes(usedMemory)} / {bytes(sample?.memory.totalBytes ?? null)}
                     </dd>
@@ -228,13 +233,17 @@ function ServerMonitor() {
                   <dt>
                     <MonitorChartLink resource="storage" coreStorage={!hostDisk}>
                       <IconDatabase size={18} aria-hidden="true" />
-                      {hostDisk ? 'Storage' : 'Core storage'}
+                      <span className="orbis-control-label">{hostDisk ? 'Storage' : 'Core storage'}</span>
                     </MonitorChartLink>
                   </dt>
                   <dd className="monitor-summary-value" data-unavailable={storagePercent === null}>
-                    {percent(storagePercent)}
+                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(storagePercent)}
                   </dd>
-                  {storagePercent !== null ? (
+                  {telemetry.isPending ? (
+                    <dd className="monitor-summary-detail">
+                      <span className="orbis-skeleton" aria-hidden="true" />
+                    </dd>
+                  ) : storagePercent !== null ? (
                     <dd className="monitor-summary-detail">
                       {bytes(disk?.usedBytes ?? null)} / {bytes(disk?.sizeBytes ?? null)}
                     </dd>
@@ -247,18 +256,18 @@ function ServerMonitor() {
                   <dt>
                     <MonitorChartLink resource="network">
                       <IconNetwork size={18} aria-hidden="true" />
-                      {network?.label ?? 'Network'}
+                      <span className="orbis-control-label">{network?.label ?? 'Network'}</span>
                     </MonitorChartLink>
                   </dt>
                   <dd className="monitor-summary-rate">
                     <IconArrowDown size={16} aria-hidden="true" />
                     <span className="visually-hidden">Download </span>
-                    {rate(network?.rxBytesPerSecond)}
+                    <span className="orbis-control-label">{rate(network?.rxBytesPerSecond)}</span>
                   </dd>
                   <dd className="monitor-summary-rate">
                     <IconArrowUp size={16} aria-hidden="true" />
                     <span className="visually-hidden">Upload </span>
-                    {rate(network?.txBytesPerSecond)}
+                    <span className="orbis-control-label">{rate(network?.txBytesPerSecond)}</span>
                   </dd>
                   <dd className="monitor-summary-interface">{network?.interface ?? 'No interface reading'}</dd>
                 </div>
@@ -286,7 +295,7 @@ function ServerMonitor() {
               <div className="monitor-rack-panel">
                 <span className="monitor-rack-label">
                   <IconActivity size={15} aria-hidden="true" />
-                  Server selector
+                  <span className="orbis-control-label">Server selector</span>
                 </span>
                 <ServerRack cpu={cpuPercent} memory={memoryPercent} online={telemetry.isPending ? undefined : !telemetry.isError} />
               </div>

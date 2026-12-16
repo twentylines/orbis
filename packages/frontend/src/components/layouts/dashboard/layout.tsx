@@ -22,7 +22,7 @@ import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
 import { useEscapeBack } from '@/desktop/use-escape-back';
-import { useTabFocus } from '@/desktop/use-tab-focus';
+import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
 import { RouteSurface } from '@/desktop/route-surface';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
@@ -42,7 +42,7 @@ import { useDockScroll } from '@/desktop/use-dock-scroll';
 import { DockScrollReveal } from '@/desktop/dock-scroll-reveal';
 import { useNavigationPreload, useNavigationWarmup } from '@/desktop/navigation-warmup';
 import { OrbisUpdateIcon, OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
-import { revealPageFocus } from '@/desktop/window-viewport';
+import { revealPageFocus, watchTabViewport } from '@/desktop/window-viewport';
 import { ClusterConnection, ClusterProvider, ClusterServerLabel, ClusterSwitcher } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
 import { TailscaleAccessControl } from '@/desktop/tailscale-access';
@@ -119,6 +119,8 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     if (requiresOnboarding) return;
     const element = dock.current;
     if (!element) return;
+    const shell = desktop.current;
+    const stopWatching = shell && watchTabViewport(shell);
     const root = document.documentElement;
     const property = '--orbis-dock-height';
     const previous = root.style.getPropertyValue(property);
@@ -130,7 +132,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     let viewportWidth = innerWidth;
     let viewportHeight = innerHeight;
     const measure = (height = element.offsetHeight) => {
-      const nextHeight = height;
+      const nextHeight = Math.round(height);
       const nextBottom = bar?.offsetHeight ? Math.ceil(Number.parseFloat(getComputedStyle(bar).top) + bar.offsetHeight) : 0;
       const heightChanged = nextHeight > 0 && nextHeight !== dockHeight;
       const bottomChanged = nextBottom > 0 && nextBottom !== barBottom;
@@ -147,7 +149,14 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
         root.style.setProperty(barProperty, `${barBottom}px`);
       }
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active.closest('#desktop-content')) revealPageFocus(active);
+      if (
+        !shell?.style.getPropertyValue('--orbis-tab-height') &&
+        active instanceof HTMLElement &&
+        active.matches('#desktop-content :focus-visible')
+      ) {
+        const bounds = active.getBoundingClientRect();
+        if (bounds.bottom > 0 && bounds.top < innerHeight) revealPageFocus(active);
+      }
     };
     measure();
     let resizeFrame = 0;
@@ -170,6 +179,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     if (bar) observer.observe(bar);
     window.addEventListener('resize', scheduleMeasure);
     return () => {
+      stopWatching?.();
       observer.disconnect();
       cancelAnimationFrame(resizeFrame);
       window.removeEventListener('resize', scheduleMeasure);
@@ -184,6 +194,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
       'app-details',
       'app-details-store',
       'custom-app',
+      'custom-app-create',
       'cluster-app-preview',
       'app-update',
       'app-store-app-update',
@@ -247,7 +258,12 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const isHome = current?.path === '/dashboard';
   const isTool = current && current.path !== '/dashboard';
   const sectionLabel = current?.label ?? 'Application';
-  const routeContent = <DesktopRouteContent label={sectionLabel}>{children}</DesktopRouteContent>;
+  // A cold section must never retain the previous Suspense content under its new title.
+  const routeContent = (
+    <DesktopRouteContent key={current?.path} label={sectionLabel}>
+      {children}
+    </DesktopRouteContent>
+  );
   return (
     <HostUpdateProvider suspended={loggingOff}>
       <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
@@ -266,6 +282,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
               <FrameworkCoreSlots
                 systemBar={
                   <header className="desktop-system-bar">
+                    <span className="desktop-system-material" aria-hidden="true" />
                     <Link
                       to="/dashboard"
                       state={{ workspaceEntrance: true }}
@@ -321,7 +338,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                     id="desktop-content"
                     aria-busy={Boolean(pendingPath && pendingPath !== location.pathname)}
                     onFocusCapture={(event) => {
-                      if (event.target.matches(':focus-visible')) revealPageFocus(event.target);
+                      if (!isRestoredFocus(event.nativeEvent) && event.target.matches(':focus-visible')) revealPageFocus(event.target);
                     }}
                   >
                     {isTool ? (
@@ -377,6 +394,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                             onPointerEnter={() => warmNavigation(path)}
                             onTouchStart={() => warmNavigation(path)}
                             onFocus={(event) => {
+                              if (isRestoredFocus(event.nativeEvent)) return;
                               warmNavigation(path);
                               event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
                             }}
@@ -490,11 +508,11 @@ function RetainedHome({ active, children, sessionEpoch }: PropsWithChildren<{ ac
   // Keep loaded image elements in Home while React detaches its effects.
   // Only the active Home surface should take part in startup and route motion.
   return (
-    <Activity mode={active ? 'visible' : 'hidden'}>
-      <div className={active ? 'desktop-view desktop-view-home' : 'desktop-view'}>
+    <div className={active ? 'desktop-view desktop-view-home' : 'desktop-view'} hidden={!active}>
+      <Activity mode={active ? 'visible' : 'hidden'}>
         <DesktopRouteContent label="Workspace">{active ? children : home?.content}</DesktopRouteContent>
-      </div>
-    </Activity>
+      </Activity>
+    </div>
   );
 }
 

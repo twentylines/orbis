@@ -12,11 +12,19 @@ import { resolveWallpaperKey, themePresets, type ThemePreset } from './wallpaper
 export function desktopMaterialForMode(appearance: Partial<DesktopAppearance>, mode: 'light' | 'dark'): Required<DesktopMaterial> {
   const scoped = mode === 'dark' ? appearance.darkMaterial : appearance.lightMaterial;
   const material = scoped ?? (mode === 'dark' ? appearance : {});
-  const { surfaceOpacity = null, chromeOpacity = null, glassBlur = null, chromeBlur = null, glassTint = null } = material;
-  const custom = [surfaceOpacity, chromeOpacity, glassBlur, chromeBlur, glassTint].some((value) => typeof value === 'number');
+  const {
+    surfaceOpacity = null,
+    chromeOpacity = null,
+    dockOpacity = chromeOpacity,
+    glassBlur = null,
+    chromeBlur = null,
+    glassTint = null,
+  } = material;
+  const custom = [surfaceOpacity, chromeOpacity, dockOpacity, glassBlur, chromeBlur, glassTint].some((value) => typeof value === 'number');
   return {
     surfaceOpacity,
     chromeOpacity,
+    dockOpacity,
     glassBlur,
     chromeBlur,
     glassTint,
@@ -122,6 +130,9 @@ export const appearanceBootstrap = `(()=>{
   }
   const mode=(${resolveColourMode.toString()})(requested,systemDark);
   const root=document.documentElement;
+  // Match the wake screen before the first frame, even while stylesheets load.
+  const scale=stored.appearance?.textScale;
+  if(Number.isInteger(scale)&&scale>=85&&scale<=150)root.style?.setProperty('--orbis-text-scale',String(scale/100));
   ${themePackCacheBootstrap}
   root.dataset.desktopPreset=preset;
   root.dataset.desktopMode=mode;

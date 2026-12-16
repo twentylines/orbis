@@ -124,7 +124,7 @@ module.exports = async function inspectAppUpdateComfort({ page, base, capture, v
           await page.getByRole('button', { name: `Switch to ${mode} mode`, exact: true }).click();
           await page.locator(`.desktop[data-desktop-mode="${mode}"]`).waitFor();
         }
-        for (const step of ['Information', 'Configuration', 'Compose file', 'Backup']) {
+        for (const step of ['Information', 'Configuration', 'Compose file']) {
           await scaleText(1);
           await wizard().getByRole('button', { name: step, exact: true }).click();
           if (['Configuration', 'Compose file'].includes(step)) await wizard().locator('.cm-content').first().waitFor();

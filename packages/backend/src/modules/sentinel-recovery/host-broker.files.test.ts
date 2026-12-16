@@ -84,6 +84,33 @@ async function fixture() {
   return { ...paths, state, server, client: new HostCredentialRecoveryBroker(paths.socket) };
 }
 
+it.each(['first-registration', 'account-removal'] as const)('keeps the %s grant intact across temporary Host contention', async (purpose) => {
+  const { state, client } = await fixture();
+  const grant = { ...ownership(), purpose };
+  state.beforeReply = async () => {
+    state.status = state.requests.length % 2 ? 503 : 200;
+  };
+  state.reply = grant;
+  const prepared = await client.ownershipPrepare({ purpose: grant.purpose, requestId: grant.requestId });
+  await client.ownershipCheck(prepared);
+  state.reply = { ...grant, state: 'completed' };
+  expect(await client.ownershipComplete(prepared, 'committed')).toEqual(state.reply);
+  expect(state.requests).toHaveLength(6);
+  for (const index of [0, 2, 4]) expect(state.requests[index]).toEqual(state.requests[index + 1]);
+});
+
+it('does not retry an invalid grant, a denial or an unrelated ownership request', async () => {
+  const { state, client } = await fixture();
+  const grant = { ...ownership(), purpose: 'first-registration' } as const;
+  state.reply = { ...grant, requestId: h('f') };
+  await expect(client.ownershipPrepare(grant)).rejects.toThrow();
+  state.status = 403;
+  await expect(client.ownershipPrepare(grant)).rejects.toThrow();
+  state.status = 503;
+  await expect(client.ownershipPrepare({ ...ownership(), purpose: 'credential-change' })).rejects.toThrow();
+  expect(state.requests).toHaveLength(3);
+});
+
 it.each([
   { protocol: 'root-ownership', mode: 'unmanaged', binding },
   { protocol: 'prepared-identity', mode: 'unmanaged', binding },
@@ -202,7 +229,7 @@ it('does not release from pending completion, accept completed recheck, or send 
   expect(f.state.requests).toHaveLength(2);
 });
 
-it('keeps a failed or lost ownership reply held with no automatic retry', async () => {
+it('bounds temporary grant contention and never retries an ambiguous disconnect', async () => {
   const f = await fixture();
   f.state.status = 503;
   await expect(f.client.ownershipPrepare({ requestId: h('c'), purpose: 'account-removal' })).rejects.toThrow(held);
@@ -210,7 +237,8 @@ it('keeps a failed or lost ownership reply held with no automatic retry', async 
     response.destroy();
   };
   await expect(f.client.ownershipComplete(ownership(), 'committed')).rejects.toThrow(held);
-  expect(f.state.requests).toHaveLength(2);
+  expect(f.state.requests).toHaveLength(5);
+  expect(f.state.requests.slice(0, 4)).toEqual(Array(4).fill(f.state.requests[0]));
 });
 
 it('applies bounded exact framing and cancellation to ownership grants', async () => {

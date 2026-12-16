@@ -163,7 +163,7 @@ export function ClusterConnection() {
   return (
     <output
       className="desktop-connection"
-      data-connection-kind={!updating && !restartingServer && status === 'connected' && address ? 'address' : 'status'}
+      data-connection-kind={connectionState === 'connected' ? 'address' : 'status'}
       data-connection-state={connectionState}
       aria-label={
         restartingServer
@@ -326,7 +326,7 @@ export function ServerSelector({
             {purpose === 'switch' && cluster.data?.role !== 'member' ? (
               <Link className="cluster-pair-link" to="/settings?tab=cluster" onClick={() => onOpenChange(false)}>
                 <IconPlus size={17} aria-hidden="true" />
-                Pair a server
+                <span className="orbis-control-label">Pair a server</span>
               </Link>
             ) : null}
           </div>

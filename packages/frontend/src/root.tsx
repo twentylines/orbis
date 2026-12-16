@@ -9,7 +9,7 @@ import stylesheet from './app.css?url';
 import { Providers } from './components/providers/providers';
 import { FallbackSurface } from './components/error/error-page';
 import { ConfirmationDialog } from './desktop/confirmation';
-import { StartupBoundary, useStartupReady } from './components/startup/startup-boundary';
+import { useStartupReady } from './components/startup/startup-boundary';
 import { appearanceBootstrap, readCachedAppearance } from './desktop/appearance-cache';
 import { resolveColourMode, readSystemColourMode } from './desktop/colour-mode';
 import { sessionExitBootstrap } from './desktop/session-motion';
@@ -19,6 +19,9 @@ import { reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
 import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
+import { useShutdown } from './lib/shutdown';
+import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
+import { watchSuspension } from './lib/suspension';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
 import { operationPrepaintBootstrap } from './components/recovery-progress/operation-continuity';
 import { themeApplyHandoffBootstrap, themeApplyPrepaintCss } from './modules/theme-packs/theme-apply-handoff';
@@ -99,6 +102,10 @@ export function HydrateFallback() {
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  const shutdown = useShutdown();
+  useEffect(() => {
+    if (!shutdown) return watchSuspension();
+  }, [shutdown]);
   const bootAppearance = typeof window === 'undefined' ? null : readCachedAppearance();
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
@@ -166,9 +173,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>
-          <OperationBoundary>
-            <StartupBoundary>{children}</StartupBoundary>
-          </OperationBoundary>
+          {shutdown ? <SentinelShutdown host={shutdown === 'shutdown'} /> : <OperationBoundary>{children}</OperationBoundary>}
           <ScrollRestoration />
           <Scripts />
         </main>

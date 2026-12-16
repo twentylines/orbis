@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { prefersReducedMotion } from './motion-setting';
-import { dockMotionDuration, sectionMotionEasing } from './section-motion-geometry';
+import { sectionMotionTiming, sectionTravel, sectionTravelEasing } from './section-motion-geometry';
 
 const surfaceSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
 const appTileSelector = '.workspace-app-entry';
@@ -21,13 +21,25 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
     if (prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || (!startupCover && startupKey.current === key)) return;
     const root = document.querySelector('#desktop-content');
     if (!root) return;
+    if (!startupCover && !startupStyle) {
+      // Move the retained workspace as one layer. A late widget update must
+      // join the page where it is, never start another entrance of its own.
+      const view = root.querySelector<HTMLElement>('.desktop-view-home');
+      if (!view?.animate) return;
+      const travel = view.animate(sectionTravel(entryDirection, innerWidth, true), {
+        duration: sectionMotionTiming.travel,
+        easing: sectionTravelEasing,
+        fill: 'backwards',
+      });
+      travel.id = 'orbis-section-travel';
+      return () => travel.cancel();
+    }
     const entered = (startupCover && startupTiles.get(startupCover)) || new WeakSet<HTMLElement>();
     if (startupCover) {
       startupTiles.set(startupCover, entered);
       startupKey.current = key;
     }
     const animations = new Set<Animation>();
-    const opening = startupStyle || Boolean(startupCover);
     const observedSelector = startupCover ? `${surfaceSelector}, ${appTileSelector}` : surfaceSelector;
     let frame = 0;
     const animate = () => {
@@ -47,16 +59,15 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
         return !entered.has(tile) && (!parent || !view.contains(parent));
       });
       if (!tiles.length) return;
-      const distance = opening ? Math.min(110, innerWidth * 0.13) : Math.min(40, innerWidth * 0.055) * entryDirection;
+      const distance = Math.min(110, innerWidth * 0.13);
       // Give each newly mounted batch a full entrance, even after the first tiles have settled.
       const start = document.timeline?.currentTime;
-      const viewBounds = opening ? view.getBoundingClientRect() : null;
+      const viewBounds = view.getBoundingClientRect();
       const positions = tiles.flatMap((tile) => {
         const appTile = tile.matches(appTileSelector);
-        const bounds = viewBounds ? tile.getBoundingClientRect() : null;
+        const bounds = tile.getBoundingClientRect();
         if (
           appTile &&
-          bounds &&
           (bounds.width === 0 ||
             bounds.height === 0 ||
             bounds.bottom <= 0 ||
@@ -67,40 +78,43 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
           return [];
         }
         const delay =
-          bounds && viewBounds
-            ? (appTile ? 95 : 0) +
-              Math.min(
-                140,
-                Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
-                  Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
-              )
-            : 0;
-        return [{ tile, appTile, delay }];
+          (appTile ? 95 : 0) +
+          Math.min(
+            140,
+            Math.max(0, (bounds.left - viewBounds.left) / Math.max(1, viewBounds.width)) * 105 +
+              Math.max(0, (bounds.top - viewBounds.top) / Math.max(1, innerHeight)) * 50,
+          );
+        // A transformed widget becomes the containing block for its fixed
+        // wallpaper. Offset the same viewport image for exactly those frames.
+        const glass: Keyframe = tile.matches('.workspace-widget')
+          ? { '--widget-wallpaper-inset': `${-bounds.top}px auto auto ${-bounds.left}px` }
+          : {};
+        return [{ tile, appTile, delay, glass }];
       });
-      for (const { tile, appTile, delay } of positions) {
+      for (const { tile, appTile, delay, glass } of positions) {
         entered.add(tile);
         if (typeof tile.animate !== 'function') continue;
-        // Keep the glass surface fully painted while its labels and tiles enter.
+        // Opacity on a widget wrapper isolates its backdrop, hiding the wallpaper
+        // from the glass until the animation finishes. Only fade non-glass elements.
         const fade = appTile || tile.matches('.workspace-heading');
         const animation = tile.animate(
           fromWorkspace
             ? [
-                { ...(fade ? { opacity: 0 } : {}), transform: `translateY(${appTile ? 6 : 18}px)` },
-                { ...(fade ? { opacity: 1 } : {}), transform: 'none' },
+                { ...glass, ...(fade ? { opacity: 0 } : {}), transform: `translateY(${appTile ? 6 : 18}px)` },
+                { ...glass, ...(fade ? { opacity: 1 } : {}), transform: 'translateY(0px)' },
               ]
-            : opening
-              ? [
-                  {
-                    ...(fade ? { opacity: 0 } : {}),
-                    transform: `perspective(1100px) translate3d(${appTile ? distance * 0.55 : distance}px, 12px, -32px) rotateY(-6deg)`,
-                  },
-                  { ...(fade ? { opacity: 1 } : {}), transform: 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' },
-                ]
-              : [{ transform: `translateX(${distance}px)` }, { transform: 'none' }],
+            : [
+                {
+                  ...glass,
+                  ...(fade ? { opacity: 0 } : {}),
+                  transform: `perspective(1100px) translate3d(${appTile ? distance * 0.55 : distance}px, 12px, -32px) rotateY(-6deg)`,
+                },
+                { ...glass, ...(fade ? { opacity: 1 } : {}), transform: 'perspective(1100px) translate3d(0, 0, 0) rotateY(0deg)' },
+              ],
           {
-            duration: fromWorkspace ? (appTile ? 360 : 480) : opening ? (appTile ? 580 : 760) : dockMotionDuration,
+            duration: fromWorkspace ? (appTile ? 360 : 480) : appTile ? 580 : 760,
             delay: fromWorkspace ? 65 + delay * 0.5 : delay,
-            easing: opening ? 'cubic-bezier(.2, .7, .2, 1)' : sectionMotionEasing,
+            easing: 'cubic-bezier(.2, .7, .2, 1)',
             fill: 'backwards',
           },
         );

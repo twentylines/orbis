@@ -1,3 +1,4 @@
+import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { defaultDesktopPreferences, useDesktopPreferences, type WidgetId, type WorkspacePreferences } from '@/desktop/preferences';
@@ -281,10 +282,10 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         {apps.isPending ? (
           <div className="workspace-app-skeleton">
             <span className="visually-hidden">Loading applications</span>
-            <span />
-            <span />
-            <span />
-            <span />
+            <span className="orbis-skeleton" />
+            <span className="orbis-skeleton" />
+            <span className="orbis-skeleton" />
+            <span className="orbis-skeleton" />
           </div>
         ) : null}
         {checkingFirstHome ? (
@@ -307,8 +308,8 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           <div className="workspace-empty">
             <IconApps size={28} stroke={1.5} aria-hidden="true" />
             <strong>No apps installed</strong>
-            <p>Install an app from the App Store.</p>
-            <Link to="/app-store">Open App Store</Link>
+            <p>Install an app from the Store.</p>
+            <Link to="/app-store">Open Store</Link>
           </div>
         ) : null}
         {installed.length > 0 && !visibleInstalled.length ? (
@@ -435,7 +436,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         {tasks.isError ? (
           <p role="alert">Operation history is unavailable.</p>
         ) : tasks.isPending ? (
-          <p>Loading operations…</p>
+          <LoadingRows label="Loading operations" />
         ) : tasks.data?.tasks.length ? (
           <ol className="workspace-recent-tasks">
             {tasks.data.tasks.slice(0, 6).map((task) => {
@@ -512,7 +513,10 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           <IconTrash size={17} aria-hidden="true" />
         </button>
       </div>
-      <div className="workspace-widget-content">{widgets[id]}</div>
+      <div className="workspace-widget-content">
+        <div className="workspace-widget-material" aria-hidden="true" />
+        {widgets[id]}
+      </div>
     </div>
   );
 

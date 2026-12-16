@@ -17,8 +17,20 @@ import {
 
 describe('versioned wallpaper photographs', () => {
   test('every preset points to its new full image and preview', () => {
+    const versions: Record<(typeof themePresets)[number], number> = {
+      amber: 1,
+      rose: 1,
+      frost: 2,
+      stone: 2,
+      burgundy: 2,
+      orange: 2,
+      graphite: 3,
+      blush: 4,
+      ocean: 4,
+      forest: 4,
+    };
     for (const preset of themePresets) {
-      const version = ['amber', 'rose'].includes(preset) ? 'v1' : preset === 'blush' || preset === 'ocean' || preset === 'forest' ? 'v4' : 'v2';
+      const version = `v${versions[preset]}`;
       expect(presetWallpaperSources[preset]).toBe(`/wallpapers/${preset}-${version}.webp`);
       expect(presetWallpaperPreviews[preset]).toBe(`/wallpapers/${preset}-${version}-preview.webp`);
       expect(Bun.file(new URL(`../../public${presetWallpaperSources[preset]}`, import.meta.url)).size).toBeGreaterThan(0);

@@ -25,7 +25,9 @@ import './app-actions.css';
 import { ignoreAppVersionMutation, startAppMutation, unignoreAppVersionMutation } from '@/api-client/@tanstack/react-query.gen';
 import type { AppDetails, AppInfo, AppMetadata } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation } from '@tanstack/react-query';
+import { getAppJob } from '@/api-client/sdk.gen';
+import { useWindowVisible } from '@/desktop/window-visibility';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { InstallDialog } from '../../components/dialogs/install-dialog/install-dialog';
 import { ResetDialog } from '../../components/dialogs/reset-dialog/reset-dialog';
@@ -81,6 +83,19 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const access = usePlatformAccess();
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
+  const [cancelRequest, setCancelRequest] = useState<string>();
+  const visible = useWindowVisible();
+  const download = useQuery({
+    queryKey: ['install-download', info.urn],
+    enabled: visible && app?.status === 'installing',
+    queryFn: async ({ signal }) => {
+      const { job } = (await getAppJob({ path: { urn: info.urn }, signal, throwOnError: true })).data;
+      return job?.command === 'install' && job.appUrn === info.urn && job.cancellable ? job.requestId : null;
+    },
+    gcTime: 0,
+    refetchInterval: 1000,
+    retry: false,
+  });
   const restartDisclosure = useDisclosure();
   const updateSettingsDisclosure = useDisclosure();
   const updateReview = useDisclosure();
@@ -94,6 +109,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const [confirmationPoint, setConfirmationPoint] = useState<ConfirmationPoint>();
   const confirmationMenuItem = useRef<HTMLElement | null>(null);
   const confirmingMenuAction =
+    !!cancelRequest ||
     updateReview.isOpen ||
     restartDisclosure.isOpen ||
     uninstallDisclosure.isOpen ||
@@ -268,12 +284,12 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       }}
       onSelect={(event) => {
         event.preventDefault();
-        stopDisclosure.open();
+        if (download.data) setCancelRequest(download.data);
       }}
       key="cancel"
     >
       <IconPlayerPause className="me-2" size={16} />
-      {t('APP_ACTION_CANCEL')}
+      Stop download
     </DropdownMenuItem>
   );
   const ResetListItem = (
@@ -306,7 +322,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   );
 
   const SyncTemplateListItem = (
-    <DropdownMenuItem onClick={syncTemplateDisclosure.open} key="sync-template">
+    <DropdownMenuItem onClick={syncTemplateDisclosure.open} disabled={syncTemplateDisclosure.isOpen} key="sync-template">
       <IconRefresh className="me-2" size={16} />
       {t('APP_SYNC_WITH_TEMPLATE')}
     </DropdownMenuItem>
@@ -431,7 +447,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     case 'backing_up':
     case 'restoring':
       buttons.push(LoadingButton);
-      if (app?.status !== 'updating' && app?.status !== 'backing_up') listItems.push(CancelListItem);
+      if (app?.status === 'installing' && download.isSuccess && download.data) listItems.push(CancelListItem);
       break;
     case 'missing':
       buttons.push(InstallButton);
@@ -453,6 +469,18 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   return (
     <>
       <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
+      {cancelRequest && (
+        <AppLifecycleDialog
+          action="cancel-download"
+          requestId={cancelRequest}
+          anchor={stopReviewAnchor}
+          point={confirmationPoint}
+          menuItem={confirmationMenuItem}
+          isOpen
+          onClose={() => setCancelRequest(undefined)}
+          info={info}
+        />
+      )}
       <AppLifecycleDialog
         action="stop"
         anchor={stopReviewAnchor}
@@ -504,7 +532,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         info={info}
         config={app?.config ?? {}}
       />
-      <TemplateSyncDialog appUrn={info.urn} isOpen={syncTemplateDisclosure.isOpen} onClose={syncTemplateDisclosure.close} />
+      <TemplateSyncDialog
+        key={info.urn}
+        anchor={moreAnchor}
+        appUrn={info.urn}
+        isOpen={syncTemplateDisclosure.isOpen}
+        onClose={syncTemplateDisclosure.close}
+      />
       <fieldset className="app-actions" aria-label="Application actions" tabIndex={-1} data-dialog-focus-fallback>
         <div className="app-actions-primary">
           {buttons.map((button) => {

@@ -129,6 +129,8 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     assert(policy.includes(`${directive}-src 'sha256-${createHash('sha256').update(source).digest('base64')}'`));
   }
   assert.match(html, /Checking update progress/);
+  assert.ok(html.indexOf('<script>') < html.indexOf('<body>'), 'Apply appearance before streaming the scene');
+  assert.match(style, /:root\[data-assembling\] :is\(main, #steps\) \{ visibility: hidden; \}/);
   assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
   assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.doesNotMatch(html, /Live from Sentinel|<summary|<select/);
@@ -172,16 +174,23 @@ test('refresh loads the bound update without Orbis and returns only to verified 
 
   const storageSlot = 'orbis-operation-continuity-v1';
   const sentinelKey = 'orbis-update-sentinel-portal-v1';
-  const marker = JSON.stringify({ version: 1, jobId: id, targetTag, operation: 'update' });
+  const marker = JSON.stringify({
+    version: 1,
+    jobId: id,
+    targetTag,
+    operation: 'update',
+    phase: 'running',
+    savedAt: 1000,
+    corePhase: 'updating-sentinel',
+  });
   const storage = new Map([
     [storageSlot, marker],
-    ['orbis-update-theme-v1', JSON.stringify({ id, tint: '#b0997e', still: true })],
+    ['orbis-update-theme-v1', JSON.stringify({ id, tint: 'rgba(237, 105, 41, 1)', accent: '#b0997e', fontSize: 20, still: true })],
     [sentinelKey, 'https://sentinel.example:8443/sentinel/recovery/'],
   ]);
   const transfer = { dataset: { active: 'true', measured: 'false' } };
   const progressAttributes = new Map();
   const elements = {
-    main: { dataset: { jobId: id, targetTag } },
     h1: { textContent: 'Updating Orbis' },
     '#steps': {
       children: Array.from({ length: 6 }, () => ({ dataset: {}, setAttribute: () => undefined, removeAttribute: () => undefined })),
@@ -211,10 +220,9 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   const pollDelays = [];
   const browserProbes = [];
   let bypassResponder = false;
-  let now = 0;
-  const noop = () => undefined;
+  let now = 1000;
   const theme = {
-    dataset: {},
+    dataset: { jobId: id, targetTag },
     style: {
       setProperty(name, value) {
         this[name] = value;
@@ -222,7 +230,12 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     },
   };
   runInNewContext(script, {
-    document: { documentElement: theme, querySelector: (selector) => elements[selector], addEventListener: noop, visibilityState: 'visible' },
+    document: {
+      documentElement: theme,
+      querySelector: (selector) => elements[selector],
+      addEventListener: (type, listener) => events.set(type, listener),
+      visibilityState: 'visible',
+    },
     window: { addEventListener: (type, listener) => events.set(type, listener) },
     location: { hostname: 'orbis.example', href: pageUrl, reload: () => reopened.resolve() },
     sessionStorage: { getItem: (key) => storage.get(key) ?? null, removeItem: (key) => storage.delete(key) },
@@ -249,6 +262,15 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     AbortController,
     AbortSignal: {},
   });
+  assert.equal(theme.dataset.assembling, '');
+  assert.equal(theme.style['font-size'], '20px');
+  assert.equal(theme.style['--tint'], 'rgba(237, 105, 41, 1)');
+  events.get('DOMContentLoaded')();
+  assert.equal(theme.dataset.assembling, undefined);
+  assert.equal(elements['#status'].textContent, 'Updating Sentinel');
+  assert.equal(elements['#steps'].children[1].dataset.state, 'current');
+  assert.equal(progressAttributes.has('value'), false, 'Never invent measured progress during handoff');
+
   async function advance(event) {
     const run = await scheduled.promise;
     scheduled = nextPoll();
@@ -261,14 +283,36 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   }
   await scheduled.promise;
   assert.equal(elements['#status'].textContent, 'Checking update progress');
-  assert.equal(theme.style['--tint'], '#b0997e');
+  assert.equal(theme.style['--orbit-accent'], '#b0997e');
   assert.equal(theme.dataset.still, '');
   assert.equal(elements['#sentinel'].href, storage.get(sentinelKey));
   assert.equal(elements['#sentinel'].hidden, true);
 
+  for (const state of ['queued', 'running']) {
+    job = { id, targetTag, state, phase: state === 'queued' ? null : 'preparing' };
+    await advance();
+    assert.equal(elements['#status'].textContent, 'Preparing update');
+    assert.equal(elements['#steps'].children[0].dataset.state, 'current', 'Live progress always supersedes the handoff');
+    assert.equal(elements['#detail'].textContent, 'Checking the release and available storage.');
+  }
+
+  job = {
+    id,
+    targetTag,
+    state: 'running',
+    phase: 'downloading',
+    download: { ...download, phase: 'complete', alreadyCached: true, currentBytes: 0, totalBytes: 0, totalKnown: true },
+  };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Preparing update');
+  assert.equal(elements['#detail'].textContent, '');
+  assert.notEqual(elements['#detail'].hidden, true);
+  assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
+  assert.equal(elements.progress.hidden, false);
+
   job = { id, targetTag, state: 'running', phase: 'downloading', download };
   await advance();
-  assert.equal(elements['#detail'].textContent, '2.0\u00a0KiB downloaded (total pending)');
+  assert.equal(elements['#detail'].textContent, '2.0\u00a0KiB downloaded');
   assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
   assert.equal(elements.progress.hidden, false);
   assert.equal(progressAttributes.has('value'), false);
@@ -283,31 +327,31 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   job = null;
   await advance('online');
   assert.equal(pollDelays.at(-1), 0);
-  assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
-  assert.equal(elements['#detail'].textContent, 'The last confirmed status was “Downloading files”. 2.0\u00a0KiB of 8.0\u00a0KiB downloaded');
+  assert.equal(elements['#status'].textContent, 'Reconnecting');
+  assert.equal(elements['#detail'].textContent, '2.0\u00a0KiB of 8.0\u00a0KiB downloaded');
   assert.equal(transfer.dataset.measured, 'true');
-  assert.equal(progressAttributes.get('aria-label'), 'Reconnecting to update progress');
+  assert.equal(progressAttributes.get('aria-label'), 'Reconnecting');
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.value, 2048);
   assert.equal(deadlines.size, 0);
-  now = 14_999;
+  now += 14_999;
   await advance();
   assert.equal(elements['#sentinel'].hidden, true);
-  now = 15_000;
+  now += 1;
   await advance();
   assert.equal(elements['#sentinel'].hidden, false);
   job = confirmedDownload;
   job.download = { ...job.download, currentBytes: 8192, phase: 'extracting', layersComplete: 1, layersTotal: 2 };
   await advance();
-  assert.equal(elements['#status'].textContent, 'Extracting update files');
-  assert.equal(elements['#detail'].textContent, '1 of 2 layers ready');
+  assert.equal(elements['#status'].textContent, 'Unpacking files');
+  assert.equal(elements['#detail'].textContent, '1 of 2 unpacked');
   assert.equal(elements.progress.value, 1);
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.max, 2);
   assert.equal(elements['#sentinel'].hidden, true);
   job.download = { ...job.download, phase: 'complete' };
   await advance();
-  assert.equal(elements['#status'].textContent, 'Update files downloaded');
+  assert.equal(elements['#status'].textContent, 'Download complete');
   assert.equal(elements['#detail'].textContent, '8.0\u00a0KiB of 8.0\u00a0KiB downloaded');
   assert.equal(transfer.dataset.measured, 'true');
   assert.equal(elements.progress.value, 8192);
@@ -316,7 +360,13 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance();
   assert.equal(elements['#return'].hidden, true);
   assert.equal(storage.get(storageSlot), marker);
-  assert.equal(elements['#status'].textContent, 'Update needs attention');
+  assert.equal(elements['#status'].textContent, 'Update failed');
+  assert.equal(elements['#detail'].textContent, '');
+  assert.equal(elements['#sentinel'].hidden, false);
+  job = { id, targetTag, state: 'interrupted', phase: 'preparing' };
+  await advance();
+  assert.equal(elements['#status'].textContent, 'Update interrupted');
+  assert.equal(elements['#detail'].textContent, '');
   assert.equal(transfer.dataset.active, 'false');
   assert.equal(elements.progress.hidden, true);
   assert.equal(elements['#sentinel'].hidden, false);
@@ -343,7 +393,8 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   job = { id, targetTag, state: 'running', phase: 'restarting' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Restarting Orbis');
-  assert.equal(elements['#detail'].hidden, true);
+  assert.equal(elements['#detail'].textContent, '');
+  assert.notEqual(elements['#detail'].hidden, true);
   job = { id, targetTag, state: 'running', phase: 'starting' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Starting Orbis');
@@ -357,7 +408,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   for (const phase of ['verifying', 'installing', 'verifying', 'installing']) {
     job = { id, targetTag, state: 'running', phase };
     await advance();
-    assert.equal(elements['#status'].textContent, 'Checking whether Orbis is ready');
+    assert.equal(elements['#status'].textContent, 'Finishing the update');
     assert.equal(elements['#steps'].children[5].dataset.state, 'current');
   }
   job = { id, targetTag, state: 'failed', phase: null };
@@ -373,13 +424,13 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance('online');
   bypassResponder = false;
   assert.deepEqual(browserProbes, []);
-  assert.equal(elements['#status'].textContent, 'Reconnecting to update progress');
+  assert.equal(elements['#status'].textContent, 'Reconnecting');
   assert.equal(storage.get(storageSlot), marker);
   operationReady = false;
   queueReady = false;
   job = { id, targetTag, state: 'complete', phase: null };
   await advance();
-  assert.equal(elements['#status'].textContent, 'Checking whether Orbis is ready');
+  assert.equal(elements['#status'].textContent, 'Finishing the update');
   assert.equal(storage.get(storageSlot), marker);
   operationReady = true;
   await advance();
@@ -612,12 +663,44 @@ test('suspension serves a black screen and only an explicit same-origin power pr
   assert.match(page, /background:#000/);
   assert.match(page, /aria-label="Start Orbis"/);
   assert.match(page, /Orbis is suspended/);
+  assert.match(page, /class="orbit-sky" aria-hidden="true"/);
+  assert.match(page, /body:has\(button:disabled\) .orbit-sky\{visibility:visible;animation:starlight/);
   const token = page.match(/'X-Orbis-Wake':'([a-f0-9]{64})'/)[1];
-  assert.equal((await fetch(`${url}/api/health`)).status, 503);
+  for (const [path, method] of [
+    ['/api/health', 'HEAD'],
+    ['/api/health', 'GET'],
+    ['/api/host-updates/status', 'GET'],
+  ]) {
+    const probe = await fetch(url + path, { method });
+    assert.equal(probe.status, 503);
+    assert.equal(probe.headers.get('x-orbis-suspended'), '1');
+    assert.equal(probe.headers.get('cache-control'), 'no-store');
+    assert.equal(await probe.text(), '');
+  }
   const press = (headers) => fetch(`${url}/_orbis/wake`, { method: 'POST', headers });
   assert.equal((await press({})).status, 403);
   assert.equal(wakes, 0);
   assert.equal((await press({ 'X-Orbis-Wake': token })).status, 202);
   assert.equal((await press({ 'X-Orbis-Wake': token })).status, 403);
   assert.equal(wakes, 1);
+});
+
+test('Sentinel can serve recovery while both Orbis and operation status are down', async () => {
+  const html = '<!doctype html><title>Sentinel</title><script>void 0</script>';
+  const port = await listen(
+    createMaintenanceServer({
+      readState: async () => {
+        throw Error('offline');
+      },
+      readConsole: async (_, route) => {
+        assert.equal(route, '/sentinel/api/v1/console');
+        return { version: 1, html };
+      },
+      proxy: () => assert.fail('Recovery cannot depend on Orbis'),
+    }),
+  );
+  const response = await fetch(`http://127.0.0.1:${port}/recovery/`);
+  assert.equal(response.headers.get('x-orbis-console'), 'sentinel');
+  assert.match(response.headers.get('content-security-policy'), /script-src 'sha256-/);
+  assert.equal(await response.text(), html);
 });

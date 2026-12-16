@@ -24,6 +24,7 @@ const interrupted = (): Result => ({ success: false, message: 'This operation wa
 
 @Injectable()
 export class AppJobService implements OnModuleDestroy, OnModuleInit {
+  private readonly downloads = new Map<string, { appUrn: AppUrn; controller: AbortController }>();
   private readonly live = new Map<string, LiveJob>();
   private readonly writes = new Map<string, Promise<unknown>>();
   private closing = false;
@@ -240,7 +241,32 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     });
   }
 
+  // Only the worker holding the install receipt can open this window.
+  // Close it synchronously before publishing images or creating storage.
+  async pullInstall<T>(appUrn: AppUrn, requestId: string, controller: AbortController, pull: () => Promise<T>) {
+    const event = { appUrn, requestId, command: 'install' as const };
+    if (this.downloads.has(requestId)) throw jobStoreError();
+    this.downloads.set(requestId, { appUrn, controller });
+    try {
+      await this.tasks.setCancellable(event, true);
+      controller.signal.throwIfAborted();
+      const result = await pull();
+      controller.signal.throwIfAborted();
+      return result;
+    } finally {
+      this.downloads.delete(requestId);
+      await this.tasks.setCancellable(event, false);
+    }
+  }
+
   async cancel(appUrn: AppUrn, requestId: string, shutdown = false) {
+    const download = this.downloads.get(requestId);
+    if (download) {
+      if (download.appUrn !== appUrn || download.controller.signal.aborted) throw new ConflictException('Download no longer available.');
+      download.controller.abort(new Error('Download cancelled.'));
+      await this.tasks.cancelling({ requestId, appUrn, command: 'install' });
+      return this.getJob(appUrn, requestId);
+    }
     await this.serial(requestId, async () => {
       const record = await this.store().read(requestId);
       if (!record || record.appUrn !== appUrn) throw new ConflictException('This operation is no longer available.');
@@ -286,25 +312,31 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
   async getJob(appUrn: AppUrn, requestId?: string): Promise<{ job: AppJob | null }> {
     const history = await this.tasks.read();
     const task = history.tasks.find(
-      (value) => value.appUrn === appUrn && ['backup', 'update'].includes(value.action) && (!requestId || value.id === requestId),
+      (value) =>
+        value.appUrn === appUrn &&
+        (['backup', 'update'].includes(value.action) || (value.action === 'install' && value.cancellable !== undefined)) &&
+        (!requestId || value.id === requestId),
     );
     if (!task) return { job: null };
-    const record = await this.store().read(task.id);
+    const record = task.action === 'install' ? undefined : await this.store().read(task.id);
     if (record && (record.appUrn !== appUrn || record.command !== task.action)) throw jobStoreError();
     const entry = this.live.get(task.id);
     const eligible = !!record && (record.state === 'queued' || (record.state === 'running' && !!entry?.cancellable));
+    const download = this.downloads.get(task.id);
     const cancellable =
-      eligible &&
-      !!record &&
-      (await this.identity(record, record.state === 'queued').then(
-        () => true,
-        () => false,
-      ));
+      task.action === 'install'
+        ? !!download && download.appUrn === appUrn && !download.controller.signal.aborted
+        : eligible &&
+          !!record &&
+          (await this.identity(record, record.state === 'queued').then(
+            () => true,
+            () => false,
+          ));
     return {
       job: {
         requestId: task.id,
         appUrn,
-        command: task.action as 'backup' | 'update',
+        command: task.action as AppJob['command'],
         status: task.status,
         ...(task.phase ? { phase: task.phase } : {}),
         cancellable,

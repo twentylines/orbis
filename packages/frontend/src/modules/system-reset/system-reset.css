@@ -27,20 +27,26 @@
   opacity: 0;
   pointer-events: none;
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-painting]) {
+body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
   background-color: Canvas;
 }
 @supports (color: rgb(from black r g b / 1)) {
-  body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-painting]) {
+  body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
     background-color: rgb(from var(--desktop-menu-surface, Canvas) r g b / 1);
   }
+}
+.system-reset-dialog > :is(.orbis-dialog-header, .system-reset-actions) {
+  flex: none;
 }
 .system-reset-pages {
   margin-bottom: 14px;
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   min-width: 0;
-  overflow: clip;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
 }
 .system-reset-dialog .system-reset-intro {
   margin: 0;
@@ -124,4 +130,19 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
   .system-reset-actions:has(> :nth-child(3)) {
     grid-template-columns: 1fr;
   }
+}
+
+/* Keep the anchored panel and its actions stationary during validation. */
+.system-reset-message {
+  line-height: 1.4;
+  block-size: 2.8em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--tblr-danger-text-emphasis, var(--tblr-body-color));
+}
+.system-reset-body:has(.system-reset-message) {
+  gap: 12px;
+}
+.system-reset-body:has(.system-reset-message) .alert {
+  margin: 0;
 }

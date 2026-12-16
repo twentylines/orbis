@@ -182,8 +182,12 @@ class CoreNetwork:
         return None if body is None else self.u.P.metadata(body, byte_limit=8 * 1024 * 1024)
 
     def definition(self, network):
+        # Docker can persist a loopback-only default for published ports on
+        # an internal bridge. Keep it in the digest to detect later changes.
+        options = network.get('Options')
         if (network.get('Name') != CORE_NETWORK or network.get('Driver') != 'bridge' or network.get('Scope') != 'local'
-                or network.get('Internal') is not True or network.get('Ingress') is True or network.get('Options')
+                or network.get('Internal') is not True or network.get('Ingress') is True
+                or options not in (None, {}, {'com.docker.network.bridge.host_binding_ipv4': '127.0.0.1'})
                 or not re.fullmatch(r'[a-f0-9]{64}', network.get('Id', ''))):
             raise ValueError('The private controller network changed or is not isolated')
         fields = ('Id', 'Name', 'Driver', 'Scope', 'Internal', 'Attachable', 'Ingress', 'EnableIPv6', 'IPAM', 'Options', 'Labels')
@@ -343,7 +347,11 @@ class CoreNetwork:
             if raw['Name'] != '/' + name or self.r.definition(normalized) != record['peerDefinitions'][name]:
                 raise ValueError('A controller peer changed outside its reviewed network transition')
         body = self.r.engine('GET', '/containers/json?all=true')
-        inventory = self.u.P.metadata(b'{"containers":' + body + b'}', byte_limit=8 * 1024 * 1024 + 16)['containers']
+        # Docker includes the full Command even for stopped containers. The
+        # maintenance responder embeds its page in that command, so use the
+        # controller record's string bound while retaining the inventory cap.
+        inventory = self.u.P.metadata(b'{"containers":' + body + b'}',
+                                      byte_limit=8 * 1024 * 1024 + 16, string_limit=2 * 1024 * 1024)['containers']
         if not isinstance(inventory, list) or len(inventory) > 2048:
             raise ValueError('The private network membership inventory is invalid')
         allowed = {record['source']['Id'], *(peer['Id'] for peer in record['peers'].values())}

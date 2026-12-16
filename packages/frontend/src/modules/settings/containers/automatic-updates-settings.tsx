@@ -16,6 +16,7 @@ import {
 } from '@/desktop/automatic-updates-api';
 import './automatic-updates-settings.css';
 import { SystemUpdatesSettings } from './system-updates-settings';
+import { useGeneralSettingToggle } from '../hooks/use-general-setting-toggles';
 import { AutomaticAppUpdateSwitch } from './app-update-policy';
 import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-save';
 import { AutosavedSettingSwitch } from '../components/autosaved-setting-switch';
@@ -27,6 +28,11 @@ type OrbisUpdateMode = AutomaticUpdateSettings['orbis']['mode'];
 type ScheduleLifetime = Readonly<{ epoch: object; signal: AbortSignal; version: number }>;
 type ScheduleWrite = ScheduleLifetime & AutomaticScheduleEdit;
 type ScheduleDraft = { time: string | null; epoch: object; version: number };
+
+function AppUpdateBackupSwitch() {
+  const toggle = useGeneralSettingToggle('app-update-backups', useWindowVisible());
+  return <AutosavedSettingSwitch id="setting-app-update-backups" label="Back up apps before updating" toggle={toggle} />;
+}
 
 export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'apps' }) {
   const id = useId();
@@ -131,6 +137,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
       <header>
         <h2 id={`${id}-title`}>{mode === 'apps' ? 'App updates' : 'Orbis updates'}</h2>
       </header>
+      {mode === 'apps' ? <AppUpdateBackupSwitch /> : null}
       {status.isPending ? <output>Reading automatic update settings…</output> : null}
       {status.isError ? (
         <p role="alert">

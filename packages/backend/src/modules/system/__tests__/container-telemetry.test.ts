@@ -21,6 +21,40 @@ const statistics = (memory = { usage: 1000, limit: 4000, stats: { inactive_file:
 afterEach(() => vi.useRealTimers());
 
 describe('Docker telemetry', () => {
+  it('labels Orbis services without changing their Docker identities or relabelling apps', async () => {
+    const docker = mock<Dockerode>();
+    const apps = mock<AppsRepository>();
+    apps.getApps.mockResolvedValue([]);
+    const container = (name: string, service = name, appUrn?: string) => ({
+      Id: `id-${name}`,
+      Names: [`/${name}`],
+      State: 'running',
+      Labels: { 'com.docker.compose.service': service, 'runtipi.appurn': appUrn },
+    });
+    docker.listContainers.mockResolvedValue([
+      container('runtipi'),
+      container('runtipi-db'),
+      container('runtipi-queue'),
+      container('runtipi-reverse-proxy'),
+      container('runtipi-db-copy', 'runtipi-db'),
+      container('runtipi-other'),
+    ] as never);
+    docker.getContainer.mockReturnValue({ inspect: vi.fn().mockResolvedValue({ State: { Status: 'running' } }) } as never);
+    const { containers } = await new ContainerTelemetryService(docker, apps).read('health');
+    expect(containers.map(({ name, displayName }) => [name, displayName])).toEqual([
+      ['runtipi', 'Orbis'],
+      ['runtipi-db', 'Orbis Database'],
+      ['runtipi-db-copy', undefined],
+      ['runtipi-other', undefined],
+      ['runtipi-queue', 'Orbis Queue'],
+      ['runtipi-reverse-proxy', 'Orbis Reverse Proxy'],
+    ]);
+    expect(containers[1]).toMatchObject({ id: 'id-runtipi-db', service: 'runtipi-db' });
+    docker.listContainers.mockResolvedValue([container('runtipi', 'runtipi', 'demo:official'), container('runtipi-db', 'custom')] as never);
+    const other = await new ContainerTelemetryService(docker, apps).read('health');
+    expect(other.containers.map((item) => item.displayName)).toEqual([undefined, undefined]);
+  });
+
   it('uses Docker CPU deltas and excludes reclaimable file cache on both cgroup layouts', () => {
     expect(containerUsage(statistics())).toMatchObject({
       cpuPercent: 5,

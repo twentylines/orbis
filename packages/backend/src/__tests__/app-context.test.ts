@@ -11,6 +11,7 @@ import type { UserRepository } from '../modules/user/user.repository';
 const version = { current: '4.12.0', latest: '4.12.0', body: '', releases: [], status: 'unavailable' as const, checkedAt: null };
 const settings = {
   advancedSettings: false,
+  backupBeforeAppUpdate: true,
   allowAutoThemes: false,
   appDataPath: '/fixture',
   appsRepoUrl: 'https://example.com/catalogue',

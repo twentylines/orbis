@@ -1,3 +1,4 @@
+import { unlockRecovery } from './recovery-session';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,7 +51,12 @@ let ownershipBroker: {
   ownershipComplete: ReturnType<typeof vi.fn<HostCredentialRecoveryBroker['ownershipComplete']>>;
 };
 const request = {} as Request;
-const body = (accounts = 'keep') => ({ accounts, confirmation: 'RESET ORBIS', method: 'password', password: 'fixture-only-password' });
+const body = (accounts = 'keep') => ({
+  accounts,
+  confirmation: accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS',
+  method: 'password',
+  password: 'fixture-only-password',
+});
 const journal = (): ResetJournal => ({
   version: 1,
   id: randomUUID(),
@@ -557,7 +563,7 @@ it('preserves passkey authorization while reserving account-removal backup custo
   passkeys.verifySensitive.mockResolvedValue(undefined);
   const accepted = await service.accept(request, {
     accounts: 'remove',
-    confirmation: 'RESET ORBIS',
+    confirmation: 'REMOVE ACCOUNTS',
     method: 'passkey',
     challengeId: randomUUID(),
     response: {},
@@ -572,6 +578,8 @@ it('rejects malformed scope, unconfirmed requests and failed fresh authenticatio
   for (const value of [
     { ...body(), accounts: 'all' },
     { ...body(), confirmation: 'reset' },
+    { ...body(), accounts: 'remove' },
+    { ...body('remove'), accounts: 'keep' },
     { ...body(), deleteApps: true },
   ])
     await expect(service.accept(request, value)).rejects.toThrow();
@@ -771,7 +779,7 @@ it('requires verified account-bound passkey proof before admitting a reset', asy
   await service.options(request, { accounts: 'remove' });
   expect(passkeys.sensitiveOptions).toHaveBeenCalledWith(request, resetBinding('remove'));
   await expect(
-    service.accept(request, { accounts: 'remove', confirmation: 'RESET ORBIS', method: 'passkey', challengeId: randomUUID(), response: {} }),
+    service.accept(request, { accounts: 'remove', confirmation: 'REMOVE ACCOUNTS', method: 'passkey', challengeId: randomUUID(), response: {} }),
   ).rejects.toThrow('Invalid passkey proof');
   expect(passkeys.verifySensitive.mock.calls[0]?.[1]).toBe(resetBinding('remove'));
   expect(await new ResetState(root).read()).toBeNull();
@@ -815,4 +823,18 @@ it('requires fresh authentication before recovery and retains the original accou
   await complete();
   expect(auth.verifySensitiveAction).toHaveBeenCalledTimes(2);
   expect(records).toHaveLength(1);
+});
+
+it('keeps credentials when Sentinel submits a confirmed preferences-only reset', async () => {
+  const { recoveryToken } = unlockRecovery(actor);
+  const input = { method: 'sentinel', recoveryToken, accounts: 'keep', confirmation: 'RESET ORBIS' };
+  await expect(service.accept(request, { ...input, accounts: 'remove' })).rejects.toThrow();
+  await expect(service.accept(request, { ...input, recoveryToken: '' })).rejects.toThrow();
+  expect(await new ResetState(root).read()).toBeNull();
+  const accepted = await service.accept(request, input);
+  accepted.start();
+  await complete();
+  expect(auth.verifySensitiveAction).not.toHaveBeenCalled();
+  expect(records).toMatchObject([{ id: 7, password: 'existing-hash', totpEnabled: true }]);
+  expect(bundles.prepareResetOwnership).not.toHaveBeenCalled();
 });

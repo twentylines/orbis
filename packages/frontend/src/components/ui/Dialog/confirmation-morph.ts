@@ -97,10 +97,14 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
       for (const part of motions) part.play();
       surface.style.removeProperty('transform-origin');
       sync();
-      panel.removeAttribute('data-confirmation-travel');
+      panel.setAttribute('data-confirmation-travel', '');
       return;
     }
     if (returns.length) return;
+    // A page change can resize the open panel right before dismissal.
+    // Reattach the painted layer at the live bounds before sampling it.
+    panel.setAttribute('data-confirmation-travel', '');
+    sync();
     // Start at the current painted bounds, even if Cancel interrupted expansion.
     // Reversing the opening spring would play its slow settling tail first.
     const { left, top, width, height } = surface.getBoundingClientRect();
@@ -108,8 +112,6 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
     const labelOpacity = getComputedStyle(opener).opacity;
     const opacity = content.map((child) => getComputedStyle(child).opacity);
     for (const part of motions) part.pause();
-    sync();
-    panel.setAttribute('data-confirmation-travel', '');
     surface.style.transformOrigin = 'center';
     const timing = { duration: returnDuration, fill: 'both' } as const;
     const shrink = surface.animate(

@@ -130,13 +130,14 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
       queryClient.setQueryData(['docker-adoption-status', app.id], { target: null });
     },
   });
-  const busy = pending.isLoading || prepare.isPending || review.isPending || apply.isPending || cancel.isPending;
+  const saving = prepare.isPending || review.isPending || apply.isPending || cancel.isPending;
+  const busy = pending.isLoading || saving;
   const failure = apply.error ?? cancel.error ?? review.error ?? prepare.error ?? pending.error;
   const info = catalogue.data?.info;
   const mayPrepare = info && !catalogue.data?.app && !target;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent size="md" className="docker-app-removal">
         <DialogHeader>
           <DialogTitle>
@@ -245,7 +246,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
           </div>
         </div>
         <DialogFooter>
-          <Button onClick={onClose} disabled={busy}>
+          <Button onClick={onClose} disabled={saving}>
             {adopted ? 'Done' : 'Close'}
           </Button>
           {!adopted && mayPrepare ? (

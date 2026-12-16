@@ -11,6 +11,7 @@ import {
   type DockScrollDirection,
   type DockScrollSample,
 } from './dock-scroll-state';
+import { isRestoredFocus } from './use-tab-focus';
 import { useDesktopWindows } from './window-viewport';
 import { prefersReducedMotion } from './motion-setting';
 
@@ -246,7 +247,13 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     };
     expand.current = reveal;
     reset(autoHide ? !held() : chartEntry);
-    const resize = autoHide ? refresh : reveal;
+    let width = window.innerWidth;
+    const resize = () => {
+      const widthChanged = width !== window.innerWidth;
+      width = window.innerWidth;
+      if (!autoHide && widthChanged) reveal();
+      else refresh();
+    };
     sizes = new ResizeObserver(refresh);
     sizes.observe(content);
     for (const element of states.keys()) sizes.observe(element);
@@ -338,6 +345,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       scheduleHide();
     };
     const focus = (event: FocusEvent) => {
+      if (isRestoredFocus(event)) return;
       if (event.target instanceof Element && event.target.closest('.desktop-dock-main')) reveal();
     };
     const focusScrollSurface = (event: Event) => {

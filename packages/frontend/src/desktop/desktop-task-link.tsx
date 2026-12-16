@@ -175,7 +175,10 @@ export function DesktopTaskLink() {
     location.pathname === '/tasks'
       ? 0
       : keys.filter((key) => !seen.has(key) && (attentionKnown || key.startsWith('critical:') || key === 'history-unavailable')).length;
-  const activeTasks = (tasks.data?.tasks.filter(taskIsActive).length ?? 0) + (capture.activity ? 1 : 0);
+  const activeTasks =
+    (tasks.data?.tasks.filter(taskIsActive).length ?? 0) +
+    (capture.activity ? 1 : 0) +
+    systemActivity.records.filter((record) => record.feed === 'drives').length;
   const count = activeTasks + pendingRequests || alerts;
   return (
     <Dialog.Root
@@ -215,7 +218,7 @@ export function DesktopTaskLink() {
       <Dialog.Portal>
         <Dialog.Content
           ref={panel}
-          className="orbis-dropdown-menu desktop-task-panel"
+          className="desktop-task-panel"
           style={{ ...position, maxHeight: `min(760px, 82dvh, calc(100dvh - ${position.top}px - 16px))` }}
           aria-describedby={undefined}
           tabIndex={-1}

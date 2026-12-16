@@ -70,11 +70,14 @@ body:has(.orbis-theme) .container-resources[tabindex="-1"]:focus {
   font-size: 0.6875rem;
   line-height: 1.5;
 }
-.container-resources-sort {
+.container-resources-sort > .orbis-selection-group {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: inherit;
+  --orbis-selection-radius: 8px;
   --orbis-selection-fill: var(--desktop-action);
 }
 .container-resources-sort button[aria-pressed="true"] {
-  background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
 .container-resources-sort > span {

@@ -9,7 +9,7 @@ import { readDownloadProgress } from './download-progress';
 export type SystemActivityBucket = 'active' | 'review' | 'recent';
 export type SystemActivityRecord = {
   key: string;
-  feed: 'exports' | 'imports' | 'restore' | 'core' | 'points' | 'sentinel';
+  feed: 'drives' | 'exports' | 'imports' | 'restore' | 'core' | 'points' | 'sentinel';
   title: string;
   status: string;
   state?: string;

@@ -115,7 +115,7 @@ export function BatteryDetails({ battery }: { battery: HostBattery }) {
         <div>
           <dt>
             <IconClock size={16} aria-hidden="true" />
-            {time.label}
+            <span className="orbis-control-label">{time.label}</span>
           </dt>
           <dd data-unavailable={time.value === 'Unavailable'}>
             {estimated ? time.value.slice(0, -10) : time.value}
@@ -125,7 +125,7 @@ export function BatteryDetails({ battery }: { battery: HostBattery }) {
         <div>
           <dt>
             <IconBolt size={16} aria-hidden="true" />
-            {powerLabel}
+            <span className="orbis-control-label">{powerLabel}</span>
           </dt>
           <dd data-unavailable={!availableNumber(battery.powerWatts)}>
             {availableNumber(battery.powerWatts) ? `${Number(battery.powerWatts.toFixed(1))} W` : 'Unavailable'}
@@ -136,7 +136,7 @@ export function BatteryDetails({ battery }: { battery: HostBattery }) {
         <div className="desktop-battery-health-heading">
           <span>
             <IconHeart size={16} aria-hidden="true" />
-            Battery health
+            <span className="orbis-control-label">Battery health</span>
           </span>
           <strong>{health !== null ? `${Number(health.toFixed(1))}%` : 'Unavailable'}</strong>
         </div>

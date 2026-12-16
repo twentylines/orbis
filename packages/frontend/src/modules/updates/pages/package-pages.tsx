@@ -1,11 +1,7 @@
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { IconPackages } from '@tabler/icons-react';
-import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
+import { SlidePages } from '@/components/ui/SlidePages';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-
-function Page({ children }: { children: ReactNode }) {
-  return <div inert={!useIsPresent()}>{children}</div>;
-}
 
 export function PackagePages({
   renderOverview,
@@ -32,7 +28,7 @@ export function PackagePages({
     last.current = showing;
     const target = showing ? back.current : link.current;
     (target ?? card.current)?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: 'nearest', behavior: reduced ? 'instant' : 'smooth' });
+    card.current?.scrollIntoView?.({ block: 'nearest', behavior: reduced ? 'instant' : 'smooth' });
   }, [available, showing, reduced]);
 
   return (
@@ -47,44 +43,34 @@ export function PackagePages({
         }
       }}
     >
-      <AnimatePresence initial={false} mode="popLayout">
-        <motion.div
-          key={showing ? 'packages' : 'overview'}
-          initial={{ x: showing ? '100%' : '-28%', opacity: 0 }}
-          animate={{ x: '0%', opacity: 1 }}
-          exit={{ x: showing ? '100%' : '-28%', opacity: 0 }}
-          transition={{ duration: reduced ? 0 : 0.38, ease: [0.22, 0.78, 0.22, 1] }}
-        >
-          <Page>
-            {showing ? (
-              <>
-                <header className="package-page-title">
-                  <button type="button" className="desktop-update-action secondary" ref={back} onClick={() => setOpen(false)}>
-                    Back
-                  </button>
-                  <h2>{title}</h2>
-                </header>
-                {renderPackages()}
-              </>
-            ) : (
-              renderOverview(
-                available ? (
-                  <button
-                    type="button"
-                    ref={link}
-                    className="desktop-update-action secondary package-open"
-                    aria-label={title}
-                    onClick={() => setOpen(true)}
-                  >
-                    <IconPackages size={18} aria-hidden="true" />
-                    Package details
-                  </button>
-                ) : null,
-              )
-            )}
-          </Page>
-        </motion.div>
-      </AnimatePresence>
+      <SlidePages step={showing ? 1 : 0} forward={showing}>
+        {showing ? (
+          <>
+            <header className="package-page-title">
+              <button type="button" className="desktop-update-action secondary" ref={back} onClick={() => setOpen(false)}>
+                Back
+              </button>
+              <h2>{title}</h2>
+            </header>
+            {renderPackages()}
+          </>
+        ) : (
+          renderOverview(
+            available ? (
+              <button
+                type="button"
+                ref={link}
+                className="desktop-update-action secondary package-open"
+                aria-label={title}
+                onClick={() => setOpen(true)}
+              >
+                <IconPackages size={18} aria-hidden="true" />
+                <span className="orbis-control-label">Package details</span>
+              </button>
+            ) : null,
+          )
+        )}
+      </SlidePages>
     </fieldset>
   );
 }

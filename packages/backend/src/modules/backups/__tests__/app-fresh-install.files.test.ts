@@ -28,6 +28,8 @@ import { AppUpdateStage } from '@/modules/docker/app-update-stage';
 import { appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
 import { AppStorageWitness, AppStorageWitnessError, type AppStorageObservation } from '@/modules/host-updates/app-storage-observation';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
+import { AppJobService } from '@/modules/app-lifecycle/services/app-job.service';
+import { releaseNeverStartedInstall } from '@/modules/app-lifecycle/commands/resume-fresh-install';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { SubnetManagerService } from '@/modules/network/subnet-manager.service';
 import { readAppMigrationIds } from '@/modules/apps/app-migrations';
@@ -295,6 +297,7 @@ async function fixture(
     },
     activate: async () => {
       starts++;
+      if (options.fault === 'never-started') throw new Error('Port unavailable');
       expect(sql.row().migrations_baselined).toBe(true);
       expect((await stage?.read())?.phase).toBe('activation-attempted');
       const value = children.get(newId);
@@ -354,7 +357,10 @@ async function fixture(
   const phases: string[] = [];
   const backups = mock<BackupManager>();
   backups.hasPendingRestore.mockResolvedValue(false);
+  const tasks = new TasksService({ get: () => ({ dataDir: root }) } as unknown as ConfigurationService, mock<LoggerService>());
+  const jobs = new AppJobService(mock<ConfigurationService>(), repository, tasks);
   const services = new Map<unknown, unknown>([
+    [AppJobService, jobs],
     [
       TasksService,
       {
@@ -385,6 +391,12 @@ async function fixture(
   const form = { skipRun: !!options.skipRun };
   const command = factory.createCommand({ command: 'install', requestId: request.requestId, appUrn: urn, form }, claim.ownership);
   return {
+    jobs,
+    tasks,
+    releaseFailed: () => {
+      if (!stage) throw new Error('Expected a staged install');
+      return releaseNeverStartedInstall(ref, docker, urn, request.requestId, stage.id);
+    },
     execute: () => command.execute(urn, form),
     async redeliver(selectedForm = form) {
       // Fresh service/factory instances deliberately have no live original ownership token.
@@ -430,6 +442,47 @@ async function fixture(
     claim,
   };
 }
+it('aborts only the requested download and releases its stage before any storage or start', async () => {
+  const f = await fixture();
+  const requestId = f.request.requestId;
+  await f.tasks.start({ appUrn: urn, requestId, command: 'install' });
+  const pull = f.plan.pull;
+  let offered = false;
+  f.plan.pull = async () => {
+    const images = await pull();
+    offered = (await f.jobs.getJob(urn)).job?.cancellable === true;
+    await expect(f.jobs.cancel(createAppUrn('other', 'store'), requestId)).rejects.toThrow();
+    await f.jobs.cancel(urn, requestId);
+    return images;
+  };
+  expect(await f.execute()).toMatchObject({ success: false, cancelled: true, statePreserved: true });
+  expect(offered).toBe(true);
+  expect(f.creates()).toBe(0);
+  expect(f.starts()).toBe(0);
+  expect(f.sql.row().migrations_baselined).toBe(false);
+  await requireAppImagePinUpdate(f.pins, urn);
+  expect(await fs.readdir(f.data)).toEqual([]);
+  expect(await fs.readdir(f.metadata)).toEqual([]);
+});
+
+it('allows uninstall after a verified failed first start only', async () => {
+  const f = await fixture({ fault: 'never-started' });
+  expect((await f.execute()).success).toBe(false);
+  await expect(f.releaseFailed()).rejects.toThrow();
+  f.sql.row().status = 'uninstalling';
+  await f.releaseFailed();
+  await requireAppImagePinUpdate(f.pins, urn);
+  expect(await fs.readdir(f.metadata)).toContain('config.json');
+});
+
+it('keeps the recovery guard if any container has started', async () => {
+  const f = await fixture({ fault: 'start-partial' });
+  expect((await f.execute()).success).toBe(false);
+  f.sql.row().status = 'uninstalling';
+  await expect(f.releaseFailed()).rejects.toThrow();
+  await expect(requireAppImagePinUpdate(f.pins, urn)).rejects.toThrow();
+});
+
 it('closes a failed preparation witness and reproves fresh storage before staging once', async () => {
   const f = await fixture();
   const open = vi.mocked(AppStorageWitness.open);

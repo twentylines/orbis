@@ -1,4 +1,7 @@
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
+import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { createSearchMatcher } from '@runtipi/common/search';
+import { orbisServiceLabel, type ContainerReading } from '@runtipi/common/schemas/container-telemetry';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -53,6 +56,34 @@ function ResourceDetailsMotion({ children }: { children: ReactNode }) {
   );
 }
 
+export type ResourceMetric = 'cpuPercent' | 'memoryBytes';
+
+type ResourceSortProps = {
+  label: string;
+  className?: string;
+  sort: ResourceMetric;
+  onChange: (metric: ResourceMetric) => void;
+};
+
+export function ResourceSort({ label, className = '', sort, onChange }: ResourceSortProps) {
+  return (
+    <fieldset className={`container-resources-sort ${className}`}>
+      <legend className="visually-hidden">{label}</legend>
+      <span className="container-resources-sort-label" aria-hidden="true">
+        Sort by
+      </span>
+      <SelectionGroup>
+        <button type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => onChange('cpuPercent')}>
+          CPU
+        </button>
+        <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => onChange('memoryBytes')}>
+          Memory
+        </button>
+      </SelectionGroup>
+    </fieldset>
+  );
+}
+
 export function ContainerResources({ compact = false, appUrn }: { compact?: boolean; appUrn?: string }) {
   const telemetry = useContainerTelemetry();
   const apps = useQuery(getInstalledAppsOptions());
@@ -70,11 +101,13 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
   const restartAnchor = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const restartApp = apps.data?.installed.find(({ info }) => info.urn === restartReview?.urn);
-  const [sort, setSort] = useState<'cpuPercent' | 'memoryBytes'>('cpuPercent');
+  const [sort, setSort] = useState<ResourceMetric>('cpuPercent');
   const list = useRef<HTMLOListElement>(null);
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const names = new Map(apps.data?.installed.map(({ info }) => [info.urn, info.name]));
+  // Older cluster members only send the Docker identity.
+  const labelFor = (item: ContainerReading) => (item.appUrn ? names.get(item.appUrn) : (item.displayName ?? orbisServiceLabel(item))) ?? item.name;
   const containers = (telemetry.data?.containers ?? []).filter((item) => !appUrn || item.appUrn === appUrn);
   const searchTerm = search.trim();
   const match = createSearchMatcher(search);
@@ -88,7 +121,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
             : filter === 'running'
               ? item.state === 'running'
               : item.state !== 'running')) &&
-          match(item.name, item.appUrn ? (names.get(item.appUrn) ?? '') : '') > 0),
+          match(item.name, labelFor(item)) > 0),
     )
     .sort((left, right) => (right[sort] ?? -1) - (left[sort] ?? -1) || left.name.localeCompare(right.name));
   const ranking = useResourceRanking(ordered, list);
@@ -118,21 +151,10 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
         <div className="container-resources-heading">
           <h2 ref={heading} tabIndex={-1}>
             <IconBrandDocker size={20} aria-hidden="true" />
-            {compact ? 'Usage' : 'Container health and usage'}
+            <span className="orbis-control-label">{compact ? 'Usage' : 'Container health and usage'}</span>
           </h2>
         </div>
-        <fieldset className="container-resources-sort">
-          <legend className="visually-hidden">Sort containers by</legend>
-          <span className="container-resources-sort-label" aria-hidden="true">
-            Sort by
-          </span>
-          <button type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => setSort('cpuPercent')}>
-            CPU
-          </button>
-          <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => setSort('memoryBytes')}>
-            Memory
-          </button>
-        </fieldset>
+        <ResourceSort label="Sort containers by" sort={sort} onChange={setSort} />
       </div>
       {compact ? null : (
         <SelectionGroup as="fieldset" className="container-health-overview">
@@ -230,7 +252,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
           </button>
         </div>
       ) : null}
-      {telemetry.isPending ? <p>Reading Docker containers…</p> : null}
+      {telemetry.isPending ? <LoadingRows label="Reading Docker containers" rows={compact ? 3 : 5} /> : null}
       {!telemetry.isPending && !unavailable && !visible.length ? (
         <output className="container-resources-empty">
           {searchTerm
@@ -250,7 +272,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
         <Accordion.Root type="multiple" value={expanded} onValueChange={setExpanded} asChild>
           <ol className="container-resource-list" ref={list} {...ranking.interaction}>
             {visible.map((item) => {
-              const label = item.appUrn ? (names.get(item.appUrn) ?? item.name) : item.name;
+              const label = labelFor(item);
               const health = appDockerHealth([item]);
               const cpu =
                 item.cpuPercent === null
@@ -270,7 +292,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
                   <span className="container-resource-name">
                     <strong>{label}</strong>
                     <span className="container-resource-meta">
-                      {label !== item.name ? <small>{item.name}</small> : null}
+                      {item.appUrn && label !== item.name ? <small>{item.name}</small> : null}
                       {compact ? null : (
                         <span className="docker-health" data-health={health.state}>
                           <i aria-hidden="true" />
@@ -362,7 +384,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
                                       to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}?tab=logs`}
                                     >
                                       <IconFileText size={17} aria-hidden="true" />
-                                      View logs
+                                      <span className="orbis-control-label">View logs</span>
                                     </Link>
                                   ) : null}
                                   {canRestart ? (
@@ -375,7 +397,7 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
                                       }}
                                     >
                                       <IconRefresh size={17} aria-hidden="true" />
-                                      Restart app
+                                      <span className="orbis-control-label">Restart app</span>
                                     </button>
                                   ) : null}
                                 </div>
@@ -417,4 +439,3 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
     </section>
   );
 }
-import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';

@@ -23,7 +23,7 @@ describe('Docker app HTTP permissions', () => {
     app = module.createNestApplication();
     app.use(((req, _res, next) => {
       if (req.headers.authorization === 'Bearer test') {
-        req.user = { id: 1 };
+        req.user = { id: 1, operator: req.headers['x-test-operator'] === 'yes' };
         req.authMethod = 'session';
       }
       next();
@@ -72,6 +72,41 @@ describe('Docker app HTTP permissions', () => {
       .send({ reviewId: id, name: 'photos' });
     expect(result.status).toBe(403);
     expect(service.uninstall).not.toHaveBeenCalled();
+  });
+
+  it('limits power to authenticated same-origin operators with a specific action and inventory key', async () => {
+    const power = (action: string, operator = 'yes', origin = 'http://orbis.test') =>
+      request(app.getHttpServer())
+        .post(`/docker-apps/${id}/power`)
+        .set('Authorization', 'Bearer test')
+        .set('Host', 'orbis.test')
+        .set('Origin', origin)
+        .set('x-test-operator', operator)
+        .send({ action, powerKey: id });
+    expect((await request(app.getHttpServer()).post(`/docker-apps/${id}/power`)).status).toBe(401);
+    expect((await power('start', 'no')).status).toBe(403);
+    expect((await power('stop', 'yes', 'https://elsewhere.invalid')).status).toBe(403);
+    expect((await power('remove')).status).toBe(400);
+    expect(service.power).not.toHaveBeenCalled();
+    expect((await power('start')).status).toBe(201);
+    expect(service.power).toHaveBeenCalledExactlyOnceWith(id, id, 'start');
+  });
+
+  it('requires an operator and prevents browser caching of container output', async () => {
+    const logs = (role: string) =>
+      request(app.getHttpServer())
+        .post(`/docker-apps/${id}/logs`)
+        .set('Authorization', 'Bearer test')
+        .set('Host', 'orbis.test')
+        .set('Origin', 'http://orbis.test')
+        .set('x-test-operator', role)
+        .send({ powerKey: id, containerId: id });
+    expect((await logs('no')).status).toBe(403);
+    expect(service.logs).not.toHaveBeenCalled();
+    service.logs.mockResolvedValue({ text: 'ok' });
+    const result = await logs('yes');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.body.text).toBe('ok');
   });
 
   it('validates the review fingerprint and name before dispatch', async () => {

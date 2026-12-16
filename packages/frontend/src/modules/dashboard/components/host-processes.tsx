@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { HostProcesses } from '@runtipi/common/schemas';
 import { memo, useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { resourceBytes } from '@/components/container-resources/container-resources';
+import { resourceBytes, ResourceSort, type ResourceMetric } from '@/components/container-resources/container-resources';
 import './host-processes.css';
 
 async function loadProcesses(signal: AbortSignal, path: string): Promise<HostProcesses> {
@@ -17,7 +17,7 @@ async function loadProcesses(signal: AbortSignal, path: string): Promise<HostPro
 export const HostProcessesView = memo(function HostProcessesView({ limit }: { limit?: number } = {}) {
   const visible = useWindowVisible();
   const path = useServerPath()('/api/system/host-processes');
-  const [sort, setSort] = useState<'cpuPercent' | 'memoryBytes'>('cpuPercent');
+  const [sort, setSort] = useState<ResourceMetric>('cpuPercent');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(false);
   const query = useQuery({
@@ -79,18 +79,7 @@ export const HostProcessesView = memo(function HostProcessesView({ limit }: { li
           maxLength={100}
           onChange={(event) => setSearch(event.target.value)}
         />
-        <fieldset className="container-resources-sort host-processes-sort">
-          <legend className="visually-hidden">Sort by</legend>
-          <span className="container-resources-sort-label" aria-hidden="true">
-            Sort by
-          </span>
-          <button type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => setSort('cpuPercent')}>
-            CPU
-          </button>
-          <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => setSort('memoryBytes')}>
-            Memory
-          </button>
-        </fieldset>
+        <ResourceSort className="host-processes-sort" label="Sort by" sort={sort} onChange={setSort} />
       </div>
       {query.isPending ? <output>Loading host processes…</output> : null}
       {query.isError || data?.available === false ? (

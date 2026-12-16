@@ -44,7 +44,7 @@ test('file management keeps orphan exports and imported files without presenting
   expect(html).toContain('>Download</button>');
   expect(html).toContain('Imported file');
   expect(html).toContain('Verification does not add this file to the timeline. File restoration is unavailable.');
-  expect(html.match(/>Remove<\/button>/g)).toHaveLength(2);
+  expect(html.match(/>Remove<\/span><\/button>/g)).toHaveLength(2);
   for (const text of ['Saved capture', 'Uploaded capture', '>Restore</button>', '>Browse</button>']) expect(html).not.toContain(text);
 });
 
@@ -57,8 +57,8 @@ test('uploaded files retain verification and running jobs retain cancellation in
   const active = renderToStaticMarkup(
     <CapsuleTransferList jobs={[{ ...job, status: 'running', completedBytes: 512 }]} busy={false} onAction={noAction} />,
   );
-  expect(active).toContain('>Cancel</button>');
-  expect(active).not.toContain('>Remove</button>');
+  expect(active).toContain('>Cancel</span></button>');
+  expect(active).not.toContain('>Remove</span></button>');
   expect(active).not.toContain('Ready to download');
 });
 

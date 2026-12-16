@@ -142,6 +142,7 @@ export class ThemeSettingsService {
         ['themeColour', 'theme-colour'],
         ['surfaceOpacity', 'panel-opacity'],
         ['chromeOpacity', 'chrome-opacity'],
+        ['dockOpacity', 'dock-opacity'],
         ['glassBlur', 'panel-blur'],
         ['chromeBlur', 'chrome-blur'],
         ['glassTint', 'panel-tint'],

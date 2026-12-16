@@ -240,6 +240,12 @@ gh() {
         self.assertEqual(channel["launcherSha256"], SITE.BUILD.sha((self.output / "install").read_bytes()))
         self.assertEqual({p.name for p in self.output.iterdir()}, {"install", "latest.json", "index.html", ".nojekyll"})
 
+    def test_offline_bundle_is_not_downloaded_or_served_as_the_cli_installer(self):
+        release = copy.deepcopy(self.selected)
+        release["assets"].insert(0, {"name": "orbis-amd64.orbis", "state": "uploaded"})
+        self.publish([release], self.assets)
+        self.assertEqual((self.output / "install").read_bytes(), self.assets["install-orbis.py"])
+
     def test_qualified_manifest_uses_the_original_source_bound_installer_bytes(self):
         release = {**self.release, 'runtipiCompatibility': '4.12.0'}
         release_body = json.dumps(release).encode()

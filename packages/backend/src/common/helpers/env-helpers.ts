@@ -14,6 +14,9 @@ import { validationDiagnostic } from './validation-diagnostics';
 const OLD_DEFAULT_REPO_URL = 'https://github.com/meienberger/runtipi-appstore';
 export const DEFAULT_REPO_URL = 'https://github.com/runtipi/runtipi-appstore';
 
+// Dashboard-only preferences do not belong in the host-bound .env file.
+let startupBackupBeforeAppUpdate = true;
+export const backupBeforeAppUpdateAtStartup = () => startupBackupBeforeAppUpdate;
 let startupEnvironmentPrepared = false;
 export const hasPreparedStartupEnvironment = () => startupEnvironmentPrepared;
 
@@ -201,6 +204,7 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
     dotenv.config({ path: envFilePath, override: true, quiet: true });
   }
 
+  startupBackupBeforeAppUpdate = settings.backupBeforeAppUpdate !== false;
   startupEnvironmentPrepared = true;
   return envMap;
 };

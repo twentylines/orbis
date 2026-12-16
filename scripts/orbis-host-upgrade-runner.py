@@ -695,6 +695,38 @@ def return_before_host_replacement(helper, sentinel, prepared, retained, integra
     return register_outcome(journal.admission.bootstrap, job, journal, 'rolled-back', observed)
 
 
+def is_downgrade(launcher, job):
+    policy = launcher.load_sibling('orbis-release-policy.py', 'orbis_worker_release_policy')
+    order = policy.version_order(job['target']['tag'], job['current']['tag'])
+    require(order is not None)
+    return order < 0
+
+
+def component_tools(launcher, admission, preserve):
+    # Both sources are pinned by this worker's admission. Only the accepting
+    # Host understands the original installation and its local feed, if any.
+    admission.verify_bootstrap()
+    def load(name):
+        if preserve:
+            return launcher.load_sibling(name, 'orbis_retained_' + name.replace('-', '_'))
+        return load_target(launcher, admission, name)
+    tools = load('orbis-host-service-upgrade.py'), load('orbis-sentinel-install.py')
+    admission.verify_bootstrap()
+    return tools
+
+
+def verify_retained_services(original, sentinel, spec):
+    collector = original['sentinel']
+    host = original['host']['observerProfile']
+    require(collector['release'] == sentinel.RELEASE and collector['profile'] is not None
+            and collector['profile']['profile'] == spec['profile']
+            and collector['profile']['files'] == spec['files']
+            and host is not None and host['groupId'] == collector['profile']['groupId']
+            and host['files'] == {
+                '/etc/systemd/system/orbis-host-observer.socket': spec['files']['socket'],
+                '/etc/systemd/system/orbis-host.service.d/sentinel-observer.conf': spec['files']['host']})
+
+
 def run(launcher, service, job, admission):
     """Use the actual installer/helper/Core APIs, with no Core-only fallback."""
     launcher.operator()
@@ -703,8 +735,8 @@ def run(launcher, service, job, admission):
     require(job == launcher.decoded(launcher.read_file(service.job_file)))
     target = admission.target.manifest()
     source = Path(target['selectionDirectory']) / 'scripts'
-    helper = load_target(launcher, admission, 'orbis-host-service-upgrade.py')
-    sentinel = load_target(launcher, admission, 'orbis-sentinel-install.py')
+    preserve = is_downgrade(launcher, job)
+    helper, sentinel = component_tools(launcher, admission, preserve)
     require(service.state_dir == bootstrap.state_directory == helper.STATE_DIR
             and helper.MAINTENANCE == service.state_dir / 'helper-maintenance.json')
     update = helper.SETUP.SERVICE.UPDATE
@@ -719,7 +751,8 @@ def run(launcher, service, job, admission):
             helper.HOST.AUTHORITY.LAYOUT.verify_locks(service.root, locks)
             lease.verify()
         check()
-        prepared = sentinel.prepare_release(bootstrap.directory, target['sentinel']['release'])
+        prepared = (sentinel.prepare(bootstrap.directory) if preserve else
+                    sentinel.prepare_release(bootstrap.directory, target['sentinel']['release']))
         sentinel.require_observer_change_support(prepared)
         spec = sentinel.observer_profile_spec(prepared)
         check()
@@ -759,10 +792,56 @@ def run(launcher, service, job, admission):
         plan = {'schema': 'orbis.component-upgrade-plan.v1', 'requestSha256': bootstrap.request_sha,
                 'targetSetSha256': sha(admission.body), 'original': original,
                 'target': target, 'integration': spec, 'backupPolicy': policy,
-                'order': ['sentinel', 'integration', 'host', 'core']}
+                'order': ['core'] if preserve else ['sentinel', 'integration', 'host', 'core']}
         if job.get('runtipiReviewSha256') is not None:
             plan['runtipiReviewSha256'] = job['runtipiReviewSha256']
         binding = {'operationId': job['id'], 'planSha256': sha(encoded(plan)), 'targetDigest': job['target']['digest']}
+        def switch_core(new_host, collector_after_host):
+            journal.append('core-intent', binding)
+            progress.publish('installing')
+            options = {'expected_backup_policy': job['backupPolicy'], 'controller_state_dir': service.state_dir,
+                       'lock_fds': locks, 'prepared_image_id': prepared_image_id}
+            if job.get('retainedSource') is not None:
+                options['expected_source'] = job['retainedSource']
+            if (migration := runtipi_binding(plan, job)) is not None:
+                options['runtipi_binding'] = migration
+            with progress.follow_core(update, job):
+                result = update.apply_update(service.root, job['current'], job['target'], service.context,
+                                             Path(job['snapshot']), **options)
+            require(type(result) is dict and result.get('result') == 'healthy')
+            journal.append('core-ready', result)
+            check()
+            progress.publish('verifying')
+            final = {'core': core_observation(helper, service.root, service.context, job['target']),
+                     'host': host_observation(helper, service.root, service.context, expected_copy,
+                                             environment_sha, job['target']['digest']),
+                     'sentinel': sentinel.observe_installation(prepared, lease=lease)}
+            require(final['host'] == new_host and final['sentinel'] == collector_after_host)
+            # Completion remains invisible until the admission scope has
+            # exited with the original accepted job still byte/field-identical.
+            return register_outcome(bootstrap, job, journal, 'complete', final)
+
+        if preserve:
+            expected_copy = original_copy
+            # A rollback of Orbis must not roll back its recovery service or
+            # delegate validation of the installed image to an older registry policy.
+            verify_retained_services(original, sentinel, spec)
+            progress.start(resources)
+            journal.append('staged', plan)
+            try:
+                return switch_core(original['host'], original_collector)
+            except Exception:
+                check()
+                if journal.terminal() is not None:
+                    raise
+                original_core_boundary(update, service.root, service.context, job, service.state_dir)
+                restored = {'core': core_observation(helper, service.root, service.context, job['current']),
+                            'host': host_observation(helper, service.root, service.context, original_copy,
+                                                     environment_sha, job['current']['digest']),
+                            'sentinel': sentinel.observe_installation(prepared, lease=lease)}
+                require(restored == original)
+                return register_outcome(bootstrap, job, journal, 'rolled-back', restored)
+
         journal.append('staged', plan)
         retained = integration_ticket = host_retained = None
         try:
@@ -830,29 +909,7 @@ def run(launcher, service, job, admission):
                 progress.checkpoint('updating-host', 6, 6)
             check()
             core_observation(helper, service.root, service.context, job['current'])
-            journal.append('core-intent', binding)
-            progress.publish('installing')
-            options = {'expected_backup_policy': job['backupPolicy'], 'controller_state_dir': service.state_dir,
-                       'lock_fds': locks, 'prepared_image_id': prepared_image_id}
-            if job.get('retainedSource') is not None:
-                options['expected_source'] = job['retainedSource']
-            if (migration := runtipi_binding(plan, job)) is not None:
-                options['runtipi_binding'] = migration
-            with progress.follow_core(update, job):
-                result = update.apply_update(service.root, job['current'], job['target'], service.context,
-                                             Path(job['snapshot']), **options)
-            require(type(result) is dict and result.get('result') == 'healthy')
-            journal.append('core-ready', result)
-            check()
-            progress.publish('verifying')
-            final = {'core': core_observation(helper, service.root, service.context, job['target']),
-                     'host': host_observation(helper, service.root, service.context, expected_copy,
-                                             environment_sha, job['target']['digest']),
-                     'sentinel': sentinel.observe_installation(prepared, lease=lease)}
-            require(final['host'] == new_host and final['sentinel'] == collector_after_host)
-            # Completion remains invisible until the admission scope has
-            # exited with the original accepted job still byte/field-identical.
-            return register_outcome(bootstrap, job, journal, 'complete', final)
+            return switch_core(new_host, collector_after_host)
         except Exception:
             try:
                 check()
@@ -900,21 +957,26 @@ def reconcile(launcher, service, job, admission):
     require(type(plan) is dict and plan.get('schema') == 'orbis.component-upgrade-plan.v1'
             and plan['requestSha256'] == bootstrap.request_sha and plan['targetSetSha256'] == sha(admission.body)
             and plan['target'] == target and plan['backupPolicy'] == job['backupPolicy']
-            and plan['order'] == ['sentinel', 'integration', 'host', 'core'])
+            and plan['order'] in (['sentinel', 'integration', 'host', 'core'], ['core']))
+    preserve = plan['order'] == ['core']
+    require(not preserve or is_downgrade(launcher, job))
     binding = {'operationId': job['id'], 'planSha256': sha(encoded(plan)), 'targetDigest': job['target']['digest']}
     migration = runtipi_binding(plan, job)
     original = plan['original']
     original_copy = {'inventory': bootstrap.intake['files'], 'unitSha256': bootstrap.intake['acceptingHostUnitSha256']}
     require(original['host']['inventorySha256'] == sha(encoded(original_copy['inventory']))
             and original['host']['unitSha256'] == original_copy['unitSha256'])
-    helper = load_target(launcher, admission, 'orbis-host-service-upgrade.py')
-    sentinel = load_target(launcher, admission, 'orbis-sentinel-install.py')
-    observer = load_target(launcher, admission, 'orbis-host-sentinel-observer.py')
+    helper, sentinel = component_tools(launcher, admission, preserve)
+    if preserve:
+        verify_retained_services(original, sentinel, plan['integration'])
+        require(not any(phase.startswith(('host-', 'sentinel-', 'integration-')) for phase in facts)
+                and launcher.absent(bootstrap.directory / 'host-forward-intent.json'))
+    observer = progress_protocol() if preserve else load_target(launcher, admission, 'orbis-host-sentinel-observer.py')
     require(service.state_dir == bootstrap.state_directory == helper.STATE_DIR
             and helper.MAINTENANCE == service.state_dir / 'helper-maintenance.json')
     update = helper.SETUP.SERVICE.UPDATE
     environment_sha = original['host']['environmentSha256']
-    expected_copy = {'inventory': target['host']['inventory'], 'unitSha256': target['host']['unitSha256']}
+    expected_copy = original_copy if preserve else {'inventory': target['host']['inventory'], 'unitSha256': target['host']['unitSha256']}
     progress = Progress(launcher, service, bootstrap, observer)
     progress.publish('recovering', state='recovering')
     with ExitStack() as resources:
@@ -958,7 +1020,8 @@ def reconcile(launcher, service, job, admission):
             require(service.read_core_operation_record(helper.MAINTENANCE, optional=True) is None)
             require(helper.SETUP.actual_copy(helper.SETUP.INSTALL_DIR, helper.SETUP.UNIT_FILE) == original_copy)
             journal.once('host-maintenance-returned', {'binding': binding})
-        prepared = sentinel.prepare_release(bootstrap.directory, target['sentinel']['release'])
+        prepared = (sentinel.prepare(bootstrap.directory) if preserve else
+                    sentinel.prepare_release(bootstrap.directory, target['sentinel']['release']))
         sentinel.require_observer_change_support(prepared)
         require(sentinel.observer_profile_spec(prepared) == plan['integration'])
         retained = facts.get('sentinel-ready', {}).get('retention')
@@ -994,7 +1057,9 @@ def reconcile(launcher, service, job, admission):
                 core_record = update.read_journal(Path(job['snapshot']), service.root, service.context, job['current'], job['target'])
         if core_record is not None and core_record['stage'] == 'complete':
             require((terminal is None or terminal['phase'] == 'complete')
-                    and 'host-intent' in facts and collector is not None and collector['release'] == target['sentinel']['release']
+                    and collector is not None
+                    and (same_sentinel_installation(collector, original['sentinel']) if preserve else
+                         'host-intent' in facts and collector['release'] == target['sentinel']['release'])
                     and collector['profile'] is not None
                     and collector['profile']['profile'] == plan['integration']['profile']
                     and collector['profile']['files'] == plan['integration']['files'])

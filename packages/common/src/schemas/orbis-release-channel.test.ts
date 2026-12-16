@@ -57,6 +57,10 @@ test('matches shared downgrade fixtures and enforces channel base boundaries', (
 
 test('recovery supports intermediate releases and fails closed on invalid, equal, hidden and obsolete targets', () => {
   const choose = recoveryReleaseOperation;
+  expect(choose('v9.9.14-rc.1', 'v9.9.14-beta.999', 'nightly')).toBe('update');
+  expect(choose('v9.9.14-beta.999', 'v9.9.14-rc.1', 'nightly')).toBe('downgrade');
+  expect(choose('v9.9.14', 'v9.9.14-rc.1', 'nightly')).toBe('update');
+  expect(choose('v9.9.14-rc.1', 'v9.9.14', 'stable')).toBeNull();
   expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.1', 'nightly')).toBe('update');
   expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.10', 'nightly')).toBe('downgrade');
   expect(choose('v0.9.14', 'v0.9.16', 'stable')).toBe('downgrade');
