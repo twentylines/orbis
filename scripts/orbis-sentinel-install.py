@@ -62,7 +62,7 @@ TOOLKIT = {
     'LICENSE': (35149, '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'),
 }
 # The coordinated updater reads this identity without importing the target script.
-RELEASE = {'version': '0.1.0-dev.62', 'sha256': 'bda3d83f9cd246efc2a0344c8c0fac2f8ba685fd55adf5e38b77c3c06345c528', 'sourceCommit': 'daef137106257a6c6af6a622a52b2156b73d99e2'}
+RELEASE = {'version': '0.1.0-dev.62', 'sha256': '520a04548da960f490d59c0bb5cdf3545bedd72dbe9dc86681783e7183ff0555', 'sourceCommit': 'daef137106257a6c6af6a622a52b2156b73d99e2'}
 GH_VERIFIER_VERSION = '2.106.1'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
