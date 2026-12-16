@@ -10,7 +10,7 @@ esac
 
 export GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux
 tar -xzf /compose.tar.gz --strip-components=1
-go get golang.org/x/net@v0.65.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0
+go get golang.org/x/net@v0.65.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 ./cmd
 GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -tags e2e \
   -ldflags "-w -X github.com/docker/compose/v5/internal.Version=$DOCKER_COMPOSE_VERSION" \
   -o /out/docker-compose ./cmd
