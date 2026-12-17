@@ -1,0 +1,34 @@
+name: Published image security
+
+on:
+  schedule:
+    - cron: '17 19 * * *' # 03:17 Singapore time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-image-security
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, nightly]
+    name: Scan ${{ matrix.channel }} on AMD64 and ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install OCI reader
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y skopeo
+      - name: Verify live channel and scan both published images
+        run: python3 -IB .github/scripts/orbis-published-scan.py ${{ matrix.channel }}
