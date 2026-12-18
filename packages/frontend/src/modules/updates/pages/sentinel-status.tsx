@@ -1,4 +1,6 @@
-import { IconShield } from '@tabler/icons-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useReducedMotion } from '@/desktop/motion-preferences';
+import { SentinelLogo } from '@/components/orbis-logo/sentinel-logo';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, type PropsWithChildren } from 'react';
 import { sentinelUpdateActive } from '@runtipi/common/schemas/sentinel-update-progress';
@@ -6,29 +8,66 @@ import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-pro
 import { describeSentinelUpdate, type SentinelUpdateView } from '../sentinel-update-progress';
 import { SentinelStatusError, sentinelStatusLabel, sentinelStatusOptions } from '../sentinel-status';
 
+const spring = { type: 'spring', stiffness: 390, damping: 24 } as const;
+
 function SentinelUpdateStatus({ jobs, pending, unavailable }: SentinelUpdateView) {
+  const reduced = useReducedMotion();
   const sorted = [...jobs].sort((a, b) => b.updatedAt - a.updatedAt);
   const activeJobs = sorted.filter(sentinelUpdateActive);
   const visibleJobs = activeJobs.length ? activeJobs : sorted.slice(0, 1);
+  const showJobs = !pending && !unavailable && visibleJobs.length > 0 && visibleJobs[0]?.phase !== 'complete';
   return (
-    <div className="desktop-sentinel-connection">
-      <h3>Sentinel update</h3>
-      {unavailable ? <output>Sentinel update progress is unavailable.</output> : null}
-      {pending ? <output>Checking Sentinel update progress…</output> : null}
-      {!unavailable && !pending && !visibleJobs.length ? <output>No Sentinel installer activity reported.</output> : null}
-      {visibleJobs.map((job) => {
-        const { status, detail, percentage } = describeSentinelUpdate(job);
-        return (
-          <div className="desktop-sentinel-update-job" key={job.id}>
-            <output>
-              {status} · {job.version}
-            </output>
-            {detail ? <p>{detail}</p> : null}
-            {sentinelUpdateActive(job) ? <RecoveryProgressBar label={status} percentage={percentage} /> : null}
-          </div>
-        );
-      })}
-    </div>
+    <AnimatePresence initial={false}>
+      {unavailable || showJobs ? (
+        <motion.div
+          className="desktop-sentinel-expansion"
+          initial={reduced ? false : { height: 0, opacity: 0, scale: 0.91 }}
+          animate={{ height: 'auto', opacity: 1, scale: 1 }}
+          exit={{
+            height: 0,
+            opacity: 0,
+            scale: reduced ? 1 : 0.92,
+            transition: reduced
+              ? { duration: 0 }
+              : {
+                  height: { duration: 0.32, delay: 0.12, ease: [0.48, 0, 0.22, 1] },
+                  scale: spring,
+                  opacity: { duration: 0.18 },
+                },
+          }}
+          transition={
+            reduced
+              ? { duration: 0 }
+              : {
+                  height: { duration: 0.38, ease: [0.2, 0.8, 0.25, 1] },
+                  scale: spring,
+                  opacity: { duration: 0.2, delay: 0.15 },
+                }
+          }
+        >
+          {unavailable ? (
+            <output className="desktop-sentinel-notice">Sentinel update progress is unavailable.</output>
+          ) : (
+            <div className="desktop-sentinel-jobs">
+              {visibleJobs.map((job) => {
+                const { status, detail, percentage } = describeSentinelUpdate(job);
+                return (
+                  <div className="desktop-sentinel-update-job" key={job.id} data-review={!sentinelUpdateActive(job) && job.phase !== 'prepared'}>
+                    <div className="desktop-sentinel-job-heading">
+                      <output>
+                        {status} <span>{job.version}</span>
+                      </output>
+                      {detail ? <p>{detail}</p> : null}
+                    </div>
+                    {sentinelUpdateActive(job) ? <RecoveryProgressBar label={status} percentage={percentage} /> : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 }
 
@@ -46,21 +85,24 @@ export function SentinelStatus({
     if (active && lastComplete) void refetchStatus({ cancelRefetch: false });
   }, [active, lastComplete, refetchStatus]);
   const current = status.isError ? undefined : status.data;
+  const state = status.isError ? 'error' : current?.state;
   return (
     <section className="desktop-updates-card desktop-updates-sentinel" aria-labelledby={heading}>
-      <div className="desktop-updates-card-head">
-        <span className="desktop-updates-card-icon">
-          <IconShield size={20} aria-hidden="true" />
-        </span>
-        <h2 id={heading}>Sentinel</h2>
-      </div>
-      <div className="desktop-sentinel-readings">
-        <dl className="desktop-sentinel-versions" aria-label="Sentinel status">
-          <div>
-            <dt>Version</dt>
-            <dd>{status.isPending ? 'Reading…' : (current?.installedVersion ?? 'Not reported')}</dd>
+      <div className="desktop-sentinel-readings" data-state={state}>
+        <div className="desktop-sentinel-product">
+          <span className="desktop-updates-artwork">
+            <SentinelLogo />
+          </span>
+          <div className="desktop-sentinel-identity">
+            <h2 id={heading}>Sentinel</h2>
+            <dl>
+              <dt>Version</dt>
+              <dd>{status.isPending ? 'Reading…' : (current?.installedVersion ?? 'Not reported')}</dd>
+            </dl>
           </div>
-          <div>
+        </div>
+        <div className="desktop-sentinel-health">
+          <dl aria-label="Sentinel status">
             <dt>Status</dt>
             <dd>
               {status.isError ? (
@@ -69,17 +111,17 @@ export function SentinelStatus({
                 <output>{status.isPending ? 'Checking…' : sentinelStatusLabel(current)}</output>
               )}
             </dd>
-          </div>
-          {current?.availableVersion ? (
-            <div>
-              <dt>Available version</dt>
-              <dd>{current.availableVersion}</dd>
-            </div>
-          ) : null}
-        </dl>
-        {operator && updateProgress ? <SentinelUpdateStatus {...updateProgress} /> : null}
-        {children}
+          </dl>
+          {children}
+        </div>
       </div>
+      {current?.availableVersion ? (
+        <dl className="desktop-sentinel-notice">
+          <dt>Available version</dt>
+          <dd>{current.availableVersion}</dd>
+        </dl>
+      ) : null}
+      {operator && updateProgress ? <SentinelUpdateStatus {...updateProgress} /> : null}
     </section>
   );
 }

@@ -24,7 +24,7 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
     background-color: transparent;
     background-image:
       linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)), rgb(0 0 0 / var(--orbis-wallpaper-dim, 0))), var(--desktop-wallpaper-shade),
-      var(--orbis-wallpaper-image, none);
+      var(--orbis-wallpaper-full, var(--orbis-wallpaper-image, none));
     background-size: var(--orbis-wallpaper-fit, cover);
     background-position: var(--orbis-wallpaper-position, 50% 0%);
     background-repeat: no-repeat;
@@ -40,7 +40,16 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
 }
 /* Glass surfaces sample the displayed wallpaper in viewport coordinates. */
 :root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material) {
+  /* Apply the rounded mask once to the composed glass. Overflow clipping
+     antialiases the wallpaper separately and leaves a bright rim. */
+  overflow: visible;
+  mask-image: linear-gradient(black, black);
   background: linear-gradient(to bottom, var(--desktop-wallpaper-base), var(--desktop-wallpaper-base)), var(--desktop-chrome-opaque, Canvas);
+}
+/* Cover fractional device pixels at the edge before the mask is applied. */
+:root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material)::after {
+  inset: -1px;
+  transform: translateZ(0);
 }
 :root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material)::before {
   filter: var(--orbis-wallpaper-filter, ) var(--desktop-pane-filter);
@@ -101,7 +110,8 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   .desktop.orbis-theme[data-desktop-wallpaper]:has(> .desktop-wallpaper-layer) {
     background-image:
       linear-gradient(rgb(0 0 0 / var(--workspace-wallpaper-dim, 0)), rgb(0 0 0 / var(--workspace-wallpaper-dim, 0))),
-      linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)), rgb(0 0 0 / var(--orbis-wallpaper-dim, 0))), var(--orbis-wallpaper-image, none);
+      linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)), rgb(0 0 0 / var(--orbis-wallpaper-dim, 0))),
+      var(--orbis-wallpaper-full, var(--orbis-wallpaper-image, none));
   }
 }
 .orbis-startup > .desktop-wallpaper-layer .desktop-wallpaper-shade {

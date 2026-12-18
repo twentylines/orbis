@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { AuthService } from '../auth/auth.service';
 import { requireRecovery } from '../system-reset/recovery-session';
 import type { Request } from 'express';
@@ -14,6 +18,7 @@ export class HostUpdatesController {
     private readonly hostUpdates: HostUpdatesService,
     private readonly downgrades: OrbisDowngradeService,
     private readonly auth: AuthService,
+    private readonly config: ConfigurationService,
   ) {}
 
   @Put('channel')
@@ -120,6 +125,36 @@ export class HostUpdatesController {
   @Get('status')
   status() {
     return this.hostUpdates.status();
+  }
+
+  // Multiple browsers can return together. Only one operator gets the completion notice.
+  @Post('completion-notice')
+  @HttpCode(200)
+  async completionNotice(@Body() body: { id?: string }) {
+    const status = await this.hostUpdates.status();
+    const job = status.job;
+    if (
+      !status.available ||
+      !job?.id ||
+      job.id !== body?.id ||
+      job.state !== 'complete' ||
+      !status.imageMatches ||
+      status.coreState !== 'running' ||
+      status.coreHealth !== 'healthy' ||
+      !job.targetTag ||
+      job.targetTag !== status.currentTag ||
+      job.targetTag !== process.env.ORBIS_VERSION
+    )
+      return { show: false };
+    const key = createHash('sha256').update(job.id).digest('hex');
+    const file = path.join(this.config.get('directories').dataDir, 'state', `update-notice-${key}`);
+    try {
+      await fs.writeFile(file, '', { flag: 'wx', mode: 0o600 });
+      return { show: true };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return { show: false };
+      throw error;
+    }
   }
 
   @Get('packages')

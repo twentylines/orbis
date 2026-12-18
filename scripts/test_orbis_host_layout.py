@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -158,9 +159,55 @@ class LayoutTests(unittest.TestCase):
         self.mount.write_text('23 12 8:1 / / rw - ext4 /dev/test rw\n')
         self.assertIsNotNone(self.read())
         for line in ('23 12 8:2 / / rw - ext4 /dev/test rw\n', '23 12 8:1 / / ro - ext4 /dev/test ro\n',
+                     '23 12 8:1 / / rw,nosuid - ext4 /dev/test rw\n', '23 12 8:1 / / rw,noexec - ext4 /dev/test rw\n',
                      '23 12 8:1 / / rw - ext4 /dev/other rw\n', '23 12 0:4 / / rw - nsfs nsfs rw\n'):
             self.mount.write_text(line)
             with self.assertRaises(L.LayoutError): self.read()
+
+    def test_atime_mount_option_changes_in_both_directions_preserve_receipt_and_checks(self):
+        for enrolled_opts, remount_opts in (
+            ('rw,relatime', 'rw,noatime'),
+            ('rw,noatime', 'rw,relatime'),
+            ('rw,relatime', 'rw,noatime,nodiratime'),
+            ('rw,noatime,nodiratime', 'rw,strictatime'),
+        ):
+            with self.subTest(enrolled=enrolled_opts, remount=remount_opts):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.state.mkdir(mode=0o700)
+                base_line = f'35 1 0:35 /root / {enrolled_opts} shared:1 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n'
+                self.mount.write_text(base_line)
+                receipt = self.enroll()
+                receipt_file = L.namespace(self.root) / 'layout.json'
+                original_bytes = receipt_file.read_bytes()
+                remount_line = f'42 1 0:35 /root / {remount_opts} shared:9 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n'
+                self.mount.write_text(remount_line)
+                loaded = self.read()
+                self.assertEqual(loaded, receipt)
+                self.assertEqual(receipt_file.read_bytes(), original_bytes)
+                version = self.root / 'VERSION'
+                version.write_bytes(b'0.9.14-beta.5')
+                version.chmod(0o600)
+                try:
+                    self.assertEqual(
+                        L.observe_files(self.root, 'daemon-a', 'local', ['VERSION'], self.mount),
+                        {'VERSION': hashlib.sha256(b'0.9.14-beta.5').hexdigest()},
+                    )
+                finally:
+                    version.unlink(missing_ok=True)
+                for bad in (
+                    f'42 1 0:35 /root / ro,{remount_opts.split(",", 1)[1]} shared:9 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n',
+                    f'42 1 0:35 /root / {remount_opts},nodev shared:9 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n',
+                    f'42 1 0:35 /root / {remount_opts} shared:9 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=258,subvol=/root\n',
+                    f'42 1 0:35 /other / {remount_opts} shared:9 - btrfs /dev/nvme0n1p3 rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n',
+                    f'42 1 0:35 /root / {remount_opts} shared:9 - btrfs /dev/other rw,seclabel,compress=zstd:1,subvolid=257,subvol=/root\n',
+                ):
+                    self.mount.write_text(bad)
+                    with self.assertRaises(L.LayoutError): self.read()
+                self.mount.write_text(remount_line)
+                tampered = json.loads(original_bytes)
+                tampered['approvedPlanSha256'] = '0' * 64
+                receipt_file.write_bytes((json.dumps(tampered, sort_keys=True, separators=(',', ':')) + '\n').encode())
+                with self.assertRaises(L.LayoutError): self.read()
 
     def test_observation_bounded_whitelist_without_authority(self):
         self.enroll()

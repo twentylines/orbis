@@ -86,6 +86,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     'info',
     'focus',
     'chrome-focus',
+    'chrome-negative',
     'chrome-warning',
     'chrome-muted',
     'panel-dark',
@@ -309,6 +310,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const accent = typeof options.accent === 'string' && /^#[a-f0-9]{6}$/i.test(options.accent) ? colour(options.accent) : themeColour;
   set('chrome-muted', css(readable(mix(chromeInk, originalChrome, 0.25), chromeBackgrounds, true)));
   set('chrome-focus', css(readable(accent ?? base('focus'), chromeBackgrounds, true, 3.1)));
+  set('chrome-negative', css(readable(base('negative'), chromeBackgrounds, true, 3.1)));
   set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, true, 3.1)));
   root.dataset.orbisColourCustom = materialChanged || accent ? 'true' : 'false';
   if (!materialChanged && !accent && !paneChanged) {

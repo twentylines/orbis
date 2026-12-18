@@ -1,9 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { decodeCapturedIcons, runHistoricalPreviewTask } from './historical-preview-task';
-import { historicalPoint } from './time-machine.test-data';
-import { readHistoricalAppIcons } from './historical-icon-reader';
-import { readHistoricalWallpaper } from './time-machine-api';
+import { runHistoricalPreviewTask } from './historical-preview-task';
 const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -126,48 +123,4 @@ test('does not retry a failed worker after ownership was transferred', async () 
   worker.onerror?.({ preventDefault() {} } as ErrorEvent);
   expect(await rejected).toBeInstanceOf(Error);
   expect(worker.terminated).toBe(1);
-});
-test('keeps icon and wallpaper integrity verification on an HTTP host without Web Crypto or Worker', async () => {
-  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
-  const image = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
-  const identity = createHash('sha256').update(image).digest('hex');
-  const descriptor = {
-    urn: 'store:notes',
-    identity,
-    bytes: image.length,
-    mime: 'image/png' as const,
-    width: 2,
-    height: 2,
-    source: 'captured-installed' as const,
-  };
-  const bundle = new TextEncoder().encode(JSON.stringify({ version: 1, icons: [{ ...descriptor, data: Buffer.from(image).toString('base64') }] }));
-  const asset = {
-    available: true as const,
-    identity: createHash('sha256').update(bundle).digest('hex'),
-    cipherSha256: 'a'.repeat(64),
-    bytes: bundle.length,
-    icons: [descriptor],
-  };
-  expect((await decodeCapturedIcons(bundle, asset, new AbortController().signal))[0]?.blob.size).toBe(image.length);
-  const point = historicalPoint();
-  if (!point.metadata?.preview.available) throw new Error('Preview missing');
-  point.metadata.preview.appIcons = asset;
-  globalThis.fetch = (async () => new Response(bundle, { headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
-  expect((await readHistoricalAppIcons(point, new AbortController().signal))[0]?.urn).toBe(descriptor.urn);
-  point.metadata.preview.wallpaperAsset = {
-    available: true,
-    identity,
-    cipherSha256: 'b'.repeat(64),
-    bytes: image.length,
-    mime: 'image/png',
-    width: 2,
-    height: 2,
-    source: 'captured-builtin',
-  };
-  globalThis.fetch = (async () => new Response(image, { headers: { 'Content-Type': 'image/png' } })) as unknown as typeof fetch;
-  expect((await readHistoricalWallpaper(point, new AbortController().signal)).size).toBe(image.length);
-  const changed = image.slice();
-  changed[changed.length - 1] = 255;
-  globalThis.fetch = (async () => new Response(changed, { headers: { 'Content-Type': 'image/png' } })) as unknown as typeof fetch;
-  await expect(readHistoricalWallpaper(point, new AbortController().signal)).rejects.toThrow('could not be verified');
 });

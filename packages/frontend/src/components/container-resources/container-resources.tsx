@@ -74,10 +74,10 @@ export function ResourceSort({ label, className = '', sort, onChange }: Resource
       </span>
       <SelectionGroup>
         <button type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => onChange('cpuPercent')}>
-          CPU
+          <span className="orbis-control-label">CPU</span>
         </button>
         <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => onChange('memoryBytes')}>
-          Memory
+          <span className="orbis-control-label">Memory</span>
         </button>
       </SelectionGroup>
     </fieldset>

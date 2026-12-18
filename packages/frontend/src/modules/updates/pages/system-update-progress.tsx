@@ -1,8 +1,10 @@
-import { IconChevronDown } from '@tabler/icons-react';
+import { useReducedMotion } from '@/desktop/motion-preferences';
+import { motion, useIsPresent } from 'framer-motion';
+import { useId, useRef, useState } from 'react';
+import { IconChevronDown, IconAlertTriangle } from '@tabler/icons-react';
 import { Link } from 'react-router';
-import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { useUpdateExpansion } from './use-update-expansion';
 import { UpdateTerminal } from './update-terminal';
-import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 
 type PackageJob = {
   id: string;
@@ -16,10 +18,38 @@ type PackageJob = {
   output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
 };
 
+export function SystemUpdateActivity({ job }: { job: PackageJob }) {
+  const reduced = useReducedMotion();
+  const present = useIsPresent();
+  return (
+    <motion.div
+      className="desktop-os-operation"
+      inert={!present}
+      initial={reduced ? false : { height: 0, opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={
+        reduced
+          ? { duration: 0 }
+          : {
+              height: { duration: present ? 0.32 : 0.22, ease: [0.22, 0.82, 0.28, 1] },
+              opacity: { duration: present ? 0.2 : 0.12, delay: present ? 0.08 : 0, ease: 'easeOut' },
+            }
+      }
+    >
+      <SystemUpdateProgress job={job} />
+    </motion.div>
+  );
+}
+
 export function SystemUpdateProgress({ job }: { job: PackageJob }) {
+  const [expanded, setExpanded] = useState(false);
+  const outputId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const busy = job.state === 'queued' || job.state === 'running';
   const checking = job.kind === 'refresh';
   const complete = job.state === 'complete';
+  const expansion = useUpdateExpansion(expanded && !complete, toggle, useReducedMotion());
   const title =
     job.kind === 'setup'
       ? complete
@@ -34,7 +64,7 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
             ? 'Installing drive tools'
             : 'Drive tools need attention'
         : job.state === 'queued'
-          ? 'Waiting to start'
+          ? 'Preparing system update'
           : job.state === 'running'
             ? checking
               ? 'Checking for updates'
@@ -48,58 +78,98 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
                 : checking
                   ? 'Update check failed'
                   : 'System update needs attention';
+  const output = busy ? job.output?.text.trimEnd() : undefined;
+  const latestLine = output?.slice(Math.max(output.lastIndexOf('\n'), output.lastIndexOf('\r')) + 1).trim();
+  const detail = latestLine || job.message;
+  const showPlan = !busy && !checking && job.operationCount !== undefined;
+  const log = (
+    <>
+      {showPlan || job.startedAt || job.finishedAt ? (
+        <dl>
+          {showPlan ? (
+            <div>
+              <dt>Planned changes</dt>
+              <dd>{job.operationCount}</dd>
+            </div>
+          ) : null}
+          {job.startedAt ? (
+            <div>
+              <dt>Started</dt>
+              <dd>
+                <time dateTime={new Date(job.startedAt * 1000).toISOString()}>{new Date(job.startedAt * 1000).toLocaleString()}</time>
+              </dd>
+            </div>
+          ) : null}
+          {job.finishedAt ? (
+            <div>
+              <dt>Finished</dt>
+              <dd>
+                <time dateTime={new Date(job.finishedAt * 1000).toISOString()}>{new Date(job.finishedAt * 1000).toLocaleString()}</time>
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+      <UpdateTerminal output={job.output} state={job.state} />
+    </>
+  );
   return (
-    <section className="system-update-progress" data-state={job.state} aria-label="System update progress">
-      {complete ? null : (
+    <fieldset
+      className="system-update-progress"
+      data-state={job.state}
+      aria-label="System update progress"
+      onKeyDown={(event) => {
+        if (expanded && event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation();
+          setExpanded(false);
+          toggle.current?.focus({ preventScroll: true });
+        }
+      }}
+    >
+      {busy ? null : (
         <header>
-          <OrbisLogo size={34} />
+          {complete ? null : (
+            <span className="host-job-icon">
+              <IconAlertTriangle size={21} aria-hidden="true" />
+            </span>
+          )}
           <div>
             <h3 aria-live="polite">{title}</h3>
-            <p>{job.message || (busy ? 'The host is working. This page can be closed.' : 'The recorded package operation has finished.')}</p>
+            {job.message && job.message !== title ? <p>{job.message}</p> : null}
           </div>
         </header>
       )}
-      {busy ? <RecoveryProgressBar label={title} variant="scan" /> : null}
-      <details>
-        <summary>
-          <IconChevronDown className="update-disclosure" aria-hidden="true" size={17} />
-          <span aria-live="polite">{complete ? 'Last update details' : busy ? 'View live output' : 'View operation details'}</span>
-        </summary>
-        {complete ? (
-          <p>
-            {title}
-            {job.message ? ` · ${job.message}` : ''}
-          </p>
-        ) : null}
-        {(job.operationCount !== undefined && !checking) || job.startedAt || job.finishedAt ? (
-          <dl>
-            {!checking && job.operationCount !== undefined ? (
-              <div>
-                <dt>Planned changes</dt>
-                <dd>{job.operationCount}</dd>
-              </div>
+      {complete ? (
+        log
+      ) : (
+        <>
+          <div className="host-job-summary">
+            {busy ? <strong aria-live="polite">{title}</strong> : null}
+            {busy && !checking && job.operationCount !== undefined && job.operationCount > 0 ? (
+              <span className="host-job-count">
+                {job.operationCount} {job.operationCount === 1 ? 'change' : 'changes'}
+              </span>
             ) : null}
-            {job.startedAt ? (
-              <div>
-                <dt>Started</dt>
-                <dd>
-                  <time dateTime={new Date(job.startedAt * 1000).toISOString()}>{new Date(job.startedAt * 1000).toLocaleString()}</time>
-                </dd>
-              </div>
-            ) : null}
-            {job.finishedAt ? (
-              <div>
-                <dt>Finished</dt>
-                <dd>
-                  <time dateTime={new Date(job.finishedAt * 1000).toISOString()}>{new Date(job.finishedAt * 1000).toLocaleString()}</time>
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-        ) : null}
-        <UpdateTerminal output={job.output} state={job.state} />
-      </details>
-    </section>
+            <button
+              type="button"
+              className="host-job-toggle"
+              ref={toggle}
+              aria-controls={outputId}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {busy ? 'View live output' : 'View operation details'}
+              <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
+            </button>
+            {busy ? <progress aria-label={title} /> : null}
+            {busy && detail && detail !== title ? <span className="host-job-detail">{detail}</span> : null}
+          </div>
+          <div className="host-update-expansion" ref={expansion} id={outputId} data-expanded={expanded} inert={!expanded}>
+            <div>{log}</div>
+          </div>
+        </>
+      )}
+    </fieldset>
   );
 }
 

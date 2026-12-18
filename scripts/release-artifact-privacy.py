@@ -4,6 +4,8 @@
 import argparse
 import base64
 import gzip
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import importlib.util
 import io
@@ -18,6 +20,7 @@ import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 
@@ -43,10 +46,10 @@ PUBLIC_BUILD_PATHS = {
         '383ee29a4eb1ed1ca38b34933fb0fd3fe14a36643fe5b2feb0034d7c9704f4f4',
     },
     # Exact executables from the immutable official Node index used by Dockerfile.
-    # registry-1.docker.io/v2/library/node/manifests/sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
+    # registry-1.docker.io/v2/library/node/manifests/sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     'usr/local/bin/node': {
-        '2c1b08c4132e2bbba6ea77b14eb8c6c0298f64cf7e78b6fddd1b84fc5dc8f270',
-        '14a402d1e4fc0b7f7bfee2fdbc60dc8bb64d2f7d423e6ae08f9b58cb3523a0f0',
+        '95f10abeb6dfff92d41a7decd51fe75f3eb4f57ced46ed4bb43625c70b17b4d7',
+        '9c5a4440af7ce2e79b6628844e73f08f064d6eda2c6cb4f870141eb269c744cf',
     },
 }
 # Alpine's compatibility certificate aliases refer to the public CA bundle.
@@ -55,15 +58,11 @@ PUBLIC_CERTIFICATE_LINKS = {'etc/ssl1.1/cert.pem': '/etc/ssl/cert.pem'}
 
 # Public APK version/cache markers, not authentication secrets.
 # github.com/alpinelinux/apk-tools/blob/v3.0.11/src/app_upgrade.c
-# Exact executables from Alpine 3.23.8 and signed 3.23 apk-tools upgrades.
+# Exact executables from Alpine 3.25.1 and signed 3.25 apk-tools upgrades.
 PUBLIC_APK_FILES = {'sbin/apk': {
-    'c4f4a939ce7dfe9ea4fe21bf88d70a980ed3e5ba34389c10ca7f0cbfec8b88e5',
-    'cfdb30b52fdaac5f9288961f0507a7251017465956ffb14dd56e30aa94521301',
-    '83f3f719c14a1b2729264c14d5f3563bfb9599e09cb77e53c0418c025c60bf51',
-    '4f5e8b909bc1594854044dbd8f05e455262bec0390b97a161785980938cef58c',
-    # v3.23/main apk-tools-3.0.12-r0, x86_64 and aarch64 respectively.
-    'dea3b4c8e4d32f37df9d41f70c55c15d1128aeb26b26bfd448946a5f2e4539c6',
-    '12e2ac898e08a7ac4c4a520bb6fd6a105f62fd4a4b897816229ec6ac4ccc04e5',
+    # v3.25/main apk-tools-3.0.12-r0, x86_64 and aarch64 respectively.
+    '5f2a69b1d2c5cce60246b32208ed7c4dec23225a140a2739a6b2b72bdf0b9504',
+    'e1104e8cdecad9b693d56bdac481d62348a0857670d188f3d13d9c3e9400a6e7',
 }}
 PUBLIC_APK_MARKERS = {b'APK_PREUPGRADE_TOKEN', b'APK_SELFUPGRADE_TOKEN'}
 
@@ -98,8 +97,12 @@ RULES = {
 }
 ASSIGNMENT = re.compile(rb'''(?i)(?<![A-Za-z0-9_])(?:(?:jwt|postgres|rabbitmq|database)[_-])?(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|client[_-]?secret)["']?[\t ]*[=:][\t ]*["']([A-Za-z0-9_+/=.!-]{16,256})["']''')
 ENVIRONMENT = re.compile(rb'''(?:^|[\x00\r\n" ])(?:[A-Z0-9_]{0,96}(?:PASSWORD|SECRET|TOKEN|API_KEY)[A-Z0-9_]{0,96})=([A-Za-z0-9_+/=.!-]{16,512})''')
-CHUNK = 128 * 1024
-WINDOW = 64 * 1024
+CHUNK = 1024 * 1024
+WINDOW = 4096
+# Literal prefixes are a necessary condition only. Always apply the original
+# patterns to hits, including deferred exceptions for pinned upstream files.
+SIGNALS = re.compile(rb'/Users/|/home/|-----BEGIN |gh[pousr]_|github_pat_|AKIA|ASIA|xox|sk_live_|AIza|sk-|hf_|glpat-|npm_|pypi-|eyJ|(?i:cookie|authorization|passw|secret|token|api[_-]?key)')
+LONG_SIGNAL = re.compile(rb'-----BEGIN |eyJ|/Users/|/home/|(?i:cookie|authorization|passw|secret|token|api[_-]?key)')
 MAX_JSON = 8 * 1024 * 1024
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 24 * 1024**3
@@ -159,6 +162,15 @@ def private_path(name, directory=False):
     return base.endswith('.pem') and not path.startswith(TRUST_ROOTS)
 
 
+PREFIXES = {
+    'personal-path': (b'/users/', b'/home/'), 'private-key': (b'-----begin ',),
+    'github-token': (b'gh',), 'cloud-access-key': (b'akia', b'asia'),
+    'service-token': (b'xox', b'sk_live_', b'aiza'),
+    'api-token': (b'sk-', b'hf_', b'glpat-', b'npm_', b'pypi-'),
+    'private-session': (b'cookie', b'authorization'), 'signed-token': (b'eyj',),
+}
+
+
 class Content:
     def __init__(self, location, defer=()):
         self.location = location
@@ -168,7 +180,17 @@ class Content:
 
     def feed(self, chunk):
         value = self.tail + chunk
+        # PEM bodies alone can reach 32 KiB. Preserve the legacy overlap
+        # for long JWTs, whitespace, paths and key delimiters across reads.
+        overlap = 65536 if LONG_SIGNAL.search(value, max(0, len(value) - 65536)) else WINDOW
+        if not SIGNALS.search(value):
+            self.tail = value[-overlap:]
+            self.offset += len(chunk)
+            return
+        lower = value.lower()
         for rule, pattern in RULES.items():
+            if not any(key in lower for key in PREFIXES[rule]):
+                continue
             if rule == 'personal-path':
                 continue
             if rule in self.deferred:
@@ -179,6 +201,8 @@ class Content:
             elif pattern.search(value):
                 reject(rule, self.location)
         for pattern in (ASSIGNMENT, ENVIRONMENT):
+            if not any(key in lower for key in (b'passw', b'secret', b'token', b'api')):
+                continue
             for match in pattern.finditer(value):
                 token = match[1]
                 entropy = -sum((token.count(c) / len(token)) * math.log2(token.count(c) / len(token)) for c in set(token))
@@ -191,7 +215,7 @@ class Content:
                     else:
                         reject('credential-assignment', self.location)
         self.personal_paths(value, self.offset - len(self.tail), final=False)
-        self.tail = value[-WINDOW:]
+        self.tail = value[-overlap:]
         self.offset += len(chunk)
 
     def personal_paths(self, value, offset, final):
@@ -217,6 +241,11 @@ class Budget:
     def __init__(self):
         self.bytes = 0
         self.entries = 0
+
+    def entry(self):
+        self.entries += 1
+        if self.entries > MAX_ENTRIES:
+            reject('archive-limit')
 
     def add(self, amount):
         self.bytes += amount
@@ -281,7 +310,7 @@ def tar_header(prefix):
     return True
 
 
-def scan_body(stream, location, budget, depth):
+def scan_body(stream, location, budget, depth, *, checked=False):
     if depth > 3:
         reject('nested-archive-limit', location)
     prefix = stream.read(512)
@@ -303,9 +332,9 @@ def scan_body(stream, location, budget, depth):
             copied.seek(0)
             with zipfile.ZipFile(copied) as archive:
                 for number, member in enumerate(archive.infolist()):
-                    budget.entries += 1
+                    budget.entry()
                     entry = f'{location}.zip{number}'
-                    if budget.entries > MAX_ENTRIES or member.file_size > MAX_FILE or member.flag_bits & 1:
+                    if member.file_size > MAX_FILE or member.flag_bits & 1:
                         reject('nested-archive-limit', entry)
                     if private_path(member.filename, member.is_dir()):
                         reject('private-file', entry)
@@ -317,6 +346,12 @@ def scan_body(stream, location, budget, depth):
                             scan_body(source, entry, budget, depth + 1)
     elif tar_header(prefix):
         scan_tar(body, location + '.tar', budget, depth=depth + 1)
+    elif checked:
+        # CheckedReader already inspected the decoded tar including padding.
+        # Still charge the old member budget and compute its diagnostic hash.
+        budget.add(len(prefix))
+        while chunk := stream.read(CHUNK):
+            budget.add(len(chunk))
     else:
         scan_stream(body, location, budget)
 
@@ -355,10 +390,75 @@ class MemberReader:
         return {'memberSha256': self.digest.hexdigest(), 'memberBytes': size, 'memberCounter': location}
 
 
+def gzip_layers(stream, location):
+    """Check all gzip headers including concatenated members, then decode with CRC checks."""
+    pending = b''
+    while True:
+        pending = pending.lstrip(b'\0')
+        if not pending:
+            pending = stream.read(CHUNK)
+            if not pending:
+                return
+            continue
+        data = bytearray(pending)
+        def ensure(end):
+            while len(data) < end:
+                chunk = stream.read(CHUNK)
+                if not chunk or len(data) > MAX_JSON:
+                    reject('invalid-gzip-header', location)
+                data.extend(chunk)
+        ensure(10)
+        flags = data[3]
+        if data[:3] != b'\x1f\x8b\x08' or flags & 224:
+            reject('invalid-gzip-header', location)
+        end = 10
+        if flags & 4:
+            ensure(12)
+            end = 12 + int.from_bytes(data[10:12], 'little')
+            ensure(end)
+        for flag in (8, 16):
+            if flags & flag:
+                while data.find(b'\0', end) == -1:
+                    ensure(len(data) + 1)
+                end = data.index(0, end) + 1
+        header = Content(location)
+        header.feed(bytes(data[:end]))
+        header.finish()
+        decoder = zlib.decompressobj(31)
+        pending = data
+        while not decoder.eof:
+            if not pending:
+                pending = stream.read(CHUNK)
+                if not pending:
+                    reject('truncated-gzip-layer', location)
+            yield decoder.decompress(pending, CHUNK)
+            pending = decoder.unconsumed_tail
+        pending = decoder.unused_data
+
+
+class DecodedLayer(io.RawIOBase):
+    def __init__(self, stream, location):
+        self.parts = gzip_layers(stream, location)
+        self.pending = b''
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        while not self.pending:
+            self.pending = next(self.parts, None)
+            if self.pending is None:
+                return 0
+        count = min(len(buffer), len(self.pending))
+        buffer[:count] = self.pending[:count]
+        self.pending = self.pending[count:]
+        return count
+
+
 def scan_tar(source, location, budget, compressed=False, depth=0):
     if depth > 3:
         reject('nested-archive-limit', location)
-    decoded = gzip.GzipFile(fileobj=source) if compressed else source
+    decoded = io.BufferedReader(DecodedLayer(source, location), CHUNK) if compressed else source
     raw = Content(location, defer={'personal-path', 'apk-upgrade-marker'})
     checked = CheckedReader(decoded, raw, budget)
     public_ranges = []
@@ -366,8 +466,8 @@ def scan_tar(source, location, budget, compressed=False, depth=0):
     member_ranges = []
     with tarfile.open(fileobj=checked, mode='r|', bufsize=CHUNK) as archive:
         for number, member in enumerate(archive):
-            budget.entries += 1
-            if budget.entries > MAX_ENTRIES or member.size > MAX_FILE or member.size < 0 or member.issparse():
+            budget.entry()
+            if member.size > MAX_FILE or member.size < 0 or member.issparse():
                 reject('archive-limit', location)
             entry = f'{location}.entry{number}'
             name = normalized(member.name)
@@ -421,7 +521,7 @@ def scan_tar(source, location, budget, compressed=False, depth=0):
                         public_marker_ranges.append((member.offset_data, member.offset_data + member.size))
                     else:
                         # Every historical member is read, including nested compressed content.
-                        scan_body(stream, entry, budget, depth)
+                        scan_body(stream, entry, budget, depth, checked=True)
                 except Rejected as error:
                     try:
                         identity = stream.rejection_identity(member.size, entry, budget)
@@ -507,7 +607,7 @@ class Image:
             reject('oci-digest-mismatch')
         return json.loads(data)
 
-    def identity(self, tag, commit):
+    def identity(self, tag, commit, platform=None):
         if json.loads(self.read('oci-layout')) != {'imageLayoutVersion': '1.0.0'}:
             reject('unsupported-oci-layout')
         index = json.loads(self.read('index.json'))
@@ -516,7 +616,7 @@ class Image:
             reject('ambiguous-oci-root')
         root = self.document(roots[0])
         self.walk(root, tag, commit, set(), 0)
-        if self.platforms != {'linux/amd64', 'linux/arm64'}:
+        if self.platforms != ({platform} if platform else {'linux/amd64', 'linux/arm64'}):
             reject('unsupported-image-platforms')
         if set(self.files) - {'oci-layout', 'index.json', 'manifest.json'} != self.used:
             reject('unreferenced-oci-blob')
@@ -573,7 +673,23 @@ class Image:
                 self.layers[name] = media
 
     def scan(self, budget):
+        # Reopen the archive in each worker. Sharing a tar file descriptor
+        # would race its seek position. Keep library and small scans serial.
+        if __name__ != '__main__' or self.path.stat().st_size < 16 * CHUNK:
+            return self.scan_blobs(budget)
+        context = multiprocessing.get_context('spawn')
+        totals = context.Array('q', [budget.bytes, budget.entries])
+        with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1), mp_context=context,
+                                 initializer=init_workers, initargs=(self.path, self.layers, totals)) as pool:
+            jobs = sorted(enumerate(sorted(self.files)), key=lambda item: -self.files[item[1]].size)
+            for _ in pool.map(scan_blob, jobs):
+                pass
+        budget.bytes, budget.entries = totals[:]
+
+    def scan_blobs(self, budget, only=None):
         for number, (name, member) in enumerate(sorted(self.files.items())):
+            if only is not None and name != only:
+                continue
             location = f'oci.blob{number}'
             stream = self.archive.extractfile(member)
             if stream is None:
@@ -582,7 +698,7 @@ class Image:
             digest = hashlib.sha256()
             for chunk in iter(lambda: stream.read(CHUNK), b''):
                 budget.add(len(chunk))
-                if self.layers.get(name) != 'application/vnd.oci.image.layer.v1.tar':
+                if self.layers.get(name) not in LAYERS:
                     scanner.feed(chunk)
                 digest.update(chunk)
             scanner.finish()
@@ -597,6 +713,115 @@ class Image:
                     if hasattr(error, 'artifact'):
                         error.artifact['layerDigest'] = 'sha256:' + name.rsplit('/', 1)[1]
                     raise
+
+
+class SharedBudget:
+    def __init__(self, totals):
+        self.totals = totals
+
+    def add(self, amount):
+        with self.totals.get_lock():
+            self.totals[0] += amount
+            if self.totals[0] > MAX_TOTAL:
+                reject('decompressed-size-limit')
+
+    def entry(self):
+        with self.totals.get_lock():
+            self.totals[1] += 1
+            if self.totals[1] > MAX_ENTRIES:
+                reject('archive-limit')
+
+
+def init_workers(path, layers, totals):
+    global worker_image, worker_budget
+    worker_image = Image(path)
+    worker_image.layers = layers
+    worker_budget = SharedBudget(totals)
+
+
+def scan_blob(job):
+    worker_image.scan_blobs(worker_budget, only=job[1])
+
+
+def merge_platforms(directory, archive, tag, commit):
+    """Combine immutable, same-attempt platform artifacts without rebuilding layers."""
+    descriptors, reports, seen = [], [], set()
+    security = archive.parent / 'image-security'
+    security.mkdir(mode=0o700)
+    budget = Budget()
+    with tarfile.open(archive, 'x:') as output:
+        for directory_name in ('blobs', 'blobs/sha256'):
+            directory_info = tarfile.TarInfo(directory_name)
+            directory_info.type = tarfile.DIRTYPE
+            directory_info.mode = 0o755
+            output.addfile(directory_info)
+        def write(name, value):
+            body = json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+            scanner = Content('merged-index')
+            scanner.feed(body)
+            scanner.finish()
+            budget.add(len(body))
+            info = tarfile.TarInfo(name or 'blobs/sha256/' + sha(body))
+            info.size = len(body)
+            output.addfile(info, io.BytesIO(body))
+            return {'mediaType': INDEX, 'digest': 'sha256:' + sha(body), 'size': len(body)}
+
+        for arch in ('amd64', 'arm64'):
+            root = directory / arch
+            source = root / 'image.oci.tar'
+            image = Image(source)
+            try:
+                platform = 'linux/' + arch
+                digest = image.identity(tag, commit, platform)
+                receipt = json.loads((root / 'privacy.json').read_bytes())
+                expected = dict(imageDigest=digest, archiveSha256=file_hash(source), tag=tag,
+                                commit=commit, platforms=[platform], passed=True)
+                if (any(receipt.get(k) != v for k, v in expected.items())
+                        or any(type(receipt[k]) is not int or receipt[k] <= 0 for k in ('bytes', 'entries'))):
+                    reject('platform-receipt-mismatch')
+                budget.add(receipt['bytes'])
+                budget.entries += receipt['entries']
+                if budget.entries > MAX_ENTRIES:
+                    reject('archive-limit')
+                index = image.document(json.loads(image.read('index.json'))['manifests'][0])
+                descriptors.extend(index['manifests'])
+                platform_manifest, = [d for d in index['manifests'] if d.get('platform', {}).get('architecture') == arch]
+                result = json.loads((root / 'image-security/receipt.json').read_bytes())
+                report, = result['platforms']
+                sbom = root / 'image-security' / (arch + '.cdx.json')
+                if (result['schema'] != 'orbis.image-security.v1' or result['imageDigest'] != digest
+                        or result['scannerVersion'] != '0.77.0' or report['architecture'] != arch
+                        or report['manifestDigest'] != platform_manifest['digest']
+                        or report['sbomDigest'] != 'sha256:' + file_hash(sbom)
+                        or report['actionableHighOrCritical'] != 0):
+                    reject('platform-security-mismatch')
+                reports.append(report)
+                (security / sbom.name).write_bytes(sbom.read_bytes())
+                for name in sorted(image.used - {'blobs/sha256/' + digest[7:]} - seen):
+                    member = image.files[name]
+                    info = tarfile.TarInfo(name)
+                    info.size = member.size
+                    output.addfile(info, image.archive.extractfile(member))
+                    seen.add(name)
+            finally:
+                image.close()
+        root = write(None, dict(schemaVersion=2, mediaType=INDEX, manifests=descriptors))
+        write('index.json', dict(schemaVersion=2, manifests=[root]))
+        write('oci-layout', dict(imageLayoutVersion='1.0.0'))
+    merged = Image(archive)
+    try:
+        if merged.identity(tag, commit) != root['digest']:
+            reject('merged-index-mismatch')
+        for name in merged.used:
+            stream = merged.archive.extractfile(merged.files[name])
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != name.split('/')[-1]:
+                reject('merged-blob-mismatch')
+    finally:
+        merged.close()
+    (security / 'receipt.json').write_text(json.dumps(dict(
+        schema='orbis.image-security.v1', imageDigest=root['digest'], scannerVersion='0.77.0', platforms=reports)))
+    return dict(archiveSha256=file_hash(archive), bytes=budget.bytes, entries=budget.entries,
+                imageDigest=root['digest'], tag=tag, commit=commit)
 
 
 def load(name):
@@ -711,7 +936,9 @@ def candidate_registry_tag(tag, candidate_ref):
     if candidate_ref is None:
         if re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', tag):
             return tag
-    elif (re.fullmatch(r'v\d+\.\d+\.\d+-(?:beta|rc)\.\d+', tag)
+    elif ((re.fullmatch(r'v\d+\.\d+\.\d+-(?:beta|rc)\.\d+', tag)
+           or RELEASE_TAG.fullmatch(tag) and os.environ.get('GITHUB_WORKFLOW_REF') == STABLE_DRAFT_WORKFLOW
+           and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch')
           and re.fullmatch(r'orbis-build-[1-9][0-9]{0,19}-[1-9][0-9]{0,9}', candidate_ref)):
         run = os.environ.get('GITHUB_RUN_ID')
         attempt = os.environ.get('GITHUB_RUN_ATTEMPT')
@@ -728,7 +955,9 @@ def verify_archived_image(digest, headers):
 
 
 def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None,
-                  archived_image_digest=None):
+                  archived_image_digest=None, promote=False):
+    if promote and (candidate or not create_tag or archived_image_digest is not None):
+        reject('invalid-image-promotion')
     if (candidate and create_tag) or (not candidate and candidate_ref is not None):
         reject('invalid-candidate-publication')
     if archived_image_digest is not None and (
@@ -783,8 +1012,9 @@ def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidat
     else:
         ensure_release_tag(tag, commit, token, create_tag)
     target = f'docker://ghcr.io/twentylines/orbis:{registry_tag}'
+    source = f'docker://ghcr.io/twentylines/orbis@{digest}' if promote else 'oci-archive:' + str(oci.resolve())
     result = subprocess.run(
-        ['skopeo', 'copy', '--all', '--preserve-digests', '--authfile', str(authfile), 'oci-archive:' + str(oci.resolve()), target],
+        ['skopeo', 'copy', '--all', '--preserve-digests', '--authfile', str(authfile), source, target],
         capture_output=True,
     )
     if result.returncode:
@@ -800,6 +1030,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['draft-scope', 'identity', 'scan', 'verify', 'publish', 'publish-candidate'])
     parser.add_argument('--oci', type=Path)
+    parser.add_argument('--merge-platforms', type=Path)
+    parser.add_argument('--assembled', type=Path)
+    parser.add_argument('--platform', choices=['linux/amd64', 'linux/arm64'])
     parser.add_argument('--tag', required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--manifest', type=Path)
@@ -831,19 +1064,48 @@ def main(argv=None):
             return 0
         if args.oci is None:
             reject('missing-image-archive')
+        if args.merge_platforms:
+            if args.mode != 'identity' or args.platform or not args.report:
+                reject('invalid-merge-mode')
+            args.report.write_text(json.dumps(merge_platforms(args.merge_platforms, args.oci, args.tag, args.commit)))
         archive_sha = file_hash(args.oci)
         image = Image(args.oci)
         stage = 'image-identity'
-        digest = image.identity(args.tag, args.commit)
+        if args.platform and args.mode not in ('identity', 'scan'):
+            reject('single-platform-publication-refused')
+        digest = image.identity(args.tag, args.commit, args.platform)
         result = {'imageDigest': digest, 'archiveSha256': archive_sha, 'tag': args.tag, 'commit': args.commit,
                   'platforms': sorted(image.platforms)}
-        if args.mode != 'identity':
+        if args.platform and args.mode == 'scan':
+            if not args.report:
+                reject('missing-scan-input')
+            budget = Budget()
+            image.scan(budget)
+            if file_hash(args.oci) != archive_sha:
+                reject('scanned-artifact-changed')
+            if args.manifest or args.installer or args.notes:
+                if not all([args.manifest, args.installer, args.notes]):
+                    reject('missing-scan-input')
+                installer_files(args.manifest, args.installer, args.notes, digest, args.tag, args.commit, budget, image.runtipi_bases)
+            result.update(passed=True, bytes=budget.bytes, entries=budget.entries)
+            args.report.write_text(json.dumps(result))
+        elif args.mode != 'identity':
             if not all([args.manifest, args.installer, args.notes, args.report]):
                 reject('missing-scan-input')
             budget = Budget()
             if args.mode == 'scan':
                 stage = 'image-content'
-                image.scan(budget)
+                if args.assembled:
+                    merged = json.loads(args.assembled.read_bytes())
+                    if (merged['archiveSha256'] != archive_sha or merged['imageDigest'] != digest
+                            or merged['commit'] != args.commit or merged['tag'] != args.tag
+                            or args.platform or not 0 < merged['entries'] <= MAX_ENTRIES
+                            or not 0 < merged['bytes'] <= MAX_TOTAL):
+                        reject('assembled-image-changed')
+                    budget.add(merged['bytes'])
+                    budget.entries = merged['entries']
+                else:
+                    image.scan(budget)
             stage = 'installer-assets'
             artifacts = installer_files(args.manifest, args.installer, args.notes, digest, args.tag, args.commit, budget, image.runtipi_bases)
             stage = 'artifact-identity'
@@ -879,7 +1141,7 @@ def main(argv=None):
             result['artifact'] = error.artifact
         print(json.dumps(result))
         return 1
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, tarfile.TarError, zipfile.BadZipFile, EOFError) as error:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, tarfile.TarError, zipfile.BadZipFile, EOFError, zlib.error) as error:
         print(json.dumps({'passed': False, 'error': 'invalid-or-unreadable-artifact', 'stage': stage, 'exception': type(error).__name__}))
         return 1
     finally:

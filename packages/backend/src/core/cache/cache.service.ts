@@ -1,31 +1,47 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Injectable } from '@nestjs/common';
 import { restoreStartupRole } from '@/modules/system-backups/backup-restore-startup';
 
 export const ONE_DAY_IN_SECONDS = 60 * 60 * 24;
+
+const statementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+
+function prepareCached(db: DatabaseSync, sql: string): StatementSync {
+  let map = statementCache.get(db);
+  if (!map) {
+    map = new Map();
+    statementCache.set(db, map);
+  }
+  let stmt = map.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    map.set(sql, stmt);
+  }
+  return stmt;
+}
 
 @Injectable()
 export class CacheService {
   private db: DatabaseSync;
 
   constructor() {
-    this.db = new DatabaseSync(restoreStartupRole() === 'verify' ? ':memory:' : '/cache/cache.sqlite');
-
-    const tableCheck = this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").get();
-
-    if (!tableCheck) {
-      this.db.exec('CREATE TABLE keyv (key TEXT PRIMARY KEY, value TEXT)');
+    const inMemory = restoreStartupRole() === 'verify';
+    this.db = new DatabaseSync(inMemory ? ':memory:' : '/cache/cache.sqlite');
+    if (!inMemory) {
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;');
     }
+    this.db.exec('CREATE TABLE IF NOT EXISTS keyv (key TEXT PRIMARY KEY, value TEXT)');
   }
 
   public set(key: string, value: string, expiration = ONE_DAY_IN_SECONDS) {
-    const stmt = this.db.prepare('INSERT OR REPLACE INTO keyv (key, value) VALUES (?, ?)');
-    stmt.run(key, JSON.stringify({ value, expiration: Math.max(Date.now() + expiration * 1000, expiration) }));
+    prepareCached(this.db, 'INSERT OR REPLACE INTO keyv (key, value) VALUES (?, ?)').run(
+      key,
+      JSON.stringify({ value, expiration: Math.max(Date.now() + expiration * 1000, expiration) }),
+    );
   }
 
   public get(key: string) {
-    const query = this.db.prepare('SELECT * FROM keyv WHERE key = ?');
-    const row = query.get(key) as { value: string } | undefined;
+    const row = prepareCached(this.db, 'SELECT value FROM keyv WHERE key = ?').get(key) as { value: string } | undefined;
 
     if (!row) {
       return undefined;
@@ -41,14 +57,12 @@ export class CacheService {
   }
 
   public del(key: string) {
-    const stmt = this.db.prepare('DELETE FROM keyv WHERE key = ?');
-    stmt.run(key);
+    prepareCached(this.db, 'DELETE FROM keyv WHERE key = ?').run(key);
   }
 
   public async getByPrefix(prefix: string) {
     try {
-      const query = this.db.prepare('SELECT * FROM keyv WHERE key LIKE ?');
-      const rows = query.all(`${prefix}%`) as { key: string; value: string }[];
+      const rows = prepareCached(this.db, 'SELECT key, value FROM keyv WHERE key LIKE ?').all(`${prefix}%`) as { key: string; value: string }[];
 
       return rows.map((row) => {
         const record: unknown = JSON.parse(row.value);
@@ -63,7 +77,6 @@ export class CacheService {
   }
 
   public clear() {
-    const stmt = this.db.prepare('DELETE FROM keyv');
-    stmt.run();
+    prepareCached(this.db, 'DELETE FROM keyv').run();
   }
 }

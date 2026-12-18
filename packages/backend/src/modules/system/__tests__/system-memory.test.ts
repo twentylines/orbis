@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import si from 'systeminformation';
+import { nativeSystemProbes as si } from '../native-system-probes';
 import type { HostMemory, HostMemoryService } from '../host-memory.service';
 import { SystemService } from '../system.service';
 import { metricSample } from '../metric-history.model';

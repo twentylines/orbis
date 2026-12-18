@@ -21,8 +21,8 @@
   overscroll-behavior: contain;
   padding: 8px 4px 0;
 }
-.app-form-confirm .store-install-fields:is([aria-busy="true"], [data-reserved]) {
-  height: min(28rem, 58dvh);
+.app-form-confirm .store-install-fields[aria-busy="true"] {
+  height: var(--orbis-confirmation-height, 100dvh);
 }
 .app-form-confirm .install-version-placeholder {
   display: inline-block;
@@ -64,8 +64,22 @@
   /* biome-ignore lint/complexity/noImportantStyles: Override the Bootstrap mb-3 utility inside the compact install form. */
   margin-bottom: 0 !important;
 }
-.store-install-fields > .alert {
-  margin-bottom: 12px;
+.store-install-confirm {
+  --confirmation-padding: 16px;
+}
+.orbis-dialog-content.store-install-confirm > :is(.orbis-dialog-header, .modal-body) {
+  margin-inline-start: 0;
+}
+.orbis-dialog-content.store-install-confirm > .store-install-fields > .alert {
+  margin: 0 0 16px;
+}
+.orbis-dialog-content.store-install-confirm > .store-install-fields {
+  margin: 4px -4px 0;
+  padding-block: 8px 0;
+}
+.orbis-dialog-content.store-install-confirm[data-placement="top"] > .store-install-fields {
+  margin-block: 0 4px;
+  padding-block: 0 8px;
 }
 
 body:has(.orbis-theme)

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -471,11 +472,36 @@ class ExternalAuthorityTests(unittest.TestCase):
         binding = RESET.prepare_external_durable(self.root, 'daemon-a', 'local', self.mountinfo)
         for line in ('29 7 8:2 / / rw - ext4 /dev/test rw\n',
                      '29 7 8:1 / / ro - ext4 /dev/test ro\n',
+                     '29 7 8:1 / / rw,nosuid - ext4 /dev/test rw\n',
                      '29 7 8:1 /alias / rw - ext4 /dev/test rw\n',
                      '29 7 8:1 / / rw - ext4 /dev/other rw\n'):
             self.mountinfo.write_text(line)
             with self.subTest(line=line), self.assertRaises(RESET.ResetAuthorityError):
                 self.verify(binding)
+
+    def test_v3_and_v4_accept_relatime_noatime_transitions_without_weakening_checks(self):
+        for schema in ('v3', 'v4'):
+            for enrolled_opts, remount_opts in (('rw,relatime', 'rw,noatime'), ('rw,noatime', 'rw,relatime')):
+                with self.subTest(schema=schema, enrolled=enrolled_opts, remount=remount_opts):
+                    shutil.rmtree(self.control, ignore_errors=True)
+                    self.mountinfo.write_text(f'1 0 0:35 /root / {enrolled_opts} - btrfs /dev/test rw,subvolid=257,subvol=/root\n')
+                    if schema == 'v3':
+                        binding = RESET.prepare_external_durable(self.root, 'daemon-a', 'local', self.mountinfo)
+                    else:
+                        binding = self.reviewed_prepare(self.review())
+                    receipt = self.path.parent / 'enrollment.json'
+                    before = receipt.read_bytes()
+                    self.mountinfo.write_text(f'29 7 0:35 /root / {remount_opts} - btrfs /dev/test rw,subvolid=257,subvol=/root\n')
+                    self.assertEqual(self.verify(binding), binding)
+                    self.assertEqual(receipt.read_bytes(), before)
+                    for bad in (
+                        f'29 7 0:35 /root / ro,{remount_opts.split(",", 1)[1]} - btrfs /dev/test rw,subvolid=257,subvol=/root\n',
+                        f'29 7 0:35 /root / {remount_opts},noexec - btrfs /dev/test rw,subvolid=257,subvol=/root\n',
+                        f'29 7 0:35 /root / {remount_opts} - btrfs /dev/test rw,subvolid=258,subvol=/root\n',
+                    ):
+                        self.mountinfo.write_text(bad)
+                        with self.assertRaises(RESET.ResetAuthorityError):
+                            self.verify(binding)
 
     def test_changed_root_daemon_and_context_fail(self):
         binding = self.prepare()

@@ -186,6 +186,14 @@ def plan_sha256(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def _same_plan(recorded, current):
+    if not isinstance(recorded, dict) or not isinstance(current, dict) or set(recorded) != set(current):
+        return False
+    fs_keys = ('installationFilesystem', 'authorityFilesystem')
+    return (all(recorded[key] == current[key] for key in recorded if key not in fs_keys)
+            and all(R.same_durable_filesystem(recorded[key], current[key]) for key in fs_keys))
+
+
 def _ownership_bootstrap():
     spec = importlib.util.spec_from_file_location('orbis_layout_ownership_bootstrap', Path(__file__).with_name('orbis-host-ownership-bootstrap.py'))
     module = importlib.util.module_from_spec(spec)
@@ -412,7 +420,7 @@ def read(root, daemon=None, context=None, mountinfo=None):
                             raise LayoutError('Installation enrollment is invalid')
                         plan = _plan(root, daemon if daemon is not None else recorded.get('daemon'),
                                      context if context is not None else recorded.get('context'), ancestry, mountinfo)
-                        if value['plan'] != plan or value['approvedPlanSha256'] != plan_sha256(plan):
+                        if value['approvedPlanSha256'] != plan_sha256(recorded) or not _same_plan(recorded, plan):
                             raise LayoutError('Installation enrollment identity changed')
                         if value['legacyLock'] != _lock_identity(legacy_path(root, 'host-lock').lstat()):
                             raise LayoutError('Legacy installation lock identity changed')
@@ -474,7 +482,8 @@ def observe_files(root, daemon, context, names, mountinfo=None):
         return tuple(getattr(value, key) for key in ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid',
                                                     'st_nlink', 'st_size', 'st_mtime_ns', 'st_ctime_ns'))
     with R._reviewed_ancestry(root) as (ancestry, seal):
-        if _plan(root, daemon, context, ancestry, mountinfo) != receipt['plan']:
+        live_plan = _plan(root, daemon, context, ancestry, mountinfo)
+        if not _same_plan(receipt['plan'], live_plan):
             raise LayoutError('Installation enrollment identity changed')
         rootfd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         opened, files, directories, absent = [], [], [], []
@@ -527,7 +536,7 @@ def observe_files(root, daemon, context, names, mountinfo=None):
                        for info in (os.fstat(descriptor), os.stat(name, dir_fd=parent, follow_symlinks=False))):
                     raise LayoutError('Installation observation directory changed')
             seal()
-            if _plan(root, daemon, context, ancestry, mountinfo) != receipt['plan']:
+            if _plan(root, daemon, context, ancestry, mountinfo) != live_plan:
                 raise LayoutError('Installation enrollment identity changed')
             return result
         finally:

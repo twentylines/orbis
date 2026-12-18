@@ -21,9 +21,15 @@ describe('bounded server metric history', () => {
     sampledAt: new Date().toISOString(),
     cpu: { scope, totalPercent: cpu, perCorePercent: [], uptimeSeconds: 100 },
     memory: { scope: 'host-proc' as const, totalBytes: 100, availableBytes: 25, swapTotalBytes: null, swapFreeBytes: null },
-    filesystemStatus: 'unavailable',
+    filesystemStatus: 'unavailable' as const,
     filesystems: [],
+    networkStatus: 'current' as const,
     network: [{ interface: 'eth0', scope: 'runtime', rxBytesPerSecond: 100, txBytesPerSecond: 50, receivedBytes: 1000, transmittedBytes: 500 }],
+  });
+  it('keeps CPU samples without replaying cached network rates', () => {
+    for (const networkStatus of ['refreshing', 'stale', 'unavailable'] as const) {
+      expect(metricSample({ ...sample(), networkStatus })).toMatchObject({ cpu: [20, 20, 1], download: [0, 0, 0], upload: [0, 0, 0] });
+    }
   });
   const file = () => path.join(directory, 'state', 'orbis-metrics', 'minutes-v1.jsonl');
   const collect = async (at: string | number, cpu: number | null = 20, scope = 'host-proc') => {

@@ -277,3 +277,14 @@ test('returned core boot requires matching identity and supported idle, while re
     ),
   ).toBe(false);
 });
+
+test('reset progress names only known active steps and never renders raw server values', async () => {
+  const read = (state: string, step: string) =>
+    readOperationStatus(undefined, async () =>
+      Response.json({ version: 1, status: { state }, resetGeneration: null }, { headers: { 'X-Orbis-Reset-Step': step } }),
+    );
+  expect((await read('resetting', 'apps')).resetLabel).toBe('Removing managed apps and data');
+  expect((await read('resetting', 'settings')).resetLabel).toBe('Clearing Orbis settings');
+  expect((await read('idle', 'apps')).resetLabel).toBeUndefined();
+  expect((await read('resetting', 'unexpected')).resetLabel).toBeUndefined();
+});

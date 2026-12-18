@@ -40,6 +40,32 @@ class CommandTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_start_waits_for_shutdown_and_takes_exclusive_lock(self):
+        path = self.directory / 'lock'
+        for command in ('start', 'resume'):
+            with self.subTest(command=command), path.open('a') as shutdown, path.open('a') as startup:
+                cli.fcntl.flock(shutdown, cli.fcntl.LOCK_EX)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), mock.patch.object(cli.time, 'sleep', side_effect=lambda _: shutdown.close()):
+                    cli.acquire_command_lock(startup, command)
+                self.assertEqual(output.getvalue().count('Waiting'), 1)
+                with path.open('a') as other, self.assertRaises(BlockingIOError):
+                    cli.fcntl.flock(other, cli.fcntl.LOCK_EX | cli.fcntl.LOCK_NB)
+
+    def test_busy_commands_never_queue_destructive_actions_or_force_a_lock(self):
+        path = self.directory / 'lock'
+        with path.open('a') as owner, path.open('a') as other, mock.patch.object(cli.time, 'sleep') as sleep:
+            cli.fcntl.flock(owner, cli.fcntl.LOCK_EX)
+            for command in ('shutdown', 'suspend', 'restart'):
+                with self.assertRaisesRegex(RuntimeError, 'Another Orbis command'):
+                    cli.acquire_command_lock(other, command)
+            sleep.assert_not_called()
+            with mock.patch.object(cli.time, 'monotonic', side_effect=[0, 0, 180]), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'orbis status'):
+                    cli.acquire_command_lock(other, 'start')
+            with path.open('a') as probe, self.assertRaises(BlockingIOError):
+                cli.fcntl.flock(probe, cli.fcntl.LOCK_EX | cli.fcntl.LOCK_NB)
+
     def test_core_check_never_installs_or_intercepts_app_updates(self):
         with (mock.patch.object(cli.os, 'geteuid', return_value=0),
               mock.patch.dict(cli.os.environ), mock.patch.object(cli.os, 'umask'),

@@ -16,7 +16,7 @@ export class DatabaseService {
   ) {
     const { username, port, database, host, password } = this.configurationService.get('database');
     this.db = drizzle({
-      connection: { host, port, user: username, password, database, connectionTimeoutMillis: 300_000 },
+      connection: { host, port, user: username, password, database, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 300_000 },
       schema,
     });
   }

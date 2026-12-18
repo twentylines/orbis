@@ -2,7 +2,7 @@ import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { render, screen, userEvent, waitFor, within } from '@/tests/test-utils';
 import { createAppQueryClient } from '@/lib/query-client';
 import { expect, it, vi } from 'vitest';
-import { RestartAllButton, StartAllButton, StopAllButton } from './batch-actions-dialog';
+import { BatchActionsMenu } from './batch-actions-dialog';
 
 const submit = vi.hoisted(() => vi.fn());
 vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
@@ -13,11 +13,7 @@ vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('react-hot-toast', () => ({ default: { loading: vi.fn(), error: vi.fn() } }));
 
-for (const [action, Control] of [
-  ['START', StartAllButton],
-  ['STOP', StopAllButton],
-  ['RESTART', RestartAllButton],
-] as const) {
+for (const action of ['START', 'STOP', 'RESTART'] as const) {
   it(`confirms ${action} once and refreshes app status without disturbing unrelated queries`, async () => {
     submit.mockClear();
     const client = createAppQueryClient();
@@ -42,12 +38,13 @@ for (const [action, Control] of [
     });
     const view = render(
       <QueryClientProvider client={client}>
-        <Control />
+        <BatchActionsMenu />
       </QueryClientProvider>,
     );
     try {
       const name = `MY_APPS_${action}_ALL_FORM_SUBMIT`;
-      await userEvent.click(screen.getByRole('button', { name }));
+      await userEvent.click(screen.getByRole('button', { name: 'Manage Orbis apps' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name }));
       const dialog = await screen.findByRole('dialog');
       expect(submit).not.toHaveBeenCalled();
       await userEvent.click(within(dialog).getByRole('button', { name }));
@@ -65,3 +62,27 @@ for (const [action, Control] of [
     }
   });
 }
+
+it('keeps the dropdown mounted while reviewing and returns to it on cancel', async () => {
+  submit.mockClear();
+  const client = createAppQueryClient();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <BatchActionsMenu />
+    </QueryClientProvider>,
+  );
+  try {
+    await userEvent.click(screen.getByRole('button', { name: 'Manage Orbis apps' }));
+    const menu = await screen.findByRole('menu');
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'MY_APPS_STOP_ALL_FORM_SUBMIT' }));
+    const review = await screen.findByRole('dialog');
+    expect(review.getAttribute('data-presentation')).toBe('anchored');
+    expect(menu.isConnected).toBe(true);
+    await userEvent.click(within(review).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('menu')).toBe(menu));
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

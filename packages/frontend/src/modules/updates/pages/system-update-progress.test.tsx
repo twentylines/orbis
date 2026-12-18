@@ -16,22 +16,29 @@ test('running jobs show indeterminate progress and preserve real output without 
     />,
   );
   expect(html).toContain('Installing system updates');
-  expect(html).toContain('Unpacking packages');
+  expect(html).not.toContain('host-job-icon');
+  expect(html).toContain('host-job-detail');
   expect(html).toMatch(/<progress[^>]*><\/progress>/);
   expect(html).not.toMatch(/<progress[^>]*value=/);
   expect(html).toContain('real apt output');
+  expect(html).not.toContain('Waiting for output');
+  expect(html).not.toContain('Planned changes');
+  expect(html).toContain('3 changes');
   expect(html).toContain('View live output');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain('data-expanded="false" inert=""');
 });
 
-test('a completed index refresh never claims packages were installed and terminal history stays optional', () => {
+test('a completed index refresh never claims packages were installed and the expanded history has no second disclosure', () => {
   const html = renderToStaticMarkup(
     <SystemUpdateProgress job={{ id: 'one', kind: 'refresh', state: 'complete', message: 'APT refreshed the package lists.' }} />,
   );
   expect(html).toContain('Update check complete');
+  expect(html).not.toContain('host-job-icon');
   expect(html).not.toContain('System update complete');
   expect(html).not.toContain('<progress');
-  expect(html).toContain('<details>');
-  expect(html).not.toContain('<details open');
+  expect(html).toContain('role="log"');
+  expect(html).not.toContain('host-job-toggle');
 });
 
 test('the exact capture interlock gets a recovery destination while other failures remain distinct', () => {

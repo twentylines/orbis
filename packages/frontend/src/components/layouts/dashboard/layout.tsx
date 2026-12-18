@@ -265,7 +265,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     </DesktopRouteContent>
   );
   return (
-    <HostUpdateProvider suspended={loggingOff}>
+    <HostUpdateProvider suspended={loggingOff} desktopReady={startupComplete}>
       <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
         <ClusterProvider>
           <AppLauncherProvider>

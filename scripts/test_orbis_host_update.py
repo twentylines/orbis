@@ -150,10 +150,9 @@ class OrbisHostUpdateTests(unittest.TestCase):
             before = json.loads(UPDATE.journal_path(self.snapshot).read_text())
             self.assertEqual(before['stage'], 'staged')
             self.assertNotIn('progressPhase', before)
-            for phase in ('restarting', 'starting'):
-                progress(phase)
-                self.assertEqual(json.loads(UPDATE.journal_path(self.snapshot).read_text())['progressPhase'], phase)
-                self.assertEqual(fake.image, CURRENT_IMAGE)
+            progress('restarting')
+            self.assertEqual(json.loads(UPDATE.journal_path(self.snapshot).read_text())['progressPhase'], 'restarting')
+            self.assertEqual(fake.image, CURRENT_IMAGE)
             fake.image = TARGET_IMAGE
             progress('verifying')
             after = json.loads(UPDATE.journal_path(self.snapshot).read_text())
@@ -627,7 +626,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
             result = UPDATE.apply_update(self.root, CURRENT, TARGET, "test-daemon", self.snapshot)
         self.assertEqual(result["result"], "healthy")
         progress = [(record['stage'], record['progressPhase']) for record in writes if record.get('progressPhase') and record['stage'] == 'staged']
-        self.assertEqual(progress, [('staged', 'starting'), ('staged', 'verifying')])
+        self.assertEqual(progress, [('staged', 'restarting'), ('staged', 'verifying')])
         self.assertEqual(fake.image, TARGET_IMAGE)
         self.assertEqual(UPDATE.SNAPSHOT.verify(self.snapshot, self.root)["release"], CURRENT["tag"])
         self.assertEqual(UPDATE.journal_path(self.snapshot).read_text().find('"stage": "complete"') >= 0, True)

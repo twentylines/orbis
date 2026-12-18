@@ -852,7 +852,7 @@ class ControllerUpdateTests(unittest.TestCase):
             progress.append(phase)
         with mock.patch.object(self.updater, 'healthy', wraps=self.updater.healthy) as healthy:
             self.updater.start_target(progress=observe)
-        self.assertEqual(progress, ['restarting', 'starting', 'verifying'])
+        self.assertEqual(progress, ['restarting', 'verifying'])
         healthy.assert_called_once()
         self.assertEqual(self.objects['1' * 64]['Name'], '/original')
         self.assertEqual(self.objects['2' * 64]['Name'], '/runtipi')
@@ -897,6 +897,21 @@ class ControllerUpdateTests(unittest.TestCase):
                 self.assertFalse(self.calls)
                 self.objects = saved
 
+    def test_restart_remains_current_until_target_is_healthy(self):
+        progress = []
+        state = self.objects['2' * 64]['State']
+        state['Health']['Status'] = 'starting'
+
+        def wait_for_health(seconds):
+            self.assertTrue(state['Running'])
+            self.assertEqual(progress, ['restarting'])
+            state['Health']['Status'] = 'healthy'
+
+        with mock.patch.object(C.time, 'sleep', side_effect=wait_for_health) as wait:
+            self.updater.start_target(progress=progress.append)
+        wait.assert_called_once_with(1)
+        self.assertEqual(progress, ['restarting', 'verifying'])
+
     def test_target_health_failure_keeps_original_for_recovery(self):
         original_change = self.runtime.change
         def change(arguments):
@@ -904,7 +919,9 @@ class ControllerUpdateTests(unittest.TestCase):
             if arguments == ['start', '2' * 64]:
                 self.objects['2' * 64]['State'].update(Status='exited', Running=False)
         self.runtime.change = change
-        with self.assertRaises(RuntimeError): self.updater.start_target()
+        progress = []
+        with self.assertRaises(RuntimeError): self.updater.start_target(progress=progress.append)
+        self.assertEqual(progress, ['restarting'])
         self.assertIn('1' * 64, self.objects)
         self.assertFalse(self.objects['1' * 64]['State']['Running'])
         self.assertFalse(any('3' * 64 in call for call in self.calls))

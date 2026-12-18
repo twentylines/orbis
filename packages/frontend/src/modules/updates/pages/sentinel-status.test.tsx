@@ -123,7 +123,7 @@ test('the system sections span the page and only the wide release overview split
   expect(css).toMatch(/\.desktop-updates-grid\s*\{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);/);
   expect(css).toMatch(/\.desktop-release-overview\s*\{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);/);
   expect(css).toMatch(
-    /@container \(min-width: 49rem\)\s*\{\s*\.desktop-release-overview:has\(\.desktop-updates-release\)\s*\{\s*grid-template-columns: minmax\(19rem, 35%\) minmax\(0, 1fr\)/,
+    /@container updates-page \(min-width: 49rem\)\s*\{\s*\.desktop-release-overview:has\(\.desktop-updates-release\)\s*\{\s*grid-template-columns: minmax\(19rem, 35%\) minmax\(0, 1fr\)/,
   );
 });
 
@@ -185,4 +185,18 @@ test('the Sentinel card keeps the Host connection and excludes recovery controls
   expect(markup).not.toContain('>Recovery</h3>');
   expect(markup).not.toContain('Open Sentinel');
   expect(markup).not.toContain('Pause Orbis');
+});
+
+test('idle Sentinel shows no installer report or history, but keeps recovery information visible', () => {
+  const complete: SentinelUpdateJob = { ...observed, phase: 'complete', download: null };
+  for (const jobs of [[], [complete]]) {
+    const markup = renderProgress({ jobs, pending: false, unavailable: false });
+    expect(markup).not.toContain('installer activity');
+    expect(markup).not.toContain('health verified');
+    expect(markup).not.toContain('Last update');
+    expect(markup).not.toContain('desktop-sentinel-jobs');
+  }
+  const rollback: SentinelUpdateJob = { ...complete, phase: 'rolled-back', updatedAt: 300 };
+  expect(renderProgress({ jobs: [complete, rollback], pending: false, unavailable: false })).toContain('Sentinel update failed and was rolled back');
+  expect(renderProgress({ jobs: [rollback, { ...complete, updatedAt: 400 }], pending: false, unavailable: false })).not.toContain('rolled back');
 });

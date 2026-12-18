@@ -284,7 +284,7 @@ export const Appearance = () => {
           />
           <div className="appearance-actions">
             <button type="button" onClick={() => updateAppearance({ textScale: 100 })}>
-              Reset text size
+              <span className="orbis-control-label">Reset text size</span>
             </button>
           </div>
         </div>
@@ -298,10 +298,10 @@ export const Appearance = () => {
         </div>
         <SelectionGroup className="appearance-choice">
           <button type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
-            Comfortable
+            <span className="orbis-control-label">Comfortable</span>
           </button>
           <button type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
-            Compact
+            <span className="orbis-control-label">Compact</span>
           </button>
         </SelectionGroup>
       </section>
@@ -312,10 +312,10 @@ export const Appearance = () => {
         </div>
         <div className="appearance-actions">
           <button type="button" onClick={exportSettings}>
-            Export settings
+            <span className="orbis-control-label">Export settings</span>
           </button>
           <button type="button" onClick={() => inputRef.current?.click()}>
-            Import settings
+            <span className="orbis-control-label">Import settings</span>
           </button>
           <input
             ref={inputRef}

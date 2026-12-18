@@ -445,6 +445,29 @@ def prepare_external_durable(root, daemon, context, mountinfo=None):
     return _prepare_external(root, daemon, context, mountinfo, SCHEMA_V3)
 
 
+ATIME_MOUNT_OPTIONS = frozenset({"noatime", "nodiratime", "relatime", "strictatime"})
+
+
+def _filesystem_identity(durable):
+    if (not isinstance(durable, dict) or not isinstance(durable.get("options"), list)
+            or any(not isinstance(option, str) for option in durable["options"])):
+        return None
+    return {**durable, "options": sorted(option for option in durable["options"] if option not in ATIME_MOUNT_OPTIONS)}
+
+
+def same_durable_filesystem(recorded, current):
+    left = _filesystem_identity(recorded)
+    right = _filesystem_identity(current)
+    return left is not None and left == right
+
+
+def _same_review_plan(recorded, current):
+    if not isinstance(recorded, dict) or not isinstance(current, dict) or set(recorded) != set(current):
+        return False
+    return (all(recorded[key] == current[key] for key in recorded if key != "filesystem")
+            and same_durable_filesystem(recorded.get("filesystem"), current.get("filesystem")))
+
+
 def _durable_filesystem(view):
     if not isinstance(view, dict) or not isinstance(view.get("identity"), str):
         raise ResetAuthorityError("Reset backing filesystem identity is invalid")
@@ -549,8 +572,10 @@ def verify_external_v4(root, binding, daemon, context, mountinfo=None):
     with _reviewed_ancestry(root) as (ancestry, seal):
         plan = _review_plan(root, daemon, context, ancestry, mountinfo)
         installation = {"path": str(root), "device": ancestry[-1]["device"], "inode": ancestry[-1]["inode"]}
-        if (binding.get("schema") != SCHEMA_V4 or binding.get("reviewed_plan") != plan
-                or binding.get("approved_plan_sha256") != review_plan_sha256(plan)
+        recorded_plan = binding.get("reviewed_plan")
+        if (binding.get("schema") != SCHEMA_V4 or not isinstance(recorded_plan, dict)
+                or binding.get("approved_plan_sha256") != review_plan_sha256(recorded_plan)
+                or not _same_review_plan(recorded_plan, plan)
                 or binding.get("installation") != installation or binding.get("daemon") != daemon
                 or binding.get("context") != context):
             raise ResetAuthorityError("Reviewed reset enrollment identity changed")
@@ -627,8 +652,9 @@ def _verify_external_opened(root, binding, daemon, context, mountinfo, reviewed_
                 before = filesystem(path, mountinfo)
                 parent_before = filesystem(path.parent, mountinfo)
                 if binding.get("schema") in {SCHEMA_V3, SCHEMA_V4}:
-                    same_backing = (_durable_filesystem(before) == _durable_filesystem(binding.get("filesystem"))
-                                    and _durable_filesystem(parent_before) == _durable_filesystem(binding.get("filesystem")))
+                    recorded_fs = _durable_filesystem(binding.get("filesystem"))
+                    same_backing = (same_durable_filesystem(recorded_fs, _durable_filesystem(before))
+                                    and same_durable_filesystem(recorded_fs, _durable_filesystem(parent_before)))
                 else:
                     same_backing = before == binding.get("filesystem") and parent_before == binding.get("filesystem")
                 if not same_backing:

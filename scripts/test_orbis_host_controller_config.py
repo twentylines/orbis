@@ -33,10 +33,13 @@ class ControllerConfigTests(unittest.TestCase):
         for name, data in self.values.items():
             (self.root / name).write_bytes(data)
             (self.root / name).chmod(0o600)
-        self.enroll()
         owner_patch = mock.patch.object(SERVICE.HOST.AUTHORITY, "OWNER", os.geteuid())
         owner_patch.start()
         self.addCleanup(owner_patch.stop)
+        layout_patch = mock.patch.object(SERVICE.HOST.AUTHORITY.LAYOUT, "STATE_ROOT", self.base / "host-authority")
+        layout_patch.start()
+        self.addCleanup(layout_patch.stop)
+        self.enroll()
         self.service = SERVICE.HostService(self.root, "fixture", self.snapshots, self.state)
         self.point = str(uuid.uuid4())
         self.controller = "a" * 64

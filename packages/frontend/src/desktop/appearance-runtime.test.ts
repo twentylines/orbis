@@ -180,6 +180,7 @@ describe('saved appearance applied before hydration and to live materials', () =
       '--orbis-chrome-backdrop-brightness',
       '--orbis-chrome-focus',
       '--orbis-chrome-muted',
+      '--orbis-chrome-negative',
       '--orbis-chrome-warning',
       '--orbis-control-transition-duration',
       '--orbis-dock-backdrop-brightness',
@@ -383,6 +384,7 @@ describe('saved appearance applied before hydration and to live materials', () =
           expect(contrast(rgb(properties.get('--orbis-menu-muted') ?? ''), behind)).toBeGreaterThanOrEqual(4.5);
           const selected = composite(chrome, chromeBackdrop(properties, wallpaper)).map((channel) => channel * 0.8 + 255 * 0.2);
           expect(contrast(rgb(tokens['--desktop-chrome-ink'] ?? ''), selected)).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(rgb(properties.get('--orbis-chrome-negative') ?? ''), selected)).toBeGreaterThanOrEqual(3);
           expect(contrast(rgb(properties.get('--orbis-chrome-warning') ?? ''), selected)).toBeGreaterThanOrEqual(3);
         }
       }

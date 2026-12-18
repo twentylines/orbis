@@ -72,10 +72,20 @@ class HostPackageWorkerTests(unittest.TestCase):
             self.assertEqual(WORKER.SERVICE.read_private(self.state / "package-job.json")["state"], "failed")
 
     def test_runs_only_the_revalidated_pinned_apt_transaction(self):
+        log = self.state / f"package-job-{self.job_id}.log"
+
+        def run_apt(command, *, stdout, stderr, **kwargs):
+            self.assertEqual(stderr, WORKER.subprocess.STDOUT)
+            stdout.write(b"Unpacking base-files (13ubuntu10.5) ...\r\n")
+            stdout.flush()
+            self.assertEqual(WORKER.SERVICE.terminal_tail(log)["text"], "Unpacking base-files (13ubuntu10.5) ...\n")
+            stdout.write(b"Setting up base-files (13ubuntu10.5) ...\n")
+            return SimpleNamespace(returncode=0)
+
         with mock.patch.object(WORKER, "STATE_DIR", self.state), mock.patch.object(
             WORKER.PACKAGES, "simulate_upgrades", return_value=self.simulation
         ), mock.patch.object(WORKER.SERVICE.HOST, "host_lock", return_value=nullcontext()), mock.patch.object(
-            WORKER.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            WORKER.subprocess, "run", side_effect=run_apt
         ) as apt:
             WORKER.run(self.job_id)
         command = apt.call_args.args[0]
@@ -84,7 +94,7 @@ class HostPackageWorkerTests(unittest.TestCase):
         self.assertIn("--no-remove", command)
         self.assertNotIn("--simulate", command)
         self.assertEqual(WORKER.SERVICE.read_private(self.state / "package-job.json")["state"], "complete")
-        self.assertTrue((self.state / f"package-job-{self.job_id}.log").is_file())
+        self.assertIn("Setting up base-files (13ubuntu10.5)", WORKER.SERVICE.terminal_tail(log)["text"])
 
     def test_smart_tools_install_uses_only_the_pinned_review_and_checks_the_host_executable(self):
         selected = [{"name": "smartmontools", "installedVersion": None, "candidateVersion": "7.4-2build1"}]

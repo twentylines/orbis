@@ -199,7 +199,7 @@ export function WallpaperSettings() {
   };
 
   return (
-    <section className="appearance-section appearance-wallpaper-section" aria-labelledby="appearance-wallpaper">
+    <section className="appearance-section appearance-wallpaper-section" data-matched={matchesPreset} aria-labelledby="appearance-wallpaper">
       <div>
         <h2 id="appearance-wallpaper">Wallpaper</h2>
         {matchesPreset ? null : (
@@ -325,7 +325,7 @@ export function WallpaperSettings() {
                     setInfoAttempt((attempt) => attempt + 1);
                   }}
                 >
-                  Retry uploaded image
+                  <span className="orbis-control-label">Retry uploaded image</span>
                 </button>
               ) : null}
             </div>
@@ -334,10 +334,10 @@ export function WallpaperSettings() {
               <legend>Image layout</legend>
               <SelectionGroup className="appearance-choice">
                 <button type="button" aria-pressed={value.wallpaperFit === 'cover'} onClick={() => updateAppearance({ wallpaperFit: 'cover' })}>
-                  Fill screen
+                  <span className="orbis-control-label">Fill screen</span>
                 </button>
                 <button type="button" aria-pressed={value.wallpaperFit === 'contain'} onClick={() => updateAppearance({ wallpaperFit: 'contain' })}>
-                  Fit whole image
+                  <span className="orbis-control-label">Fit whole image</span>
                 </button>
               </SelectionGroup>
               <div className="appearance-range-grid">
@@ -371,7 +371,7 @@ export function WallpaperSettings() {
                 type="button"
                 onClick={() => updateAppearance({ wallpaperFit: 'cover', wallpaperX: 50, wallpaperY: 0, wallpaperDim: 0, wallpaperBlur: 0 })}
               >
-                Reset image layout
+                <span className="orbis-control-label">Reset image layout</span>
               </button>
             </fieldset>
           </div>

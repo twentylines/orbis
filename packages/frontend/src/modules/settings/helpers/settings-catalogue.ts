@@ -41,10 +41,10 @@ export function resolveSettingsSection(value: string | null): SettingsSection {
 export const settingsCatalogue: readonly SettingEntry[] = [
   {
     id: 'system-reset',
-    label: 'Reset Orbis',
+    label: 'Reset options',
     section: 'about',
     anchor: 'setting-system-reset',
-    aliases: 'reset erase preferences onboarding setup accounts',
+    aliases: 'reset orbis erase data apps preferences onboarding setup accounts settings',
     operator: true,
     review: { id: 'reset-orbis', label: 'Reset' },
   },
@@ -461,10 +461,10 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'sentinel-recovery',
-    label: 'Sentinel recovery',
+    label: 'Recovery',
     section: 'about',
     anchor: 'setting-sentinel-recovery',
-    aliases: 'emergency key portal browser console ssh interrupted update',
+    aliases: 'sentinel emergency key portal browser console ssh interrupted update',
     operator: true,
   },
   {

@@ -613,6 +613,25 @@ def logs(args):
     return subprocess.call(['docker', '--context', context, 'logs', '--tail', '80', *flags, target])
 
 
+def acquire_command_lock(lock, command):
+    # Sentinel can still be stopping containers when the operator returns
+    # to the terminal. Only queue starts, never a delayed stop or restart.
+    deadline = None
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if command not in ('start', 'resume'):
+                raise RuntimeError('Another Orbis command is running. Try again when it finishes.') from None
+            if deadline is None:
+                print('Waiting for the current Orbis command to finish before starting…', flush=True)
+                deadline = time.monotonic() + 180
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Still busy after 3 minutes. Check orbis status before trying again.') from None
+            time.sleep(.2)
+
+
 def main(args):
     global root, context
     command, *rest = args or ['start']
@@ -678,7 +697,7 @@ def main(args):
     if STATE.is_symlink() or STATE.stat().st_uid or STATE.stat().st_mode & 0o077:
         raise RuntimeError('The Orbis CLI state directory must be private to root.')
     with (STATE / 'lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquire_command_lock(lock, command)
         stack, units = inventory(), active_units()
         path = STATE / 'resume.json'
         saved = json.loads(path.read_text()) if path.exists() else {}
@@ -709,7 +728,5 @@ if __name__ == '__main__':
         sys.exit(main(sys.argv[1:]))
     except KeyboardInterrupt:
         sys.exit(130)
-    except BlockingIOError:
-        sys.exit('Another Orbis command is running.')
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f'Orbis failed — {error}')

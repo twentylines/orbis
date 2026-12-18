@@ -106,7 +106,7 @@ export function AnchoredDialogContent({
           : undefined,
         openingSide,
       );
-      if (choices) openingSide ??= position.side;
+      openingSide ??= position.side;
       panel.style.left = `${position.left}px`;
       // Let layout hold the button edge in place as a wizard changes height.
       // Recomputing top from last frame's height makes the footer drift.
@@ -140,7 +140,9 @@ export function AnchoredDialogContent({
       }
     }
 
-    function schedulePosition() {
+    function schedulePosition(event?: Event | ResizeObserverEntry[]) {
+      // Scrolling a form inside the dialog cannot move its anchor.
+      if (event instanceof Event && event.target instanceof Node && panel?.contains(event.target)) return;
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;

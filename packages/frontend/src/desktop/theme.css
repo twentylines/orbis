@@ -695,9 +695,25 @@ body:has(.orbis-theme) .btn {
   column-gap: 8px;
   text-align: center;
 }
+/* Keep the whole text-only action centred, including multi-line labels. */
+button:has(> .orbis-control-label:only-child) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+/* Preserve row height while fitting the label to the adjacent marker. */
+:where(.docker-health, .home-attention-app small, .host-device-link, .desktop-monitor-live-status, .appStatus, .desktop-connection) {
+  min-height: 1lh;
+}
 /* Use a common capital-to-baseline box. Descenders should never move a label
    or its adjacent icon when the wording changes. */
 .orbis-control-label,
+.docker-health > span,
+.desktop-connection-label,
+.desktop-monitor-live-status > span:last-child,
+.app-store-state-dot + span,
+.orbis-switch > .form-check-label,
 .orbis-select-value,
 .orbis-select-item-text,
 :where(button, .btn, [role="menuitem"], [role="tab"], .orbis-menu-item) > span:not([class]),

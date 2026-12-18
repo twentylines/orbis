@@ -28,6 +28,34 @@ afterEach(() => {
 });
 
 describe('frozen runtime dependency packaging', () => {
+  it('loads the Terminus health decorator with the production Swagger stub', async () => {
+    const workspace = resolve(import.meta.dirname, '..');
+    const { root } = fixture();
+    const entry = join(root, 'health.cjs');
+    const require = createRequire(join(workspace, 'package.json'));
+    const decorator = require.resolve('@nestjs/terminus/dist/health-check/health-check.decorator.js');
+    writeFileSync(entry, `require(${JSON.stringify(decorator)}).HealthCheck();`);
+    const bundle = await Bun.build({
+      entrypoints: [entry],
+      target: 'node',
+      format: 'cjs',
+      external: ['@nestjs/common'],
+      plugins: [
+        {
+          name: 'production-swagger',
+          setup(build) {
+            build.onResolve({ filter: /^@nestjs\/swagger$/ }, () => ({ path: join(workspace, 'src/common/production-swagger-stub.ts') }));
+          },
+        },
+      ],
+    });
+    expect(bundle.success).toBe(true);
+    const [artifact] = bundle.outputs;
+    if (!artifact) throw new Error('Health probe did not bundle');
+    const probe = spawnSync('node', ['--input-type=commonjs'], { cwd: workspace, input: await artifact.text(), encoding: 'utf8' });
+    expect(probe.status, probe.stderr).toBe(0);
+  });
+
   it('rejects a private build path inside a runtime asset and removes incomplete output', () => {
     const { root, workspace, output, lockfile } = fixture();
     const alpha = join(root, 'node_modules', 'alpha');
@@ -272,12 +300,6 @@ describe('frozen runtime dependency packaging', () => {
     const encoded = await argon2.hash('orbis-runtime-package-check');
     expect(await argon2.verify(encoded, 'orbis-runtime-package-check')).toBe(true);
     expect(await argon2.verify(encoded, 'other-value')).toBe(false);
-    class Example {
-      name = '';
-    }
-    const value = require('class-transformer').plainToInstance(Example, { name: 'Orbis' });
-    expect(value).toBeInstanceOf(Example);
-    expect(value.name).toBe('Orbis');
     const nativeNode = spawnSync('node', [join(workspace, 'scripts', 'verify-runtime-dependencies.cjs'), join(root, 'runtime')], {
       encoding: 'utf8',
       timeout: 30000,
@@ -285,10 +307,8 @@ describe('frozen runtime dependency packaging', () => {
     expect(nativeNode.status, nativeNode.stderr).toBe(0);
     expect(JSON.parse(nativeNode.stdout)).toMatchObject({
       nativeHashVerified: true,
-      transformerVerified: true,
       dockerClientVerified: true,
       tarFsRoundTripVerified: true,
-      documentationAssetsVerified: true,
       lockfileSha256: result.lockfileSha256,
     });
   });

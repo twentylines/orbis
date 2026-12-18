@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import si from 'systeminformation';
+import { nativeSystemProbes as si } from './native-system-probes';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSentinelSystemReadings, readSentinelSystemReadings } from './sentinel-system-readings';
 import { HostMemoryService } from './host-memory.service';

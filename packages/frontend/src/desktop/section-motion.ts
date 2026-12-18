@@ -30,20 +30,18 @@ export function useSectionMotion(ready = true) {
     stop.current?.();
     const view = document.querySelector<HTMLElement>('#desktop-content > .desktop-route-page');
     if (!view || prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || !view.animate) return;
-    const heading = view.querySelector<HTMLElement>('.desktop-page-heading');
     const content = view.querySelector<HTMLElement>('.desktop-window-content');
-    if (!heading || !content) return;
+    if (!content) return;
 
-    // The header and body enter on one clock. Leave the wallpaper, blur and system bar in viewport coordinates.
+    // The title and toolbar are fixed landmarks. Only the incoming pane travels.
     const direction = sectionDirection(sectionIndex(before.path), sectionIndex(next.path), action, before.index, next.index);
     view.dataset.sectionPhase = 'card';
-    const frames = sectionTravel(direction, innerWidth);
-    const animations = [heading, content].map((part) => {
-      const animation = part.animate(frames, { duration: sectionMotionTiming.travel, easing: sectionTravelEasing, fill: 'backwards' });
-      animation.id = 'orbis-section-travel';
-      return animation;
+    const animation = content.animate(sectionTravel(direction, innerWidth), {
+      duration: sectionMotionTiming.travel,
+      easing: sectionTravelEasing,
+      fill: 'backwards',
     });
-    // The material is already in its final state. Network requests never pause navigation.
+    animation.id = 'orbis-section-travel';
     const finish = () => {
       if (stop.current !== cancel) return;
       view.dataset.sectionPhase = 'ready';
@@ -51,11 +49,11 @@ export function useSectionMotion(ready = true) {
     };
     const cancel = () => {
       finish();
-      for (const animation of animations) animation.cancel();
+      animation.cancel();
       delete view.dataset.sectionPhase;
     };
     stop.current = cancel;
-    void Promise.all(animations.map((animation) => animation.finished)).then(finish, finish);
+    void animation.finished.then(finish, finish);
   }, [action, location.key, location.pathname, ready]);
 
   useLayoutEffect(() => () => stop.current?.(), []);

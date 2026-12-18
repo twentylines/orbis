@@ -49,9 +49,6 @@
   inset: 0;
   background: var(--desktop-pane-surface);
 }
-:root[data-orbis-header-glass="true"] .desktop-route-surface {
-  clip-path: inset(0 round 26px 26px 0 0);
-}
 
 .desktop-route-page .desktop-page-heading {
   display: flex;

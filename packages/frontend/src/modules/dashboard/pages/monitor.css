@@ -51,11 +51,6 @@
   font-weight: 650;
   line-height: 1.5;
 }
-.monitor-history-ranges button[aria-pressed="true"] {
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  box-shadow: 0 2px 7px color-mix(in srgb, var(--desktop-ink) 12%, transparent);
-}
 .monitor-history-info {
   max-width: 450px;
   padding: 10px 0;
@@ -89,8 +84,20 @@
   line-height: 1.6;
 }
 .desktop-monitor {
+  --desktop-muted: var(--desktop-status-muted);
+  --desktop-line: color-mix(in srgb, var(--desktop-ink) 21%, transparent);
+  --monitor-card: color-mix(in srgb, var(--desktop-ink) 6%, var(--desktop-content-fill));
   min-width: 0;
   container: monitor / inline-size;
+}
+.desktop-monitor .orbis-selection-group:not(.monitor-section-tab-track) {
+  --orbis-selection-fill: var(--desktop-action);
+}
+.desktop-monitor .orbis-selection-group:not(.monitor-section-tab-track) > button[aria-pressed="true"] {
+  color: var(--desktop-action-ink);
+}
+.desktop-monitor .orbis-selection-group:not(.monitor-section-tab-track) .orbis-selection-background {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 28%, transparent);
 }
 .monitor-page-heading {
   display: flex;
@@ -137,7 +144,7 @@
   padding: 20px;
   border: 1px solid var(--desktop-line);
   border-radius: var(--monitor-summary-radius);
-  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
+  background: var(--monitor-card);
 }
 .monitor-summary-stat dt {
   display: flex;
@@ -165,7 +172,7 @@
 }
 .monitor-summary-stat:has(.monitor-summary-target:hover) {
   border-color: color-mix(in srgb, var(--desktop-accent) 40%, var(--desktop-line));
-  background: color-mix(in srgb, var(--desktop-preset-tint) 11%, var(--desktop-content-fill));
+  background: color-mix(in srgb, var(--desktop-accent) 9%, var(--monitor-card));
 }
 .desktop-monitor .monitor-summary-stat a.monitor-summary-target[href]:focus-visible {
   outline: none;
@@ -323,13 +330,18 @@
   height: 5px;
   overflow: hidden;
   border-radius: 20px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 14%, var(--desktop-surface));
+}
+.desktop-monitor :is(.workspace-meter, .host-process-bar, .container-resource-bar) {
+  background: color-mix(in srgb, var(--desktop-ink) 21%, transparent);
 }
 .desktop-monitor .workspace-meter span {
   display: block;
   height: 100%;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 75%, var(--desktop-ink));
   border-radius: inherit;
+}
+.desktop-monitor .workspace-meter span,
+.desktop-monitor :is(.host-process-bar, .container-resource-bar) i {
+  background: color-mix(in srgb, var(--desktop-accent) 70%, var(--desktop-ink));
 }
 .desktop-telemetry-grid {
   display: grid;
@@ -534,7 +546,7 @@
   padding: 18px 20px;
   border: 1px solid var(--desktop-line);
   border-radius: 13px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
+  background: var(--monitor-card);
 }
 .monitor-temperature-strip dl {
   display: grid;
@@ -710,14 +722,11 @@
   min-width: 0;
   overflow-wrap: normal;
 }
-.monitor-section-tab:hover {
-  background: color-mix(in srgb, var(--desktop-preset-tint) 8%, transparent);
+.monitor-section-tab[data-state="active"] {
   color: var(--desktop-ink);
 }
-.monitor-section-tab[data-state="active"],
-.monitor-usage-source button[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--desktop-accent) 45%, var(--desktop-line));
-  background: color-mix(in srgb, var(--desktop-preset-tint) 15%, var(--desktop-surface));
+.monitor-section-tab:hover {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 8%, transparent);
   color: var(--desktop-ink);
 }
 .desktop .desktop-monitor .monitor-section-tab-track > .monitor-section-tab:focus-visible {
@@ -942,8 +951,8 @@
   font-size: 0.8125rem;
 }
 .monitor-chart-views button[aria-pressed="true"] {
-  color: var(--desktop-ink);
-  background: color-mix(in srgb, var(--desktop-preset-tint) 18%, var(--desktop-surface));
+  color: var(--desktop-action-ink);
+  background: var(--desktop-action);
 }
 .monitor-chart-views button:disabled {
   opacity: 0.5;
@@ -966,7 +975,7 @@
   padding: 12px;
   border: 1px solid var(--desktop-line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, transparent);
+  background: var(--monitor-card);
 }
 .monitor-processor-label {
   display: flex;
@@ -1026,10 +1035,6 @@
   color: var(--desktop-ink);
   font: inherit;
   font-size: 0.875rem;
-}
-.monitor-resource-tabs button[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--desktop-accent) 55%, var(--desktop-line));
-  background: color-mix(in srgb, var(--desktop-preset-tint) 18%, transparent);
 }
 .monitor-resource-tabs svg {
   flex: none;

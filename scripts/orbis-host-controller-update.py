@@ -1600,12 +1600,12 @@ class ControllerUpdate:
                 raise ValueError('The stopped controller database changed since its migration review')
             COMPAT.require_compatible(database['ledger'], review['image']['ledger'])
             COMPAT.idle_app_queue(reader, record['peers']['runtipi-queue']['Id'], stopped_controller=True)
-        if progress is not None:
-            progress('starting')
         self.runtime.change(['start', candidate['Id']])
+        # Docker returns from start before Orbis is ready. Keep the restart
+        # visible through startup and migrations, just like compose --wait.
+        self.healthy(record, candidate['Id'], record['targetImageId'])
         if progress is not None:
             progress('verifying')
-        self.healthy(record, candidate['Id'], record['targetImageId'])
         record['phase'] = 'active'
         self.save(record)
 

@@ -74,9 +74,9 @@ function LocalStore() {
     return { installedApps, pendingApps };
   }, [installed.data, tasks.data]);
   const queryClient = useQueryClient();
-  const [install, setInstall] = useState<{ request: number; app: AppInfoSimple; info?: AppInfo; open: boolean } | null>(null);
+  const [install, setInstall] = useState<{ request: number; app: AppInfoSimple; info?: AppInfo; previewInfo?: AppInfo; open: boolean } | null>(null);
   const installAnchor = useRef<HTMLButtonElement>(null);
-  const installLoadingUrn = install?.open && !install.info ? install.app.urn : null;
+  const openingInstall = install?.open && !install.info;
   const installGeneration = useRef(0);
   const installScope = `${visible}:${location.pathname}:${location.search}`;
   const scopeNow = useRef(installScope);
@@ -98,18 +98,23 @@ function LocalStore() {
     [],
   );
   const { refetch: refreshTasks } = tasks;
+  const prepareInstall = useCallback(
+    (app: AppInfoSimple) => {
+      if (user.operator && visible) void queryClient.prefetchQuery({ ...getAppOptions({ path: { urn: app.urn } }), staleTime: 15000, retry: false });
+    },
+    [queryClient, user.operator, visible],
+  );
   const openInstall = useCallback(
     async (app: AppInfoSimple, trigger: HTMLButtonElement) => {
-      if (!user.operator || !visible || installLoadingUrn) return;
+      if (!user.operator || !visible || openingInstall) return;
       const scope = installScope;
       const generation = ++installGeneration.current;
       installAnchor.current = trigger;
-      setInstall({ request: generation, app, open: true });
+      const options = getAppOptions({ path: { urn: app.urn } });
+      const cached = queryClient.getQueryData(options.queryKey);
+      setInstall({ request: generation, app, open: true, previewInfo: cached?.info });
       try {
-        const [details, freshTasks] = await Promise.all([
-          queryClient.fetchQuery({ ...getAppOptions({ path: { urn: app.urn } }), staleTime: 0 }),
-          refreshTasks(),
-        ]);
+        const [details, freshTasks] = await Promise.all([queryClient.fetchQuery({ ...options, staleTime: 0 }), refreshTasks()]);
         if (generation !== installGeneration.current || scopeNow.current !== scope) return;
         if (freshTasks.isError || !freshTasks.data) throw new Error('Task status unavailable');
         if (freshTasks.data.tasks.some((task) => task.appUrn === app.urn && ['queued', 'running', 'unconfirmed'].includes(task.status))) {
@@ -135,7 +140,7 @@ function LocalStore() {
         }
       }
     },
-    [user.operator, visible, installLoadingUrn, installScope, queryClient, refreshTasks],
+    [user.operator, visible, openingInstall, installScope, queryClient, refreshTasks],
   );
   const visibleSearch = themes ? themeSearch : search;
   const reduced = useReducedMotion();
@@ -245,7 +250,7 @@ function LocalStore() {
         </div>
         <SelectionGroup className="orbis-store-view-choice" role="group" aria-label="Store view">
           <button type="button" data-store-view="apps" aria-label="Apps" aria-pressed={!themes} onClick={() => browse(category)}>
-            Apps
+            <span className="orbis-control-label">Apps</span>
           </button>
           <button
             type="button"
@@ -254,7 +259,7 @@ function LocalStore() {
             aria-pressed={themes}
             onClick={() => changeQuery((next) => next.set('view', 'themes'))}
           >
-            Themes
+            <span className="orbis-control-label">Themes</span>
           </button>
         </SelectionGroup>
         <div
@@ -385,8 +390,8 @@ function LocalStore() {
                     canInstall={user.operator && installed.isSuccess && tasks.isSuccess && !tasks.isError}
                     installedApps={installedApps}
                     pendingApps={pendingApps}
-                    installLoadingUrn={installLoadingUrn}
                     onInstall={openInstall}
+                    onPrepareInstall={prepareInstall}
                   />
                   {hasNextPage ? (
                     <div className="orbis-store-pagination">
@@ -418,7 +423,8 @@ function LocalStore() {
           key={install.request}
           preview={install.app}
           anchor={installAnchor}
-          info={install.info}
+          info={install.info ?? install.previewInfo}
+          checking={!install.info}
           isOpen={install.open}
           onClose={closeInstall}
         />

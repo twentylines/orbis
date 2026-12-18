@@ -22,12 +22,15 @@
   font-weight: 650;
   line-height: 1.5;
 }
-.settings-recovery-access {
+.settings-recovery-access,
+.settings-about-summary {
   --orbis-control-height: 44px;
+}
+.settings-recovery-access {
   display: grid;
   gap: 12px;
 }
-.settings-recovery-summary,
+.settings-about-summary,
 .settings-recovery-actions {
   display: flex;
   flex-wrap: wrap;
@@ -35,18 +38,18 @@
   gap: 10px 14px;
   min-width: 0;
 }
-.settings-recovery-summary {
+.settings-about-summary {
   justify-content: space-between;
 }
-.settings-recovery-summary h3 {
+.settings-about-summary h3 {
   margin-bottom: 4px;
 }
-.settings-recovery-summary h4 {
+.settings-about-summary h4 {
   margin: 0 0 4px;
   font-size: 1rem;
   font-weight: 650;
 }
-.settings-recovery-summary > div {
+.settings-about-summary > div {
   min-width: 0;
 }
 .settings-recovery-actions > .btn,
@@ -135,7 +138,38 @@
   align-items: center;
   gap: 12px;
 }
-.settings-about-links a {
+.settings-about-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+.settings-about-brand > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-about-brand > svg {
+  flex: none;
+  color: var(--desktop-accent);
+}
+.settings-about-licences:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: 1rem;
+  background: var(--desktop-surface);
+}
+.settings-about-licences > div {
+  flex: 1 1 22rem;
+}
+.settings-about-licences p {
+  margin: 0.35rem 0 0;
+  line-height: 1.5;
+  color: var(--desktop-muted);
+  max-width: 70ch;
+}
+.settings-about-links :is(a, button) {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -159,8 +193,8 @@
   height: 22px;
   object-fit: contain;
 }
-.settings-about .system-reset-panel h3 {
-  margin-bottom: 8px;
+.settings-about-brand p {
+  margin: 0;
 }
 @container (max-width: 46rem) {
   .settings-about-sections {
@@ -175,17 +209,18 @@
   }
 }
 
-.settings-recovery-summary > .settings-recovery-actions {
+.settings-about-summary > .settings-recovery-actions {
   margin-inline-start: auto;
 }
-.settings-recovery-summary > div:first-child {
-  flex: 1 1 12rem;
+.settings-about-summary > div:first-child {
+  flex: 1 1 min(12rem, calc(100% - var(--orbis-control-height) - 14px));
 }
-.settings-recovery-actions > .btn.settings-open-sentinel {
+.settings-about-summary .btn.settings-about-action {
+  --orbis-control-radius: 50%;
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: var(--orbis-control-height);
-  height: var(--orbis-control-height);
+  width: max(44px, var(--orbis-control-height, 44px));
+  height: max(44px, var(--orbis-control-height, 44px));
   padding: 0;
 }

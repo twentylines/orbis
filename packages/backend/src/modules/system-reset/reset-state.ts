@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -140,6 +141,7 @@ export class ResetState {
         stored.id !== captured.id ||
         stored.controller !== captured.controller ||
         stored.accounts !== captured.accounts ||
+        !isDeepStrictEqual(stored.eraseApps, captured.eraseApps) ||
         stored.createdAt !== captured.createdAt ||
         stored.users.length !== captured.users.length ||
         stored.users.some((id, index) => id !== captured.users[index]) ||

@@ -18,6 +18,7 @@ export function HomeAttention(props: Props) {
     <HomeAttentionContent
       {...props}
       canUpdate={user.operator === true}
+      critical={Object.entries(health).some(([key, condition]) => key.startsWith('temperature:') && condition.active)}
       hasSystemAlert={Object.values(health).some((condition) => condition.active)}
       systemAlerts={<SystemHealthAttention />}
     />
@@ -32,13 +33,19 @@ export function HomeAttentionContent({
   healthUnavailable,
   healthPending = false,
   hasSystemAlert,
+  critical = false,
   systemAlerts,
   canUpdate = false,
-}: Props & { hasSystemAlert: boolean; systemAlerts?: ReactNode; canUpdate?: boolean }) {
+}: Props & { critical?: boolean; hasSystemAlert: boolean; systemAlerts?: ReactNode; canUpdate?: boolean }) {
   const hasAttention = apps.length > 0 || unhealthy > 0 || hasSystemAlert;
   const statusUnknown = loading || unavailable || healthUnavailable || healthPending;
   return (
-    <section className="workspace-attention home-attention" aria-labelledby="workspace-attention-title" data-attention={hasAttention}>
+    <section
+      className="workspace-attention home-attention"
+      aria-labelledby="workspace-attention-title"
+      data-attention={hasAttention}
+      data-critical={critical || unhealthy > 0 || undefined}
+    >
       <div className="home-attention-heading">
         <span className="home-attention-symbol" aria-hidden="true">
           {hasAttention || statusUnknown ? <IconAlertTriangle size={22} /> : <IconCircleCheck size={22} />}
@@ -87,10 +94,12 @@ export function HomeAttentionContent({
                   <strong>{app.name}</strong>
                   <small>
                     {app.stopped ? <IconPlayerStop size={13} aria-hidden="true" /> : <IconRefresh size={13} aria-hidden="true" />}
-                    {app.stopped ? 'Stopped' : 'Update available'}
+                    <span className="orbis-control-label">{app.stopped ? 'Stopped' : 'Update available'}</span>
                   </small>
                 </span>
-                <span className="home-attention-action">{app.stopped ? 'Manage' : canUpdate ? 'Update' : 'Review'}</span>
+                <span className="home-attention-action">
+                  <span className="orbis-control-label">{app.stopped ? 'Manage' : canUpdate ? 'Update' : 'Review'}</span>
+                </span>
               </Link>
             </li>
           ))}

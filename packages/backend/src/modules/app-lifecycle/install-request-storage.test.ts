@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import { BackupRuntimeService } from '@/modules/system-backups/backup-runtime.service';
+import { resetInstallReceipt } from './services/install-recovery-review.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   hasInstallRequestHold,
@@ -178,4 +179,19 @@ it.each([false, 'true', 1])('rejects a malformed saved-draft origin marker witho
   expect(await takeInstallRequestReceipt(root, { ...request, app })).toBeUndefined();
   expect(await hasInstallRequestHold(root, urn)).toBe(true);
   expect(await fs.readFile(filename, 'utf8')).toBe(JSON.stringify(body));
+});
+
+it('allows erasure only for a spent installation matching the stopped app', async () => {
+  const request = { requestId: randomUUID(), owner: randomUUID(), skipRun: false };
+  const app = { id: 7, createdAt: 123, appName: 'fixture', appStoreSlug: 'catalogue', version: 4, status: 'stopped' };
+  await reserveInstallRequest(root, urn, request, async () => app);
+  await expect(resetInstallReceipt(root, urn, app)).rejects.toThrow();
+  await takeInstallRequestReceipt(root, { ...request, app });
+  for (const change of [{ id: 8 }, { createdAt: 124 }, { version: 5 }, { status: 'running' }]) {
+    await expect(resetInstallReceipt(root, urn, { ...app, ...change })).rejects.toThrow();
+  }
+  const receipt = await resetInstallReceipt(root, urn, app);
+  expect(await hasInstallRequestHold(root, urn)).toBe(true);
+  await receipt?.retire();
+  expect(await hasInstallRequestHold(root, urn)).toBe(false);
 });

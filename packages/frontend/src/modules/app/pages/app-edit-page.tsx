@@ -1,3 +1,4 @@
+import { AppLogo } from '@/components/app-logo/app-logo';
 import { useTranslation } from 'react-i18next';
 import { redirect, useNavigate, useParams } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
@@ -82,7 +83,7 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
   const updateApp = useMutation({
     ...updateEditableAppConfigMutation(),
     onSuccess: () => {
-      toast.success(t('APP_CONFIG_UPDATE_SUCCESS', { name: appName }));
+      toast.success(t('APP_CONFIG_UPDATE_SUCCESS', { name: appName }), { icon: <AppLogo urn={urn} size={36} alt="" /> });
       navigate(`/apps/${storeId === '_user' ? appName : `${storeId}/${appName}`}`);
     },
     onError: (error: TranslatableError) => {

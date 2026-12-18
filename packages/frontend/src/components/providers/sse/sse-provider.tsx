@@ -1,3 +1,4 @@
+import { AppLogo } from '@/components/app-logo/app-logo';
 import { useSSE } from '@/lib/hooks/use-sse';
 import { extractAppUrn } from '@/utils/app-helpers';
 import type { AppUrn } from '@runtipi/common/types';
@@ -120,7 +121,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
               onDismiss={() => toast.dismiss(item.id)}
             />
           ),
-          { duration: kind === 'error' ? 10_000 : 7000 },
+          { duration: kind === 'error' ? 10_000 : 7000, icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined },
         );
 
       refresh({

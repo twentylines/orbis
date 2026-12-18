@@ -192,6 +192,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const [authAction, setAuthAction] = useState<'recover' | 'cancel' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const observed = useRef(Boolean(initialMarker.current));
+  const wasIdle = useRef(false);
   const observedReset = useRef(hasAcceptedReset() || hasAcceptedResetReceipt());
   const resetGenerations = useRef(new ResetGenerationTracker());
   const resetAuthorization = useRef(new ResetAuthorization());
@@ -378,8 +379,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         return;
       }
       if (known === 'update' || known === 'downgrade') observeCore(known);
-      const shared = await loadOperationStatus(attempt > 0);
+      let shared = await loadOperationStatus(attempt > 0);
       if (!current) return;
+      // A single missed background poll used to unmount the entire desktop.
+      // Recheck once, without delaying boot or a reported maintenance operation.
+      if (wasIdle.current && shared.state === 'checking' && !shared.operation && !marker && !observedReset.current && !coreRef.current) {
+        wasIdle.current = false;
+        shared = await loadOperationStatus(true);
+        if (!current) return;
+      }
+      wasIdle.current = operationAllowsDeparture(shared);
       if (shared.state === 'resetting' || hasAcceptedReset() || hasAcceptedResetReceipt() || resetGenerations.current.observe(shared)) {
         observedReset.current = true;
         beginResetStartup('accepted');
@@ -505,7 +514,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       }
       if (!current) return;
       setSnapshot(next);
-      timer = setTimeout(check, next.state === 'idle' ? 3000 : kind === 'update' || kind === 'downgrade' ? 1000 : 1500);
+      timer = setTimeout(
+        check,
+        next.state === 'idle'
+          ? 3000
+          : next.state === 'resetting' && next.stage !== 'recovering'
+            ? 500
+            : kind === 'update' || kind === 'downgrade'
+              ? 1000
+              : 1500,
+      );
     };
     void check();
     return () => {
@@ -661,8 +679,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const work = core?.phase === 'updating-host' || core?.phase === 'updating-sentinel' ? core.component : undefined;
   const lastConfirmed = coreStage && !download ? `Last step · ${coreStage}` : undefined;
   const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
+  const hostRecovery = server.state === 'recovery' && !automaticReturn && !job;
   const interrupted = kind !== 'restore' && !automaticReturn && (core?.phase === 'failed' || server.state === 'recovery');
-  const sentinel = interrupted || checkingSubmission ? (sentinelUrl ?? '/recovery/') : reconnecting && kind !== 'restore' ? sentinelUrl : null;
+  const sentinel =
+    interrupted || checkingSubmission || hostRecovery ? (sentinelUrl ?? '/recovery/') : reconnecting && kind !== 'restore' ? sentinelUrl : null;
   const recoveryStatus =
     kind === 'restore' ? 'Operation needs attention' : core?.phase === 'failed' ? coreStage : coreUpdateTitle('interrupted', kind);
   const stageStatus =
@@ -681,7 +701,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase)
       ? core.message || undefined
       : undefined) ??
-    (job?.status === 'rolled-back' ? 'The restore did not complete. Your previous state was restored.' : undefined);
+    (job?.status === 'rolled-back' ? 'The restore did not complete. Your previous state was restored.' : undefined) ??
+    (hostRecovery && kind === 'restore' ? 'Open Sentinel to review host storage and recovery status.' : undefined);
   if (rejected) {
     progressStatus = kind === 'downgrade' ? 'Downgrade couldn’t start' : 'Update couldn’t start';
     progressDetail = 'Check Updates and try again.';
@@ -726,7 +747,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             {reviewReset ? <SystemResetWizard open recovery onClose={() => setReviewReset(false)} /> : null}
           </div>
         ) : (
-          <StartupSurface overlay initial setupSpace progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined} />
+          <StartupSurface
+            overlay
+            initial
+            setupSpace
+            resetLabel={snapshot?.resetLabel}
+            progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined}
+          />
         )}
       </>
     );
@@ -811,6 +838,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
               {matchingTerminal && !continuity.departing && job?.status === 'rolled-back' ? (
                 <Button disabled={actionBusy} onClick={() => void continueRollback()}>
                   Continue
+                </Button>
+              ) : null}
+              {hostRecovery && sentinel ? (
+                <Button asChild variant="outline">
+                  <a href={sentinel} target="_blank" rel="noreferrer">
+                    Open Sentinel
+                  </a>
                 </Button>
               ) : null}
             </>

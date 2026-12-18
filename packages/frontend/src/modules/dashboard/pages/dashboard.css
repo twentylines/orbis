@@ -372,11 +372,7 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  overflow: clip;
   border-radius: var(--widget-radius, 24px);
-  /* A mask composites the filtered child and tint before rounding. A
-     clip-path alone can antialias each separately at fractional positions. */
-  mask-image: linear-gradient(black, black);
 }
 .workspace-widget-material::after {
   content: "";
@@ -1734,6 +1730,7 @@
   padding-bottom: 16px;
 }
 .workspace-recent-tasks b {
+  min-height: calc(1lh + 10px);
   display: inline-flex;
   align-items: center;
   gap: 6px;

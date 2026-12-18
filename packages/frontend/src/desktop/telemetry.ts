@@ -18,7 +18,9 @@ export type Telemetry = {
     swapTotalBytes: number | null;
     swapFreeBytes: number | null;
   };
-  filesystemStatus?: 'refreshing' | 'current' | 'unavailable';
+  networkStatus?: 'current' | 'stale' | 'refreshing' | 'unavailable';
+  networkSampledAt?: string;
+  filesystemStatus?: 'stale' | 'refreshing' | 'current' | 'unavailable';
   filesystems: {
     mount: string;
     filesystem: string;

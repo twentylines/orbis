@@ -1,3 +1,4 @@
+import { AppLifecycleModule } from '../app-lifecycle/app-lifecycle.module';
 import { DockerAppsModule } from '../docker-apps/docker-apps.module';
 import { RecoveryControlController } from './recovery-control.controller';
 import { Module } from '@nestjs/common';
@@ -10,7 +11,7 @@ import { ResetService } from './reset.service';
 import { ResetController } from './reset.controller';
 
 @Module({
-  imports: [DockerAppsModule, AuthModule, ClusterModule, HostUpdatesModule, SystemBackupsModule, SettingsBackupsModule],
+  imports: [AppLifecycleModule, DockerAppsModule, AuthModule, ClusterModule, HostUpdatesModule, SystemBackupsModule, SettingsBackupsModule],
   providers: [ResetService],
   controllers: [ResetController, RecoveryControlController],
   exports: [ResetService],

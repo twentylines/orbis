@@ -105,6 +105,10 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.live.maintenance.side_effect = ValueError('private data must not surface')
         self.assertEqual(self.service.restore_maintenance(), {'state': 'checking'})
 
+    def test_layout_mismatch_surfaces_actionable_recovery_instead_of_indefinite_checking(self):
+        with mock.patch.object(S.HOST, 'restore_selector_path', side_effect=S.HOST.AUTHORITY.LAYOUT.LayoutError('Installation enrollment identity changed')):
+            self.assertEqual(self.service.restore_maintenance(), {'state': 'recovery'})
+
     def test_factory_selects_one_genuine_service_without_starting_a_job(self):
         service = object.__new__(S.HostService)
         service.core_live_restoration_factory_lock = threading.Lock()

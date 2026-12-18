@@ -61,6 +61,11 @@ body:has(.orbis-theme) .container-resources[tabindex="-1"]:focus {
   font-size: 0.75rem;
   font-weight: 650;
 }
+body:has(.orbis-theme) .container-resources-sort .orbis-selection-group > button:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -3px;
+  text-decoration: none;
+}
 .container-resources-sort legend {
   float: none;
   width: 100%;
@@ -87,6 +92,7 @@ body:has(.orbis-theme) .container-resources[tabindex="-1"]:focus {
 }
 .container-resources-sort > .container-resources-sort-label {
   margin: 0 6px 0 0;
+  text-box: trim-both cap alphabetic;
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -353,9 +359,7 @@ body:has(.orbis-theme) .container-resource-action:focus-visible {
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-body:has(.orbis-theme)
-  .container-resources
-  :is(.container-resources-sort button, .container-health-overview button, .container-resources-note > summary):focus-visible {
+body:has(.orbis-theme) .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
   outline: none;
   box-shadow: none;
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));

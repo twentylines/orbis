@@ -6,9 +6,10 @@ import { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose
 import { dynamicComposeSchemaYaml, type DynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
 import { IconArrowsDownUp, IconCloudDataConnection, IconPlus, IconServer, IconSettings, IconVariable, IconX } from '@tabler/icons-react';
 import { useForm } from 'react-hook-form';
-import { ComposeEditor } from './compose-editor';
 import { useMultiServiceStore } from '@/stores/multiServiceStore';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, lazy, Suspense, useEffect, useImperativeHandle, useRef, useState } from 'react';
+
+const ComposeEditor = lazy(() => import('./compose-editor').then((module) => ({ default: module.ComposeEditor })));
 import clsx from 'clsx';
 import { AdvancedConfig } from './elements/advanced';
 import { PortsConfig } from './elements/ports';
@@ -247,15 +248,17 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
         {composeEditorOpen && (
           <>
             {saveAsYaml && <output className="service-compose-notice">Edit and save these Compose options in YAML.</output>}
-            <ComposeEditor
-              initialFormat={composeData.format}
-              initialYaml={initialYaml}
-              yamlOnly={saveAsYaml}
-              onChange={(value, format, error) => {
-                setComposeData({ value, format, error });
-                if (format === 'json') setSaveAsYaml(false);
-              }}
-            />
+            <Suspense fallback={<p className="text-muted small">Loading Compose editor…</p>}>
+              <ComposeEditor
+                initialFormat={composeData.format}
+                initialYaml={initialYaml}
+                yamlOnly={saveAsYaml}
+                onChange={(value, format, error) => {
+                  setComposeData({ value, format, error });
+                  if (format === 'json') setSaveAsYaml(false);
+                }}
+              />
+            </Suspense>
           </>
         )}
         {!composeEditorOpen && (

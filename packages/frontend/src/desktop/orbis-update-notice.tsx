@@ -2,12 +2,13 @@ import { IconAlertTriangle, IconDownload, IconRefresh } from '@tabler/icons-reac
 import { Link } from 'react-router';
 import { useCluster } from './cluster';
 import { formatOrbisVersion } from './orbis-version';
-import { useCoreUpdateBusy } from './host-update-watch';
-import { useOrbisUpdateOffer } from './use-orbis-update-offer';
+import { useCoreUpdateBusy, useHostUpdateWatch } from './host-update-watch';
 
 export function OrbisUpdateNotice() {
-  const { busy, release } = useOrbisUpdateOffer();
+  const { offer } = useHostUpdateWatch();
   const cluster = useCluster();
+  if (!offer) return null;
+  const { busy, release } = offer;
   if (!busy && !release) return null;
   const critical = release?.priority === 'critical';
   const label = busy ? 'Updating Orbis' : critical ? 'Critical update' : `Update to Orbis ${formatOrbisVersion(release?.tag ?? '')}`;

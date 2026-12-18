@@ -312,7 +312,7 @@ function HostDeviceHistoryView({
           <legend className="visually-hidden">Device history time range</legend>
           {ranges.map(([value, label]) => (
             <button type="button" key={value} aria-pressed={range === value} onClick={() => onRange(value)}>
-              {label}
+              <span className="orbis-control-label">{label}</span>
             </button>
           ))}
         </SelectionGroup>

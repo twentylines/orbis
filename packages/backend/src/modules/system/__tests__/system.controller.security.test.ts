@@ -282,6 +282,7 @@ describe('SystemController certificate security', () => {
       memory: { scope: 'host-proc', totalBytes: null, availableBytes: null, swapTotalBytes: null, swapFreeBytes: null },
       filesystemStatus: 'unavailable',
       filesystems: [],
+      networkStatus: 'unavailable',
       network: [],
     });
     const allowed = await request(app.getHttpServer()).get('/system/telemetry').set('Authorization', 'Bearer cli-token');

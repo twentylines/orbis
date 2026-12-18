@@ -103,7 +103,7 @@
   padding: 16px;
   border: 1px solid var(--desktop-line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 7%, transparent);
+  background: var(--monitor-card);
 }
 .host-device .host-device-identifier {
   min-width: 0;

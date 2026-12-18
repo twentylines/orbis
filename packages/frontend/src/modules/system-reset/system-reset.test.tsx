@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ResetAccountChoices } from './system-reset';
-test('account choice asks the end user and neither security option is preselected', () => {
-  const html = renderToStaticMarkup(<ResetAccountChoices value={null} onChange={() => undefined} />);
-  expect(html).toContain('Keep accounts');
-  expect(html).toContain('Remove accounts');
+import { ResetChoices } from './system-reset';
+test('reset choices put erasure first without preselecting either option', () => {
+  const html = renderToStaticMarkup(<ResetChoices value={null} onChange={() => undefined} />);
+  expect(html).not.toContain('Keep accounts');
+  expect(html).toContain('system-reset-erase');
+  expect(html).toContain('Erase data');
+  expect(html.indexOf('Reset settings')).toBeGreaterThan(html.indexOf('Erase data'));
+  expect(html).toContain('Keep apps and their data.');
   expect(html.match(/type="radio"/g)).toHaveLength(2);
   expect(html).not.toContain('checked=""');
-  expect(html).toContain('passwords, passkeys and two-factor authentication');
+  expect(renderToStaticMarkup(<ResetChoices recovery value={null} onChange={() => undefined} />)).toContain('Keep accounts');
 });

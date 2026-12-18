@@ -1,36 +1,48 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
-import { installedOrbisBuildOptions, newerOrbisRelease, orbisUpdateNoticeOptions } from './orbis-release';
-import { useCoreUpdateBusy, useHostUpdateWatch } from './host-update-watch';
+import { availableOrbisUpdate, orbisUpdateNoticeOptions, type OrbisBuild } from './orbis-release';
 import { orbisUpdateEligibilityOptions } from './core-update-api';
-import { coreHostCanPlan } from './core-update-state';
-import { useWindowVisible } from './window-visibility';
+import { coreHostCanPlan, type CoreUpdateStatus } from './core-update-state';
 import { orbisReleaseChannelsOptions } from './release-channels';
 
-export function useOrbisUpdateOffer(observeOnly = false) {
-  const visible = useWindowVisible();
-  const busy = useCoreUpdateBusy();
+// The workspace owns discovery. All surfaces read the same offer, including
+// while a refresh, compatibility check or installation is in progress.
+export function useOrbisUpdateOffer(host: UseQueryResult<CoreUpdateStatus>, build: UseQueryResult<OrbisBuild>, visible: boolean, busy: boolean) {
   const { user } = useAppContext();
-  const { core: host, unavailable } = useHostUpdateWatch();
-  const build = useQuery({ ...installedOrbisBuildOptions(), enabled: visible && !observeOnly });
-  const channels = useQuery({ ...orbisReleaseChannelsOptions(), enabled: visible && !observeOnly });
-  const releases = useQuery(orbisUpdateNoticeOptions(visible && !observeOnly && Boolean(channels.data) && !channels.isError, channels.data?.current));
-  const latest = channels.isError || releases.isError ? undefined : releases.data?.[0];
+  const channels = useQuery({ ...orbisReleaseChannelsOptions(), enabled: visible });
+  const releases = useQuery(orbisUpdateNoticeOptions(visible && Boolean(channels.data) && !channels.isError, channels.data?.current));
+  const latest = build.data?.internalBuild || channels.isError || releases.isError ? undefined : releases.data?.[0];
   const installed = build.data?.version;
   const base = build.data?.runtipiCompatibility?.replace(/^v/, '') ?? '';
-  // Pause queries while hidden without removing the cached notice from the bar.
-  const eligible = Boolean(
-    !busy && user.operator && !build.isError && !unavailable && base && coreHostCanPlan(host, installed) && newerOrbisRelease(latest, installed),
+  const orbisUpdateAvailable = !build.isError && availableOrbisUpdate(latest, build.data);
+  const eligibilityOptions = orbisUpdateEligibilityOptions(
+    latest?.tag ?? '',
+    user.id,
+    installed ?? '',
+    base,
+    host.data?.capabilities?.includes('runtipi-412-update.v1') === true,
   );
   const eligibility = useQuery({
-    ...orbisUpdateEligibilityOptions(
-      latest?.tag ?? '',
-      user.id,
-      installed ?? '',
-      base,
-      host?.capabilities?.includes('runtipi-412-update.v1') === true,
-    ),
-    enabled: visible && eligible && !observeOnly,
+    ...eligibilityOptions,
+    enabled: visible && !busy && user.operator && orbisUpdateAvailable && Boolean(base && host.data?.available),
   });
-  return { busy, release: eligible && eligibility.isSuccess && eligibility.data.hostUpdateSupported ? latest : undefined, installed };
+  const releaseEligible = eligibility.isSuccess && eligibility.data.hostUpdateSupported;
+  const canPlan = Boolean(
+    !busy && user.operator && !host.isError && base && coreHostCanPlan(host.data, installed) && orbisUpdateAvailable && releaseEligible,
+  );
+  return {
+    host,
+    build,
+    channels,
+    releases,
+    latest,
+    installed,
+    orbisUpdateAvailable,
+    eligibilityOptions,
+    eligibility,
+    releaseEligible,
+    busy,
+    canPlan,
+    release: canPlan ? latest : undefined,
+  };
 }

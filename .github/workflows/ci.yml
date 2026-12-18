@@ -37,7 +37,7 @@ jobs:
               (.created_at | fromdateiso8601) >= now - 86400
             ) | .id | numbers'); then
             echo "verified=true" >> "$GITHUB_OUTPUT"
-            echo "Reusing host and file tests from [main CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run) for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "Reusing all suites from [main CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run) for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Running all checks for $GITHUB_SHA."
           fi
@@ -66,6 +66,12 @@ jobs:
             packages/backend/src/common/helpers/__tests__/permissions-linux.test.mjs
 
   tests:
+    needs: cli-key-permissions
+    if: needs.cli-key-permissions.outputs.verified != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # Keep the test packages aligned with the installed OTA rehearsals.
     runs-on: ubuntu-24.04
     steps:
@@ -79,6 +85,7 @@ jobs:
         uses: "./.github/actions/install-dependencies"
 
       - name: Lint changed files
+        if: matrix.shard == 1
         env:
           BASE_SHA: ${{ github.event.before }}
         run: |
@@ -89,9 +96,11 @@ jobs:
           fi
 
       - name: Verify controller bootstrap probe bundle
+        if: matrix.shard == 1
         run: bun packages/backend/scripts/build-controller-bootstrap-profile.ts --check
 
       - name: Check production dependency advisories
+        if: matrix.shard == 1
         run: bun audit --production --audit-level high
 
       - name: Install theme media decoders
@@ -111,18 +120,23 @@ jobs:
           sudo apt-get "${apt_options[@]}" install --no-install-recommends -y ffmpeg woff2
 
       - name: Verify maintenance proxy streaming
+        if: matrix.shard == 1
         run: node --test scripts/test-orbis-maintenance-proxy.mjs
 
       - name: Check release labels
+        if: matrix.shard == 1
         run: bun test packages/frontend/src/desktop/orbis-version.test.ts
 
       - name: Check Docker network cleanup ownership
+        if: matrix.shard == 1
         run: node --test packages/backend/scripts/verify-network-prune.test.cjs
 
       - name: Check generated client and translation URL security
+        if: matrix.shard == 1
         run: bun test scripts/browser-dependencies.test.ts
 
       - name: Check published UI audit guards and diagnostics
+        if: matrix.shard == 1
         run: node scripts/live-compact-ui-qa.cjs --self-check
 
       - name: Run tests
@@ -130,10 +144,20 @@ jobs:
           TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"
           export TMPDIR
           trap 'rm -rf -- "$TMPDIR"' EXIT
-          bun run test '--filter=!backend'
           cd packages/backend
-          node_modules/.bin/vitest --coverage --watch=false
-          bun run test:runtime
+          node_modules/.bin/vitest run --shard=${{ matrix.shard }}/4
+          if [[ ${{ matrix.shard }} == 1 ]]; then bun run test:runtime; fi
+
+  frontend-tests:
+    needs: cli-key-permissions
+    if: needs.cli-key-permissions.outputs.verified != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: "./.github/actions/install-dependencies"
+      - run: bun run test '--filter=!backend'
 
   host-and-files:
     needs: cli-key-permissions
@@ -142,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [host, 1, 2, 3, 4]
+        suite: [host-1, host-2, host-3, host-4, host-5, host-6, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -152,23 +176,28 @@ jobs:
       - uses: "./.github/actions/install-dependencies"
 
       - name: Check migration and release planning
-        if: matrix.suite == 'host'
+        if: startsWith(matrix.suite, 'host-')
         run: |
           TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"
           export TMPDIR
           trap 'rm -rf -- "$TMPDIR"' EXIT
-          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+          if [[ '${{ matrix.suite }}' == host-1 ]]; then
+            python3 -B -m unittest discover -s .github/scripts
+          fi
+          python3 -B .github/scripts/host-test-shard.py ${{ matrix.suite }}
 
       - name: Test isolated file operations
-        if: matrix.suite != 'host'
+        if: "!startsWith(matrix.suite, 'host-')"
         working-directory: packages/backend
         run: |
           TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"
           export TMPDIR
           trap 'rm -rf -- "$TMPDIR"' EXIT
-          bun run test:backup-files --shard=${{ matrix.suite }}/4
+          bun run test:backup-files --shard=${{ matrix.suite }}/6
 
   build:
+    needs: cli-key-permissions
+    if: needs.cli-key-permissions.outputs.verified != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -1,5 +1,5 @@
-ARG NODE_IMAGE="node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475"
-ARG ALPINE_IMAGE="alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+ARG NODE_IMAGE="node:22.24.0-alpine3.25@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+ARG ALPINE_IMAGE="alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 ARG BUN_IMAGE="oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS compose_builder
@@ -40,6 +40,22 @@ COPY packages/backend/scripts/orbis-wake.c /src/orbis-wake.c
 RUN cc -std=c11 -Os -Wall -Wextra -Werror -fstack-protector-strong -static -s \
     -Wl,-z,noexecstack -o /orbis-wake /src/orbis-wake.c -levent
 
+# Use Alpine's patched recipe only while the ARM64 package mirror lags.
+FROM ${ALPINE_IMAGE} AS busybox_builder
+COPY packages/backend/scripts/build-busybox.sh /build-busybox.sh
+RUN sh /build-busybox.sh
+# Sign the local APKs offline. The private key never enters a layer.
+RUN --network=none --mount=type=tmpfs,target=/build/.config/abuild \
+    if [ -d /build/main/busybox ]; then \
+        set -eu; cd /build; \
+        chown builder:abuild .config/abuild; \
+        su builder -c 'abuild-keygen -anq'; \
+        mkdir /out/keys; cp .config/abuild/*.rsa.pub /out/keys/; \
+        cp /out/keys/*.rsa.pub /etc/apk/keys/; \
+        su builder -c 'cd ~/main/busybox && abuild -P ~/packages -s ~/distfiles rootpkg index'; \
+        mv packages/main/aarch64 /out/; \
+    fi
+
 # ---- RUNNER BASE ----
 FROM ${ALPINE_IMAGE} AS runner_base
 
@@ -47,8 +63,13 @@ COPY --from=node_base /usr/local/bin/node /usr/local/bin/node
 COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs
 # Apply signed fixes from the same Alpine branch after selecting the base image.
 # apk.log records build-time package installation and includes the wall clock.
-RUN apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
-    node /usr/local/lib/orbis/verify-node-security.cjs && \
+RUN --mount=type=bind,from=busybox_builder,source=/out,target=/patched \
+    apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
+    if [ -d /patched/keys ] && ! apk info -e 'busybox>=1.38.0-r12'; then \
+        apk upgrade --no-network --repositories-file /dev/null --repository /patched \
+            --keys-dir /patched/keys busybox busybox-binsh ssl_client; \
+    fi && \
+    node /usr/local/lib/orbis/verify-node-security.cjs --verify-alpine && \
     rm -f /var/log/apk.log
 COPY --from=compose_builder /out/docker-compose /usr/local/bin/docker-compose
 
@@ -99,7 +120,7 @@ RUN --network=none --mount=type=bind,source=packages/backend/scripts/verify-orbi
 COPY --from=builder /app/runtime-node-modules ./node_modules
 COPY --from=builder /app/packages/backend/scripts/verify-node-security.cjs ./verify-node-security.cjs
 COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cjs ./verify-runtime-dependencies.cjs
-RUN node ./verify-runtime-dependencies.cjs
+RUN node ./verify-node-security.cjs --verify-alpine && node ./verify-runtime-dependencies.cjs
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/packages/backend/dist ./
 RUN test -s /app/sentinel-recovery-source.mjs && test -s /app/sentinel-recovery-auth.mjs
@@ -128,4 +149,4 @@ RUN mv main.js main.mjs && mv restore-worker.js restore-worker.mjs && mv retaine
     mv core-restoration-worker.js core-restoration-worker.mjs && \
     mv core-live-reconciliation-worker.js core-live-reconciliation-worker.mjs
 
-CMD ["node", "./main.mjs"]
+CMD ["node", "--max-semi-space-size=4", "./main.mjs"]

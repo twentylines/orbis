@@ -90,7 +90,9 @@ export function ColourSettings() {
           checked={auto}
           onCheckedChange={(wallpaperColours) => updateAppearance({ wallpaperColours })}
         />
-        <p id="appearance-auto-description">Use the wallpaper’s colours.</p>
+        <p id="appearance-auto-description" className="orbis-control-label">
+          Use the wallpaper’s colours.
+        </p>
       </div>
       <details ref={disclosure} id="appearance-custom-colours" className="appearance-custom-colours">
         <summary ref={summary}>Custom colours</summary>
@@ -98,7 +100,7 @@ export function ColourSettings() {
           {auto ? (
             <div className="appearance-actions">
               <button type="button" data-colour-takeover onClick={takeOver}>
-                Use manual colours
+                <span className="orbis-control-label">Use manual colours</span>
               </button>
             </div>
           ) : (
@@ -197,10 +199,10 @@ export function MaterialSettings() {
           <p>Choose how much of the wallpaper shows through in {dark ? 'Dark' : 'Light'} mode.</p>
         </div>
         <div className="appearance-material-controls appearance-surface-options">
-          <SelectionGroup as="fieldset" className="appearance-choice appearance-surface-choices" aria-label="Transparency preference">
+          <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Transparency preference">
             {systemTransparency ? (
               <button type="button" aria-pressed={!showCustom && value.transparency === 'system'} onClick={() => selectMaterial('system', 'default')}>
-                Use device setting
+                <span className="orbis-control-label">Use device setting</span>
               </button>
             ) : null}
             <button
@@ -208,10 +210,10 @@ export function MaterialSettings() {
               aria-pressed={!showCustom && (value.transparency === 'glass' || (!systemTransparency && value.transparency === 'system'))}
               onClick={() => selectMaterial('glass', 'default')}
             >
-              Transparent
+              <span className="orbis-control-label">Transparent</span>
             </button>
             <button type="button" aria-pressed={value.transparency === 'solid'} onClick={() => selectMaterial('solid', 'default')}>
-              Solid
+              <span className="orbis-control-label">Solid</span>
             </button>
             <button
               type="button"
@@ -220,7 +222,7 @@ export function MaterialSettings() {
               aria-controls={customControls}
               onClick={() => selectMaterial('glass', 'custom')}
             >
-              Custom
+              <span className="orbis-control-label">Custom</span>
             </button>
           </SelectionGroup>
           <div className="appearance-custom-controls" data-expanded={showCustom}>
@@ -318,7 +320,7 @@ export function MaterialSettings() {
           <SelectionGroup as="fieldset" className="appearance-choice appearance-dock-modes" aria-label="Menu bar behaviour">
             {dockModes.map(({ value: mode, label }) => (
               <button key={mode} type="button" aria-pressed={dockMode(appearance) === mode} onClick={() => updateAppearance(dockSettings(mode))}>
-                {label}
+                <span className="orbis-control-label">{label}</span>
               </button>
             ))}
           </SelectionGroup>
@@ -332,10 +334,10 @@ export function MaterialSettings() {
         <div className="appearance-material-controls">
           <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Motion preference">
             <button type="button" aria-pressed={value.motion === 'system'} onClick={() => updateAppearance({ motion: 'system' })}>
-              Follow system
+              <span className="orbis-control-label">Follow system</span>
             </button>
             <button type="button" aria-pressed={value.motion === 'reduced'} onClick={() => updateAppearance({ motion: 'reduced' })}>
-              Reduce motion
+              <span className="orbis-control-label">Reduce motion</span>
             </button>
           </SelectionGroup>
           {value.lowEffects ? <p>Energy saving also reduces movement.</p> : null}

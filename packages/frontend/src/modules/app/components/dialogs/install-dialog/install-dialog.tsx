@@ -9,7 +9,7 @@ import type { TranslatableError } from '@/types/error.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
-import { useEffect, useId, useState } from 'react';
+import { useId } from 'react';
 import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
 import { InstallFormButtons } from '../../install-form-buttons/install-form-buttons';
@@ -25,6 +25,7 @@ import '../../app-form-confirm.css';
 
 type IProps = {
   isOpen: boolean;
+  checking?: boolean;
   onClose: () => void;
 } & (
   | { info: AppInfo; anchor?: never; preview?: never }
@@ -41,19 +42,11 @@ export const InstallDialog: React.FC<IProps> = (props) => {
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking }) => {
   const urn = preview ? preview.urn : info.urn;
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
   const formId = useId();
-  const [reserveForm, setReserveForm] = useState(false);
-  useEffect(() => {
-    if (!anchor || !isOpen || info) return;
-    // Once the loading layout is visible, keep its footprint for this request.
-    const timer = window.setTimeout(() => setReserveForm(true), 180);
-    return () => window.clearTimeout(timer);
-  }, [anchor, isOpen, info]);
-
   const installMutation = useMutation({
     meta: { invalidates: installationInvalidation(urn) },
     ...installAppMutation(),
@@ -76,6 +69,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
   };
 
   const submit = (data: FormValues) => {
+    if (checking) return;
     if (!info || !isOpen || installMutation.isPending) return;
     if (!catalogueInstallAllowed(info)) {
       toast.error('This app is unavailable for installation.');
@@ -132,15 +126,15 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
           <ActionConfirmationChoices
             cancelLabel={t('APP_ACTION_CANCEL')}
             confirmLabel={t('APP_INSTALL_FORM_SUBMIT_INSTALL')}
-            pending={!info || busy}
+            pending={!info || checking || busy}
             cancelDisabled={busy}
             onCancel={close}
             onConfirm={() => {
               const element = document.getElementById(formId);
-              if (info && !busy && element instanceof HTMLFormElement) element.requestSubmit();
+              if (info && !checking && !busy && element instanceof HTMLFormElement) element.requestSubmit();
             }}
           />
-          <div className="orbis-dialog-section app-form-fields store-install-fields" aria-busy={!info} data-reserved={reserveForm || undefined}>
+          <div className="orbis-dialog-section app-form-fields store-install-fields" aria-busy={!info}>
             {content ?? (
               <div className="install-options-placeholder" aria-hidden="true">
                 <span className="orbis-skeleton" />

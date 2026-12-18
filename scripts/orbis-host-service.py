@@ -82,6 +82,7 @@ LEGACY_STABLE_RELEASE = (
 BODY_LIMIT = 64 * 1024
 CREDENTIAL_BODY_TIMEOUT = 5
 PACKAGE_OUTPUT_BYTES = 8192
+PACKAGE_JOB_FIELDS = ("id", "state", "createdAt", "startedAt", "finishedAt", "message", "exitCode", "operationCount")
 RESTART_PLAN_TTL_SECONDS = 120
 CAPTURE_FENCE_TTL = 120
 CAPTURE_FENCE_MAX = 60 * 60
@@ -712,6 +713,8 @@ class HostService:
             if schema == 'orbis.core-live-restoration-job.v1' or schema is None and (live.exists() or live.is_symlink()):
                 return self.core_live_restorations().maintenance()
             return self.retained_restores().maintenance()
+        except HOST.AUTHORITY.LAYOUT.LayoutError:
+            return {'state': 'recovery'}
         except (OSError, ValueError, RuntimeError, TypeError, KeyError):
             return {'state': 'checking'}
 
@@ -2160,20 +2163,34 @@ class HostService:
             else None,
         }
 
-    def public_package_job(self, job: dict) -> dict:
+    def package_job_details(self, job: dict) -> dict:
         identifier = job.get("id")
         if not isinstance(identifier, str):
             raise ValueError("package job identity is invalid")
         uuid.UUID(identifier)
+        return {
+            **{key: job.get(key) for key in PACKAGE_JOB_FIELDS},
+            "output": terminal_tail(self.state_dir / f"package-job-{identifier}.log"),
+        }
+
+    def public_package_job(self, job: dict) -> dict:
+        details = self.package_job_details(job)
+        previous = job.get("lastUpdate")
+        if (job.get("kind") == "refresh" and job.get("state") not in {"queued", "running"}
+                and isinstance(previous, dict) and previous.get("state") == "complete"):
+            try:
+                details["lastUpdate"] = self.package_job_details(previous)
+            except (ValueError, OSError):
+                # A damaged historical log must not block the current transaction.
+                pass
         upgrade_preflight = self.package_upgrade_preflight_retryable(job, self.state_dir, self.root)
         return {
-            **{key: job.get(key) for key in ("id", "state", "createdAt", "startedAt", "finishedAt", "message", "exitCode", "operationCount")},
+            **details,
             **({"kind": job["kind"]} if job.get("kind") in {"refresh", "smart-tools", "setup"} else {}),
             "rebootRequired": bool(job.get("rebootRequired")) and PACKAGES.reboot_required(),
             **({"retryable": True} if upgrade_preflight or self.smart_tools_retryable(job) else {}),
             **({"message": "The package review stopped before applying changes. Review packages again to retry."}
                if upgrade_preflight else {}),
-            "output": terminal_tail(self.state_dir / f"package-job-{identifier}.log"),
         }
 
     @classmethod
@@ -2326,17 +2343,23 @@ class HostService:
 
     def package_refresh(self) -> dict:
         with self.lock:
-            self.require_package_ready(allow_refresh_retry=True)
+            previous = self.require_package_ready(allow_refresh_retry=True)
+            if previous and previous.get("kind") == "refresh":
+                previous = previous.get("lastUpdate")
             PACKAGES.package_manager()
             identifier = str(uuid.uuid4())
             created = time.time()
             write_private(self.state_dir / f"package-plan-{identifier}.json", {
                 "schema": "orbis.package-refresh.v1", "id": identifier, "root": str(self.root), "createdAt": created,
             })
-            return self.start_package_worker({
+            job = {
                 "schema": "orbis.package-job.v1", "id": identifier, "kind": "refresh", "state": "queued", "createdAt": created,
                 "message": "Refreshing package lists.",
-            })
+            }
+            # Checks share the job slot with installations. Keep one reference, never a copy of the log.
+            if previous and not previous.get("kind") and previous.get("state") == "complete":
+                job["lastUpdate"] = {key: previous.get(key) for key in PACKAGE_JOB_FIELDS}
+            return self.start_package_worker(job)
 
     def package_plan(self, names: list[str]) -> dict:
         with self.lock:
@@ -4079,6 +4102,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             try:
                 result = self.server.service.restore_maintenance()
+            except HOST.AUTHORITY.LAYOUT.LayoutError:
+                result = {"state": "recovery"}
             except (OSError, ValueError, RuntimeError, TypeError):
                 result = {"state": "checking"}
             self.send_json(200, result)

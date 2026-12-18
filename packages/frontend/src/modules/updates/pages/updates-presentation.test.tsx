@@ -7,12 +7,14 @@ import { appContextQueryKey, getInstalledAppsOptions, userContextQueryKey } from
 import { AppContextProvider } from '@/context/app-context';
 import { UserContextProvider } from '@/context/user-context';
 import { ClusterContext } from '@/desktop/cluster-context';
-import { installedOrbisBuildOptions, orbisReleasesOptions } from '@/desktop/orbis-release';
+import { installedOrbisBuildOptions, orbisReleaseHistoryOptions, orbisReleasesOptions } from '@/desktop/orbis-release';
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
 import { SentinelVersions, versionQueryKey } from '@/modules/settings/containers/sentinel-versions';
 import { hostPackageInventoryOptions } from '@/desktop/host-package-inventory';
 import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
+import { OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
+import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import Updates, { checkUpdateSources } from './updates';
 
 function renderVersions(blocked = false, failed = false) {
@@ -86,7 +88,12 @@ function renderLocalUpdates({
   deferredCount = 0,
   includeAppUpdate = false,
   appUpdating = false,
+  critical = false,
   releaseEligible = true,
+  installedTag = 'v0.1.0',
+  targetTag = 'v0.2.0',
+  installedBuild = '261212b',
+  offerBuild,
 }: {
   operator?: boolean;
   legacyHelper?: boolean;
@@ -106,7 +113,12 @@ function renderLocalUpdates({
   deferredCount?: number;
   includeAppUpdate?: boolean;
   appUpdating?: boolean;
+  critical?: boolean;
   releaseEligible?: boolean;
+  installedTag?: string;
+  targetTag?: string;
+  installedBuild?: string;
+  offerBuild?: { previousBuild: string; buildNumber: string };
 } = {}) {
   const client = queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
@@ -128,24 +140,26 @@ function renderLocalUpdates({
     });
   }
   client.setQueryData(installedOrbisBuildOptions().queryKey, {
-    version: 'v0.1.0',
+    version: installedTag,
     commit: '0123456789ab',
-    buildNumber: '261212b',
+    buildNumber: installedBuild,
     imageDigest: null,
     runtipiCompatibility: '4.10.1',
   });
   client.setQueryData(orbisReleaseChannelsOptions().queryKey, { ...orbisReleaseChannelStatus, current: releaseChannel });
   client.setQueryData(orbisReleasesOptions(releaseChannel).queryKey, [
     {
-      tag: 'v0.2.0',
+      tag: targetTag,
+      ...offerBuild,
       imageManifestUrl: 'https://example.test/manifest.json',
       publishedAt: null,
       body: releaseBody,
+      priority: critical ? 'critical' : undefined,
       url: 'https://example.test/release',
     },
   ]);
-  client.setQueryData(orbisUpdateEligibilityOptions('v0.2.0', 7, 'v0.1.0', '4.10.1', false).queryKey, {
-    tag: 'v0.2.0',
+  client.setQueryData(orbisUpdateEligibilityOptions(targetTag, 7, installedTag, '4.10.1', false).queryKey, {
+    tag: targetTag,
     currentRuntipiVersion: '4.10.1',
     targetRuntipiVersion: releaseEligible ? '4.10.1' : '4.12.0',
     crossesRuntipiBoundary: !releaseEligible,
@@ -158,7 +172,7 @@ function renderLocalUpdates({
     imageMatches: true,
     coreState: 'running',
     coreHealth: 'healthy',
-    currentTag: 'v0.1.0',
+    currentTag: installedTag,
     job: unbackedInterrupted
       ? {
           id: 'core',
@@ -198,7 +212,15 @@ function renderLocalUpdates({
     );
   client.setQueryData(['orbis-host-package-job'], {
     available: true,
-    job: jobState ? { id: 'job', state: jobState, kind: packageRefresh ? 'refresh' : undefined, message: 'Recorded package operation' } : null,
+    job: jobState
+      ? {
+          id: 'job',
+          state: jobState,
+          kind: packageRefresh ? 'refresh' : undefined,
+          message: 'Recorded package operation',
+          lastUpdate: packageRefresh && jobState === 'complete' ? { id: 'previous', state: 'complete' } : undefined,
+        }
+      : null,
   });
   client.setQueryData(userContextQueryKey(), { isLoggedIn: true });
   client.setQueryData(sentinelStatusOptions(true).queryKey, {
@@ -241,7 +263,10 @@ function renderLocalUpdates({
                 refetch: async () => undefined,
               }}
             >
-              <Updates />
+              <HostUpdateProvider>
+                <OrbisUpdateNotice />
+                <Updates />
+              </HostUpdateProvider>
             </ClusterContext.Provider>
           </AppContextProvider>
         </UserContextProvider>
@@ -280,12 +305,13 @@ test('Updates uses the OS inventory warmed by the desktop while the next check r
 test('default System view brings the Orbis, OS and service statuses together while Applications stays separate', () => {
   const markup = renderLocalUpdates();
   expect(markup).toMatch(
-    /<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*>.*?<span>System<\/span><span class="desktop-updates-tab-count" aria-hidden="true">2<\/span><\/button>/,
+    /<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*>.*?<span>System<\/span><span class="desktop-updates-tab-count" aria-hidden="true"><span class="orbis-control-label">2<\/span><\/span><\/button>/,
   );
   expect(markup).toMatch(/<section[^>]*desktop-updates-apps[^>]*role="tabpanel"[^>]*hidden=""/);
-  for (const heading of ['Orbis', 'Operating system', 'Sentinel']) {
+  for (const heading of ['Orbis', 'Sentinel']) {
     expect(markup).toMatch(new RegExp(`<h2[^>]*>${heading}</h2>`));
   }
+  expect(markup).toContain('<span aria-hidden="false">Operating system</span>');
   expect(markup).toMatch(/desktop-updates-sentinel[^>]*>[\s\S]*<h3>System connection<\/h3>/);
   expect(markup).not.toMatch(/<h2[^>]*>Host service<\/h2>/);
   expect(markup).toContain('aria-label="Update"');
@@ -293,7 +319,7 @@ test('default System view brings the Orbis, OS and service statuses together whi
   expect(markup).toContain('Update system');
   expect(markup).toContain('1 update ready');
   expect(markup).toMatch(
-    /class="os-actions"><button[^>]*package-open[^>]*>.*?<span class="orbis-control-label">Package details<\/span><\/button><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/,
+    /class="os-actions"><button[^>]*package-open[^>]*aria-expanded="false"[^>]*>.*?Package details<\/span>.*?<\/button><div class="update-download"[^>]*><button[^>]*aria-label="Update system"/,
   );
   expect(markup).toContain('Package details and exclusions');
   expect(markup).not.toContain('Installed build details');
@@ -378,15 +404,28 @@ test('an active check replaces the inventory and keeps the toolbar in place', ()
   expect(markup).toMatch(/<button[^>]*aria-label="Update system"[^>]*disabled=""/);
 });
 
-test('active package progress stays in the System view and completed output remains available through its disclosure', () => {
+test('system history keeps the last check and status in the OS header until the log is requested', () => {
   const active = renderLocalUpdates({ jobState: 'running' });
+  expect(active.match(/data-brand="ubuntu"/g)).toHaveLength(1);
   expect(active).toContain('Installing system updates');
   expect(active).toContain('View live output');
-  expect(active).toMatch(/<button[^>]*aria-busy="true"[^>]*aria-label="Updating system"[^>]*disabled=""[^>]*>/);
-  const complete = renderLocalUpdates({ jobState: 'complete' });
-  expect(complete).toMatch(/data-state="complete"[^>]*><details><summary>/);
-  expect(complete).toContain('System update complete');
-  expect(complete).toContain('Recorded package operation');
+  expect(active).not.toContain('package-open');
+  expect(active).not.toContain('Last update');
+  const ready = renderLocalUpdates({ jobState: 'complete' });
+  expect(ready).toContain('Package details and exclusions');
+  expect(ready).toContain('aria-label="Update system"');
+  expect(ready).not.toContain('Last update');
+  expect(active).not.toContain('aria-label="Updating system"');
+  expect(active).toContain('desktop-os-operation');
+  expect(renderLocalUpdates({ jobState: 'complete', packageRefresh: true, readyCount: 0 })).toContain('Last update');
+  expect(renderLocalUpdates({ jobState: 'complete', packageRefresh: true, readyCount: 1 })).not.toContain('Last update');
+  const complete = renderLocalUpdates({ jobState: 'complete', readyCount: 0, operatingSystem: 'Fedora Linux 45' });
+  expect(complete).toMatch(/<strong>Up to date<\/strong>.*?Last checked <time dateTime="2026-11-19T05:00:00Z">.*?Last update/);
+  expect(complete).not.toContain('Last update details');
+  expect(complete.match(/data-brand="fedora"/g)).toHaveLength(1);
+  expect(complete).toContain('Last update');
+  expect(complete).toMatch(/aria-expanded="false" aria-controls="[^"]+"><span class="orbis-control-label">Last update/);
+  expect(complete).not.toContain('Recorded package operation');
   expect(complete).not.toContain('<progress');
 });
 
@@ -470,6 +509,30 @@ test('the release overview keeps its changelog beside Orbis, with local recovery
   expect(markup).not.toContain('Local recovery');
 });
 
+test('partial changelogs keep the available notes without adding a fallback row', () => {
+  const client = new QueryClient();
+  try {
+    client.setQueryData(orbisReleaseHistoryOptions('v0.1.0', 'v0.2.0', 'stable').queryKey, {
+      releases: [],
+      complete: false,
+      truncated: false,
+    });
+    const markup = renderLocalUpdates({ queryClient: client, releaseBody: 'Latest fixes' });
+    expect(markup).toContain('Latest fixes');
+    expect(markup).not.toContain('earlier release notes');
+    expect(markup).not.toContain('Browse all releases');
+  } finally {
+    client.clear();
+  }
+});
+
+test('a blocked critical release keeps its priority without enabling installation', () => {
+  const markup = renderLocalUpdates({ critical: true, releaseEligible: false });
+  expect(markup).toContain('aria-label="Critical update"');
+  expect(markup).not.toContain('aria-label="Update"');
+  expect(renderLocalUpdates()).not.toContain('aria-label="Critical update"');
+});
+
 test('package readiness counts deferred packages without building the package list before entry', () => {
   const markup = renderLocalUpdates({ readyCount: 2, deferredCount: 1 });
   expect(markup).toContain('2 updates ready');
@@ -532,4 +595,28 @@ test('missing update tools use the existing download control and disclose depend
   expect(markup).toContain('packagekit, python-gobject');
   expect(markup).not.toContain('Manage packages using pacman.');
   expect(renderLocalUpdates({ ...options, operator: false })).not.toContain('Enable system updates');
+});
+
+test('the bar and update card agree on compatible, blocked and current releases', () => {
+  for (const [targetTag, releaseEligible, actionable] of [
+    ['v0.2.0', true, true],
+    ['v0.2.0', false, false],
+    ['v0.1.0', true, false],
+  ] as const) {
+    const view = renderLocalUpdates({ targetTag, critical: true, releaseEligible });
+    expect(view.includes('desktop-update-notice-critical')).toBe(actionable);
+    expect(view.includes('aria-label="Update"')).toBe(actionable);
+  }
+});
+
+test('a same-tag release alone cannot enable an update', () => {
+  const view = renderLocalUpdates({
+    installedTag: 'v0.9.14-rc.1',
+    targetTag: 'v0.9.14-rc.1',
+    installedBuild: '261218h',
+    offerBuild: { previousBuild: '261218g', buildNumber: '261218i' },
+    critical: true,
+  });
+  expect(view).not.toContain('desktop-update-notice-critical');
+  expect(view).not.toContain('aria-label="Update"');
 });

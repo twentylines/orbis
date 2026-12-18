@@ -105,6 +105,62 @@ class ArtifactTests(unittest.TestCase):
         finally:
             image.close()
 
+    def test_long_signals_cross_chunk_boundaries(self):
+        for token, cut in [(b'eyJ' + b'a'*2000 + b'.' + b'b'*4000 + b'.' + b'c'*100, 5500),
+                           (private_key().replace(b'\n-----END', b'a'*30000 + b'\n-----END'), 25000),
+                           (b'gh' + b'p_' + b'x'*38, 3)]:
+            scanner = SCAN.Content('boundary')
+            scanner.feed(b' ' * (SCAN.CHUNK - cut) + token[:cut])
+            with self.assertRaises(SCAN.Rejected):
+                scanner.feed(token[cut:])
+
+    def test_all_gzip_header_fields_including_later_members_are_private(self):
+        secret = b'gh' + b'p_' + b'A' * 36
+        empty = gzip.compress(b'')
+        for flag, field in [(4, len(secret).to_bytes(2, 'little') + secret), (8, secret+b'\0'), (16, secret+b'\0')]:
+            stream = empty + empty[:3] + bytes([flag]) + empty[4:10] + field + empty[10:]
+            with self.assertRaisesRegex(SCAN.Rejected, 'github-token'):
+                list(SCAN.gzip_layers(io.BytesIO(stream), 'fixture'))
+
+    def test_native_merge_requires_privacy_and_security_for_each_platform(self):
+        for arch in ('amd64','arm64'):
+            directory = self.root / arch
+            security = directory / 'image-security'
+            security.mkdir(parents=True)
+            self.oci = directory / 'image.oci.tar'
+            digest = self.image(platforms=(arch,), attestation=False)
+            image = SCAN.Image(self.oci)
+            try:
+                self.assertEqual(image.identity(TAG, COMMIT, 'linux/'+arch), digest)
+                platform = image.document(json.loads(image.read('index.json'))['manifests'][0])['manifests'][0]
+                budget = SCAN.Budget()
+                image.scan(budget)
+            finally:
+                image.close()
+            (directory/'privacy.json').write_bytes(encoded(dict(imageDigest=digest, tag=TAG, commit=COMMIT,
+                archiveSha256=SCAN.file_hash(self.oci), platforms=['linux/'+arch], passed=True,
+                bytes=budget.bytes, entries=budget.entries)))
+            sbom = security / (arch+'.cdx.json')
+            sbom.write_bytes(b'{}')
+            report = dict(architecture=arch, manifestDigest=platform['digest'], sbomDigest='sha256:'+SCAN.file_hash(sbom),
+                          actionableHighOrCritical=0)
+            proof = dict(schema='orbis.image-security.v1', imageDigest=digest, scannerVersion='0.77.0', platforms=[report])
+            (security/'receipt.json').write_bytes(encoded(proof))
+        def assemble(name):
+            self.oci = self.root/name/'out.tar'
+            self.oci.parent.mkdir()
+            return SCAN.merge_platforms(self.root, self.oci, TAG, COMMIT)
+        self.assertEqual(assemble('good')['archiveSha256'], SCAN.file_hash(self.oci))
+        self.scan_image()
+        report['actionableHighOrCritical'] = 1
+        (security/'receipt.json').write_bytes(encoded(proof))
+        with self.assertRaisesRegex(SCAN.Rejected, 'platform-security'):
+            assemble('vulnerable')
+        with (directory/'image.oci.tar').open('ab') as changed:
+            changed.write(b'changed')
+        with self.assertRaisesRegex(SCAN.Rejected, 'platform-receipt'):
+            assemble('changed')
+
     def test_both_platforms_all_layers_and_buildkit_attestation_are_inspected(self):
         expected = self.image(extra={'manifest.json': b'[]'})
         self.assertEqual(self.scan_image(), expected)
@@ -209,7 +265,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_runtime_inherits_pinned_alpine_and_copies_only_node_and_its_security_probe(self):
         dockerfile = Path(__file__).resolve().parent.parent.joinpath('Dockerfile').read_text()
-        self.assertRegex(dockerfile, r'ARG ALPINE_IMAGE="alpine:3\.23\.[0-9]+@sha256:[a-f0-9]{64}"')
+        self.assertRegex(dockerfile, r'ARG ALPINE_IMAGE="alpine:3\.25\.[0-9]+@sha256:[a-f0-9]{64}"')
         runner = dockerfile.split('# ---- RUNNER BASE ----', 1)[1].split('# ---- BUILDER ----', 1)[0]
         self.assertIn('FROM ${ALPINE_IMAGE} AS runner_base', runner)
         self.assertNotIn('FROM node_base', runner)
@@ -219,7 +275,7 @@ class ArtifactTests(unittest.TestCase):
             'COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/lib/orbis/verify-node-security.cjs',
         ])
         self.assertIn('libstdc++', runner)
-        self.assertIn('node /usr/local/lib/orbis/verify-node-security.cjs', runner)
+        self.assertIn('node /usr/local/lib/orbis/verify-node-security.cjs --verify-alpine', runner)
 
     def test_node_public_paths_require_exact_node_bytes_and_never_exempt_keys_or_adjacent_tokens(self):
         name = 'usr/local/bin/node'
@@ -399,7 +455,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_raw_compressed_signal_reports_only_verified_member_identity_and_offsets(self):
         first = b'https://example.test'
-        second = b'/home/tax/article'
+        second = b'/home' b'/tax/article'
         payload = first + second
         deflate = (b'\x00' + struct.pack('<HH', len(first), len(first) ^ 0xffff) + first
                    + b'\x01' + struct.pack('<HH', len(second), len(second) ^ 0xffff) + second)
@@ -416,7 +472,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(identity['memberCounter'], 'layer.entry0')
             self.assertEqual(identity['memberEncoding'], 'gzip')
             self.assertEqual(identity['memberOffset'], compressed.index(second))
-            self.assertEqual(identity['rawEnd'] - identity['rawOffset'], len(b'/home/tax/'))
+            self.assertEqual(identity['rawEnd'] - identity['rawOffset'], len(b'/home' b'/tax/'))
             self.assertNotIn(second.decode(), json.dumps(identity))
             self.assertNotIn(name, json.dumps(identity))
 
@@ -836,7 +892,13 @@ class ArtifactTests(unittest.TestCase):
 
     def test_release_scans_audited_archives_and_only_uploads_redacted_security_records(self):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/release.yml').read_text()
-        self.assertLess(workflow.index('privacy.py scan '), workflow.index('orbis-image-security.sh '))
+        transfer = workflow.index('Transfer only the inspected platform')
+        self.assertLess(workflow.index('privacy.py" scan '), workflow.index('wait "$scan"'))
+        self.assertLess(workflow.index('orbis-image-security.sh --arch'), workflow.index('wait "$scan"'))
+        self.assertLess(workflow.index('wait "$scan"'), transfer)
+        self.assertLess(transfer, workflow.index('--merge-platforms'))
+        self.assertLess(workflow.index('--merge-platforms'), workflow.index('privacy.py scan '))
+        self.assertIn("needs.build-and-scan.result == 'success'", workflow)
         self.assertLess(workflow.index('orbis-image-security.sh '), workflow.index('privacy.py publish '))
         _, report = workflow.split('      - name: Retain the redacted image security receipt\n', 1)
         report = report.split('\n      - name: ', 1)[0]
@@ -855,8 +917,10 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn('target: runner_base', base)
         self.assertIn('build-args: SOURCE_DATE_EPOCH=0', base)
         self.assertIn('runtime-base,tar=false,compression=gzip,rewrite-timestamp=true', base)
-        self.assertIn('runner_base=oci-layout://${{ inputs.output-directory }}/runtime-base@${{ steps.runtime.outputs.digest }}', final)
-        self.assertIn('outputs: type=oci,', final)
+        self.assertIn('runner_base=oci-layout://${{ inputs.output-directory }}/runtime-base@${{ inputs.verified-base || steps.runtime.outputs.digest }}', final)
+        self.assertIn('type=oci,dest={0}/image.oci.tar', final)
+        self.assertEqual(action.count("inputs.verified-base && 'type=cacheonly'"), 2)
+        self.assertEqual(action.count("inputs.verified-base && format('type=gha,mode=max"), 2)
         self.assertNotIn('rewrite-timestamp', final)
         self.assertNotIn('SOURCE_DATE_EPOCH', final)
         for stage in (base, final):
@@ -969,7 +1033,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertLess(workflow.index('orbis-core-publisher.py --assets'), start)
         for step in ('Publish the same scanned OCI archive without rebuilding',
                      'Create an unpublished update candidate', 'Verify the GitHub candidate is a draft'):
-            self.assertIn(f'- name: {step}\n        if: ${{{{ !inputs.rehearsal_only }}}}', workflow)
+            self.assertIn(f'- name: {step}\n        if: ${{{{ !inputs.rehearsal_only && !inputs.predecessor }}}}', workflow)
 
     def test_rehearsed_manifest_preserves_signed_bytes_and_checks_the_current_watermark(self):
         repository = Path(__file__).resolve().parent.parent

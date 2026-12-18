@@ -18,6 +18,29 @@ NOW = datetime(2026, 12, 4, tzinfo=timezone.utc)
 
 
 class PublisherPolicyTests(unittest.TestCase):
+    def test_active_publication_only_accepts_this_signed_attempt(self):
+        repo = publisher.POLICY.REPOSITORY
+        path = '.github/workflows/release.yml'
+        env = dict(GITHUB_REPOSITORY=repo, GITHUB_SHA=COMMIT, GITHUB_REF='refs/heads/main',
+                   GITHUB_WORKFLOW_REF=f'{repo}/{path}@refs/heads/main', RUNNER_ENVIRONMENT='github-hosted',
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID=RUN, GITHUB_RUN_ATTEMPT=ATTEMPT)
+        state = dict(id=int(RUN), head_sha=COMMIT, status='in_progress', head_branch='main', path=path,
+                     event='workflow_dispatch', run_attempt=int(ATTEMPT), head_repository=dict(full_name=repo))
+        job = dict(name='assemble-and-attest', run_id=int(RUN), head_sha=COMMIT, status='completed',
+                   conclusion='success', completed_at=NOW.isoformat())
+        def fetch(route):
+            self.assertIn(f'/{RUN}/attempts/{ATTEMPT}/jobs', route)
+            return json.dumps(dict(total_count=1, jobs=[job]))
+        def check(environment):
+            return publisher.active_publication(fetch, state, COMMIT, int(RUN), environment)
+        self.assertEqual(check(env)['updated_at'], NOW.isoformat())
+        for key in env:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check({**env, key:'other'})
+        job['conclusion'] = 'failure'
+        with self.assertRaises(ValueError):
+            check(env)
+
     def setUp(self):
         self.files = {name: {'sha256': 'a' * 64} for name in publisher.POLICY.ASSET_NAMES | {'qualified-release-manifest.json'}}
         workflow = publisher.POLICY.PREFIX + '/.github/workflows/release.yml@refs/heads/main'

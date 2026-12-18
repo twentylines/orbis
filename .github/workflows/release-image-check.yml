@@ -19,6 +19,8 @@ on:
       - package.json
       - packages/*/package.json
       - packages/backend/scripts/build-compose.sh
+      - packages/backend/scripts/build-busybox.sh
+      - packages/backend/scripts/verify-node-security.cjs
       - scripts/orbis-installer-bundle.py
       - scripts/release-artifact-privacy.py
       - scripts/release-manifest.jq
@@ -33,7 +35,11 @@ defaults:
 jobs:
   inspect-image:
     if: github.repository == 'twentylines/orbis' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env:
       RELEASE_DIR: ${{ github.workspace }}/.orbis-release-image-check
@@ -58,7 +64,9 @@ jobs:
 
       - name: Build the release archive
         uses: ./.github/actions/build-release-image
+        id: build
         with:
+          platform: linux/${{ matrix.arch }}
           output-directory: ${{ env.RELEASE_DIR }}
           tag: ${{ env.RELEASE_TAG }}
           runtipi-compatibility: ${{ env.RUNTIPI_COMPATIBILITY }}
@@ -67,7 +75,7 @@ jobs:
         run: |
           umask 077
           image="ghcr.io/$GITHUB_REPOSITORY"
-          digest=$(python3 scripts/release-artifact-privacy.py identity --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" | jq -er '.imageDigest')
+          digest=$(python3 scripts/release-artifact-privacy.py identity --platform linux/${{ matrix.arch }} --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" | jq -er '.imageDigest')
           fingerprint=$(python3 scripts/orbis-migration-fingerprint.py)
           jq -n \
             --arg schema orbis.release.v1 \
@@ -80,10 +88,19 @@ jobs:
             -f scripts/release-manifest.jq > "$RELEASE_DIR/release-manifest.json"
           printf 'Orbis release image check.\n\nImage: %s@%s\n' "$image" "$digest" > "$RELEASE_DIR/release-notes.md"
           python3 scripts/orbis-installer-bundle.py "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/installer-assets"
-          python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --manifest "$RELEASE_DIR/release-manifest.json" --installer "$RELEASE_DIR/installer-assets" --notes "$RELEASE_DIR/release-notes.md" --report "$RELEASE_DIR/privacy-receipt.json"
+          python3 scripts/release-artifact-privacy.py scan --platform linux/${{ matrix.arch }} --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --manifest "$RELEASE_DIR/release-manifest.json" --installer "$RELEASE_DIR/installer-assets" --notes "$RELEASE_DIR/release-notes.md" --report "$RELEASE_DIR/privacy-receipt.json"
 
       - name: Scan the exact Linux release images for vulnerabilities
-        run: bash .github/scripts/orbis-image-security.sh "$RELEASE_DIR/image.oci.tar" "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/image-security"
+        run: bash .github/scripts/orbis-image-security.sh --arch ${{ matrix.arch }} "$RELEASE_DIR/image.oci.tar" "$RELEASE_DIR/release-manifest.json" "$RELEASE_DIR/image-security"
+
+      - name: Export BuildKit caches only after both local checks pass
+        uses: ./.github/actions/build-release-image
+        with:
+          platform: linux/${{ matrix.arch }}
+          output-directory: ${{ env.RELEASE_DIR }}
+          tag: ${{ env.RELEASE_TAG }}
+          runtipi-compatibility: ${{ env.RUNTIPI_COMPATIBILITY }}
+          verified-base: ${{ steps.build.outputs.runtime-digest }}
 
       - name: Summarize the image security checks
         if: always()

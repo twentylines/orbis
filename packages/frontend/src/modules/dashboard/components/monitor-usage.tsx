@@ -20,10 +20,10 @@ export function MonitorUsage() {
       <SelectionGroup as="fieldset" className="monitor-usage-source">
         <legend className="visually-hidden">Resource usage</legend>
         <button type="button" aria-pressed={source === 'containers'} onClick={() => setSource('containers')}>
-          Containers
+          <span className="orbis-control-label">Containers</span>
         </button>
         <button type="button" aria-pressed={source === 'processes'} onClick={() => setSource('processes')}>
-          Host processes
+          <span className="orbis-control-label">Host processes</span>
         </button>
       </SelectionGroup>
       {source === 'processes' ? <p className="monitor-usage-scope">CPU: 100% is one core. Host process and container readings overlap.</p> : null}

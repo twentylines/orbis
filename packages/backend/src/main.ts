@@ -3,7 +3,7 @@ import './common/controller-overlay-startup';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { type INestApplication, type LogLevel, ValidationPipe } from '@nestjs/common';
+import { type INestApplication, type LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
@@ -135,7 +135,6 @@ async function bootstrap() {
   const ingress = app.get(TransferIngress);
   installVerifiedIngress(app, app.get(ConfigurationService).get('traefik').trustedProxyIps, (address) => ingress.addresses(address));
   app.setGlobalPrefix('/api');
-  app.useGlobalPipes(new ValidationPipe());
   app.enableCors();
   app.use(cookieParser());
   if (process.env.NODE_ENV === 'production') {

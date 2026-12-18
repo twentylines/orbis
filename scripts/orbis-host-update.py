@@ -937,7 +937,7 @@ def finish_staged_update(root, context, target, snapshot, record, scoped_runtime
     if record.get("backupScope") == CONTROLLER.SCOPE:
         scoped_runtime.start_target(progress=publish_progress)
     else:
-        publish_progress("starting")
+        publish_progress("restarting")
         start_core(root, context)
         publish_progress("verifying")
     core = HOST.current_core(root, context)

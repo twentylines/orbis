@@ -1,12 +1,29 @@
+import { rmSync } from 'node:fs';
 import path from 'node:path';
+import type { BunPlugin } from 'bun';
 import { writeCoreRestoreRuntimeManifest } from './scripts/core-restore-runtime-manifest';
 import { runtimeDependencies } from './scripts/package-runtime-dependencies';
 import { assertNoPrivateBuildPaths } from './scripts/production-artifact-privacy';
 import { productionHealthAssets } from './scripts/production-health-assets';
 
+// setupSwagger() is strictly disabled when NODE_ENV === 'production'. Stubbing
+// @nestjs/swagger decorators during production bundling removes swagger, lodash,
+// and js-yaml from main.js without changing development OpenAPI generation.
+const swaggerStubPath = path.resolve(import.meta.dirname, 'src', 'common', 'production-swagger-stub.ts');
+const productionSwaggerStub: BunPlugin = {
+  name: 'orbis-production-swagger-stub',
+  setup(build) {
+    build.onResolve({ filter: /^(?:@nestjs\/swagger|isomorphic-git)$/ }, () => ({
+      path: swaggerStubPath,
+    }));
+  },
+};
+
 const healthAssets = await productionHealthAssets('./dist');
 const productionExternals = [
   ...runtimeDependencies,
+  'class-validator',
+  'class-transformer',
   'cpu-features',
   '@nestjs/typeorm',
   '@nestjs/mongoose',
@@ -23,7 +40,7 @@ const result = await Bun.build({
   format: 'esm',
   target: 'node',
   env: 'disable',
-  plugins: [healthAssets.plugin],
+  plugins: [healthAssets.plugin, productionSwaggerStub],
   banner: healthAssets.banner,
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   sourcemap: true,
@@ -46,6 +63,7 @@ for (const sourceMap of sourceMaps) {
     throw new Error('Production server source map is invalid');
   if (sources.some((source: string) => /(?:^|\/)@faker-js\/|(?:^|\/)src\/(?:tests|modules\/debug)(?:\/|$)/.test(source)))
     throw new Error('Production server includes development-only modules');
+  rmSync(sourceMap.path, { force: true });
 }
 
 // This probe is intentionally built separately without the application banner or imports.
@@ -95,7 +113,7 @@ const capturePublication = await Bun.build({
   target: 'node',
   env: 'disable',
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-  plugins: [healthAssets.plugin],
+  plugins: [healthAssets.plugin, productionSwaggerStub],
   banner: healthAssets.banner,
   sourcemap: false,
   minify: true,
@@ -122,7 +140,8 @@ const recoveryAuthentication = await Bun.build({
   target: 'node',
   env: 'disable',
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-  sourcemap: true,
+  plugins: [productionSwaggerStub],
+  sourcemap: false,
   minify: true,
   external: productionExternals,
 });
@@ -137,7 +156,8 @@ const recoverySource = await Bun.build({
   target: 'node',
   env: 'disable',
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-  sourcemap: true,
+  plugins: [productionSwaggerStub],
+  sourcemap: false,
   minify: true,
   external: productionExternals,
 });

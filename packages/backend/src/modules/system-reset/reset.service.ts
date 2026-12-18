@@ -1,6 +1,7 @@
+import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { requireRecovery } from './recovery-session';
 import { credentialWriters } from '../sentinel-recovery/writer-gate';
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
+import { coreCaptureRecoveryRequired, setResetStep } from '@/common/backup-maintenance';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import os from 'node:os';
@@ -37,13 +38,26 @@ import type { LegacyResetJournal } from './reset-contract';
 import { CredentialSynchronization } from '../sentinel-recovery/credential-synchronization.service';
 import type { OwnershipWriteLease } from '../sentinel-recovery/ownership-authority';
 
-const invalid = () => new BadRequestException('Confirm resetting Orbis and choose whether to keep accounts.');
+const invalid = () => new BadRequestException('Choose a reset option and enter its confirmation phrase.');
 export function resetChoice(value: unknown): ResetAccounts {
   if (value !== 'keep' && value !== 'remove') throw invalid();
   return value;
 }
-export function resetBinding(accounts: ResetAccounts) {
-  return resetSensitiveActionBinding(resetChoice(accounts));
+export function resetBinding(accounts: ResetAccounts, eraseApps = false) {
+  if (!eraseApps) return resetSensitiveActionBinding(resetChoice(accounts));
+  if (accounts !== 'remove') throw invalid();
+  return createHash('sha256').update('orbis-reset-v1\nremove\nerase-managed-apps-and-data').digest('hex');
+}
+
+function resetScope(value: Record<string, unknown>) {
+  const accounts = resetChoice(value.accounts);
+  if ('eraseApps' in value && (value.eraseApps !== true || accounts !== 'remove')) throw invalid();
+  return { accounts, eraseApps: value.eraseApps === true };
+}
+
+// A completed journal keeps the existing Host format. No app targets are replayed on startup.
+function completedJournal({ eraseApps: _targets, ...journal }: LegacyResetJournal): LegacyResetJournal {
+  return { ...journal, phase: 'complete' };
 }
 const sameActor = (a: Awaited<ReturnType<AuthService['operatorActionContext']>>, b: Awaited<ReturnType<AuthService['operatorActionContext']>>) =>
   a.userId === b.userId && a.sessionBinding === b.sessionBinding && a.securityBinding === b.securityBinding;
@@ -67,6 +81,7 @@ export class ResetService {
     private readonly bundles: SettingsBackupsService,
     @Optional() store?: ResetState,
     @Optional() private readonly ownership?: CredentialSynchronization,
+    @Optional() private readonly lifecycle?: AppLifecycleService,
   ) {
     this.store = store ?? new ResetState(config.get('directories').dataDir);
   }
@@ -86,22 +101,23 @@ export class ResetService {
   }
 
   async options(request: Request, body: unknown) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join(',') !== 'accounts') throw invalid();
-    const accounts = resetChoice((body as Record<string, unknown>).accounts);
-    return this.passkeys.sensitiveOptions(request, resetBinding(accounts));
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => key !== 'accounts' && key !== 'eraseApps'))
+      throw invalid();
+    const { accounts, eraseApps } = resetScope(body as Record<string, unknown>);
+    return this.passkeys.sensitiveOptions(request, resetBinding(accounts, eraseApps));
   }
   async accept(request: Request, body: unknown, recovery = false) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
     const value = body as Record<string, unknown>;
-    const accounts = resetChoice(value.accounts);
+    const { accounts, eraseApps } = resetScope(value);
     const passwordMethod = value.method === 'password';
     const sentinel = value.method === 'sentinel' && !recovery;
     const allowed = sentinel
       ? ['accounts', 'confirmation', 'method', 'recoveryToken']
-      : ['accounts', 'confirmation', 'method', 'totpCode', ...(passwordMethod ? ['password'] : ['challengeId', 'response'])];
+      : ['accounts', 'eraseApps', 'confirmation', 'method', 'totpCode', ...(passwordMethod ? ['password'] : ['challengeId', 'response'])];
     if (
       typeof value.confirmation !== 'string' ||
-      value.confirmation.trim().toUpperCase() !== (accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS') ||
+      value.confirmation.trim().toUpperCase() !== (eraseApps ? 'ERASE DATA' : accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS') ||
       (!sentinel && !passwordMethod && value.method !== 'passkey') ||
       Object.keys(value).some((key) => !allowed.includes(key))
     )
@@ -113,7 +129,7 @@ export class ResetService {
       if (typeof value.password !== 'string' || !value.password || value.password.length > 1024) throw invalid();
       await this.auth.verifySensitiveAction(before.userId, value.password, value.totpCode as string | undefined);
     } else
-      await this.passkeys.verifySensitive(request, resetBinding(accounts), {
+      await this.passkeys.verifySensitive(request, resetBinding(accounts, eraseApps), {
         challengeId: value.challengeId,
         response: value.response,
         ...(value.totpCode ? { totpCode: value.totpCode } : {}),
@@ -124,10 +140,13 @@ export class ResetService {
     if (stored?.version === 2) throw new ConflictException('This reset archive needs local recovery review.');
     const pending = recovery ? stored : null;
     const eligible = (state: string) =>
-      recovery ? state === 'resetting' && pending?.phase !== 'complete' && pending?.accounts === accounts : state === 'idle';
+      recovery
+        ? state === 'resetting' && pending?.phase !== 'complete' && pending?.accounts === accounts && Boolean(pending.eraseApps) === eraseApps
+        : state === 'idle';
     const operation = await readOperationStatus();
     if (this.busy || (recovery ? backupMaintenanceOutsideResetActive() : backupMaintenanceActive()) || !eligible(operation.state))
       throw new ConflictException('Wait for the current system operation to finish, or recover its original reset choice.');
+    if (eraseApps && !this.lifecycle) throw new ServiceUnavailableException('App removal is unavailable.');
     this.busy = true;
     let release: (() => void) | undefined;
     let lease: (() => Promise<void>) | undefined;
@@ -144,9 +163,19 @@ export class ResetService {
       const users = await readUsers();
       if (pending && users.some((id) => !pending.users.includes(id)))
         throw new ConflictException('Accounts changed since this reset. Local recovery review is required.');
+      const targets = eraseApps && this.lifecycle && !pending ? await this.lifecycle.resetInventory() : undefined;
       return pending
         ? { ...pending, controller: os.hostname(), phase: 'prepared' }
-        : { version: 1, id: journalId, controller: os.hostname(), accounts, users, phase: 'prepared', createdAt: Date.now() };
+        : {
+            version: 1,
+            id: journalId,
+            controller: os.hostname(),
+            accounts,
+            users,
+            ...(targets ? { eraseApps: targets } : {}),
+            phase: 'prepared',
+            createdAt: Date.now(),
+          };
     };
     const verifyAdmission = async (prepared?: LegacyResetJournal) => {
       const state = (await readOperationStatus()).state;
@@ -284,7 +313,7 @@ export class ResetService {
     const [receipt] = await this.db.select().from(orbisResetReceipt).where(eq(orbisResetReceipt.id, journal.id));
     if (receipt) {
       try {
-        const complete = { ...journal, phase: 'complete' as const };
+        const complete = completedJournal(journal);
         await this.store.save(complete);
         await this.completeBackupOwnership(complete);
         setResetRecoveryRequired(false);
@@ -318,7 +347,17 @@ export class ResetService {
           if (!ownership) throw new ServiceUnavailableException('Reset ownership requires recovery review.');
           await ownership.verifyCurrent();
         }
-        // The durable intent is replayable; app rows, app-store rows and deployment configuration never enter this transaction.
+        if (journal.eraseApps) {
+          if (!this.lifecycle || !ownership) throw new Error('App removal is unavailable.');
+          const verify = async () => {
+            await ownership.verifyCurrent();
+            if (!isDeepStrictEqual(await this.store.read(), journal)) throw new Error('Reset intent changed.');
+          };
+          if (journal.eraseApps.length) setResetStep('apps');
+          await this.lifecycle.eraseResetApps(journal.eraseApps, verify);
+          await verify();
+        }
+        setResetStep('settings');
         await this.automatic.resetOrbisPreferences();
         const { version: _version, revision: _revision, ...defaults } = defaultTimeMachinePreferences();
         await this.machine.updatePreferences({ ...defaults, expectedRevision: (await this.machine.preferences()).revision });
@@ -341,6 +380,7 @@ export class ResetService {
         await this.store.save({ ...journal, phase: 'preferences' });
         await this.store.erasePreferences(journal);
         if (journal.accounts === 'remove') {
+          setResetStep('sessions');
           for (const id of journal.users) await this.sessions.destroyAllSessionsByUserId(id);
           await this.keys.change((state) => {
             for (const id of journal.users) delete state.users[id];
@@ -349,6 +389,7 @@ export class ResetService {
         await this.store.save({ ...journal, phase: 'accounts' });
         await this.db.transaction(async (tx) => {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(7301001)`);
+          setResetStep(journal.accounts === 'remove' ? 'accounts' : 'links');
           await tx.delete(link).where(inArray(link.userId, journal.users));
           if (journal.accounts === 'remove') await tx.delete(user).where(inArray(user.id, journal.users));
           else await tx.update(user).set({ hasSeenWelcome: false, locale: 'en' }).where(inArray(user.id, journal.users));
@@ -357,7 +398,8 @@ export class ResetService {
             .values({ id: journal.id, completedAt: Math.floor(Date.now() / 1000) })
             .onConflictDoNothing();
         });
-        const complete = { ...journal, phase: 'complete' as const };
+        setResetStep('finishing');
+        const complete = completedJournal(journal);
         await this.store.save(complete);
         await this.completeBackupOwnership(complete);
         if (journal.accounts === 'remove') {

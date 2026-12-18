@@ -1,6 +1,7 @@
 import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
@@ -107,30 +108,34 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.privateDirectory(false);
       const handle = await fs.open(this.file(), constants.O_RDONLY | constants.O_NOFOLLOW);
-      let contents: string;
+      let records = 0;
       try {
         const stat = await handle.stat();
         if (!stat.isFile() || stat.mode & 0o077 || stat.size > fileLimit) throw new Error('History file is not a bounded private file');
-        contents = await handle.readFile('utf8');
+        const stream = handle.createReadStream({ encoding: 'utf8', autoClose: false });
+        const reader = createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
+        try {
+          for await (const line of reader) {
+            if (!line) continue;
+            if (++records > recordLimit) throw new Error('History record count exceeds its bound');
+            if (Buffer.byteLength(line) > 256 * 1024) throw new Error('History record exceeds its bound');
+            const { bucket, evictedDevices } = decodeHostHistory(JSON.parse(line), Date.now());
+            const tier = this.buckets.get(bucket.seconds);
+            if (!tier) throw new Error('Unknown history tier');
+            const previous = tier.get(bucket.bucketAt);
+            if (previous && previous.lastAt > bucket.lastAt) throw new Error('History record moved backwards');
+            tier.set(bucket.bucketAt, bucket);
+            this.register(bucket);
+            this.enforceSeriesLimit(false);
+            this.evictedDevices = Math.max(this.evictedDevices, evictedDevices);
+            this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
+          }
+        } finally {
+          reader.close();
+          stream.destroy();
+        }
       } finally {
         await handle.close();
-      }
-      const lines = contents.split('\n').filter(Boolean);
-      if (lines.length > recordLimit) throw new Error('History record count exceeds its bound');
-      let records = 0;
-      for (const line of lines) {
-        if (Buffer.byteLength(line) > 256 * 1024) throw new Error('History record exceeds its bound');
-        const { bucket, evictedDevices } = decodeHostHistory(JSON.parse(line), Date.now());
-        const tier = this.buckets.get(bucket.seconds);
-        if (!tier) throw new Error('Unknown history tier');
-        const previous = tier.get(bucket.bucketAt);
-        if (previous && previous.lastAt > bucket.lastAt) throw new Error('History record moved backwards');
-        tier.set(bucket.bucketAt, bucket);
-        this.register(bucket);
-        this.enforceSeriesLimit(false);
-        this.evictedDevices = Math.max(this.evictedDevices, evictedDevices);
-        this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
-        records++;
       }
       this.lastSampleAt = this.persistedThrough;
       this.prune();

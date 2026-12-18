@@ -84,6 +84,42 @@ export class MainPasskeySynchronization {
       .digest('hex');
   }
 
+  async readiness(options: {
+    origin: string;
+    rpID: string;
+  }): Promise<{ available: boolean; mode: 'managed' | 'unmanaged' | 'unavailable'; reason?: string }> {
+    try {
+      const broker = this.broker();
+      const admission = await broker.admission({});
+      if (admission.mode === 'unmanaged' && hash(admission.binding)) {
+        return { available: true, mode: 'unmanaged' };
+      }
+      if (admission.mode === 'managed' && hash(admission.binding)) {
+        const recoveryOrigin = this.origin();
+        const recoveryRpID = new URL(recoveryOrigin).hostname;
+        if (recoveryOrigin !== options.origin || recoveryRpID !== options.rpID) {
+          return {
+            available: false,
+            mode: 'managed',
+            reason: 'Passkeys are bound to this server’s managed recovery address and are unavailable on this hostname. Use your password here.',
+          };
+        }
+        return { available: true, mode: 'managed' };
+      }
+      return {
+        available: false,
+        mode: 'unavailable',
+        reason: 'Passkey verification is temporarily unavailable while recovery is offline. Use your password to sign in.',
+      };
+    } catch {
+      return {
+        available: false,
+        mode: 'unavailable',
+        reason: 'Passkey verification is temporarily unavailable while recovery is offline. Use your password to sign in.',
+      };
+    }
+  }
+
   async prepare(options: { purpose: Purpose; ceremonyBinding: string; origin: string; rpID: string }): Promise<MainCounterCeremony> {
     try {
       const broker = this.broker();

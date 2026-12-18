@@ -9,7 +9,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { InstallRecoveryReview } from '@runtipi/common/schemas/install-recovery-review';
 import type { AppUrn } from '@runtipi/common/types';
 import { AppsRepository } from '../../apps/apps.repository';
-import { hasInstallRequestHold, installRequestDirectory } from '../install-request-receipt';
+import { hasInstallRequestHold, installRequestDirectory, reopenSpentInstallRequest } from '../install-request-receipt';
 
 const requestIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const spentDirectoryPattern = /^spent-[a-zA-Z0-9]{6}$/;
@@ -122,6 +122,20 @@ async function readInstallHold(dataDir: string, appUrn: AppUrn) {
   } finally {
     await handle.close();
   }
+}
+
+// A stopped install may still own a spent receipt. Keep it until the
+// guarded uninstall succeeds. A pending or replaced reservation must block.
+export async function resetInstallReceipt(dataDir: string, urn: AppUrn, app: { id: number; createdAt: number; version: number; status: string }) {
+  if (!(await hasInstallRequestHold(dataDir, urn))) return;
+  const held = await readInstallHold(dataDir, urn);
+  if (held?.phase !== 'spent' || app.status !== 'stopped') throw new Error('Install still pending.');
+  const receipt = await reopenSpentInstallRequest(dataDir, urn, held.requestId);
+  const row = receipt?.reservation;
+  if (!row || row.preserveExisting || row.id !== app.id || row.createdAt !== app.createdAt || row.version !== app.version)
+    throw new Error('Install reservation changed.');
+  await held.verify();
+  return receipt;
 }
 
 @Injectable()

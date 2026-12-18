@@ -244,7 +244,6 @@ export function SettingsWorkspace({
                   key={entry.id}
                   type="button"
                   disabled={entry.id === 'time-machine'}
-                  title={entry.id === 'time-machine' ? 'Unavailable in this build' : undefined}
                   aria-pressed={active === entry.id}
                   onClick={() => onSection(entry.id)}
                 >

@@ -150,6 +150,8 @@ test('Sentinel has a stable place throughout installation even when the image wa
     ['updating-sentinel', 'Sentinel'],
     ['updating-host', 'Host'],
     ['updating', 'Orbis'],
+    ['offline', 'Restart'],
+    ['restarting', 'Restart'],
     ['starting', 'Restart'],
     ['checking', 'Verify'],
   ] as const) {

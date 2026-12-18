@@ -348,6 +348,15 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading] 
   color: #f4f7ff;
   text-shadow: 0 2px 12px #000;
 }
+.orbis-reset-step {
+  max-width: 100%;
+  color: #c4d2e8;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 html[data-orbis-reset-startup] .orbis-startup-redesigned .orbis-startup-scan {
   width: min(90%, 19rem);
   color: #d8e5ff;

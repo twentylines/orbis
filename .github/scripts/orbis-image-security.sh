@@ -2,6 +2,12 @@
 set -euo pipefail
 umask 077
 
+arches=(amd64 arm64)
+if [[ ${1:-} == --arch ]]; then
+  [[ $2 == amd64 || $2 == arm64 ]]
+  arches=("$2")
+  shift 2
+fi
 archive=${1:?OCI archive required}
 manifest=${2:?Core release manifest required}
 output=${3:?Security report directory required}
@@ -12,6 +18,10 @@ mkdir -m 700 -- "$output"
 trivy_version=0.77.0
 trivy_archive_sha=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 trivy_archive="trivy_${trivy_version}_Linux-64bit.tar.gz"
+if [[ $(uname -m) == aarch64 ]]; then
+  trivy_archive_sha=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+  trivy_archive="trivy_${trivy_version}_Linux-ARM64.tar.gz"
+fi
 curl --fail --location --silent --show-error --proto '=https' --retry 3 --max-time 120 \
   --output "$work/$trivy_archive" \
   "https://github.com/aquasecurity/trivy/releases/download/v$trivy_version/$trivy_archive"
@@ -30,7 +40,9 @@ release_tag=$(jq -er '.tag | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-z0-9.
 skopeo inspect --raw "oci-archive:$archive" > "$work/index.json"
 test "$(digest "$work/index.json")" = "$image_digest"
 
-for arch in amd64 arm64; do
+reports=()
+for arch in "${arches[@]}"; do
+  reports+=("$output/$arch.json")
   platform_digest=$(jq -er --arg arch "$arch" '
     [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] |
     select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))
@@ -79,7 +91,7 @@ done
 
 jq -s --arg digest "$image_digest" --arg scanner "$trivy_version" \
   '{schema: "orbis.image-security.v1", imageDigest: $digest, scannerVersion: $scanner, platforms: .}' \
-  "$output/amd64.json" "$output/arm64.json" > "$output/receipt.json"
+  "${reports[@]}" > "$output/receipt.json"
 jq -e '[.platforms[].actionableHighOrCritical] | add == 0' "$output/receipt.json" > /dev/null || {
   jq -r '.platforms[] | "\(.architecture) has \(.actionableHighOrCritical) applicable high or critical package findings with a fix"' "$output/receipt.json"
   exit 1

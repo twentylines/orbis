@@ -498,13 +498,50 @@ class PackageKit:
             raise ValueError("This PackageKit backend cannot review and apply system updates. Use the host package manager.")
 
     def progress(self, progress, kind, *_):
-        if self.output and kind == self.pk.ProgressType.STATUS:
+        if not self.output:
+            return
+        types = self.pk.ProgressType
+        if kind == types.STATUS:
             status = self.pk.status_enum_to_string(progress.get_status())
-            if status:
-                self.output.write((status.replace("-", " ").capitalize() + "\n").encode())
-                self.output.flush()
+            if not status or status == getattr(self, "_last_status", None):
+                return
+            self._last_status = status
+            line = status.replace("-", " ").capitalize()
+        else:
+            if kind == getattr(types, "PACKAGE_ID", None):
+                package_id = progress.get_package_id()
+            elif kind == getattr(types, "PACKAGE", None):
+                package = progress.get_package()
+                package_id = package.get_id() if package else None
+            elif kind == getattr(types, "ITEM_PROGRESS", None):
+                item = progress.get_item_progress()
+                package_id = item.get_package_id() if item else None
+            else:
+                return
+            line = self.package_label(package_id)
+            if not line or line == getattr(self, "_last_package", None):
+                return
+            self._last_package = line
+        self.output.write((line + "\n").encode())
+        self.output.flush()
+
+    @staticmethod
+    def package_label(package_id):
+        # Omit the backend-specific fourth field, which may contain a repository URL.
+        fields = (package_id or "").split(";", 3)
+        if len(fields) != 4 or not fields[0]:
+            return None
+        label = " ".join(fields[:3])
+        return label.strip() if label.isprintable() and len(label) <= 512 else None
 
     def apply(self, checked):
+        # Some backends only send transaction status, with no per-package events.
+        if self.output:
+            for operation in checked["operations"]:
+                label = self.package_label(operation.get("packageId"))
+                if label:
+                    self.output.write(f"Planned {operation['action']}: {label}\n".encode())
+            self.output.flush()
         result = self.transaction(checked["selected"], simulate=False)
         restart = result.get_require_restart_worst()
         kernels = {"kernel-core", "kernel-default", "linux", "linux-lts", "linux-zen", "linux-hardened"}

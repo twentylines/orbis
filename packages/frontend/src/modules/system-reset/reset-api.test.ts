@@ -168,3 +168,25 @@ test('only a validated accepted receipt survives blocked storage as same-documen
   expect(clearCompletedResetContinuity(idle, resetId, storage, 3000)).toBe(true);
   expect(hasAcceptedResetReceipt()).toBe(false);
 });
+
+test('app erasure is a separate typed choice that cannot reuse a settings or recovery proof', () => {
+  expect(resetPayload('erase', 'erase data', proof)).toEqual({ ...proof, accounts: 'remove', eraseApps: true, confirmation: 'ERASE DATA' });
+  expect(() => resetPayload('erase', 'REMOVE ACCOUNTS', proof)).toThrow();
+  expect(() => resetPayload('remove', 'ERASE DATA', proof)).toThrow();
+  expect(() => resetPayload('erase', 'ERASE DATA', { method: 'sentinel', recoveryToken: 'fixture' })).toThrow();
+});
+
+test('reset conflicts give app-specific guidance without echoing unknown server text', async () => {
+  const original = globalThis.fetch;
+  try {
+    const pending = 'Finish pending app operations before erasing data.';
+    for (const message of [pending, 'unknown internal detail']) {
+      globalThis.fetch = (async () => Response.json({ message }, { status: 409 })) as unknown as typeof fetch;
+      await expect(submitReset('erase', 'ERASE DATA', proof, new AbortController().signal)).rejects.toThrow(
+        message === pending ? pending : 'Server state changed or needs recovery.',
+      );
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});

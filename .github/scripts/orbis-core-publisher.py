@@ -61,6 +61,31 @@ def verified_attestations(manifest, commit, work, *, bundle=None):
         return json.loads(POLICY.run_verifier(command, temporary, environment=environment))
 
 
+def active_publication(fetch, publication, commit, run, environment):
+    """Only the caller's completed signing job can supply an in-flight release."""
+    attempt = publication.get('run_attempt')
+    repo = POLICY.REPOSITORY
+    path = '.github/workflows/release.yml'
+    if not (publication.get('status') == 'in_progress' and publication.get('conclusion') is None
+            and publication.get('event') == 'workflow_dispatch' and publication.get('id') == run
+            and publication.get('path', '').split('@')[0] == path and publication.get('head_sha') == commit
+            and publication.get('head_branch') == 'main' and publication.get('head_repository', {}).get('full_name') == repo
+            and environment.get('GITHUB_SHA') == commit and environment.get('GITHUB_REPOSITORY') == repo
+            and environment.get('GITHUB_REF') == 'refs/heads/main' and environment.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and environment.get('GITHUB_WORKFLOW_REF') == f'{repo}/{path}@refs/heads/main'
+            and environment.get('GITHUB_RUN_ID') == str(run) and type(attempt) is int and attempt > 0
+            and environment.get('GITHUB_RUN_ATTEMPT') == str(attempt)
+            and environment.get('RUNNER_ENVIRONMENT') == 'github-hosted'):
+        raise ValueError('active-release-scope-refused')
+    page = json.loads(fetch(f'repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100'))
+    jobs = [job for job in page['jobs'] if job['name'] == 'assemble-and-attest']
+    if (page['total_count'] != len(page['jobs']) or len(jobs) != 1 or jobs[0]['run_id'] != run
+            or jobs[0]['head_sha'] != commit or jobs[0]['status'] != 'completed' or jobs[0]['conclusion'] != 'success'):
+        raise ValueError('release-assembly-unverified')
+    # The run's updated_at can predate signing while other jobs are active.
+    return {**publication, 'updated_at': jobs[0]['completed_at']}
+
+
 def verify_published(manifest, expected, commit, run, publication):
     started = datetime.fromisoformat(publication['run_started_at'].replace('Z', '+00:00'))
     finished = datetime.fromisoformat(publication['updated_at'].replace('Z', '+00:00'))

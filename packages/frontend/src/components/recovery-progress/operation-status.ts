@@ -5,7 +5,15 @@ export type OperationStatus = {
   stage?: 'preparing' | 'downloading' | 'applying' | 'restarting' | 'starting' | 'verifying' | 'restoring' | 'recovering' | 'resetting';
   progress?: number;
 };
-export type OperationSnapshot = OperationStatus & { supported: boolean; unavailable?: boolean; resetGeneration?: string | null };
+const resetSteps = new Map([
+  ['apps', 'Removing managed apps and data'],
+  ['settings', 'Clearing Orbis settings'],
+  ['sessions', 'Clearing sessions and passkeys'],
+  ['accounts', 'Removing accounts and links'],
+  ['links', 'Removing saved links'],
+  ['finishing', 'Finishing reset'],
+]);
+export type OperationSnapshot = OperationStatus & { supported: boolean; unavailable?: boolean; resetGeneration?: string | null; resetLabel?: string };
 export const clientStatusHintEvent = 'orbis-client-status-changed';
 
 export class ResetGenerationTracker {
@@ -78,7 +86,9 @@ export async function readOperationStatus(signal?: AbortSignal, transport: Opera
           !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(envelope.resetGeneration)))
     )
       throw new Error('Client status is unavailable.');
-    return { ...parseOperationStatus(envelope.status), supported: true, resetGeneration: envelope.resetGeneration as string | null };
+    const status = parseOperationStatus(envelope.status);
+    const label = status.state === 'resetting' && resetSteps.get(response.headers.get('X-Orbis-Reset-Step') ?? '');
+    return { ...status, supported: true, resetGeneration: envelope.resetGeneration as string | null, ...(label && { resetLabel: label }) };
   }
   return { ...parseOperationStatus(value), supported: true };
 }

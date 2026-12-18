@@ -20,7 +20,7 @@ import { RestoreRolledBackError } from './backup-restore-coordinator';
 import { readRestoreProgress } from './backup-restore-progress';
 import { captureRestoreHostIdentity } from './backup-restore-host-identity';
 import { restoreTreeNames, type RestoreTreeName } from './backup-restore-materialize';
-import { resetSafetyTarHeader } from './reset-safety-tar';
+import { resetSafetyTarHeader } from './tar-header.fixture';
 import { executeRestoreWorker } from './backup-restore-worker';
 import * as bootstrap from './backup-restore-bootstrap';
 vi.unmock('node:fs');
@@ -92,7 +92,7 @@ function provisionalRuntimeFixture(retainedProvisional = true) {
     candidate: snapshotRestoreContainer(original),
     worker: snapshotRestoreContainer(worker),
     verifier: snapshotRestoreContainer(verifier),
-    queue: { host: 'queue', username: 'fixture', password: 'fixture-password' },
+    queue: { host: 'queue', username: 'fixture', password: 'test-password' },
   } as RestoreRuntimeIdentity;
   const containers = new Map([original, worker, verifier].map((value) => [value.Id, value]));
   const archive = vi.fn(async () => {

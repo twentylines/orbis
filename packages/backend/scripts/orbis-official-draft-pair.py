@@ -65,7 +65,9 @@ def selection(environment):
             and (case != NIGHTLY_FRESH_RESTORE or '-' in target_tag)
             and staged in ('false', 'true')
             and (case not in (*DOCKER_ADOPTION_CASES, LOCAL_RECOVERY_PAIRED) or staged == 'true')
-            and (staged == 'false' or case in STAGED_CASES and '-beta.' in target_tag)
+            and (staged == 'false' or case in STAGED_CASES and '-beta.' in target_tag
+                 or (case in (*STAGED_CASES, STABLE_FRESH) and target_run == environment.get('GITHUB_RUN_ID')
+                     and environment.get('GITHUB_WORKFLOW_REF') == f'{REPO}/.github/workflows/release.yml@refs/heads/main'))
             and all(re.fullmatch(tag_pattern, tag) for tag in (bridge_tag, target_tag))
             and all(re.fullmatch(r'[1-9][0-9]{0,19}', run) for run in (bridge_run, target_run))):
         raise ValueError('draft-selection-refused')
@@ -285,9 +287,14 @@ def acquire(runtime, environment):
                     'released-source-publisher-refused')
             require(released_predecessor(runtime, checkout, selected_commit, commit),
                     'released-source-is-not-candidate-ancestor')
-        require((run_info.get('head_sha'), run_info.get('conclusion'), run_info.get('event'),
-                 run_info.get('path', '').partition('@')[0])
-                == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
+        if index == 1 and (staged_asset or public_target) and run_info.get('status') == 'in_progress':
+            verifier = runtime.load('orbis-core-publisher', runtime.SCRIPTS.parent / '.github' / 'scripts')
+            run_info = verifier.active_publication(lambda route: gh('api', route, limit=8 * 1024 * 1024),
+                                                   run_info, selected_commit, run, environment)
+        else:
+            require((run_info.get('head_sha'), run_info.get('conclusion'), run_info.get('event'),
+                     run_info.get('path', '').partition('@')[0])
+                    == (selected_commit, 'success', 'workflow_dispatch', '.github/workflows/release.yml'), 'draft-publisher-proof-refused')
         directory = INPUT / tag
         directory.mkdir()
         if staged_asset:

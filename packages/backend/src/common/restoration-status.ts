@@ -7,7 +7,7 @@ import { BackupRestoreJournal } from '@/modules/system-backups/backup-restore-jo
 import { ResetState } from '@/modules/system-reset/reset-state';
 import { parseCoreUpdateProgress } from './core-update-progress';
 import { Subject } from 'rxjs';
-import { recoverySessionRoute, resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
+import { currentResetStep, recoverySessionRoute, resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
 
 const clientStatusChanges = new Subject<undefined | 'host-shutdown' | 'orbis-shutdown'>();
 // Shutdown holds the maintenance lease until the controller stops. Notify
@@ -142,8 +142,13 @@ export function createRestorationMiddleware(
     const statusRoute = /^\/api\/system\/(?:restoration-status|operation-status)\/?$/.test(pathname);
     if (statusRoute && ['GET', 'HEAD'].includes(request.method)) {
       response.setHeader('Cache-Control', 'no-store');
-      if (/^\/api\/system\/operation-status\/?$/.test(pathname) && request.query?.client === '1')
-        return response.json(await readClientOperationStatus(readStatus, readReset));
+      if (/^\/api\/system\/operation-status\/?$/.test(pathname) && request.query?.client === '1') {
+        const snapshot = await readClientOperationStatus(readStatus, readReset);
+        // Keep the strict status envelope compatible with already-open clients.
+        const step = currentResetStep();
+        if (step && snapshot.status.state === 'resetting' && snapshot.status.stage !== 'recovering') response.setHeader('X-Orbis-Reset-Step', step);
+        return response.json(snapshot);
+      }
       return response.json(await readStatus());
     }
     if (!pathname.startsWith('/api/') || recoverySessionRoute(request.method, pathname)) return next();

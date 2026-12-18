@@ -1,4 +1,6 @@
 import type { ModuleRef } from '@nestjs/core';
+import fs from 'node:fs/promises';
+import { resetOperationActive, backupMaintenanceLeaseHeld } from '@/common/backup-maintenance';
 import type Dockerode from 'dockerode';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -28,10 +30,32 @@ export class UninstallAppCommand extends AppLifecycleCommand {
       if (this.removeBackups) await this.moduleRef.get(BackupManager, { strict: false }).deleteAppBackupsByUrn(appUrn);
       logger.info(`Uninstalling app ${appUrn}`);
 
+      const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
+      // A cancelled installation can leave an empty reservation with no
+      // Compose file. Never infer that from a failed Compose command.
+      if (resetOperationActive() && backupMaintenanceLeaseHeld()) {
+        const { appInstalledDir, appDataDir } = appFilesManager.getAppPaths(appUrn);
+        if ((await emptyDirectory(appInstalledDir)) && (await emptyDirectory(appDataDir))) {
+          const [containers, networks, volumes] = await Promise.all([
+            this.docker.listContainers({ all: true, filters }),
+            this.docker.listNetworks({ filters }),
+            this.docker.listVolumes({ filters }),
+          ]);
+          if (containers.length || networks.length || volumes.Volumes.length) throw new Error('App resources still exist.');
+          // rmdir also refuses a directory populated after the check.
+          for (const target of [appInstalledDir, appDataDir]) {
+            await fs.rmdir(target).catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== 'ENOENT') throw error;
+            });
+          }
+          await finish();
+          return { success: true, message: 'Removed incomplete app installation.' };
+        }
+      }
       await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
       const remaining = await this.docker.listContainers({
         all: true,
-        filters: { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] },
+        filters,
       });
       if (!Array.isArray(remaining) || remaining.length) throw new Error('App containers could not be confirmed removed. App files were preserved.');
       logger.info(`Successfully cleaned up all Docker resources for ${appUrn}`);
@@ -44,5 +68,14 @@ export class UninstallAppCommand extends AppLifecycleCommand {
     } catch (err) {
       return this.handleAppError(err);
     }
+  }
+}
+
+async function emptyDirectory(target: string) {
+  try {
+    return (await fs.lstat(target)).isDirectory() && (await fs.readdir(target)).length === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    throw error;
   }
 }

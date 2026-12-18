@@ -19,8 +19,8 @@ export function StoreTile({
   quickInstall = false,
   installed = false,
   pending = false,
-  installLoading = false,
   onInstall,
+  onPrepareInstall,
 }: {
   app: AppInfoSimple;
   isLoading: boolean;
@@ -28,7 +28,7 @@ export function StoreTile({
   quickInstall?: boolean;
   installed?: boolean;
   pending?: boolean;
-  installLoading?: boolean;
+  onPrepareInstall?: (app: AppInfoSimple) => void;
   onInstall?: (app: AppInfoSimple, trigger: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation();
@@ -117,8 +117,10 @@ export function StoreTile({
           type="button"
           className="orbis-store-quick-install"
           aria-label={`Install ${app.name}`}
-          loading={installLoading}
           aria-haspopup="dialog"
+          onPointerEnter={() => onPrepareInstall?.(app)}
+          onFocus={() => onPrepareInstall?.(app)}
+          onPointerDown={() => onPrepareInstall?.(app)}
           onClick={(event) => onInstall?.(app, event.currentTarget)}
         >
           Install

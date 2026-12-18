@@ -19,7 +19,7 @@ export function InstalledVersions({
     ['Orbis', orbis ? formatOrbisVersion(orbis) : 'Not reported'],
     ['Build', buildNumber],
     ['Live build', snapshot && `Snapshot ${snapshot}`],
-    ['Compatibility base', runtipi || 'Not reported'],
+    ['Runtipi base', runtipi || 'Not reported'],
     ['Sentinel', host?.sentinel || 'Not reported'],
     ['Operating system', host?.operatingSystem || 'Not reported'],
     ['Docker', host?.docker || 'Not reported'],

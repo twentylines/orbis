@@ -26,9 +26,16 @@ let restoreRecoveryRequired = false;
 let resetRecoveryRequired = process.env.NODE_ENV === 'production';
 export const resetRecoveryHeld = () => resetRecoveryRequired;
 let resetActive = false;
+type ResetStep = 'apps' | 'settings' | 'sessions' | 'accounts' | 'links' | 'finishing';
+let resetStep: ResetStep | undefined;
+export const currentResetStep = () => resetStep;
+export function setResetStep(step: ResetStep) {
+  if (resetActive) resetStep = step;
+}
 export const resetOperationActive = () => resetActive;
 export const setResetOperationActive = (active: boolean) => {
   resetActive = active;
+  resetStep = undefined;
 };
 let settingsRestoreRecoveryRequired = false;
 let corePreparationRecoveryRequired = false;

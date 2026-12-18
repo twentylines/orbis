@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { acquireBackupMaintenance, setResetOperationActive } from '@/common/backup-maintenance';
 import type { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
 import { type } from 'arktype';
@@ -138,4 +142,29 @@ it('keeps installed metadata and pins if data removal fails', async () => {
 it('does not report success when active-pin cleanup fails', async () => {
   finish.mockRejectedValue(new Error('Retained record changed.'));
   expect(await factory.createCommand(event()).execute(appUrn, {})).toMatchObject({ success: false, message: 'Retained record changed.' });
+});
+
+it.each([true, false])('handles an empty install reservation during reset (Docker resources present: %s)', async (occupied) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-reset-app-'));
+  const appInstalledDir = path.join(root, 'install');
+  const appDataDir = path.join(root, 'data');
+  const release = await acquireBackupMaintenance(new AbortController().signal);
+  try {
+    setResetOperationActive(true);
+    await fs.mkdir(appInstalledDir);
+    await fs.mkdir(appDataDir);
+    files.getAppPaths.mockReturnValue({ appInstalledDir, appDataDir } as ReturnType<AppFilesManager['getAppPaths']>);
+    engine.listNetworks.mockResolvedValue([]);
+    engine.listVolumes.mockResolvedValue({ Volumes: occupied ? [{ Name: 'app' } as Dockerode.VolumeInspectInfo] : [], Warnings: [] });
+    const result = await factory.createCommand(event(false)).execute(appUrn, {});
+    expect(result.success).toBe(!occupied);
+    expect(docker.composeApp).not.toHaveBeenCalled();
+    expect(backups.deleteAppBackupsByUrn).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledTimes(occupied ? 0 : 1);
+    expect((await fs.readdir(root)).sort()).toEqual(occupied ? ['data', 'install'] : []);
+  } finally {
+    setResetOperationActive(false);
+    release();
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { PackagePages } from './package-pages';
 import { UpdateDownloadButton } from './update-download-button';
 import { hostPackageInventoryOptions, type HostPackage } from '@/desktop/host-package-inventory';
-import { hostRequest, orbisUpdateEligibilityOptions, type ReleaseCompatibility } from '@/desktop/core-update-api';
+import { hostRequest, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { useInstallReview } from './core-install-notice';
 import {
   applyPackageUpdate,
@@ -18,37 +18,28 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisReleaseNotes } from './orbis-release-notes';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { useAppContext } from '@/context/app-context';
-import {
-  IconAlertTriangle,
-  IconBrandGithub,
-  IconBrandRedhat,
-  IconBrandUbuntu,
-  IconDeviceDesktopCog,
-  IconPackage,
-  IconPower,
-  IconServerCog,
-  IconSettings,
-} from '@tabler/icons-react';
+import { IconAlertTriangle, IconBrandGithub, IconPackage, IconPower, IconServerCog, IconSettings } from '@tabler/icons-react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import '@/modules/app/components/app-form-confirm.css';
 import './updates.css';
 import { useCluster } from '@/desktop/cluster';
 import { ClusterUpdates } from '@/desktop/cluster-updates';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
-import { SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
+import { SystemUpdateActivity, SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
 import { UpdateCheckButton } from './update-check-button';
 import { compatibilityReviewTime, useCompatibilityResult } from './use-compatibility-result';
-import { useHostUpdateWatch, serverRestartQueryKey, type ServerRestartStatus } from '@/desktop/host-update-watch';
-import { coreHostCanPlan, type CoreUpdateStatus, coreUpdatePhaseMessage, coreUpdateTitle, coreWatchIsActive } from '@/desktop/core-update-state';
-import { installedOrbisBuildOptions, orbisReleaseErrorMessage, orbisReleasesOptions, newerOrbisRelease } from '@/desktop/orbis-release';
+import { useHostUpdateWatch, serverRestartQueryKey, type PackageUpdateStatus, type ServerRestartStatus } from '@/desktop/host-update-watch';
+import { coreUpdatePhaseMessage, coreUpdateTitle, coreWatchIsActive } from '@/desktop/core-update-state';
+import { orbisReleaseErrorMessage, orbisReleasesOptions } from '@/desktop/orbis-release';
 import { useReviewExpired } from '@/desktop/use-review-expired';
-import { orbisReleaseChannelsOptions, releaseChannelErrorMessage } from '@/desktop/release-channels';
+import { releaseChannelErrorMessage } from '@/desktop/release-channels';
 import { formatOrbisVersion } from '@/desktop/orbis-version';
 import { SentinelStatus } from './sentinel-status';
 import { useSentinelUpdateProgress } from '../sentinel-update-progress';
@@ -56,23 +47,7 @@ import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useTasks } from '@/desktop/tasks';
 import { appUpdateMutationKey } from '@/modules/app/components/app-update-review/use-app-update';
 import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus, isAppUpdateAvailable } from './application-update-row';
-import endeavourLogo from './distributions/endeavouros.svg';
-import fedoraLogo from './distributions/fedora.svg';
-import archlinuxLogo from './distributions/archlinux.svg';
-import raspberrypiLogo from './distributions/raspberrypi.svg';
-import centosLogo from './distributions/centos.svg';
-import almalinuxLogo from './distributions/almalinux.svg';
-import rockylinuxLogo from './distributions/rockylinux.svg';
-import opensuseLogo from './distributions/opensuse.svg';
-import linuxmintLogo from './distributions/linuxmint.svg';
-import manjaroLogo from './distributions/manjaro.svg';
-import alpinelinuxLogo from './distributions/alpinelinux.svg';
-import nixosLogo from './distributions/nixos.svg';
-import gentooLogo from './distributions/gentoo.svg';
-import elementaryLogo from './distributions/elementary.svg';
-import poposLogo from './distributions/popos.svg';
-import zorinLogo from './distributions/zorin.svg';
-import debianLogo from './debian-open-use.svg';
+import { OperatingSystemArtwork } from './operating-system-artwork';
 
 type HostPlan = {
   canDownload?: boolean;
@@ -93,61 +68,6 @@ type HostPackageChangelog = {
   truncated?: boolean;
   reason?: string;
 };
-type HostPackageJob = {
-  id: string;
-  kind?: 'refresh' | 'smart-tools' | 'setup';
-  retryable?: boolean;
-  state: 'queued' | 'running' | 'complete' | 'failed' | 'interrupted';
-  createdAt: number;
-  startedAt?: number;
-  finishedAt?: number;
-  message?: string;
-  rebootRequired?: boolean;
-  operationCount?: number;
-  output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
-};
-type HostPackageJobStatus = { available: boolean; job: HostPackageJob | null };
-
-const distributions = [
-  { name: /^ubuntu(?:\s|$)/i, brand: 'ubuntu' },
-  { name: /^debian(?:\s|$)/i, brand: 'debian', logo: debianLogo },
-  { name: /^fedora(?:\s|$)/i, brand: 'fedora', logo: fedoraLogo },
-  { name: /^arch(?: linux)?(?:\s|$)/i, brand: 'archlinux', logo: archlinuxLogo },
-  { name: /^(?:raspberry pi os|raspbian)(?:\s|$)/i, brand: 'raspberrypi', logo: raspberrypiLogo },
-  { name: /^centos(?:\s|$)/i, brand: 'centos', logo: centosLogo },
-  { name: /^almalinux(?:\s|$)/i, brand: 'almalinux', logo: almalinuxLogo },
-  { name: /^rocky linux(?:\s|$)/i, brand: 'rockylinux', logo: rockylinuxLogo },
-  { name: /^opensuse(?:\s|$)/i, brand: 'opensuse', logo: opensuseLogo },
-  { name: /^linux mint(?:\s|$)/i, brand: 'linuxmint', logo: linuxmintLogo },
-  { name: /^endeavouros(?:\s|$)/i, brand: 'endeavouros', logo: endeavourLogo },
-  { name: /^manjaro(?:\s|$)/i, brand: 'manjaro', logo: manjaroLogo },
-  { name: /^alpine linux(?:\s|$)/i, brand: 'alpinelinux', logo: alpinelinuxLogo },
-  { name: /^nixos(?:\s|$)/i, brand: 'nixos', logo: nixosLogo },
-  { name: /^gentoo(?:\s|$)/i, brand: 'gentoo', logo: gentooLogo },
-  { name: /^elementary os(?:\s|$)/i, brand: 'elementary', logo: elementaryLogo },
-  { name: /^pop!_os(?:\s|$)/i, brand: 'popos', logo: poposLogo },
-  { name: /^zorin os(?:\s|$)/i, brand: 'zorin', logo: zorinLogo },
-  { name: /^red hat enterprise linux(?:\s|$)/i, brand: 'redhat' },
-] as const;
-
-function OperatingSystemArtwork({ name }: { name: string }) {
-  const distribution = distributions.find((item) => item.name.test(name));
-  const brand = distribution?.brand ?? 'system';
-  return (
-    <div className="desktop-updates-artwork" data-brand={brand} aria-hidden="true">
-      {brand === 'ubuntu' ? (
-        <IconBrandUbuntu stroke={1.75} />
-      ) : distribution && 'logo' in distribution ? (
-        <img src={distribution.logo} width={48} height={48} alt="" />
-      ) : brand === 'redhat' ? (
-        <IconBrandRedhat stroke={1.75} />
-      ) : (
-        <IconDeviceDesktopCog stroke={1.55} />
-      )}
-    </div>
-  );
-}
-
 function packageSize(bytes: number | null): string {
   if (bytes === null) return 'Download size unavailable';
   return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes / 1_000_000)} MB download`;
@@ -200,16 +120,21 @@ function LocalUpdates() {
   const transfer = install?.transfer;
   const entry = location.key;
   const lastEntry = useRef(entry);
+  const checkedEntry = useRef<string | null>(null);
   const visible = useWindowVisible();
   const sentinelProgress = useSentinelUpdateProgress(visible && section === 'system');
   const { user } = useAppContext();
-  const { watch, restart, restartError } = useHostUpdateWatch();
+  const { watch, restart, restartError, offer } = useHostUpdateWatch();
+  if (!offer) throw new Error('HostUpdateProvider is missing');
+  const { host, build, channels, releases, latest, orbisUpdateAvailable, eligibilityOptions, eligibility, releaseEligible, canPlan, packageJob } =
+    offer;
   const queryClient = useQueryClient();
   const restarting = coreWatchIsActive(watch) && watch?.phase === 'offline';
   const [restartPlan, setRestartPlan] = useState<{ planId: string; expiresAt: number; rebootRequired: boolean } | null>(null);
   const restartReviewIntent = useRef(0);
   const restartReviewButton = useRef<HTMLButtonElement>(null);
   const [confirmPackages, setConfirmPackages] = useState(false);
+  const [closingConfirmation, setClosingConfirmation] = useState(false);
   const packageButton = useRef<HTMLButtonElement>(null);
   // The host restart protocol timestamps are Unix seconds.
   const restartReviewExpired = useReviewExpired(restartPlan ? restartPlan.expiresAt * 1000 : undefined);
@@ -290,23 +215,8 @@ function LocalUpdates() {
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
-  const build = useQuery({
-    ...installedOrbisBuildOptions(),
-    enabled: visible,
-    staleTime: 60_000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-  });
-  const channels = useQuery({ ...orbisReleaseChannelsOptions(), enabled: visible });
   const lastCoreReview = useCompatibilityResult<ReleaseCompatibility>('update', user.id, build.data?.version ?? '');
   const checkingCore = lastCoreReview?.status === 'pending';
-  const releases = useQuery({
-    ...orbisReleasesOptions(channels.data?.current),
-    enabled: visible && Boolean(channels.data) && !channels.isError,
-    staleTime: 60_000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-  });
   const appTasks = useTasks(section === 'apps');
   const appTasksUnresolved = section === 'apps' && !appTasks.data;
   const activeUpdates = useMemo(() => applicationUpdateActivity(appTasks.data?.tasks ?? []), [appTasks.data]);
@@ -321,24 +231,7 @@ function LocalUpdates() {
     return status || (!appTasksUnresolved && !apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
   });
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
-  const latest = build.data?.internalBuild || channels.isError || releases.isError ? undefined : releases.data?.[0];
-  const orbisUpdateAvailable = !build.isError && newerOrbisRelease(latest, build.data?.version);
-  const host = useQuery({
-    queryKey: ['orbis-host-update-status'],
-    queryFn: ({ signal }) => hostRequest<CoreUpdateStatus>('status', undefined, signal),
-    enabled: visible && user?.operator === true,
-    refetchInterval: (query) => (['running', 'recovering'].includes(query.state.data?.job?.state ?? '') ? 4000 : 30_000),
-    retry: 1,
-  });
-  const installedBase = build.data?.runtipiCompatibility?.replace(/^v/, '') ?? '';
-  const hostCanChangeBase = host.data?.capabilities?.includes('runtipi-412-update.v1') === true;
-  const eligibilityOptions = orbisUpdateEligibilityOptions(latest?.tag ?? '', user.id, build.data?.version ?? '', installedBase, hostCanChangeBase);
-  const eligibility = useQuery({
-    ...eligibilityOptions,
-    enabled: visible && user.operator && orbisUpdateAvailable && Boolean(installedBase && host.data?.available),
-  });
   const hostUpdateBlocked = eligibility.data?.hostUpdateSupported === false;
-  const releaseEligible = eligibility.data?.hostUpdateSupported === true && !eligibility.isError;
   const packageChangelog = useQuery({
     queryKey: ['orbis-host-package-changelog', selectedPackage],
     queryFn: ({ signal }) =>
@@ -352,17 +245,14 @@ function LocalUpdates() {
     if (lastEntry.current === entry) return;
     lastEntry.current = entry;
     void apps.refetch();
-    void build.refetch();
-    if (channels.data && !channels.isError) void releases.refetch();
     if (user?.operator === true) void systemPackages.refetch();
-  }, [entry, apps.refetch, build.refetch, channels.data, channels.isError, releases.refetch, systemPackages.refetch, user?.operator]);
-  const packageJob = useQuery({
-    queryKey: ['orbis-host-package-job'],
-    queryFn: ({ signal }) => hostRequest<HostPackageJobStatus>('packages/job', undefined, signal),
-    enabled: visible && user?.operator === true,
-    refetchInterval: (query) => (['queued', 'running'].includes(query.state.data?.job?.state ?? '') ? 1500 : 30_000),
-    retry: 1,
-  });
+  }, [entry, apps.refetch, systemPackages.refetch, user?.operator]);
+  useEffect(() => {
+    if (!visible || checkedEntry.current === entry) return;
+    checkedEntry.current = entry;
+    void build.refetch({ cancelRefetch: false });
+    if (channels.data && !channels.isError) void releases.refetch({ cancelRefetch: false });
+  }, [entry, visible, build.refetch, channels.data, channels.isError, releases.refetch]);
   const refreshPackages = useMutation({
     meta: { invalidates: false },
     mutationFn: () => hostRequest<{ jobId: string; state: string }>('packages/refresh', {}),
@@ -399,7 +289,7 @@ function LocalUpdates() {
     onSuccess: async (result, action) => {
       if ('extras' in result) return;
       await queryClient.cancelQueries({ queryKey: ['orbis-host-package-job'] });
-      queryClient.setQueryData<HostPackageJobStatus>(['orbis-host-package-job'], {
+      queryClient.setQueryData<PackageUpdateStatus>(['orbis-host-package-job'], {
         available: true,
         job: { id: result.jobId, state: result.state, kind: action === 'setup' ? 'setup' : undefined, createdAt: Date.now() / 1000 },
       });
@@ -468,15 +358,6 @@ function LocalUpdates() {
   const closing = install?.closing;
   const initialisingCore = !closing && !activeWatch && !jobBusy && (checkingCore || reviewing || coreUpdatePending);
   const showWatch = !closing && activeWatch && (!jobBusy || job?.id !== activeWatch.id) ? activeWatch : null;
-  const canPlan = Boolean(
-    build.data &&
-      orbisUpdateAvailable &&
-      releaseEligible &&
-      user?.operator === true &&
-      !host.isError &&
-      coreHostCanPlan(host.data, build.data.version) &&
-      !activeWatch,
-  );
   const filter = packageSearch.trim().toLocaleLowerCase();
   const matchingPackages = useMemo(() => {
     const packages = systemPackages.data?.packages ?? [];
@@ -488,12 +369,13 @@ function LocalUpdates() {
   );
 
   const latestPackageJob = user.operator ? packageJob.data?.job : null;
+  const lastPackageUpdate = latestPackageJob?.kind === 'refresh' ? latestPackageJob.lastUpdate : latestPackageJob;
   const packageJobState = latestPackageJob?.state;
   const packageJobBusy = packageJobState === 'queued' || packageJobState === 'running';
   const setupPackages =
     user.operator && !systemPackages.isError && systemPackages.data?.available === false ? systemPackages.data.setupPackages : undefined;
   const needsTools = Boolean(setupPackages?.length);
-  const installingSystem = installPackages.isPending || (packageJobBusy && (!latestPackageJob?.kind || latestPackageJob.kind === 'setup'));
+  const systemJobActive = packageJobBusy && (!latestPackageJob?.kind || latestPackageJob.kind === 'setup');
   const failedRefresh = packageJob.data?.job?.kind === 'refresh' && (packageJobState === 'failed' || packageJobState === 'interrupted');
   const packageJobNeedsInspection =
     !failedRefresh && latestPackageJob?.retryable !== true && (packageJobState === 'failed' || packageJobState === 'interrupted');
@@ -636,7 +518,7 @@ function LocalUpdates() {
               <span>{label}</span>
               {count ? (
                 <span className="desktop-updates-tab-count" aria-hidden="true">
-                  {count}
+                  <span className="orbis-control-label">{count}</span>
                 </span>
               ) : null}
             </button>
@@ -742,7 +624,7 @@ function LocalUpdates() {
                             <>
                               Update available <strong>{formatOrbisVersion(latest.tag)}</strong>
                             </>
-                          ) : build.data?.version === latest.tag && !build.isError ? (
+                          ) : !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
                             'Up to date'
                           ) : (
                             <>
@@ -796,12 +678,12 @@ function LocalUpdates() {
                   <OrbisLogo size={80} plain />
                 </div>
               </div>
-              {latest?.priority === 'critical' && canPlan ? (
+              {latest?.priority === 'critical' && orbisUpdateAvailable && !jobBusy && !activeWatch ? (
                 <div className="desktop-critical-update" role="note" aria-label="Critical update">
                   <IconAlertTriangle size={22} aria-hidden="true" />
                   <div>
                     <strong>Critical update</strong>
-                    <p>This release includes security fixes. Review the release notes and install the update.</p>
+                    <p>This release includes security fixes.</p>
                   </div>
                 </div>
               ) : null}
@@ -900,18 +782,23 @@ function LocalUpdates() {
           </div>
           <section className="desktop-updates-card desktop-updates-host" aria-label="Operating system">
             <PackagePages
-              available={user.operator && Boolean(packageInventory?.packageCount)}
+              history={lastPackageUpdate?.state === 'complete' ? <SystemUpdateProgress job={lastPackageUpdate} /> : null}
+              available={user.operator && !systemJobActive && Boolean(packageInventory?.packageCount)}
               fullUpgrade={fullUpgrade}
-              renderPackages={() => (
+              renderPackages={(lastUpdate, log) => (
                 <>
                   {systemPackages.data?.truncated ? <output>Showing the first 1,000 packages. Check the host for the complete list.</output> : null}
-                  {fullUpgrade ? (
-                    <p className="desktop-update-note">
-                      This distribution requires a full upgrade. If the full set is unavailable, update it with the host package manager.
-                    </p>
-                  ) : readyPackageCount > 0 ? (
-                    <p className="desktop-update-note">Clear a ready package to exclude it from this update.</p>
-                  ) : null}
+                  <div className="package-guidance">
+                    {fullUpgrade ? (
+                      <p className="desktop-update-note">
+                        This distribution requires a full upgrade. If the full set is unavailable, update it with the host package manager.
+                      </p>
+                    ) : readyPackageCount > 0 ? (
+                      <p className="desktop-update-note">Clear a ready package to exclude it from this update.</p>
+                    ) : null}
+                    {lastUpdate}
+                  </div>
+                  {log}
                   <div className="desktop-host-package-toolbar">
                     <label className="desktop-host-package-search">
                       <span>Filter package details</span>
@@ -1046,15 +933,18 @@ function LocalUpdates() {
                   ) : null}
                 </>
               )}
-              renderOverview={(details) => (
+              renderOverview={(details, expanded) => (
                 <>
                   <div className="desktop-updates-product">
                     <OperatingSystemArtwork name={osName} />
                     <div className="desktop-updates-card-head desktop-updates-product-head">
-                      <h2 id={`${tabsId}-os-title`}>Operating system</h2>
+                      <h2 id={`${tabsId}-os-title`} className="package-switch" aria-label={expanded ? 'Package details' : 'Operating system'}>
+                        <span aria-hidden={expanded}>Operating system</span>
+                        <span aria-hidden={!expanded}>Package details</span>
+                      </h2>
                       {osName ? <p>{osName}</p> : null}
                     </div>
-                    <div className="desktop-updates-product-content">
+                    <div className="desktop-updates-product-content" hidden={systemJobActive}>
                       <div className="desktop-update-summary">
                         {needsTools ? (
                           <div className="os-setup" id={`${tabsId}-setup-tools`}>
@@ -1107,24 +997,22 @@ function LocalUpdates() {
                     <div className="os-actions">
                       {details}
                       <UpdateDownloadButton
-                        available={user.operator && (readyPackageCount > 0 || needsTools || installingSystem)}
-                        busy={installingSystem}
+                        available={user.operator && !systemJobActive && (readyPackageCount > 0 || needsTools || installPackages.isPending)}
+                        busy={installPackages.isPending}
                         aria-label={
                           needsTools
-                            ? installingSystem
+                            ? installPackages.isPending
                               ? 'Installing Orbis tools'
                               : 'Enable system updates'
                             : installPackages.isPending
                               ? packageRequestStage === 'checking'
                                 ? 'Checking updates'
                                 : 'Starting update'
-                              : installingSystem
-                                ? 'Updating system'
-                                : 'Update system'
+                              : 'Update system'
                         }
                         ref={packageButton}
                         aria-haspopup={needsTools ? undefined : 'dialog'}
-                        aria-expanded={needsTools ? undefined : confirmPackages}
+                        aria-expanded={needsTools ? undefined : confirmPackages || Boolean(packageReview)}
                         aria-describedby={needsTools ? `${tabsId}-setup-tools` : undefined}
                         disabled={packageButtonDisabled}
                         onClick={() => (needsTools ? installPackages.mutate('setup') : setConfirmPackages(true))}
@@ -1166,7 +1054,7 @@ function LocalUpdates() {
                     open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
                     onOpenChange={setConfirmPackages}
                   >
-                    <AnchoredDialogContent action anchor={packageButton}>
+                    <AnchoredDialogContent action anchor={packageButton} onCloseAutoFocus={() => setClosingConfirmation(false)}>
                       <DialogHeader>
                         <DialogTitle>
                           Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
@@ -1180,6 +1068,7 @@ function LocalUpdates() {
                         confirmLabel="Install updates"
                         onCancel={() => setConfirmPackages(false)}
                         onConfirm={() => {
+                          setClosingConfirmation(true);
                           setConfirmPackages(false);
                           if (!packageButtonDisabled) installPackages.mutate([...selectedPackages]);
                         }}
@@ -1187,28 +1076,20 @@ function LocalUpdates() {
                     </AnchoredDialogContent>
                   </Dialog>
                   <Dialog
-                    open={Boolean(packageReview)}
+                    open={Boolean(packageReview) && !closingConfirmation}
                     onOpenChange={(open) => {
                       if (!open) installPackages.reset();
                     }}
                   >
-                    <DialogContent hideClose className="desktop-update-review-dialog">
+                    <AnchoredDialogContent action alignChoices size="md" anchor={packageButton} className="app-form-confirm">
                       <DialogHeader>
                         <DialogTitle>Include required packages?</DialogTitle>
-                        <DialogDescription>
-                          The system needs these additional changes for your {packageReview?.selectedCount} selected updates.
-                        </DialogDescription>
                       </DialogHeader>
-                      <div className="modal-body">
-                        {packageReviewExpired ? <output>Review expired. Check for updates again.</output> : null}
-                        <ul className="package-extras">
-                          {packageReview?.extras.map((item) => (
-                            <li key={item.name}>
-                              {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong> · {item.candidateVersion}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                      <DialogDescription>
+                        {packageReviewExpired
+                          ? 'Review expired. Check for updates again.'
+                          : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
+                      </DialogDescription>
                       <ActionConfirmationChoices
                         cancelLabel="Cancel"
                         confirmLabel="Include and update"
@@ -1218,7 +1099,19 @@ function LocalUpdates() {
                           if (packageReview) installPackages.mutate(packageReview);
                         }}
                       />
-                    </DialogContent>
+                      <div className="orbis-dialog-section app-form-fields">
+                        <ul className="package-extras">
+                          {packageReview?.extras.map((item) => (
+                            <li key={item.name}>
+                              <span>
+                                {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong>
+                              </span>
+                              <code>{item.candidateVersion}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </AnchoredDialogContent>
                   </Dialog>
                   {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
                   {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
@@ -1287,11 +1180,11 @@ function LocalUpdates() {
                       Use Check for updates to refresh the package list. Your installed packages are unchanged.
                     </output>
                   ) : null}
-                  {latestPackageJob && latestPackageJob.kind !== 'refresh' ? (
-                    <div className="desktop-os-operation">
-                      <SystemUpdateProgress job={latestPackageJob} />
-                    </div>
-                  ) : null}
+                  <AnimatePresence mode="wait">
+                    {latestPackageJob && latestPackageJob.state !== 'complete' && latestPackageJob.kind !== 'refresh' ? (
+                      <SystemUpdateActivity key={latestPackageJob.id} job={latestPackageJob} />
+                    ) : null}
+                  </AnimatePresence>
                 </>
               )}
             />
@@ -1320,9 +1213,7 @@ function LocalUpdates() {
                         </a>
                       </>
                     ) : (
-                      <p>
-                        <strong>Connected</strong>
-                      </p>
+                      <p>System connected</p>
                     )
                   ) : (
                     <p>{restarting ? watch.message : host.data.reason || 'System service disconnected.'}</p>

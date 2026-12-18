@@ -1,10 +1,16 @@
 .home-attention {
   --attention-tone: var(--desktop-accent);
   container: home-attention-inline / inline-size;
-  background: color-mix(in srgb, var(--attention-tone) 5%, var(--desktop-home-surface));
 }
-.home-attention[data-attention="true"] {
+.workspace-attention.home-attention[data-attention="true"] {
   --attention-tone: var(--desktop-warning);
+  --attention-tint: #ffc44d;
+  /* Keep the shared Home glass and taper the tint away from the list. */
+  background-image: linear-gradient(120deg, color-mix(in srgb, var(--attention-tint) 8%, transparent), transparent 65%);
+}
+.workspace-attention.home-attention[data-critical="true"] {
+  --attention-tone: var(--desktop-negative);
+  --attention-tint: #ff7066;
 }
 .home-attention-heading {
   display: flex;
@@ -21,7 +27,7 @@
   height: 44px;
   border-radius: 15px;
   color: var(--attention-tone);
-  background: color-mix(in srgb, var(--attention-tone) 15%, transparent);
+  background: color-mix(in srgb, var(--attention-tint, var(--attention-tone)) 15%, transparent);
 }
 .home-attention .home-attention-heading h2 {
   margin: 0;
@@ -53,7 +59,7 @@
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
   text-decoration: none;
-  background: color-mix(in srgb, var(--attention-tone) 5%, transparent);
+  background: color-mix(in srgb, var(--desktop-surface) 32%, transparent);
 }
 .home-attention-list .app-logo {
   flex-shrink: 0;
@@ -82,10 +88,13 @@
   flex-shrink: 0;
 }
 .home-attention-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(1lh + 12px);
   flex-shrink: 0;
   padding: 6px 9px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--attention-tone) 12%, transparent);
+  background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
   color: var(--desktop-ink);
   font-size: 0.6875rem;
   font-weight: 600;
@@ -96,7 +105,7 @@
 }
 .home-attention .home-attention-health > svg {
   flex-shrink: 0;
-  color: var(--desktop-warning);
+  color: var(--attention-tone);
 }
 .home-attention-health strong {
   font-size: 0.8125rem;
@@ -120,7 +129,7 @@
   text-decoration: none;
 }
 .home-attention a:hover {
-  background: color-mix(in srgb, var(--attention-tone) 12%, transparent);
+  background: color-mix(in srgb, var(--desktop-surface) 60%, transparent);
   text-decoration: none;
 }
 .home-attention a:focus-visible {

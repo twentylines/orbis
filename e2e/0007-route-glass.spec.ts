@@ -225,12 +225,14 @@ test('system bar stays steady on navigation and blurs content scrolling beneath 
   }
 });
 
-test('Home widget edges never reveal a strip of untinted wallpaper during travel', async ({ page }) => {
+test('Home and route card corners hide untinted layers at fractional positions', async ({ page }) => {
   await page.setContent(`<!doctype html><html data-orbis-header-glass="true"><meta name="viewport" content="width=device-width, initial-scale=1"><body>
     <div class="desktop workspace"><div class="workspace-widget">
       <div class="workspace-widget-content"><div class="workspace-widget-material"></div><section class="workspace-apps"></section></div>
-    </div></div></body></html>`);
-  for (const file of ['desktop/wallpaper.css', 'modules/dashboard/pages/dashboard.css']) {
+    </div>
+    <div class="desktop-route-surface"></div>
+    </div></body></html>`);
+  for (const file of ['desktop/wallpaper.css', 'desktop/route-surface.css', 'modules/dashboard/pages/dashboard.css']) {
     await page.addStyleTag({ path: `packages/frontend/src/${file}` });
   }
   await page.addStyleTag({
@@ -238,28 +240,38 @@ test('Home widget edges never reveal a strip of untinted wallpaper during travel
     * { transition: none !important; animation: none !important; }
     body { margin: 0; background: #111; }
     .desktop {
+      --desktop-wallpaper-base: white;
+      --desktop-pane-surface: rgb(10 10 10 / .93);
       --desktop-home-surface: rgb(10 10 10 / .93);
       --orbis-wallpaper-image: linear-gradient(white, white);
       --desktop-pane-filter: blur(12px);
     }
-    .workspace-widget { position:absolute; top:72px; width:246px; }
-    .workspace-apps { height:120px; }
+    .desktop-route-surface, .workspace-widget { position: absolute; top:72px; width:246px; left:var(--test-position); }
+    .desktop-route-surface { top:212px; height:120px; border-radius:26px 26px 0 0; z-index:0; }
+    .workspace-apps { box-sizing:border-box; height:120px; }
   `,
   });
   for (const x of [30, 30.35, 30.625]) {
-    await page.locator('.workspace-widget').evaluate((node, x) => {
-      node.style.left = `${x}px`;
+    await page.locator('.desktop').evaluate((node, x) => {
+      node.style.setProperty('--test-position', `${x}px`);
     }, x);
-    const edge = await page.screenshot({ clip: { x: 26, y: 132, width: 12, height: 4 } });
-    const peak = await page.evaluate(async (png) => {
+    const edge = await page.screenshot({ clip: { x: 26, y: 68, width: 40, height: 194 } });
+    const { peak, corners } = await page.evaluate(async (png) => {
       const image = new Image();
       image.src = `data:image/png;base64,${png}`;
       await image.decode();
       const ctx = document.createElement('canvas').getContext('2d');
       if (!ctx) throw new Error('Missing canvas');
+      ctx.canvas.width = image.width;
+      ctx.canvas.height = image.height;
       ctx.drawImage(image, 0, 0);
-      return Math.max(...ctx.getImageData(0, 0, image.width, image.height).data.filter((_, i) => i % 4 === 0));
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+      let peak = 0;
+      for (let index = 0; index < pixels.length; index += 4) peak = Math.max(peak, pixels[index] ?? 0);
+      const red = (x: number, y: number) => pixels[4 * (Math.floor((y * image.height) / 194) * image.width + Math.floor((x * image.width) / 40))];
+      return { peak, corners: [red(8, 8), red(8, 148)] };
     }, edge.toString('base64'));
+    expect(corners).toEqual([17, 17]);
     expect(peak).toBeGreaterThan(17);
     expect(peak).toBeLessThan(32);
   }

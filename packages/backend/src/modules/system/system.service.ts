@@ -3,13 +3,24 @@ import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { HostMemoryService, type HostMemory, type MemoryScope } from './host-memory.service';
 import { X509Certificate } from 'node:crypto';
-import si from 'systeminformation';
 import fs from 'node:fs/promises';
+import { nativeSystemProbes, type NativeFilesystemEntry } from './native-system-probes';
 import { cpuUsage, parseHostCpuStat, reportedCpuClockGHz, reportedCpuModel, type CpuSnapshot } from './host-cpu';
 import { parseRuntimeNetwork, runtimeNetworkRates, type RuntimeNetworkSnapshot } from './runtime-network';
 import { freshSentinelSample, readSentinelSystemReadings } from './sentinel-system-readings';
 
 const safe = (value: number | undefined | null) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
+
+const DISK_TTL_MS = 10_000;
+const DISK_RETRY_MS = 2_000;
+const DISK_STALE_LIMIT_MS = 30_000;
+const DISK_PROBE_DEADLINE_MS = 30_000;
+const NETWORK_TTL_MS = 1_000;
+const NETWORK_RETRY_MS = 2_000;
+const NETWORK_STALE_LIMIT_MS = 30_000;
+const NETWORK_PROBE_DEADLINE_MS = 15_000;
+
+type ProbeFreshness = 'current' | 'refreshing' | 'stale' | 'unavailable';
 
 @Injectable()
 export class SystemService {
@@ -20,8 +31,12 @@ export class SystemService {
   private networkInterface: { expiresAt: number; name: string } | null = null;
   private telemetryCache: { expiresAt: number; result: Awaited<ReturnType<SystemService['readTelemetry']>> } | null = null;
   private telemetryInFlight: Promise<Awaited<ReturnType<SystemService['readTelemetry']>>> | null = null;
-  private disksCache: { expiresAt: number; result: Awaited<ReturnType<typeof si.fsSize>> } | null = null;
-  private disksInFlight: Promise<Awaited<ReturnType<typeof si.fsSize>>> | null = null;
+  private disksCache: { sampledAt: number; expiresAt: number; result: NativeFilesystemEntry[] } | null = null;
+  private disksInFlight: { startedAt: number; promise: Promise<NativeFilesystemEntry[]> } | null = null;
+  private disksRetryAt = 0;
+  private networkCache: { sampledAt: number; expiresAt: number; result: Awaited<ReturnType<SystemService['readRuntimeNetwork']>> } | null = null;
+  private networkInFlight: { startedAt: number; promise: Promise<Awaited<ReturnType<SystemService['readRuntimeNetwork']>>> } | null = null;
+  private networkRetryAt = 0;
 
   constructor(
     private readonly config: ConfigurationService,
@@ -40,7 +55,7 @@ export class SystemService {
     const diskFree = Math.round((disk0?.availableBytes ?? 0) / 1024 / 1024 / 1024);
     const diskSize = Math.round((disk0?.sizeBytes ?? 0) / 1024 / 1024 / 1024);
     const diskUsed = diskSize - diskFree;
-    const percentUsed = Math.round((diskUsed / diskSize) * 100);
+    const percentUsed = diskSize > 0 ? Math.round((diskUsed / diskSize) * 100) : 0;
 
     const memoryTotal = Math.round(Number(memResult.total) / 1024 / 1024 / 1024);
     const percentUsedMemory = memResult.total > 0 ? Math.round((memResult.used / memResult.total) * 1000) / 10 : 0;
@@ -49,6 +64,7 @@ export class SystemService {
       diskUsed: diskUsed || 0,
       diskSize: diskSize || 0,
       percentUsed: percentUsed || 0,
+      diskStatus: sample.filesystemStatus,
       cpuLoad: sample.cpu.totalPercent || 0,
       memoryTotal: memoryTotal || 0,
       percentUsedMemory: percentUsedMemory || 0,
@@ -72,24 +88,53 @@ export class SystemService {
   }
 
   private refreshDisks() {
-    if (this.disksCache && Date.now() < this.disksCache.expiresAt) return;
-    if (!this.disksInFlight) {
-      this.disksInFlight = Promise.resolve()
-        .then(() => si.fsSize())
-        .then(
-          (result) => {
-            this.disksCache = { expiresAt: Date.now() + 10000, result };
-            return result;
-          },
-          () => {
-            this.disksCache = { expiresAt: Date.now() + 2000, result: [] };
-            return [];
-          },
-        )
-        .finally(() => {
-          this.disksInFlight = null;
-        });
-    }
+    const now = Date.now();
+    if ((this.disksCache && now < this.disksCache.expiresAt) || now < this.disksRetryAt || this.disksInFlight) return;
+    const startedAt = now;
+    const promise = Promise.resolve()
+      .then(() => nativeSystemProbes.fsSize())
+      .then(
+        (result) => {
+          const completedAt = Date.now();
+          this.disksCache = { sampledAt: completedAt, expiresAt: completedAt + DISK_TTL_MS, result };
+          this.disksRetryAt = 0;
+          return result;
+        },
+        () => {
+          this.disksRetryAt = Date.now() + DISK_RETRY_MS;
+          return [];
+        },
+      )
+      .finally(() => {
+        this.disksInFlight = null;
+      });
+    this.disksInFlight = { startedAt, promise };
+  }
+
+  private refreshNetwork() {
+    const now = Date.now();
+    if ((this.networkCache && now < this.networkCache.expiresAt) || now < this.networkRetryAt || this.networkInFlight) return;
+    const startedAt = now;
+    const promise = Promise.resolve()
+      .then(() => this.readRuntimeNetwork())
+      .then(
+        (result) => {
+          const completedAt = Date.now();
+          if (completedAt - startedAt >= NETWORK_PROBE_DEADLINE_MS) this.previousRuntimeNetwork = null;
+          this.networkCache = { sampledAt: completedAt, expiresAt: completedAt + NETWORK_TTL_MS, result };
+          this.networkRetryAt = 0;
+          return result;
+        },
+        () => {
+          this.previousRuntimeNetwork = null;
+          this.networkRetryAt = Date.now() + NETWORK_RETRY_MS;
+          return [];
+        },
+      )
+      .finally(() => {
+        this.networkInFlight = null;
+      });
+    this.networkInFlight = { startedAt, promise };
   }
 
   private async readRuntimeNetwork() {
@@ -97,7 +142,7 @@ export class SystemService {
       const counters = parseRuntimeNetwork(await fs.readFile('/proc/net/dev', 'utf8'));
       if (!counters.size) throw new Error('No runtime network counters');
       if (!this.networkInterface || Date.now() >= this.networkInterface.expiresAt) {
-        this.networkInterface = { name: await si.networkInterfaceDefault().catch(() => ''), expiresAt: Date.now() + 10000 };
+        this.networkInterface = { name: await nativeSystemProbes.networkInterfaceDefault().catch(() => ''), expiresAt: Date.now() + 10000 };
       }
       const current =
         counters.get(this.networkInterface.name) ?? [...counters.values()].find((item) => item.iface !== 'lo') ?? counters.values().next().value;
@@ -108,8 +153,65 @@ export class SystemService {
       return [reading];
     } catch {
       this.previousRuntimeNetwork = null;
-      return si.networkStats();
+      return nativeSystemProbes.networkStats();
     }
+  }
+
+  private readDiskSnapshot(now: number): {
+    result: NativeFilesystemEntry[];
+    status: ProbeFreshness;
+    sampledAt?: string;
+  } {
+    const inFlightFresh = this.disksInFlight !== null && now - this.disksInFlight.startedAt < DISK_PROBE_DEADLINE_MS;
+    if (this.disksCache && now < this.disksCache.expiresAt) {
+      return {
+        result: this.disksCache.result,
+        status: this.disksCache.result.length ? 'current' : inFlightFresh ? 'refreshing' : 'unavailable',
+        sampledAt: new Date(this.disksCache.sampledAt).toISOString(),
+      };
+    }
+    if (this.disksCache?.result.length && now - this.disksCache.sampledAt < DISK_STALE_LIMIT_MS) {
+      return {
+        result: this.disksCache.result,
+        status: inFlightFresh ? 'refreshing' : 'stale',
+        sampledAt: new Date(this.disksCache.sampledAt).toISOString(),
+      };
+    }
+    return {
+      result: [],
+      status: inFlightFresh ? 'refreshing' : 'unavailable',
+      ...(this.disksCache ? { sampledAt: new Date(this.disksCache.sampledAt).toISOString() } : {}),
+    };
+  }
+
+  private readNetworkSnapshot(now: number): {
+    result: Awaited<ReturnType<SystemService['readRuntimeNetwork']>>;
+    status: ProbeFreshness;
+    sampledAt?: string;
+  } {
+    const inFlightFresh = this.networkInFlight !== null && now - this.networkInFlight.startedAt < NETWORK_PROBE_DEADLINE_MS;
+    if (
+      this.networkCache &&
+      (now < this.networkCache.expiresAt || (this.networkCache.result.length > 0 && now - this.networkCache.sampledAt <= 2000))
+    ) {
+      return {
+        result: this.networkCache.result,
+        status: this.networkCache.result.length ? 'current' : inFlightFresh ? 'refreshing' : 'unavailable',
+        sampledAt: new Date(this.networkCache.sampledAt).toISOString(),
+      };
+    }
+    if (this.networkCache?.result.length && now - this.networkCache.sampledAt < NETWORK_STALE_LIMIT_MS) {
+      return {
+        result: this.networkCache.result,
+        status: inFlightFresh ? 'refreshing' : 'stale',
+        sampledAt: new Date(this.networkCache.sampledAt).toISOString(),
+      };
+    }
+    return {
+      result: [],
+      status: inFlightFresh ? 'refreshing' : 'unavailable',
+      ...(this.networkCache ? { sampledAt: new Date(this.networkCache.sampledAt).toISOString() } : {}),
+    };
   }
 
   private async readCpuInformation() {
@@ -136,7 +238,7 @@ export class SystemService {
     const hostCpu = hostCounters?.has('cpu') ? cpuUsage(this.previousHostCpu, hostCounters) : null;
     this.previousHostCpu = hostCounters?.has('cpu') ? hostCounters : null;
     this.previousHostCpuAt = hostCounters?.has('cpu') ? now : null;
-    const runtimeCpu = hostCpu ? null : await si.currentLoad().catch(() => null);
+    const runtimeCpu = hostCpu ? null : await nativeSystemProbes.currentLoad().catch(() => null);
     const uptime = uptimeResult.status === 'fulfilled' && uptimeResult.value ? Number(uptimeResult.value.split(/\s+/)[0]) : null;
     const memory: HostMemory | null = memoryResult.status === 'fulfilled' ? memoryResult.value : null;
     const memoryScope = memory?.source === 'host' ? 'host-proc' : (memory?.source ?? 'unavailable');
@@ -149,7 +251,7 @@ export class SystemService {
         ...(model ? { model } : {}),
         totalPercent: safe(hostCpu?.totalPercent ?? runtimeCpu?.currentLoad),
         perCorePercent: hostCpu?.perCorePercent ?? runtimeCpu?.cpus.map((core) => safe(core.load)) ?? [],
-        uptimeSeconds: safe(uptime ?? si.time().uptime),
+        uptimeSeconds: safe(uptime ?? nativeSystemProbes.uptimeSeconds()),
         ...(clock === null ? {} : { reportedClockGHz: clock }),
       },
       memory: {
@@ -170,11 +272,13 @@ export class SystemService {
   }
 
   private async readTelemetry() {
-    // A blocked filesystem must never hold the CPU/memory sample or start a second probe.
+    // Blocked filesystem or network probes must never hold the CPU/memory sample or launch duplicate probes.
     this.refreshDisks();
-    const [host, networkResult] = await Promise.all([this.readHostSystem(), this.readRuntimeNetwork().catch(() => [])]);
-    const fresh = this.disksCache && Date.now() < this.disksCache.expiresAt ? this.disksCache : null;
-    const diskResult = fresh?.result ?? [];
+    this.refreshNetwork();
+    const host = await this.readHostSystem();
+    const now = Date.now();
+    const disk = this.readDiskSnapshot(now);
+    const network = this.readNetworkSnapshot(now);
     const preferred = host.source === 'sentinel' && freshSentinelSample(host.sample.sampledAt);
     const system = host.source === 'sentinel' && !preferred ? await this.readLegacyHostSystem() : host.sample;
     if (preferred) {
@@ -186,21 +290,24 @@ export class SystemService {
       sampledAt: new Date(system.sampledAt).toISOString(),
       cpu: system.cpu,
       memory: system.memory,
-      filesystemStatus: diskResult.length ? 'current' : this.disksInFlight ? 'refreshing' : 'unavailable',
-      filesystems: diskResult
-        .filter((disk) => safe(disk.size) !== null)
-        .map((disk) => ({
-          mount: disk.mount,
-          filesystem: disk.fs,
-          sizeBytes: safe(disk.size),
-          usedBytes: safe(disk.used),
-          availableBytes: safe(disk.available),
+      filesystemStatus: disk.status,
+      ...(disk.sampledAt ? { filesystemsSampledAt: disk.sampledAt } : {}),
+      filesystems: disk.result
+        .filter((item) => safe(item.size) !== null)
+        .map((item) => ({
+          mount: item.mount,
+          filesystem: item.fs,
+          sizeBytes: safe(item.size),
+          usedBytes: safe(item.used),
+          availableBytes: safe(item.available),
           scope: 'runtime',
         })),
-      network: networkResult.map((interfaceStats) => ({
+      networkStatus: network.status,
+      ...(network.sampledAt ? { networkSampledAt: network.sampledAt } : {}),
+      network: network.result.map((interfaceStats) => ({
         interface: interfaceStats.iface,
-        rxBytesPerSecond: safe(interfaceStats.rx_sec),
-        txBytesPerSecond: safe(interfaceStats.tx_sec),
+        rxBytesPerSecond: network.status === 'current' ? safe(interfaceStats.rx_sec) : null,
+        txBytesPerSecond: network.status === 'current' ? safe(interfaceStats.tx_sec) : null,
         receivedBytes: safe(interfaceStats.rx_bytes),
         transmittedBytes: safe(interfaceStats.tx_bytes),
         scope: 'runtime',

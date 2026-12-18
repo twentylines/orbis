@@ -452,7 +452,9 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
                       </strong>
                       <small>{time}</small>
                     </span>
-                    <b data-status={task.status}>{taskStates[task.status]}</b>
+                    <b data-status={task.status}>
+                      <span className="orbis-control-label">{taskStates[task.status]}</span>
+                    </b>
                   </Link>
                 </li>
               );

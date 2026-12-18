@@ -17,6 +17,27 @@ import { containerTelemetryKey } from '@/desktop/containers';
 import './docker-apps.css';
 import type { LibraryFilters } from '@/desktop/app-library';
 
+const removalQuery = (ids: string[]) => ({
+  queryKey: ['docker-app-removal', ...ids],
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    if (ids.length === 1 && ids[0]) return [await readDocker<DockerAppRemoval>(`/api/docker-apps/${encodeURIComponent(ids[0])}/uninstall`, signal)];
+    const plans: DockerAppRemoval[] = [];
+    for (let start = 0; start < ids.length; start += 512) {
+      const batch = ids.slice(start, start + 512);
+      const reviews = await readDocker<DockerAppRemoval[]>('/api/docker-apps/removal-reviews', signal, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: batch }),
+      });
+      if (reviews.length !== batch.length || reviews.some((review, index) => review.app.id !== batch[index])) throw new Error('Review changed');
+      plans.push(...reviews);
+    }
+    return plans;
+  },
+  gcTime: 15000,
+  retry: false,
+});
+
 const uninstallKey = ['docker-app-uninstall'] as const;
 async function removeDockerApp(plan: DockerAppRemoval) {
   const response = await dashboardFetch(`/api/docker-apps/${plan.app.id}/uninstall`, {
@@ -60,29 +81,16 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     }
   }
   const managing = managementKey && inventory.data?.apps.find((app) => app.powerKey === managementKey);
+  // Warm only the intended row. A click always checks the plan again before enabling removal.
+  const warmReview = (id: string) => {
+    if (visible && user.operator && !reviewTargets.length) void queryClient.prefetchQuery({ ...removalQuery([id]), staleTime: 10000 });
+  };
   const review = useQuery({
-    queryKey: ['docker-app-removal', ...reviewTargets.map(({ id }) => id)],
-    queryFn: async ({ signal }) => {
-      const ids = reviewTargets.map(({ id }) => id);
-      if (ids.length === 1 && ids[0]) return [await readDocker<DockerAppRemoval>(`/api/docker-apps/${encodeURIComponent(ids[0])}/uninstall`, signal)];
-      const plans: DockerAppRemoval[] = [];
-      for (let start = 0; start < ids.length; start += 512) {
-        const batch = ids.slice(start, start + 512);
-        const reviews = await readDocker<DockerAppRemoval[]>('/api/docker-apps/removal-reviews', signal, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: batch }),
-        });
-        if (reviews.length !== batch.length || reviews.some((review, index) => review.app.id !== batch[index])) throw new Error('Review changed');
-        plans.push(...reviews);
-      }
-      return plans;
-    },
+    ...removalQuery(reviewTargets.map(({ id }) => id)),
     enabled: visible && reviewTargets.length > 0,
     networkMode: 'always',
     staleTime: 0,
-    gcTime: 0,
-    retry: false,
+    refetchOnWindowFocus: false,
   });
   const uninstall = useMutation({
     meta: { invalidates: false },
@@ -203,22 +211,24 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                 ))}
               </ul>
               <ReviewHeading>Storage retained</ReviewHeading>
-              {storage ? (
-                storage.length ? (
-                  <ul className="docker-app-storage-list">
-                    {storage.map((mount) => (
-                      <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
-                        <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
-                        <code className="docker-app-identifier">{mount.name}</code>
-                      </li>
-                    ))}
-                  </ul>
+              <div className="docker-review-storage">
+                {storage ? (
+                  storage.length ? (
+                    <ul className="docker-app-storage-list">
+                      {storage.map((mount) => (
+                        <li key={`${mount.type}:${mount.name}:${mount.destination}`}>
+                          <span>{mount.type === 'bind' ? 'Folder' : 'Volume'}</span>
+                          <code className="docker-app-identifier">{mount.name}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>No persistent storage mounts were detected.</p>
+                  )
                 ) : (
-                  <p>No persistent storage mounts were detected.</p>
-                )
-              ) : (
-                <output>{review.isError ? 'Storage details unavailable.' : 'Checking storage…'}</output>
-              )}
+                  <output>{review.isError ? 'Storage details unavailable.' : 'Checking storage…'}</output>
+                )}
+              </div>
               {app.unavailableReason ? (
                 <p role="alert" className="workspace-message">
                   {app.unavailableReason}
@@ -358,6 +368,9 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                             </Button>
                           ) : null}
                           <Button
+                            onPointerEnter={() => warmReview(app.id)}
+                            onFocus={() => warmReview(app.id)}
+                            onPointerDown={() => warmReview(app.id)}
                             onClick={(event) => openReview([app], event.currentTarget, true)}
                             disabled={pendingUninstalls.has(app.id)}
                             aria-label={`Uninstall ${app.name}`}

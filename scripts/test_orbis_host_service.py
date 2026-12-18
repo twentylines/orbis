@@ -1348,6 +1348,32 @@ class HostServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "host package transaction"):
             self.service.package_refresh()
 
+    def test_package_checks_preserve_one_completed_update_and_its_redacted_log(self):
+        identifier = str(uuid.uuid4())
+        log = self.state / f"package-job-{identifier}.log"
+        log.write_text("Installed curl\ntoken=private-value\n")
+        log.chmod(0o600)
+        SERVICE.write_private(self.service.package_job_file, {
+            "schema": "orbis.package-job.v1", "id": identifier, "state": "complete", "operationCount": 1,
+        })
+        with mock.patch.object(SERVICE.PACKAGES, "package_manager"), mock.patch.object(self.service, "launch_package_worker"):
+            for _ in range(2):
+                self.service.package_refresh()
+                self.assertNotIn("lastUpdate", self.service.package_job_status()["job"])
+                job = SERVICE.read_private(self.service.package_job_file)
+                self.assertNotIn("output", job["lastUpdate"])
+                self.assertNotIn("lastUpdate", job["lastUpdate"])
+                job["state"] = "complete"
+                SERVICE.write_private(self.service.package_job_file, job)
+                history = self.service.package_job_status()["job"]["lastUpdate"]
+                self.assertEqual(history["id"], identifier)
+                self.assertEqual(history["operationCount"], 1)
+                self.assertEqual(history["output"]["text"], "Installed curl\ntoken=[redacted]\n")
+
+        job["lastUpdate"]["id"] = "../invalid"
+        SERVICE.write_private(self.service.package_job_file, job)
+        self.assertNotIn("lastUpdate", self.service.package_job_status()["job"])
+
     def test_only_stopped_index_refreshes_are_retryable_not_failed_installations(self):
         job = {"id": str(uuid.uuid4()), "state": "failed", "kind": "refresh"}
         with mock.patch.object(SERVICE.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="inactive\n")) as probe:

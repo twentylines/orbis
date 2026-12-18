@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { hasPrivateBuildPath } from './production-artifact-privacy';
 
-export const runtimeDependencies = ['argon2', 'class-transformer', 'dockerode', 'swagger-ui-dist'] as const;
+export const runtimeDependencies = ['argon2', 'dockerode'] as const;
 
 const privateConfigurationNames = new Set([
   '.envrc',

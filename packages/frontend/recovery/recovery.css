@@ -201,7 +201,7 @@ button.quiet:hover,
   gap: 0.65rem;
   line-height: 1.15;
 }
-.galaxy {
+.sentinel-logo {
   color: var(--accent);
   flex: none;
 }
@@ -885,7 +885,7 @@ input::placeholder {
     font-size: 1.07rem;
     gap: 0.48rem;
   }
-  .galaxy {
+  .sentinel-logo {
     width: 1.75rem;
     height: 1.75rem;
   }
@@ -983,7 +983,7 @@ input::placeholder {
   }
 }
 @media (max-width: 23rem) {
-  .galaxy {
+  .brand-prefix {
     display: none;
   }
   .workspace {

@@ -17,7 +17,6 @@
   line-height: 1.4;
 }
 .desktop-release-history > .desktop-release-history-intro,
-.desktop-release-history > .desktop-release-history-status,
 .desktop-release-history > output {
   display: block;
   margin: 0 0 14px;

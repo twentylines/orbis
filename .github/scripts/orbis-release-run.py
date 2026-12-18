@@ -1,0 +1,172 @@
+"""Bind one release dispatch to its exact, native, signed rehearsal results."""
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+G = runpy.run_path(str(HERE / 'orbis-ota-release-gate.py'))
+gh, need, repo = G['gh'], G['need'], G['REPO']
+PAIRED = 'local-recovery-paired-install'
+
+
+def outputs(**values):
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+        for key, value in values.items():
+            need('\n' not in str(value) and '\r' not in str(value), 'Invalid release output.')
+            print(f'{key}={value}', file=stream)
+
+
+def recent(name, commit):
+    try:
+        route = f'repos/{repo}/actions/workflows/{name}.yml/runs?branch=main&event=push&head_sha={commit}&per_page=1'
+        row = json.loads(gh('api', route))['workflow_runs'][0]
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
+        return (row['path'] == f'.github/workflows/{name}.yml' and row['head_repository']['full_name'] == repo
+                and row['head_sha'] == commit and row['head_branch'] == 'main' and row['event'] == 'push'
+                and row['status'] == 'completed' and row['conclusion'] == 'success' and 0 <= age.total_seconds() <= 86400)
+    except (IndexError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+        return False
+
+
+def required(tag):
+    return G['STABLE_STOCK_REQUIRED'] if '-' not in tag else G['SAME_RUNTIME_REQUIRED']
+
+
+def plan(tag, commit):
+    predecessor = os.environ['PREDECESSOR']
+    enabled = os.environ['COMPATIBLE'] == 'true'
+    need(enabled == bool(predecessor) and (enabled or os.environ['PUBLISH'] == 'false'),
+         'Supply a predecessor tag@run for a coordinated release. Legacy draft modes cannot publish.')
+    if enabled:
+        bridge, _, run = predecessor.partition('@')
+        need(G['TAG'].fullmatch(bridge) and G['RUN'].fullmatch(run), 'Invalid predecessor tag@run.')
+        reader = G['load_script']('orbis-release-check')
+        need(reader.PLAN.POLICY.version_order(bridge, tag) == -1, 'Expected an earlier predecessor.')
+        state = G['workflow'](int(run), G['PUBLISH_WORKFLOW'])
+        need(reader.git_tag_commit(bridge) == state['head_sha'], 'Predecessor publisher mismatch.')
+        pin = G['load_script']('orbis-host-upgrade-target').sentinel_identity(
+            Path('scripts/orbis-sentinel-install.py').read_bytes())['release']
+        packages = runpy.run_path('packages/backend/scripts/orbis-official-paired-publisher.py')['SENTINEL_PACKAGES']
+        matches = [key for key, value in packages.items() if value == pin]
+        need(len(matches) == 1, 'The paired recovery test needs the pinned Sentinel package run.')
+        cases = sorted({case.removesuffix('-arm64') for case in required(tag)} | {PAIRED})
+        outputs(bridge_tag=bridge, bridge_run=run, sentinel=matches[0], cases=json.dumps(cases))
+    outputs(integration=str(recent('integration-tests', commit)).lower(),
+            security=str(recent('source-security', commit)).lower())
+
+
+def download(name, directory):
+    directory.mkdir(mode=0o700)
+    gh('run', 'download', os.environ['GITHUB_RUN_ID'], '--repo', repo, '--name', name, '--dir', str(directory))
+
+
+def evidence(work, tag, public):
+    run, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
+
+    def receipt(case):
+        arch = 'arm64' if case.endswith('-arm64') else 'amd64'
+        base = case.removesuffix('-arm64')
+        prefix = 'ota' if base == G['SAME_RUNTIME_PUBLIC'] else 'ota-staged'
+        directory = work / case
+        download(f'orbis-{prefix}-rehearsal-{run}-{attempt}-{base}-{arch}', directory)
+        body = directory / 'rehearsal.json'
+        need(list(directory.iterdir()) == [body] and not body.is_symlink() and 0 < body.stat().st_size <= 4096,
+             'Invalid rehearsal receipt.')
+        return json.loads(body.read_bytes())
+
+    cases = required(tag)
+    receipts = [G['validate_receipt'](receipt(case), case) for case in sorted(cases - G['STOCK_REQUIRED'])]
+    if public:
+        case = G['SAME_RUNTIME_PUBLIC']
+        receipts.append(G['validate_receipt'](receipt(case), case))
+    pair = G['validate_pair'](receipts, cases)
+    for case in sorted(cases & G['STOCK_REQUIRED']):
+        G['validate_stock_receipt'](case, pair, {'head_sha': os.environ['GITHUB_SHA']}, lambda: receipt(case))
+    for arch in ('amd64', 'arm64'):
+        proof = receipt(PAIRED + ('-arm64' if arch == 'arm64' else ''))
+        need(proof == dict(case=PAIRED, architecture=arch, commit=pair['commit'], target=pair['target']),
+             'The paired recovery receipt differs from the release.')
+    return pair
+
+
+def qualify(work, tag, commit, public):
+    run = int(os.environ['GITHUB_RUN_ID'])
+    attempt = os.environ['GITHUB_RUN_ATTEMPT']
+    publisher = G['load_publisher']()
+    fetch = lambda route: gh('api', route)
+    state = publisher.active_publication(fetch, json.loads(fetch(f'repos/{repo}/actions/runs/{run}')), commit, run, os.environ)
+    pair = evidence(work, tag, public)
+    bridge, target = pair['bridge'], pair['target']
+    need((pair['commit'], target['tag'], target['publisher'], target['digest']) == (commit, tag, run, os.environ['DIGEST'])
+         and f"{bridge['tag']}@{bridge['publisher']}" == os.environ['PREDECESSOR'], 'Rehearsal identity mismatch.')
+    reader = G['load_script']('orbis-release-check')
+    G['require_ancestor'](pair['sourceCommit'], commit, G['run'])
+    G['release'](bridge, pair['sourceCommit'], '4.12.0', False, work / 'bridge', reader)
+    G['verify_public_sentinel'](commit, reader)
+    need(json.loads(fetch(f'repos/{repo}/git/ref/heads/main'))['object']['sha'] == commit, 'Main advanced.')
+    latest = json.loads(fetch(f'repos/{repo}/releases/latest'))['tag_name']
+    stable = '-' not in tag
+    if public:
+        G['release'](target, commit, '4.12.0', False, work / 'target', reader, require_attestation=True, active=state)
+        expected = tag if stable else os.environ['PREVIOUS_STABLE']
+        need(latest == expected, 'Unexpected Stable release pointer.')
+        catalogue = reader.read_json(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', 1024 * 1024)
+        need(catalogue['tag_name'] == tag and catalogue['draft'] is False and catalogue['prerelease'] is (not stable)
+             and len(catalogue['assets']) == 4 and {i['name']: i['digest'] for i in catalogue['assets']} == target['assets'],
+             'Anonymous release readback differs from qualification.')
+        outputs(approval=json.dumps(dict(schema='orbis.installer-qualified-approval.v1', tag=tag,
+                                         commit=commit, digest=target['digest'])))
+        return
+
+    assets = work / 'assets'
+    assets.mkdir()
+    def bounded(route, limit):
+        data = fetch(route)
+        need(len(data) <= limit, 'Oversized rehearsal artifact.')
+        return data
+    signed = publisher.rehearsal_assets(bounded, assets, commit, run, state)
+    need({item['name']: item['digest'] for item in signed} == target['assets'], 'Signed release assets changed.')
+    manifest = reader.PLAN.validate_manifest(json.loads((assets / publisher.STAGED_MANIFEST).read_bytes()))
+    need((manifest['tag'], manifest['commit'], manifest['digest'], manifest['runtipiCompatibility'], manifest['image'])
+         == (tag, commit, target['digest'], '4.12.0', f'ghcr.io/{repo}'), 'Signed image identity mismatch.')
+    download(f'orbis-notes-{run}-{attempt}', work / 'notes')
+    notes = work / 'notes/release-notes.md'
+    need(hashlib.sha256(notes.read_bytes()).hexdigest() == os.environ['NOTES_SHA'], 'Release notes changed.')
+    if os.environ['PUBLISH'] != 'true':
+        print('All staged cases and signed artifacts verified. No public promotion requested.')
+        return
+    need(G['TAG'].fullmatch(latest) and '-' not in latest, 'Invalid Stable pointer.')
+    if stable:
+        need(reader.PLAN.POLICY.version_order(latest, tag) == -1, 'Stable must advance.')
+    elif '-beta.' in tag:
+        G['verify_next_beta_publication'](tag)
+    privacy = G['load_script']('release-artifact-privacy')
+    privacy.publish_image(None, target['digest'], tag, Path(os.environ['DOCKER_CONFIG']) / 'config.json',
+                          commit, create_tag=True, promote=True)
+    flags = [] if stable else ['--prerelease']
+    gh('release', 'create', tag, *map(str, sorted(assets.iterdir())), '--verify-tag', '--draft', '--latest=false',
+       '--title', 'Orbis ' + os.environ['DISPLAY_VERSION'], '--notes-file', str(notes), *flags)
+    G['release'](target, commit, '4.12.0', True, work / 'target', reader, require_attestation=True, active=state)
+    need(json.loads(fetch(f'repos/{repo}/git/ref/heads/main'))['object']['sha'] == commit, 'Main advanced.')
+    flags = ['--prerelease=false', '--latest=true'] if stable else ['--prerelease', '--latest=false']
+    gh('release', 'edit', tag, '--draft=false', *flags)
+    outputs(previous_stable=latest)
+
+
+if __name__ == '__main__':
+    mode, = sys.argv[1:]
+    tag, commit = os.environ['RELEASE_TAG'], os.environ['GITHUB_SHA']
+    need(G['TAG'].fullmatch(tag) and G['SHA'].fullmatch(commit) and G['run']('git', 'rev-parse', 'HEAD').decode().strip() == commit,
+         'Release checkout mismatch.')
+    if mode == 'plan':
+        plan(tag, commit)
+    else:
+        need(mode in ('qualify', 'public'), 'Unknown release step.')
+        with tempfile.TemporaryDirectory() as work:
+            qualify(Path(work), tag, commit, mode == 'public')

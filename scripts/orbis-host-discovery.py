@@ -4829,6 +4829,9 @@ def tailscale_guided_setup(root, context, *, requested=False, ask=None, enroll_a
         tcp = prepare_native_tcp_services(root, context, dashboard["dashboardUrl"])
         if tcp:
             result["pendingTcpServices"] = tcp
+        udp = prepare_native_udp_services(root, context, dashboard["dashboardUrl"])
+        if udp:
+            result["pendingUdpServices"] = udp
         return result
     return {**dashboard, **consent}
 

@@ -406,7 +406,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   gap: 4px 12px;
   align-content: start;
   align-items: center;
-  padding: 12px 12px 12px var(--confirmation-start, 18px);
+  padding: var(--confirmation-padding, 12px 12px 12px var(--confirmation-start, 18px));
   border-radius: var(--orbis-confirmation-radius);
 }
 

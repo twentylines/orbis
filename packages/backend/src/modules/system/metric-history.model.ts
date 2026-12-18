@@ -25,7 +25,7 @@ export function metricSample(sample: Awaited<ReturnType<SystemService['getTeleme
   const total = safe(sample.memory.totalBytes);
   const available = safe(sample.memory.availableBytes);
   const memory = sample.memory.scope !== 'unavailable' && total && available !== null ? percentage(((total - available) / total) * 100) : null;
-  const network = sample.network.filter((item) => item.interface !== 'lo');
+  const network = sample.networkStatus === 'current' ? sample.network.filter((item) => item.interface !== 'lo') : [];
   const networkRate = (field: 'rxBytesPerSecond' | 'txBytesPerSecond') =>
     network.length && network.every((item) => safe(item[field]) !== null) ? network.reduce((sum, item) => sum + (item[field] ?? 0), 0) : null;
   return {

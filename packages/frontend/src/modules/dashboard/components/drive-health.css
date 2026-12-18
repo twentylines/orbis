@@ -76,10 +76,6 @@
   font: inherit;
   font-size: 0.8125rem;
 }
-.drive-health-filter button[aria-pressed="true"] {
-  color: var(--desktop-ink);
-  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
-}
 .drive-health-filter span {
   font-variant-numeric: tabular-nums;
 }

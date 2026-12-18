@@ -23,7 +23,7 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
           <strong>{live ? 'Live output' : 'Update output'}</strong>
         </div>
         <div className="desktop-terminal-tools">
-          <span>{output?.updatedAt ? new Date(output.updatedAt * 1000).toLocaleTimeString() : 'Waiting for APT'}</span>
+          <span>{output?.updatedAt ? new Date(output.updatedAt * 1000).toLocaleTimeString() : live && !text ? 'Waiting for output' : ''}</span>
           <Button type="button" variant="outline" disabled={!text} onClick={() => downloadLog('orbis-system-update.log', text)}>
             <IconDownload size={18} aria-hidden="true" />
             Download logs
@@ -34,7 +34,7 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
         ref={terminal}
         role="log"
         data-dock-scroll-ignore
-        aria-label="APT terminal output"
+        aria-label="System package output"
         aria-live="off"
         tabIndex={0}
         onScroll={(event) => {

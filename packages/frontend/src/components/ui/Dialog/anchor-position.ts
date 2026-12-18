@@ -45,7 +45,7 @@ export function placeAnchoredConfirmation(
     const buttonTop = Math.max(top, anchor.top);
     const above = Math.max(0, buttonBottom - top);
     const below = Math.max(0, bottom - buttonTop);
-    const downward = above < content.height && below > above;
+    const downward = openingSide ? openingSide === 'bottom' : above < content.height && below > above;
     const maxHeight = downward ? below : above;
     const centered = (anchor.left + anchor.right - width) / 2;
     return {
@@ -62,7 +62,7 @@ export function placeAnchoredConfirmation(
   const anchorTop = pointerY ?? anchor.top;
   const below = Math.max(0, bottom - anchorBottom - inset);
   const above = Math.max(0, anchorTop - inset - top);
-  const side: 'bottom' | 'top' = below >= content.height || below >= above ? 'bottom' : 'top';
+  const side = openingSide ?? (below >= content.height || below >= above ? 'bottom' : 'top');
   const space = side === 'bottom' ? below : above;
   const maxHeight = space >= Math.min(140, bottom - top) ? space : bottom - top;
   const height = Math.min(content.height, maxHeight);

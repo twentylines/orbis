@@ -11,11 +11,13 @@ import { mock } from 'vitest-mock-extended';
 import { HostMemoryService } from '../host-memory.service';
 import { SystemService } from '../system.service';
 
-vi.mock('systeminformation', () => ({
-  default: {
+vi.mock('../native-system-probes', () => ({
+  nativeSystemProbes: {
     currentLoad: async () => ({ currentLoad: 10, cpus: [] }),
     fsSize: async () => [],
-    time: () => ({ uptime: 0 }),
+    networkInterfaceDefault: async () => '',
+    networkStats: async () => [],
+    uptimeSeconds: () => 0,
   },
 }));
 

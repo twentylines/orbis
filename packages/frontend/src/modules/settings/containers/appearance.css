@@ -388,6 +388,26 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+/* In the two-column layout, share the preview's centre line until the
+   custom picker opens. Keep the title in normal flow on narrow screens. */
+.appearance-wallpaper-section h2 {
+  margin: 0;
+}
+@container settings (width > 61rem) {
+  .appearance-wallpaper-section h2 {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .appearance-wallpaper-section[data-matched="true"] h2 {
+    min-height: 56px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html:not([data-orbis-motion="reduced"]) .appearance-wallpaper-section h2 {
+      transition: min-height var(--orbis-control-transition-duration, 180ms) ease;
+    }
+  }
+}
 .appearance-wallpaper-settings {
   display: grid;
   gap: 14px;
@@ -675,15 +695,15 @@ fieldset.appearance-choice {
 .appearance-material-controls.appearance-surface-options {
   gap: 0;
 }
-.appearance-surface-choices {
+.appearance-choice {
   --orbis-selection-fill: color-mix(in srgb, var(--desktop-accent) 22%, var(--desktop-surface));
 }
 @media (forced-colors: none) {
-  .appearance-surface-choices .orbis-selection-background {
+  .appearance-choice .orbis-selection-background {
     border: 1px solid color-mix(in srgb, var(--desktop-accent) 60%, transparent);
   }
 }
-.appearance .orbis-selection-group.appearance-surface-choices > button:focus-visible {
+.appearance .orbis-selection-group.appearance-choice > button:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
 }

@@ -2,7 +2,10 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { type } from 'arktype';
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
-export type ResetAccounts = 'keep' | 'remove';
+export type ResetChoice = 'keep' | 'remove' | 'erase';
+function resetScope(choice: ResetChoice) {
+  return choice === 'erase' ? { accounts: 'remove', eraseApps: true } : { accounts: choice };
+}
 export async function resetProofMethod(
   usePassword: boolean,
   browserReason: string | null,
@@ -30,19 +33,38 @@ export type AcceptedReset = typeof acceptedSchema.infer;
 type RecoveryProof = { method: 'sentinel'; recoveryToken: string; totpCode?: never };
 type PasswordProof = { method: 'password'; password: string; totpCode?: string };
 type PasskeyProof = { method: 'passkey'; challengeId: string; response: AuthenticationResponseJSON; totpCode?: string };
-export function resetPhrase(accounts: ResetAccounts | null) {
-  return accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS';
+export function resetPhrase(accounts: ResetChoice | null) {
+  return accounts === 'erase' ? 'ERASE DATA' : accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS';
 }
-export function validResetConfirmation(value: string, accounts: ResetAccounts | null) {
+export function validResetConfirmation(value: string, accounts: ResetChoice | null) {
   return !!accounts && value.trim().toUpperCase() === resetPhrase(accounts);
 }
-export function resetPayload(accounts: ResetAccounts, confirmation: string, proof: PasswordProof | PasskeyProof | RecoveryProof) {
-  if (!['keep', 'remove'].includes(accounts) || !validResetConfirmation(confirmation, accounts))
+export function resetPayload(accounts: ResetChoice, confirmation: string, proof: PasswordProof | PasskeyProof | RecoveryProof) {
+  if (
+    !['keep', 'remove', 'erase'].includes(accounts) ||
+    (accounts === 'erase' && proof.method === 'sentinel') ||
+    !validResetConfirmation(confirmation, accounts)
+  )
     throw new Error(`Type ${resetPhrase(accounts)} to confirm.`);
   if (proof.method === 'password' && (!proof.password || proof.password.length > 1024)) throw new Error('Enter your current account password.');
   if (proof.totpCode !== undefined && !/^\d{6}$/.test(proof.totpCode)) throw new Error('Enter the six-digit authentication code.');
-  return { ...proof, accounts, confirmation: confirmation.trim().toUpperCase() };
+  return { ...proof, ...resetScope(accounts), confirmation: confirmation.trim().toUpperCase() };
 }
+function resetConflict(text: string) {
+  try {
+    const { message } = JSON.parse(text);
+    if (
+      message === 'Finish pending app operations before erasing data.' ||
+      message === 'Review the interrupted installation in Apps before erasing data.' ||
+      message === 'Installed apps changed. Review this reset again.'
+    )
+      return message;
+  } catch {
+    // Unknown or proxy-generated replies must not be shown as trusted instructions.
+  }
+  return 'Server state changed or needs recovery. Check its status before retrying.';
+}
+
 async function request(path: '' | '/recover' | '/passkey-options', body: unknown, signal: AbortSignal) {
   const response = await dashboardFetch(`/api/system-reset${path}`, {
     method: 'POST',
@@ -73,7 +95,7 @@ async function request(path: '' | '/recover' | '/passkey-options', body: unknown
       response.status === 429
         ? 'Wait a minute before trying again.'
         : response.status === 409
-          ? 'Server state changed or needs recovery. Check its status before retrying.'
+          ? resetConflict(text)
           : response.status === 401 || response.status === 403
             ? 'Sign in with an operator account before resetting Orbis.'
             : response.status === 400
@@ -83,7 +105,7 @@ async function request(path: '' | '/recover' | '/passkey-options', body: unknown
   return JSON.parse(text) as unknown;
 }
 export async function submitReset(
-  accounts: ResetAccounts,
+  accounts: ResetChoice,
   confirmation: string,
   proof: PasswordProof | PasskeyProof | RecoveryProof,
   signal: AbortSignal,
@@ -91,8 +113,8 @@ export async function submitReset(
 ): Promise<AcceptedReset> {
   return acceptedSchema.assert(await request(recovery ? '/recover' : '', resetPayload(accounts, confirmation, proof), signal));
 }
-export async function resetPasskeyOptions(accounts: ResetAccounts, signal: AbortSignal) {
-  const value = await request('/passkey-options', { accounts }, signal);
+export async function resetPasskeyOptions(accounts: ResetChoice, signal: AbortSignal) {
+  const value = await request('/passkey-options', resetScope(accounts), signal);
   if (
     !value ||
     typeof value !== 'object' ||

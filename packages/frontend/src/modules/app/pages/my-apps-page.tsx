@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
-import { useEffect, useId, useRef } from 'react';
+import { useRef } from 'react';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { EmptyPage } from '@/components/empty-page/empty-page';
 import type { CustomLink } from '@/types/app.types';
@@ -8,16 +8,14 @@ import { useSuspenseQuery } from '@tanstack/react-query';
 import { AppTile } from '../components/app-tile/app-tile';
 import { LinkTile } from '../components/link-tile/link-tile';
 import { ButtonTile } from '../components/button-tile/button-tile';
-import { IconAdjustmentsHorizontal, IconLayoutGridAdd, IconLinkPlus } from '@tabler/icons-react';
-import { DropdownMenuChevron } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { IconLayoutGridAdd, IconLinkPlus } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { AddLinkDialog } from '../components/dialogs/add-link/add-link-dialog';
 import '@/styles/app-grid.css';
 import { useAppContext } from '@/context/app-context';
-import { ActionBar } from '@/components/action-bar/action-bar';
 import clsx from 'clsx';
-import { RestartAllButton, StartAllButton, StopAllButton } from '../components/batch-actions-dialog/batch-actions-dialog';
+import { BatchActionsMenu } from '../components/batch-actions-dialog/batch-actions-dialog';
 import { useContainerTelemetry } from '@/desktop/containers';
 import { DockerAppsSection } from '../components/docker-apps/docker-apps';
 import { useOpenedApps } from '@/desktop/app-launcher';
@@ -69,34 +67,6 @@ function LocalApps() {
     linkAnchor.current = event.currentTarget;
     addLinkDisclosure.open();
   };
-  const batchActions = useDisclosure();
-  const batchActionsId = useId();
-  const batchAnchor = useRef<HTMLDivElement>(null);
-  const batchPanel = useRef<HTMLDivElement>(null);
-  const batchOpen = batchActions.isOpen;
-  const closeBatch = batchActions.close;
-  useEffect(() => {
-    if (!batchOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !batchAnchor.current?.contains(event.target)) closeBatch();
-    };
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      closeBatch();
-      batchAnchor.current?.querySelector('button')?.focus();
-    };
-    const selected = (event: MouseEvent) => {
-      if (event.target instanceof Element && batchPanel.current?.contains(event.target) && event.target.closest('button')) closeBatch();
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', dismissOnEscape);
-    document.addEventListener('click', selected);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', dismissOnEscape);
-      document.removeEventListener('click', selected);
-    };
-  }, [batchOpen, closeBatch]);
   const navigate = useNavigate();
   const { t } = useTranslation();
 
@@ -199,32 +169,7 @@ function LocalApps() {
         <output className="app-library-results orbis-control-label">
           {matching.length} of {installed.length} apps{matchingLinks.length ? ` · ${matchingLinks.length} links` : ''}
         </output>
-        <div ref={batchAnchor} className={clsx('desktop-batch-controls', { 'd-none': installed.length <= 1 })} data-open={batchActions.isOpen}>
-          <button type="button" aria-expanded={batchActions.isOpen} aria-controls={batchActionsId} onClick={() => batchActions.toggle()}>
-            <IconAdjustmentsHorizontal size={17} aria-hidden="true" />
-            <span className="orbis-control-label">Manage Orbis apps</span>
-            <DropdownMenuChevron />
-          </button>
-          <div
-            ref={batchPanel}
-            id={batchActionsId}
-            hidden={!batchActions.isOpen}
-            className="orbis-popup-surface"
-            data-state={batchActions.isOpen ? 'open' : 'closed'}
-          >
-            <ActionBar className="app-library-batch-actions">
-              <ActionBar.Left>
-                <StartAllButton />
-              </ActionBar.Left>
-              <ActionBar.Center>
-                <StopAllButton />
-              </ActionBar.Center>
-              <ActionBar.Right>
-                <RestartAllButton />
-              </ActionBar.Right>
-            </ActionBar>
-          </div>
-        </div>
+        {installed.length > 1 ? <BatchActionsMenu /> : null}
       </div>
       {installed.length === 0 && customLinks.length === 0 ? (
         <EmptyPage

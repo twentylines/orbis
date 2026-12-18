@@ -175,22 +175,24 @@ export type HostPackagePlan = {
   operations: HostPackageOperation[];
 };
 
+type HostPackageJob = {
+  id: string;
+  kind?: 'refresh' | 'smart-tools' | 'setup';
+  retryable?: boolean;
+  state: 'queued' | 'running' | 'complete' | 'failed' | 'interrupted';
+  createdAt: number;
+  startedAt?: number;
+  finishedAt?: number;
+  message?: string;
+  exitCode?: number;
+  rebootRequired?: boolean;
+  operationCount?: number;
+  output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
+};
+
 export type HostPackageJobStatus = {
   available: boolean;
-  job: null | {
-    id: string;
-    kind?: 'refresh' | 'smart-tools' | 'setup';
-    retryable?: boolean;
-    state: 'queued' | 'running' | 'complete' | 'failed' | 'interrupted';
-    createdAt: number;
-    startedAt?: number;
-    finishedAt?: number;
-    message?: string;
-    exitCode?: number;
-    rebootRequired?: boolean;
-    operationCount?: number;
-    output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
-  };
+  job: (HostPackageJob & { lastUpdate?: HostPackageJob }) | null;
 };
 
 export type HostRestartStatus = {

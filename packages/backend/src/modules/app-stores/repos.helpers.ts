@@ -7,6 +7,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
 import git from 'isomorphic-git';
 import { withGitHttp } from './git-http';
+import { nativeGit } from './native-git';
 import { withAppRepositoryCustody, withAppRepositoryWriter } from './app-store-lock';
 
 @Injectable()
@@ -91,7 +92,11 @@ export class ReposHelpers {
       const repoPath = path.join(dataDir, 'repos', id);
 
       if (await this.filesystem.pathExists(repoPath)) {
-        await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+        if (process.env.NODE_ENV === 'production') {
+          await nativeGit.resolveRef(repoPath, 'HEAD');
+        } else {
+          await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+        }
         await this.ensureDirectoryWithPermissions(path.dirname(repoPath));
         this.logger.debug(`Repo ${url} already exists`);
         return { success: true, message: '' };
@@ -109,17 +114,21 @@ export class ReposHelpers {
       await this.ensureDirectoryWithPermissions(path.dirname(repoPath));
       const clonePath = await fs.promises.mkdtemp(path.join(path.dirname(repoPath), `.${id}-clone-`));
       stagingPath = clonePath;
-      await withGitHttp((http) =>
-        git.clone({
-          fs,
-          http,
-          dir: clonePath,
-          url: repoUrl,
-          singleBranch: true,
-          depth: 1,
-          ref: branch || undefined,
-        }),
-      );
+      if (process.env.NODE_ENV === 'production') {
+        await nativeGit.clone({ dir: clonePath, url: repoUrl, ref: branch || undefined });
+      } else {
+        await withGitHttp((http) =>
+          git.clone({
+            fs,
+            http,
+            dir: clonePath,
+            url: repoUrl,
+            singleBranch: true,
+            depth: 1,
+            ref: branch || undefined,
+          }),
+        );
+      }
 
       await withAppRepositoryCustody(path.resolve(repoPath), () => fs.promises.rename(clonePath, repoPath));
       stagingPath = undefined;
@@ -159,46 +168,73 @@ export class ReposHelpers {
 
       this.logger.debug(`Pulling repo ${repoUrl} to ${repoPath}`);
 
-      const currentBranch = await git.currentBranch({
-        fs,
-        dir: repoPath,
-        fullname: false,
-      });
+      const currentBranch =
+        process.env.NODE_ENV === 'production'
+          ? await nativeGit.currentBranch(repoPath)
+          : await git.currentBranch({
+              fs,
+              dir: repoPath,
+              fullname: false,
+            });
       if (!currentBranch) {
         return { success: false, message: `No current branch found for repo ${slug}` };
       }
-      const previousSha = await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+      const previousSha =
+        process.env.NODE_ENV === 'production'
+          ? await nativeGit.resolveRef(repoPath, 'HEAD')
+          : await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
       const remoteBranchRef = `origin/${currentBranch}`;
 
-      const fetchResult = await withGitHttp((http) =>
-        git.fetch({
-          fs,
-          http,
-          dir: repoPath,
-          url: remoteUrl,
-          ref: currentBranch,
-          depth: 1,
-          singleBranch: true,
-          tags: false,
-        }),
-      );
-      this.logger.debug('Fetch result:', fetchResult, 'Current branch:', currentBranch);
-      const targetSha = await git.resolveRef({
-        fs,
-        dir: repoPath,
-        ref: remoteBranchRef,
-      });
+      if (process.env.NODE_ENV === 'production') {
+        await nativeGit.fetch({ dir: repoPath, url: remoteUrl ?? repoUrl, ref: currentBranch });
+      } else {
+        const fetchResult = await withGitHttp((http) =>
+          git.fetch({
+            fs,
+            http,
+            dir: repoPath,
+            url: remoteUrl,
+            ref: currentBranch,
+            depth: 1,
+            singleBranch: true,
+            tags: false,
+          }),
+        );
+        this.logger.debug('Fetch result:', fetchResult, 'Current branch:', currentBranch);
+      }
+      const targetSha =
+        process.env.NODE_ENV === 'production'
+          ? await nativeGit.resolveRef(repoPath, remoteBranchRef)
+          : await git.resolveRef({
+              fs,
+              dir: repoPath,
+              ref: remoteBranchRef,
+            });
       this.logger.debug('Target SHA:', targetSha);
       await withAppRepositoryCustody(path.resolve(repoPath), async () => {
-        const activeBranch = await git.currentBranch({ fs, dir: repoPath, fullname: false });
-        const activeSha = await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+        const activeBranch =
+          process.env.NODE_ENV === 'production'
+            ? await nativeGit.currentBranch(repoPath)
+            : await git.currentBranch({ fs, dir: repoPath, fullname: false });
+        const activeSha =
+          process.env.NODE_ENV === 'production'
+            ? await nativeGit.resolveRef(repoPath, 'HEAD')
+            : await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
         if (activeBranch !== currentBranch || activeSha !== previousSha) throw new Error('The retained app catalogue changed during fetch.');
         try {
-          await git.branch({ fs, dir: repoPath, ref: currentBranch, object: targetSha, force: true });
-          await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+          if (process.env.NODE_ENV === 'production') {
+            await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: targetSha });
+          } else {
+            await git.branch({ fs, dir: repoPath, ref: currentBranch, object: targetSha, force: true });
+            await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+          }
         } catch (error) {
-          await git.branch({ fs, dir: repoPath, ref: currentBranch, object: previousSha, force: true });
-          await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+          if (process.env.NODE_ENV === 'production') {
+            await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: previousSha });
+          } else {
+            await git.branch({ fs, dir: repoPath, ref: currentBranch, object: previousSha, force: true });
+            await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
+          }
           throw error;
         }
       });

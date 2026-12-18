@@ -1,6 +1,8 @@
+import toast from 'react-hot-toast';
+import { IconDeviceDesktop } from '@tabler/icons-react';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from './window-visibility';
 import { coreUpdateRequestPending, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, useAcceptedCoreUpdate } from './core-update-request';
@@ -13,6 +15,8 @@ import {
 } from '@/components/recovery-progress/operation-continuity';
 import { useOperationDeparture } from '@/components/recovery-progress/use-operation-departure';
 import { hostPackageInventoryOptions } from './host-package-inventory';
+import { formatOrbisVersion } from './orbis-version';
+import { useOrbisUpdateOffer } from './use-orbis-update-offer';
 import { installedOrbisBuildOptions } from './orbis-release';
 import {
   advanceCoreUpdate,
@@ -29,12 +33,15 @@ export type PackageUpdateJob = {
   kind?: 'refresh' | 'setup' | 'smart-tools';
   state: 'queued' | 'running' | 'complete' | 'failed' | 'interrupted';
   operationCount?: number;
+  retryable?: boolean;
+  finishedAt?: number;
+  output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
   startedAt?: number;
   createdAt: number;
   message?: string;
   rebootRequired?: boolean;
 };
-type PackageUpdateStatus = { available: boolean; job: PackageUpdateJob | null };
+export type PackageUpdateStatus = { available: boolean; job: (PackageUpdateJob & { lastUpdate?: PackageUpdateJob }) | null };
 export type ServerRestartStatus = {
   available: boolean;
   reason?: string;
@@ -87,6 +94,7 @@ function recordRefresh(id: string) {
 }
 
 type HostUpdateContextValue = {
+  offer?: ReturnType<typeof useOrbisUpdateOffer> & { packageJob: UseQueryResult<PackageUpdateStatus> };
   watch: CoreUpdateWatch | null;
   departing: boolean;
   core: CoreUpdateStatus | undefined;
@@ -105,7 +113,11 @@ const HostUpdateContext = createContext<HostUpdateContextValue>({
   unavailable: false,
 });
 
-export function HostUpdateProvider({ children, suspended = false }: PropsWithChildren<{ suspended?: boolean }>) {
+export function HostUpdateProvider({
+  children,
+  suspended = false,
+  desktopReady = false,
+}: PropsWithChildren<{ suspended?: boolean; desktopReady?: boolean }>) {
   const { user } = useAppContext();
   const queryClient = useQueryClient();
   const visible = useWindowVisible();
@@ -153,6 +165,52 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
     retry: false,
     refetchInterval: 1000,
   });
+  // The server consumes this notice once across all tabs. Wait for the desktop
+  // reveal before claiming it, while status polling continues during startup.
+  const canNotify = desktopReady && enabled && !active && !accepted && !continuity.departing;
+  const claimed = useRef<string | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const status = core.data;
+    const job = status?.job;
+    if (
+      !canNotify ||
+      core.isError ||
+      !core.dataUpdatedAt ||
+      !job ||
+      job.state !== 'complete' ||
+      status.coreHealth !== 'healthy' ||
+      !status.imageMatches ||
+      status.currentTag !== job.targetTag
+    )
+      return;
+    if (pendingNotice === job.id) {
+      setPendingNotice(null);
+      toast.success(
+        <>
+          <strong>Update complete</strong>
+          <span>Orbis {formatOrbisVersion(job.targetTag)} is ready.</span>
+        </>,
+        { id: `orbis-update-${job.id}` },
+      );
+      return;
+    }
+    if (claimed.current === job.id) return;
+    claimed.current = job.id;
+    void dashboardFetch('/api/host-updates/completion-notice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: job.id }),
+      signal: AbortSignal.timeout(8000),
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        if ((await response.json()).show === true && claimed.current === job.id) setPendingNotice(job.id);
+      })
+      .catch(() => {
+        if (claimed.current === job.id) claimed.current = null;
+      });
+  }, [canNotify, pendingNotice, core.data, core.dataUpdatedAt, core.isError]);
   const checkingReturn = Boolean(
     watch && (core.data?.job?.state === 'rolled-back' || (core.data?.job?.state === 'failed' && core.data.job.phase === 'aborted')),
   );
@@ -170,6 +228,27 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
     refetchInterval: (query) => (['queued', 'running'].includes(query.state.data?.job?.state ?? '') ? 1500 : 30_000),
     refetchIntervalInBackground: false,
   });
+  const pendingPackages = useRef<string | null>(null);
+  useEffect(() => {
+    const job = packages.data?.job;
+    if (!enabled || !job || job.kind || packages.isError) return;
+    if (job.state === 'queued' || job.state === 'running') pendingPackages.current = job.id;
+    else if (canNotify && pendingPackages.current === job.id) {
+      pendingPackages.current = null;
+      if (job.state === 'complete') {
+        const name = queryClient.getQueryData(hostPackageInventoryOptions().queryKey)?.operatingSystem ?? '';
+        const notify = (icon: React.ReactElement) =>
+          toast.success(job.rebootRequired ? 'System updated. Restart required.' : 'System updated successfully.', {
+            id: `host-update-${job.id}`,
+            icon,
+          });
+        void import('@/modules/updates/pages/operating-system-artwork').then(
+          ({ OperatingSystemArtwork }) => notify(<OperatingSystemArtwork compact name={name} />),
+          () => notify(<IconDeviceDesktop size={22} aria-hidden="true" />),
+        );
+      }
+    }
+  }, [enabled, canNotify, packages.data, packages.isError, queryClient]);
   const restart = useQuery({
     queryKey: serverRestartQueryKey,
     queryFn: async ({ signal }) => {
@@ -185,8 +264,8 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
   });
   const build = useQuery({
     ...installedOrbisBuildOptions(),
-    enabled: enabled && (active || checkingReturn),
-    staleTime: 0,
+    enabled: !suspended && visible,
+    staleTime: active || checkingReturn ? 0 : 60_000,
     retry: false,
     refetchInterval: active || checkingReturn ? 1500 : false,
     refetchIntervalInBackground: false,
@@ -237,10 +316,14 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
     suspended,
     user.operator,
   ]);
+  const currentWatch = accepted && enabled ? advanceCoreUpdate(watch, { type: 'accepted', ...accepted }) : watch;
+  const busy = useUpdateBusy(currentWatch);
+  const offer = useOrbisUpdateOffer(core, build, !suspended && visible, busy);
   return (
     <HostUpdateContext.Provider
       value={{
-        watch: accepted && enabled ? advanceCoreUpdate(watch, { type: 'accepted', ...accepted }) : watch,
+        watch: currentWatch,
+        offer: { ...offer, packageJob: packages },
         departing: continuity.departing,
         core: core.data,
         packageJob: packages.data?.job ?? null,
@@ -257,7 +340,10 @@ export function HostUpdateProvider({ children, suspended = false }: PropsWithChi
 export const useHostUpdateWatch = () => useContext(HostUpdateContext);
 
 export function useCoreUpdateBusy() {
-  const { watch } = useHostUpdateWatch();
+  return useUpdateBusy(useHostUpdateWatch().watch);
+}
+
+function useUpdateBusy(watch: CoreUpdateWatch | null) {
   const starting = useIsMutating({
     mutationKey: ['orbis-compatibility', 'update'],
     predicate: (mutation) => mutation.options.mutationKey?.[4] === 'apply',

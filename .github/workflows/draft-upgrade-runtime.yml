@@ -1,6 +1,38 @@
 name: Draft upgrade runtime
 
 on:
+  workflow_call:
+    inputs:
+      bridge_tag:
+        type: string
+        required: true
+      bridge_run:
+        type: string
+        required: true
+      target_tag:
+        type: string
+        required: true
+      target_run:
+        type: string
+        required: true
+      release_commit:
+        type: string
+        required: true
+      architecture:
+        type: string
+        required: true
+      rehearsal:
+        type: string
+        required: true
+      sentinel_package_run:
+        type: string
+      verify_catalogue_update:
+        type: boolean
+      staged_target:
+        type: boolean
+        required: true
+      verify_app_restore:
+        type: boolean
   workflow_dispatch:
     inputs:
       bridge_tag:
@@ -111,15 +143,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_STAGED_TARGET \
+          sudo --non-interactive --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW_REF,GITHUB_EVENT_NAME,GH_TOKEN,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_STAGED_TARGET \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py --acquire-drafts
+
+      - name: Warm the container cache with verified release references
+        if: inputs.target_run == format('{0}', github.run_id)
+        shell: bash
+        run: |
+          digest=$(sudo jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "/run/orbis-official-draft-input/$DRAFT_BRIDGE_TAG/qualified-release-manifest.json")
+          # Installation still resolves its own references and checks identity.
+          { awk '$1 == "image:" && $2 ~ /^(traefik|postgres|rabbitmq):/ {print $2}' docker-compose.prod.yml
+            echo "ghcr.io/$GITHUB_REPOSITORY@$digest"
+          } | xargs -P4 -n1 docker pull --quiet
 
       - name: Rehearse the signed draft pair
         shell: bash
         run: |
           umask 077
           mkdir .orbis-upgrade-qualification
-          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_VERIFY_APP_RESTORE,DRAFT_VERIFY_CATALOGUE_UPDATE,DRAFT_STAGED_TARGET \
+          sudo --non-interactive --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW_REF,GITHUB_EVENT_NAME,RUNNER_ENVIRONMENT,DRAFT_ARCHITECTURE,DRAFT_UPGRADE_CASE,DRAFT_BRIDGE_TAG,DRAFT_BRIDGE_RUN,DRAFT_TARGET_TAG,DRAFT_TARGET_RUN,DRAFT_RELEASE_COMMIT,DRAFT_SENTINEL_PACKAGE_RUN,DRAFT_VERIFY_APP_RESTORE,DRAFT_VERIFY_CATALOGUE_UPDATE,DRAFT_STAGED_TARGET \
             /usr/bin/python3 -I -B packages/backend/scripts/orbis-official-upgrade-runtime.py | tee .orbis-upgrade-qualification/result.json
 
       - name: Seal installed upgrade evidence
@@ -200,10 +242,21 @@ jobs:
             | .schema = "orbis.docker-adoption-compose.v1"
           ' .orbis-upgrade-qualification/result.json > .orbis-upgrade-qualification/rehearsal.json
 
+      - name: Bind paired recovery to the tested candidate
+        if: inputs.rehearsal == 'local-recovery-paired-install' && inputs.target_run == format('{0}', github.run_id)
+        run: |
+          file=.orbis-upgrade-qualification/rehearsal.json
+          jq -e --arg tag "$DRAFT_TARGET_TAG" --arg arch "$DRAFT_ARCHITECTURE" --arg run "$DRAFT_TARGET_RUN" '
+            select(.rehearsalArchitecture == $arch and .draftPublisherRuns[1] == ($run|tonumber))
+            | {case:.draftRehearsal, architecture:.rehearsalArchitecture, commit:.targetCommit,
+               target:{tag:$tag, publisher:.draftPublisherRuns[1], digest:.draftTargetDigest, assets:.draftAssetDigests[$tag]}}
+          ' "$file" > "$file.tmp"
+          mv "$file.tmp" "$file"
+
       - name: Retain installed upgrade evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: orbis-${{ endsWith(inputs.rehearsal, '-status') && 'ota-installed-status' || (inputs.staged_target && 'ota-staged' || 'ota') }}-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          name: orbis-${{ endsWith(inputs.rehearsal, '-status') && 'ota-installed-status' || (inputs.staged_target && 'ota-staged' || 'ota') }}-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.target_run == format('{0}', github.run_id) && format('-{0}-{1}', inputs.rehearsal, inputs.architecture) || '' }}
           path: .orbis-upgrade-qualification/rehearsal.json
           include-hidden-files: true
           if-no-files-found: error

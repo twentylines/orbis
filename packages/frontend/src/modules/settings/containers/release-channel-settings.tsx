@@ -251,7 +251,7 @@ export function ReleaseChannelSettings() {
                   aria-hidden="true"
                 />
               ) : null}
-              Stable
+              <span className="orbis-control-label">Stable</span>
             </button>
             <button
               type="button"
@@ -269,7 +269,7 @@ export function ReleaseChannelSettings() {
                   aria-hidden="true"
                 />
               ) : null}
-              Nightly
+              <span className="orbis-control-label">Nightly</span>
             </button>
           </fieldset>
         ) : null}

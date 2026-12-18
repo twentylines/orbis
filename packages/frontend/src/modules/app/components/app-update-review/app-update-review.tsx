@@ -96,22 +96,27 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
               </Button>
             </div>
           ) : null}
-          {!update.isPending && !busy ? (
-            <Link
-              className="app-update-review-action"
-              to={reviewPath}
-              state={{ from: returnPath }}
-              onClick={(event) => {
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+          <Link
+            className="app-update-review-action"
+            aria-disabled={update.isPending || busy}
+            tabIndex={update.isPending || busy ? -1 : undefined}
+            to={reviewPath}
+            state={{ from: returnPath }}
+            onClick={(event) => {
+              if (update.isPending || busy) {
                 event.preventDefault();
-                fullReview.current = true;
-                onClose();
-              }}
-            >
-              <IconListDetails size={18} aria-hidden="true" />
-              <span className="orbis-control-label">{t('APP_UPDATE_FULL_REVIEW', { defaultValue: 'Full review' })}</span>
-            </Link>
-          ) : null}
+                return;
+              }
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              fullReview.current = true;
+              onClose();
+            }}
+          >
+            <IconListDetails size={18} aria-hidden="true" />
+            <span className="orbis-control-label">{t('APP_UPDATE_FULL_REVIEW', { defaultValue: 'Full review' })}</span>
+          </Link>
         </div>
       </AnchoredDialogContent>
     </Dialog>

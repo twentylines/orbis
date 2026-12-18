@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('the first Apps visit after reload moves the title and body together', async ({ page }) => {
+test('the first Apps visit after reload keeps the title fixed while the body enters', async ({ page }) => {
   await page.goto('/dashboard');
   const apps = page.locator('.desktop-dock-item[href="/apps"]');
   await expect(apps).toBeVisible();
@@ -66,7 +66,7 @@ test('the first Apps visit after reload moves the title and body together', asyn
           };
           const header = style('.desktop-page-heading');
           const body = style('.desktop-window-content');
-          return body.opacity === '1' && header.opacity === '1' && body.transform !== 'none' && body.transform === header.transform;
+          return body.opacity === '1' && header.opacity === '1' && body.transform !== 'none' && header.transform === 'none';
         }),
       )
       .toBe(true);
@@ -82,7 +82,8 @@ test('reset actions stay inside the painted panel during forward and back slides
   await expect(panel).not.toHaveAttribute('data-confirmation-travel', '');
   const action = (name: string) => panel.getByRole('button', { name, exact: true });
   await action('Next').click();
-  await panel.getByText('Remove accounts', { exact: true }).click();
+  await expect(panel.getByText('Erase data', { exact: true })).toBeVisible();
+  await panel.getByText('Reset settings', { exact: true }).click();
   await expect(panel.locator('[data-slide-step]')).toHaveCount(1);
   await expect(action('Next')).toBeEnabled();
   const gap = await panel.evaluateHandle((node) => {
@@ -107,6 +108,33 @@ test('reset actions stay inside the painted panel during forward and back slides
     await expect(panel.locator('[data-slide-step]')).toHaveCount(1);
   }
   expect(await gap.evaluate((read) => read())).toBeGreaterThanOrEqual(-1);
+});
+
+test('only erasing managed apps adds a warning before typed confirmation', async ({ page }) => {
+  await page.goto('/settings?tab=about');
+  await page.locator('[data-setting-review="reset-orbis"]').click();
+  const panel = page.locator('.system-reset-dialog');
+  const advance = async (name: string) => {
+    await panel.getByRole('button', { name, exact: true }).click();
+    await expect(panel.locator('[data-slide-step]')).toHaveCount(1);
+  };
+  await advance('Next');
+  await expect(panel.getByRole('radio', { checked: true })).toHaveCount(0);
+  await panel.getByText('Erase data', { exact: true }).click();
+  await advance('Next');
+  await expect(panel.getByRole('heading', { name: 'Before you erase' })).toBeVisible();
+  await expect(panel.getByText(/uninstall every Docker app/)).toBeVisible();
+  await expect(panel.locator('form')).toHaveCount(0);
+  await advance('Continue');
+  const confirmation = panel.locator('[name=reset-confirmation]');
+  await confirmation.fill('ERASE DATA');
+  await advance('Back');
+  await expect(panel.getByRole('heading', { name: 'Before you erase' })).toBeVisible();
+  await advance('Back');
+  await panel.getByText('Reset settings', { exact: true }).click();
+  await advance('Next');
+  await expect(panel.getByText(/Type REMOVE ACCOUNTS to confirm/)).toBeVisible();
+  await expect(confirmation).toHaveValue('');
 });
 
 test('Apps lets the browser handle overscroll inside a stationary card', async ({ page }) => {
@@ -304,7 +332,7 @@ test('quick dock switches paint a single destination without a blank glass frame
     expect(sample.alpha.length).toBe(path === 'dashboard' ? 1 : 2);
     expect(Math.min(...sample.alpha), path).toBeGreaterThan(0);
     expect(new Set(sample.alpha).size, path).toBe(1);
-    expect(sample.moving, path).toEqual(sample.alpha.map(() => !reduced));
+    expect(sample.moving, path).toEqual(path === 'dashboard' ? [!reduced] : [false, !reduced]);
   }
   await expect(page.locator('.desktop-page-heading')).toHaveText(/Settings/);
   await expect(page.locator('.desktop-window-content')).toHaveCSS('transform', 'none');
@@ -349,7 +377,10 @@ test('Store install opens with required fields, keeps actions fixed and submits 
     if (path === '/api/apps/' + app.urn) {
       await gate;
       return route.fulfill({
-        json: { info: { ...app, version: '1.0', form_fields: [...fields, disk, version], dynamic_config: true, port: 8090 }, metadata: {} },
+        json: {
+          info: { ...app, version: '1.0', form_fields: [...fields, disk, version], force_pull: true, dynamic_config: true, port: 8090 },
+          metadata: {},
+        },
       });
     }
     if (path === '/api/app-lifecycle/' + app.urn + '/install') {
@@ -362,11 +393,14 @@ test('Store install opens with required fields, keeps actions fixed and submits 
   await page.goto('/app-store?view=apps');
   await page.getByRole('button', { name: 'Install Notes' }).click();
   const panel = page.locator('.store-install-confirm');
-  await expect(panel.locator('.store-install-fields')).toHaveAttribute('data-reserved', 'true');
+  await expect(panel.locator('.store-install-fields')).toHaveAttribute('aria-busy', 'true');
   await expect(panel).not.toHaveAttribute('data-confirmation-travel', '');
   const sibling = page.locator('button[aria-label="Install Calendar"]');
   await expect(sibling).toBeEnabled();
-  await expect(sibling).toHaveAttribute('aria-busy', 'false');
+  for (const trigger of [sibling, page.locator('button[aria-label="Install Notes"]')]) {
+    await expect(trigger).not.toHaveAttribute('aria-busy', 'true');
+    await expect(trigger).not.toHaveClass(/btn-loading/);
+  }
   const pending = await panel.boundingBox();
   if (!pending) throw new Error('Expected a visible install popup');
   releaseDetails();
@@ -375,6 +409,18 @@ test('Store install opens with required fields, keeps actions fixed and submits 
   const ready = await panel.boundingBox();
   expect(ready?.height).toBeCloseTo(pending.height, 0);
   expect(ready?.y).toBeCloseTo(pending.y, 0);
+  const warning = await panel.locator('.alert').boundingBox();
+  const gap = await panel.locator('form').evaluate((form) => {
+    const alert = form.parentElement?.querySelector<HTMLElement>('.alert');
+    return alert ? form.offsetTop - alert.offsetTop - alert.offsetHeight : 0;
+  });
+  const actions = await panel.locator('.orbis-action-choices').boundingBox();
+  if (!ready || !warning || !actions) throw new Error('Expected the complete install form');
+  const inset = warning.x - ready.x;
+  expect(inset).toBeGreaterThanOrEqual(16);
+  expect(ready.x + ready.width - warning.x - warning.width).toBeCloseTo(inset, 0);
+  expect(actions.x + actions.width).toBeCloseTo(warning.x + warning.width, 0);
+  expect(gap).toBe(16);
   const confirm = panel.getByRole('button', { name: 'Install', exact: true });
   await expect(panel).not.toHaveAttribute('data-confirmation-travel', '');
   await expect(confirm).toBeInViewport();
@@ -587,11 +633,30 @@ test('external link confirmation keeps invalid entries and submits the corrected
 });
 
 test('Updates centres visible icon strokes against tab and action labels', async ({ page }) => {
+  await page.route('**/api/host-updates/packages', (route) =>
+    route.fulfill({ json: { available: true, readiness: 'available', readyPackageCount: 1, packageCount: 1, packages: [] } }),
+  );
   await page.goto('/updates');
   const toolbar = page.locator('.desktop-updates-toolbar');
   await expect(toolbar).toBeVisible();
+  const count = toolbar.locator('.desktop-updates-tab-count');
+  await expect(count).toHaveText('1');
   await expect(page.locator('[data-initial-startup]')).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const badge = await count.evaluate((node) => {
+    const circle = node.getBoundingClientRect();
+    const label = node.querySelector('.orbis-control-label');
+    if (!label) throw new Error('Missing count label');
+    const digit = label.getBoundingClientRect();
+    return {
+      x: Math.abs(digit.left + digit.width / 2 - circle.left - circle.width / 2),
+      y: Math.abs(digit.top + digit.height / 2 - circle.top - circle.height / 2),
+      height: digit.height / Number.parseFloat(getComputedStyle(node).fontSize),
+    };
+  });
+  expect(Math.max(badge.x, badge.y)).toBeLessThan(0.4);
+  // A full line box includes space for descenders and lifts the visible number.
+  expect(badge.height).toBeLessThan(0.8);
   const offsets = await toolbar.locator('button, a').evaluateAll((rows) =>
     rows.flatMap((row) => {
       const icon = row.querySelector('svg');
@@ -846,4 +911,269 @@ test('Apps waits for Docker inventory without showing placeholder cards', async 
     release();
   }
   await expect(page.locator('.docker-apps-empty')).toBeVisible();
+});
+
+test('preset glass stays painted while a delayed full wallpaper replaces its preview', async ({ page }) => {
+  let saved: unknown;
+  await page.route('**/api/desktop-preferences', async (route) => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
+    if (saved) return route.fulfill({ json: saved });
+    return route.fallback();
+  });
+  let release: (() => void) | undefined;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/wallpapers\/orange-v\d+(-1920)?\.webp$/, async (route) => {
+    await hold;
+    await route.fallback();
+  });
+  await page.goto('/settings?tab=customise');
+  const surface = page.locator('.desktop-route-surface');
+  const material = () => surface.evaluate((node) => getComputedStyle(node, '::before').backgroundImage);
+  try {
+    await page.locator('.appearance-preset-orange').click();
+    await expect.poll(material).toMatch(/orange-v\d+-preview\.webp/);
+  } finally {
+    release?.();
+  }
+  const wallpaper = page.locator('.desktop > .desktop-wallpaper-layer img[data-wallpaper-displayed="true"]');
+  await expect(wallpaper).toHaveAttribute('src', /orange-v\d+\.webp$/);
+  expect(await material()).toMatch(/orange-v\d+-preview\.webp/);
+  await page.locator('.appearance-preset-ocean').click();
+  await expect.poll(material).toContain('/ocean-');
+});
+
+test('Monitor navigation uses the quiet selection while chart ranges retain the action colour', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop sidebar');
+  await page.goto('/monitor');
+  const tabs = page.locator('.monitor-section-tab-track');
+  await expect(tabs).toBeVisible();
+  await tabs.getByRole('tab', { name: 'Performance' }).click();
+  const range = page.locator('.monitor-history-ranges').first();
+  await expect(range).toBeVisible();
+  const fill = (node: Element) => getComputedStyle(node).getPropertyValue('--orbis-selection-fill').trim();
+  expect(await tabs.evaluate(fill)).toBe('');
+  expect(await range.evaluate(fill)).not.toBe('');
+});
+
+test('a missed background check keeps Settings mounted and categories stable', async ({ page }) => {
+  await page.goto('/dashboard');
+  await page.locator('.desktop-dock-item[href="/settings"]').click();
+  const list = page.locator('.settings-category-list');
+  await expect(list).toBeVisible();
+  const initial = await list.elementHandle();
+  const height = await list.evaluate((node) => node.scrollHeight);
+  for (const title of ['Logs', 'About', 'General']) {
+    await list.getByText(title, { exact: true }).click();
+    await expect(list).toHaveCSS('row-gap', '4px');
+    expect(await list.evaluate((node) => node.scrollHeight)).toBe(height);
+  }
+  let calls = 0;
+  await page.route('**/api/system/operation-status*', (route) =>
+    ++calls === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { state: 'idle' } }),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => calls, { timeout: 8000 }).toBeGreaterThan(1);
+  await expect(list).toBeVisible();
+  expect(await initial?.evaluate((node) => node.isConnected)).toBe(true);
+});
+
+test('settings labels share the centre of their controls', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await page.route('**/api/system/orbis-release-channels*', (route) =>
+    route.fulfill({
+      json: {
+        current: 'stable',
+        channels: [
+          { id: 'stable', available: true },
+          { id: 'nightly', available: true },
+        ],
+      },
+    }),
+  );
+  await page.goto('/dashboard');
+  await page.locator('.desktop-dock-item[href="/settings"]').click();
+  const list = page.locator('.settings-category-list');
+  const centre = async (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((node) => {
+        const { y, height } = node.getBoundingClientRect();
+        return y + height / 2;
+      });
+  await list.getByText('Customisation', { exact: true }).click();
+  await expect(page.locator('.appearance-matched-wallpaper')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [text, button] of [
+    ['#appearance-wallpaper', '.appearance-matched-wallpaper'],
+    ['.appearance-auto-colours .form-check-label', '.appearance-auto-colours .switch-root'],
+    ['.appearance-auto-colours p', '.appearance-auto-colours .switch-root'],
+  ] as const) {
+    await expect.poll(async () => Math.abs((await centre(text)) - (await centre(button)))).toBeLessThanOrEqual(1);
+  }
+  const controls = page.locator('.appearance :is(.orbis-colour-mode-choice, .appearance-choice):visible > button');
+  const offsets = await controls.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const tile = button.getBoundingClientRect();
+      const text = button.querySelector('span')?.getBoundingClientRect();
+      const icon = button.querySelector('svg')?.getBoundingClientRect();
+      if (!text) throw new Error('Missing setting label');
+      return {
+        label: button.textContent,
+        horizontal: Math.abs((icon ?? text).left - tile.left - (tile.right - text.right)),
+        vertical: Math.abs(text.top - tile.top - (tile.bottom - text.bottom)),
+        icon: icon ? Math.abs(icon.top - tile.top - (tile.bottom - icon.bottom)) : 0,
+      };
+    }),
+  );
+  expect(offsets.map(({ label }) => label)).toEqual(
+    expect.arrayContaining(['Light', 'Dark', 'System', 'Solid', 'Custom', 'Compact on scroll', 'Reduce motion']),
+  );
+  for (const { label, horizontal, vertical, icon } of offsets) {
+    expect(Math.max(horizontal, vertical, icon), label ?? '').toBeLessThanOrEqual(1);
+  }
+  const selections = page.locator('.appearance-choice:visible .orbis-selection-background');
+  await expect.poll(() => selections.count()).toBeGreaterThanOrEqual(3);
+  for (const layer of await selections.all()) {
+    await expect(layer).toHaveCSS('border-top-style', 'solid');
+    await expect(layer).toHaveCSS('border-top-width', '1px');
+  }
+  await list.getByText('Updates', { exact: true }).click();
+  const buttons = page.locator('.release-channel-switch button');
+  await expect(buttons).toHaveCount(2);
+  for (const button of await buttons.all()) {
+    const offset = await button.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const label = node.querySelector('.orbis-control-label')?.getBoundingClientRect();
+      if (!label) throw new Error('Missing channel label');
+      return Math.abs(box.y + box.height / 2 - label.y - label.height / 2);
+    });
+    expect(offset).toBeLessThanOrEqual(1);
+  }
+});
+
+test('CPU and Memory stay centred when sorting by pointer and keyboard', async ({ page }) => {
+  await page.goto('/dashboard');
+  await page.locator('.desktop-dock-item[href="/monitor"]').click();
+  await page.getByRole('tab', { name: 'Usage', exact: true }).click();
+  const sort = page.locator('.container-resources-sort:visible').first();
+  await expect(sort).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const source of ['Containers', 'Host processes']) {
+    await page.locator('.monitor-usage-source').getByText(source, { exact: true }).click();
+    const cpu = sort.getByRole('button', { name: 'CPU' });
+    await cpu.click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(sort.getByRole('button', { name: 'Memory' })).toHaveAttribute('aria-pressed', 'true');
+    const tiles = await sort.locator('button').evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const rect = button.getBoundingClientRect();
+        const label = button.querySelector('.orbis-control-label')?.getBoundingClientRect();
+        if (!label) throw new Error('Missing sort label');
+        return {
+          width: rect.width,
+          height: rect.height,
+          x: Math.abs(rect.x + rect.width / 2 - label.x - label.width / 2),
+          y: Math.abs(rect.y + rect.height / 2 - label.y - label.height / 2),
+          decoration: getComputedStyle(button).textDecorationLine,
+        };
+      }),
+    );
+    expect(tiles).toHaveLength(2);
+    const [first, second] = tiles;
+    if (!first || !second) throw new Error('Missing sort options');
+    expect(first.width).toBeCloseTo(second.width, 0);
+    expect(first.height).toEqual(second.height);
+    for (const tile of tiles) {
+      expect(tile.x).toBeLessThanOrEqual(1);
+      expect(tile.y).toBeLessThanOrEqual(1);
+      expect(tile.decoration).toBe('none');
+    }
+  }
+});
+
+test('Home status labels stay centred with their markers', async ({ page }) => {
+  const now = new Date().toISOString();
+  const appUrn = 'anse:official';
+  await page.route('**/api/desktop-preferences', (route) =>
+    route.fulfill({
+      json: {
+        serverName: 'Server',
+        preset: 'frost',
+        density: 'comfortable',
+        workspace: {
+          order: ['applications', 'activity', 'storage', 'attention'],
+          hidden: [],
+          wide: ['applications'],
+          pinnedApps: [appUrn],
+          showAllApps: true,
+        },
+      },
+    }),
+  );
+  await page.route('**/api/tasks', (route) =>
+    route.fulfill({
+      json: {
+        tasks: [
+          {
+            id: '6bb28cc2-200e-4f7c-a6cb-32a3d301a4bd',
+            appUrn,
+            action: 'install',
+            status: 'succeeded',
+            createdAt: now,
+            updatedAt: now,
+            startedAt: now,
+            finishedAt: now,
+          },
+        ],
+        sampledAt: now,
+        storage: 'persistent',
+        limit: 300,
+        retentionDays: 30,
+      },
+    }),
+  );
+  await page.route('**/api/apps/installed*', (route) =>
+    route.fulfill({
+      json: {
+        installed: [
+          {
+            info: { name: 'Anse', urn: appUrn, available: true, id: 'anse', categories: [] },
+            app: { status: 'stopped', version: 1, appUrn },
+            metadata: { latestVersion: 1 },
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/system/containers*', (route) => route.fulfill({ json: { available: true, containers: [] } }));
+  await page.goto('/dashboard');
+  await expect(page.locator('.workspace-recent-tasks b')).toHaveText('Completed');
+  await expect(page.locator('.workspace-app .docker-health')).toContainText('No container');
+  await expect(page.locator('.home-attention-app small')).toHaveText('Stopped');
+  await page.evaluate(() => document.fonts.ready);
+  for (const selector of ['.workspace-recent-tasks b', '.workspace-app .docker-health', '.home-attention-app small']) {
+    const metrics = await page.locator(selector).evaluate((row) => {
+      const centre = (node: Element) => {
+        const box = node.getBoundingClientRect();
+        return box.y + box.height / 2;
+      };
+      const label = row.lastElementChild;
+      const marker = row.firstElementChild;
+      if (!label || !marker) throw new Error('Missing status content');
+      return {
+        marker: Math.abs(centre(marker) - centre(row)),
+        text: Math.abs(centre(label) - centre(row)),
+        trimmed:
+          !CSS.supports('text-box: trim-both cap alphabetic') ||
+          label.getBoundingClientRect().height < Number.parseFloat(getComputedStyle(label).fontSize),
+      };
+    });
+    expect(metrics.marker).toBeLessThan(0.5);
+    expect(metrics.text).toBeLessThan(0.5);
+    expect(metrics.trimmed).toBe(true);
+  }
 });

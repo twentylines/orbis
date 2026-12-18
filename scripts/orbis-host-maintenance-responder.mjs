@@ -1724,13 +1724,35 @@ ${starFieldStyle}
 body:has(button:disabled) .orbit-sky{visibility:visible;animation:starlight 5s .45s ease-out both}
 @keyframes starlight{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){body:has(button:disabled) .orbit-sky,.orbit-sky::after{animation:none}}
-body{isolation:isolate;margin:0;display:grid;place-items:center;min-height:100svh;background:#000;color:#f5f5f7;text-align:center;font:500 1.125rem/1.45 system-ui,sans-serif}
-main{padding:2rem 1rem}button{display:grid;place-items:center;width:6rem;height:6rem;margin:auto;border:1px solid #ffffff38;border-radius:50%;color:inherit;background:#ffffff0d;cursor:pointer}
-button:hover{background:#ffffff19}button:focus-visible{outline:2px solid;outline-offset:6px}
-h1{font:600 clamp(1.4rem, 1.1rem + 1vw, 1.9rem)/1.2 system-ui,sans-serif;letter-spacing:-.025em;text-wrap:balance;margin:1rem 0 0}
-button:disabled{background:transparent;border-color:#333;border-top-color:currentColor;cursor:wait;animation:spin 1s linear infinite}
-button:disabled svg{visibility:hidden}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){button:disabled{animation:none}}
-</style><div class="orbit-sky" aria-hidden="true"></div><main><button type="button" aria-label="Start Orbis"><svg viewBox="0 0 24 24" width="44" height="44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M12 2v9M6.4 5.3a9 9 0 1 0 11.2 0"/></svg></button><h1 role="status">Orbis is suspended</h1></main>
+body{isolation:isolate;margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;background:#000;color:#f5f5f7;text-align:center;font:500 1.125rem/1.45 system-ui,sans-serif}
+main{display:grid;justify-items:center;gap:1rem;box-sizing:border-box;width:100%;padding:2rem 1rem}
+button{appearance:none;box-sizing:border-box;display:grid;place-items:center;width:6rem;height:6rem;padding:0;margin:0;border:1px solid #ffffff38;border-radius:50%;color:inherit;background:#ffffff0d;cursor:pointer;transition:background-color .32s,border-color .32s}
+button:hover:enabled{background:#ffffff19}button:focus-visible{outline:2px solid;outline-offset:6px}
+h1,main::after{grid-area:2/1;width:100%;font:600 clamp(1.4rem, 1.1rem + 1vw, 1.9rem)/1.2 system-ui,sans-serif;letter-spacing:-.025em;text-wrap:balance;margin:0}
+main::after{content:"Orbis is suspended";visibility:hidden}
+button svg{display:block;width:2.75rem;height:2.75rem;transition:transform .45s cubic-bezier(.2,.75,.25,1)}
+button:disabled svg{transform:scale(1.35)}
+.power-stem{transition:stroke-dashoffset .21s ease-in,opacity .18s}
+.power-track{opacity:0;transition:opacity .3s}
+.power-arc{stroke-dasharray:77.778 100;transition:stroke-dasharray .42s cubic-bezier(.22,.68,.24,1),stroke-dashoffset .42s cubic-bezier(.22,.68,.24,1)}
+.power-ring{transform-origin:50% 50%;transform-box:view-box}
+button:disabled{background:transparent;border-color:transparent;cursor:wait}
+button:disabled .power-stem{stroke-dashoffset:1;opacity:0}
+button:disabled .power-track{opacity:.17}
+button:disabled .power-arc{stroke-dasharray:27 100;stroke-dashoffset:-50.778}
+@media(prefers-reduced-motion:no-preference){
+  button:disabled .power-ring{animation:wake-turn 1s .12s linear infinite}
+  @keyframes wake-turn{to{transform:rotate(360deg)}}
+}
+@media(prefers-reduced-motion:reduce){button,button *{transition:none}}
+</style><div class="orbit-sky" aria-hidden="true"></div><main>
+<button type="button" aria-label="Start Orbis">
+  <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" aria-hidden="true">
+    <circle class="power-track" cx="12" cy="12" r="9"/>
+    <g class="power-ring"><circle class="power-arc" cx="12" cy="12" r="9" pathLength="100" transform="rotate(-50 12 12)"/></g>
+    <path class="power-stem" d="M12 3v8.5" pathLength="1" stroke-dasharray="1 1"/>
+  </svg>
+</button><h1 role="status">Orbis is suspended</h1></main>
 <script>
 const button=document.querySelector('button'),title=document.querySelector('h1');
 try {
@@ -1770,7 +1792,7 @@ button.onclick=async()=>{
     if(res.status===403){location.reload();return}
     if(res.status!==202)throw Error();
     channel?.postMessage('starting');
-  } catch {button.disabled=false;title.textContent='Press power to try again'}
+  } catch {button.disabled=false;title.textContent='Try again'}
   check();
 };
 timer=setTimeout(check,4000);

@@ -117,15 +117,6 @@ export function OrbisReleaseNotes({
         </p>
       ) : null}
       {!compact && options.enabled && history.isPending ? <output>Reading included release notes…</output> : null}
-      {history.isError || (history.data && !history.data.complete) ? (
-        <p className="desktop-release-history-status">
-          {history.data?.truncated ? 'Showing the latest 100 included releases.' : 'Some earlier release notes are unavailable.'}{' '}
-          <a href="https://github.com/twentylines/orbis/releases" target="_blank" rel="noreferrer">
-            Browse all releases on GitHub
-          </a>
-          .
-        </p>
-      ) : null}
       <div className="desktop-release-history-list">
         <ReleaseNote key={latest.tag} release={latest} scrollable={compact}>
           <IncludedNotes releases={earlierUpdates} />

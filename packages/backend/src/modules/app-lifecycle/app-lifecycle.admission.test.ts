@@ -1,3 +1,4 @@
+import { acquireBackupMaintenance, setResetOperationActive } from '@/common/backup-maintenance';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -199,3 +200,33 @@ it.each(['queued', 'running', 'succeeded', 'failed', 'interrupted'] as const)(
     expect(factory.createCommand).not.toHaveBeenCalled();
   },
 );
+
+it('uses guarded uninstall under reset maintenance and preserves backup archives and unrelated apps', async () => {
+  const target = createMockApp({ id: 7, appName: 'fixture', appStoreSlug: 'store', status: 'running' });
+  const verify = vi.fn().mockResolvedValue(undefined);
+  const approved = [{ id: 7, urn }];
+  repository.getApps.mockResolvedValue([target]);
+  repository.getAppByUrn.mockResolvedValue(target);
+  await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('maintenance');
+  const unlock = await acquireBackupMaintenance(new AbortController().signal);
+  setResetOperationActive(true);
+  try {
+    await expect(service.eraseResetApps([{ id: 9, urn }], verify)).rejects.toThrow('changed');
+    expect(execute).not.toHaveBeenCalled();
+    repository.getAppByUrn.mockResolvedValueOnce({ ...target, id: 8 });
+    await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
+    expect(execute).not.toHaveBeenCalled();
+    expect(repository.deleteAppById).not.toHaveBeenCalled();
+    execute.mockResolvedValueOnce({ success: false, message: 'App refused' });
+    await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
+    expect(repository.deleteAppById).not.toHaveBeenCalled();
+    repository.getApps.mockResolvedValueOnce([target]).mockResolvedValueOnce([]);
+    await service.eraseResetApps(approved, verify);
+    expect(factory.createCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'uninstall', appUrn: urn, removeBackups: false }));
+    expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(7);
+    expect(queue.publish).not.toHaveBeenCalled();
+  } finally {
+    setResetOperationActive(false);
+    unlock();
+  }
+});

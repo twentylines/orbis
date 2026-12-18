@@ -10,8 +10,8 @@ export const StoreCatalogue = memo(function StoreCatalogue({
   canInstall = false,
   installedApps,
   pendingApps,
-  installLoadingUrn,
   onInstall,
+  onPrepareInstall,
   lastElementRef,
 }: {
   apps: AppInfoSimple[];
@@ -19,7 +19,7 @@ export const StoreCatalogue = memo(function StoreCatalogue({
   canInstall?: boolean;
   installedApps?: ReadonlySet<string>;
   pendingApps?: ReadonlySet<string>;
-  installLoadingUrn?: string | null;
+  onPrepareInstall?: (app: AppInfoSimple) => void;
   onInstall?: (app: AppInfoSimple, trigger: HTMLButtonElement) => void;
   lastElementRef: (node: HTMLDivElement) => void;
 }) {
@@ -40,7 +40,7 @@ export const StoreCatalogue = memo(function StoreCatalogue({
         installed={installedApps?.has(app.urn)}
         pending={pendingApps?.has(app.urn)}
         quickInstall={canInstall && !installedApps?.has(app.urn) && !pendingApps?.has(app.urn)}
-        installLoading={installLoadingUrn === app.urn}
+        onPrepareInstall={onPrepareInstall}
         onInstall={onInstall ? requestInstall : undefined}
       />
     </div>

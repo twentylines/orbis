@@ -1,8 +1,9 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import type { HostSensors, HostTelemetry } from '@runtipi/common/schemas';
-import { IconBrandGithub, IconChevronRight } from '@tabler/icons-react';
-import { useId } from 'react';
+import { IconBrandGithub, IconChevronRight, IconLicense } from '@tabler/icons-react';
+import { useId, useState } from 'react';
+import { SentinelLogo } from '@/components/orbis-logo/sentinel-logo';
 import { Button } from '@/components/ui/Button';
 import { InstalledVersions } from '@/components/installed-versions/installed-versions';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
@@ -33,7 +34,7 @@ function SecondaryRecoveryAccess({ active }: { active: boolean }) {
   const status = recovery.isError ? undefined : recovery.data;
   if (status?.state !== 'available-on-tailnet') return null;
   return (
-    <div className="settings-recovery-summary">
+    <div className="settings-about-summary">
       <div>
         <h4>Tailscale recovery</h4>
         <output>Available to approved administrators on your tailnet.</output>
@@ -61,17 +62,18 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
   const requiresHttps = !secureConnection && (canOpenPortal || stage === 'key-prepared');
   function recoveryLabel() {
     if (recoveryAccessNeedsSignIn(recovery.error)) return 'Sign in again to check recovery access.';
-    return canOpenPortal
-      ? 'Recovery is available even when Orbis is offline.'
-      : 'Open the recovery page in a new tab to check your server or resume an interrupted update.';
+    return canOpenPortal ? 'Recovery is available even when Orbis is offline.' : 'Open Sentinel to repair or restore Orbis.';
   }
 
   return (
     <section id="setting-sentinel-recovery" className="settings-group settings-recovery-access" aria-labelledby={heading}>
-      <div className="settings-recovery-summary">
-        <div>
-          <h3 id={heading}>Sentinel recovery</h3>
-          <output>{recoveryLabel()}</output>
+      <div className="settings-about-summary">
+        <div className="settings-about-brand">
+          <SentinelLogo />
+          <div>
+            <h3 id={heading}>Recovery</h3>
+            <output>{recoveryLabel()}</output>
+          </div>
         </div>
         <div className="settings-recovery-actions">
           {!recoveryAccessNeedsSignIn(recovery.error) && configured && canOpenPortal ? (
@@ -85,8 +87,8 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
             </>
           ) : null}
           {recoveryAccessNeedsSignIn(recovery.error) ? null : (
-            <Button asChild variant="outline" className="settings-open-sentinel">
-              <a href="/recovery/" target="_blank" rel="noopener noreferrer" aria-label="Open Sentinel">
+            <Button asChild intent="primary" size="icon" className="settings-about-action">
+              <a href="/recovery/" aria-label="Open Sentinel">
                 <IconChevronRight size={20} aria-hidden="true" />
               </a>
             </Button>
@@ -138,6 +140,8 @@ export function About({
 } = {}) {
   const visible = useWindowVisible();
   const { version, user } = useAppContext();
+  const [showLicences, setShowLicences] = useState(false);
+  const licences = useId();
   const build = useQuery({ ...installedOrbisBuildOptions(), ...entryOptions, enabled: visible });
   const sentinel = useQuery({ ...sentinelStatusOptions(visible), refetchInterval: false });
   const installedSoftware = useQuery({
@@ -147,7 +151,7 @@ export function About({
     enabled: visible,
   });
   const telemetry = useQuery({
-    queryKey: [...telemetryQueryKey, '/api/system/telemetry'],
+    queryKey: telemetryQueryKey,
     queryFn: ({ signal }) => loadTelemetry(signal),
     ...entryOptions,
     enabled: visible,
@@ -234,15 +238,25 @@ export function About({
             <span>Orbis repository</span>
           </a>
         </Button>
-        <Button asChild variant="outline">
-          <a href="https://github.com/runtipi/runtipi" target="_blank" rel="noreferrer">
-            <span className="settings-about-link-icon" aria-hidden="true">
-              <img src="/tipi.png" alt="" />
-            </span>
-            <span>Upstream Runtipi repository</span>
-          </a>
+        <Button variant="outline" aria-controls={licences} aria-expanded={showLicences} onClick={() => setShowLicences(!showLicences)}>
+          <span className="settings-about-link-icon" aria-hidden="true">
+            <IconLicense size={21} stroke={1.8} />
+          </span>
+          <span>Licences</span>
         </Button>
       </footer>
+      <div id={licences} className="settings-about-licences" hidden={!showLicences}>
+        <div>
+          <strong>Open source licence</strong>
+          <p>You may modify and redistribute Orbis under the GNU GPL v3. Orbis comes without warranty.</p>
+          <p>© Orbis and Runtipi contributors</p>
+        </div>
+        <Button asChild variant="outline">
+          <a href="https://github.com/twentylines/orbis/blob/main/LICENSE" target="_blank" rel="noreferrer">
+            Read licence
+          </a>
+        </Button>
+      </div>
       {user?.operator === true ? (
         <>
           <SystemResetPanel />

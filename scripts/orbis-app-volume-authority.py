@@ -615,7 +615,10 @@ def verify(root, daemon, context, generation, *, adapter, mountinfo=None):
             proposed, _files, proposed_marker = _review(root, daemon, context, restore_source_sha256=plan.get('restoreSourceSha256'),
                 restore=plan.get('restore'), prepared_generation=plan.get('preparedGeneration'), generation=generation,
                 pin_documents=bodies, expected_targets=plan.get('expectedTargets'), adapter=adapter, mountinfo=mountinfo, unused=False)
-            if (proposed != plan or marker != proposed_marker or _seal(os.fstat(pins)) != pins_before
+            same_plan = (isinstance(proposed, dict) and isinstance(plan, dict) and set(proposed) == set(plan)
+                         and all(proposed[k] == plan[k] for k in plan if k != 'backingFilesystem')
+                         and LAYOUT.R.same_durable_filesystem(plan.get('backingFilesystem'), proposed.get('backingFilesystem')))
+            if (not same_plan or marker != proposed_marker or _seal(os.fstat(pins)) != pins_before
                     or _seal(os.fstat(directory)) != before or _read(directory, 'binding.json') != binding_body):
                 raise _fail()
             for name, body in zip(sorted(plan['files']), bodies):

@@ -1,5 +1,6 @@
 import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import fs from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
@@ -82,17 +83,30 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
   private async readStored() {
     try {
       const file = this.file();
-      if ((await fs.stat(file)).size > fileLimit) throw new Error('Metric history exceeds its storage bound');
-      const lines = (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean);
-      if (lines.length > 40000) throw new Error('Metric history exceeds its record bound');
-      for (const line of lines) {
-        const bucket = decodeBucket(JSON.parse(line), Date.now());
-        this.minutes.set(bucket.bucketAt, bucket);
-        this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
+      const handle = await fs.open(file, 'r');
+      let records = 0;
+      try {
+        if ((await handle.stat()).size > fileLimit) throw new Error('Metric history exceeds its storage bound');
+        const stream = handle.createReadStream({ encoding: 'utf8', autoClose: false });
+        const reader = createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
+        try {
+          for await (const line of reader) {
+            if (!line) continue;
+            if (++records > 40000) throw new Error('Metric history exceeds its record bound');
+            const bucket = decodeBucket(JSON.parse(line), Date.now());
+            this.minutes.set(bucket.bucketAt, bucket);
+            this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
+          }
+        } finally {
+          reader.close();
+          stream.destroy();
+        }
+      } finally {
+        await handle.close();
       }
       this.lastSampleAt = this.persistedThrough;
       this.prune();
-      this.needsCompact = lines.length !== this.minutes.size;
+      this.needsCompact = records !== this.minutes.size;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       this.unreadable = true;
@@ -111,7 +125,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       for (const key of [...this.minutes.keys()].sort((left, right) => left - right).slice(0, this.minutes.size - minuteLimit))
         this.minutes.delete(key);
     }
-    this.recent = this.recent.filter((bucket) => bucket.lastAt >= Date.now() - 3600000).slice(-360);
+    this.recent = this.recent.filter((bucket) => bucket.lastAt >= Date.now() - 360000).slice(-40);
   }
 
   private persist(bucket: MetricBucket) {

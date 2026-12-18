@@ -43,6 +43,9 @@ let bundles: {
 };
 let captures: typeof bundles & { preferences: ReturnType<typeof vi.fn>; updatePreferences: ReturnType<typeof vi.fn> };
 let service: ResetService;
+const lifecycle = { resetInventory: vi.fn(), eraseResetApps: vi.fn() };
+const targets = [{ id: 3, urn: 'notes:store' }];
+const erase = { accounts: 'remove', eraseApps: true, method: 'password', password: randomUUID(), confirmation: 'ERASE DATA' };
 let passkeys: { verifySensitive: ReturnType<typeof vi.fn>; sensitiveOptions: ReturnType<typeof vi.fn> };
 let ownership: { requireAccountRemovalAdmission: ReturnType<typeof vi.fn>; beginOwnership: ReturnType<typeof vi.fn> };
 let ownershipBroker: {
@@ -55,7 +58,7 @@ const body = (accounts = 'keep') => ({
   accounts,
   confirmation: accounts === 'remove' ? 'REMOVE ACCOUNTS' : 'RESET ORBIS',
   method: 'password',
-  password: 'fixture-only-password',
+  password: randomUUID(),
 });
 const journal = (): ResetJournal => ({
   version: 1,
@@ -164,6 +167,8 @@ beforeEach(async () => {
         : OwnershipWriteLease.prepare(ownershipBroker, purpose, request.requestId),
     ),
   };
+  lifecycle.resetInventory.mockReset().mockResolvedValue(targets);
+  lifecycle.eraseResetApps.mockReset().mockImplementation(async (_, verify) => verify());
   service = new ResetService(
     config as never,
     db as never,
@@ -179,6 +184,7 @@ beforeEach(async () => {
     bundles as never,
     undefined,
     ownership as never,
+    lifecycle as never,
   );
 });
 afterEach(async () => {
@@ -250,6 +256,7 @@ it('removes sign-in credentials before deleting only the selected accounts and c
   const accepted = await service.accept(request, body('remove'));
   accepted.start();
   await complete();
+  expect(lifecycle.eraseResetApps).not.toHaveBeenCalled();
   expect(sessions.destroyAllSessionsByUserId).toHaveBeenCalledWith(7);
   expect(keys.change).toHaveBeenCalledTimes(1);
   expect(records).toEqual([]);
@@ -837,4 +844,56 @@ it('keeps credentials when Sentinel submits a confirmed preferences-only reset',
   expect(auth.verifySensitiveAction).not.toHaveBeenCalled();
   expect(records).toMatchObject([{ id: 7, password: 'existing-hash', totpEnabled: true }]);
   expect(bundles.prepareResetOwnership).not.toHaveBeenCalled();
+});
+
+it('binds app erasure to fresh operator proof and a separate typed confirmation', async () => {
+  await service.options(request, { accounts: 'remove', eraseApps: true });
+  expect(passkeys.sensitiveOptions).toHaveBeenCalledWith(request, resetBinding('remove', true));
+  expect(resetBinding('remove', true)).not.toBe(resetBinding('remove'));
+  for (const invalid of [
+    { ...body('remove'), eraseApps: true },
+    { ...erase, accounts: 'keep' },
+    { ...erase, eraseApps: 'true' },
+    { accounts: 'remove', eraseApps: true, method: 'sentinel', recoveryToken: 'token', confirmation: 'ERASE DATA' },
+  ]) {
+    await expect(service.accept(request, invalid)).rejects.toMatchObject({ status: 400 });
+  }
+  expect(lifecycle.resetInventory).not.toHaveBeenCalled();
+  expect(await new ResetState(root).read()).toBeNull();
+});
+
+it('erases only approved apps under maintenance before removing accounts and publishing a receipt', async () => {
+  lifecycle.eraseResetApps.mockImplementation(async (apps, verify) => {
+    expect(apps).toEqual(targets);
+    expect(backupMaintenanceLeaseHeld()).toBe(true);
+    expect(resetOperationActive()).toBe(true);
+    expect(mutations).toEqual([]);
+    await verify();
+  });
+  const accepted = await service.accept(request, erase);
+  expect(await new ResetState(root).read()).toMatchObject({ eraseApps: targets, accounts: 'remove' });
+  expect(lifecycle.eraseResetApps).not.toHaveBeenCalled();
+  accepted.start();
+  await complete();
+  expect(lifecycle.eraseResetApps).toHaveBeenCalledOnce();
+  expect(await new ResetState(root).read()).not.toHaveProperty('eraseApps');
+  expect(mutations).toEqual([link, user, orbisResetReceipt]);
+});
+
+it('keeps credentials on app failure, never retries on boot and requires the original erasure scope', async () => {
+  lifecycle.eraseResetApps.mockRejectedValueOnce(new Error('Uninstall failed'));
+  const accepted = await service.accept(request, erase);
+  accepted.start();
+  await vi.waitFor(() => expect(resetOperationActive()).toBe(false));
+  expect(await new ResetState(root).read()).toMatchObject({ phase: 'recovery', eraseApps: targets });
+  await service.resumePending();
+  expect(lifecycle.eraseResetApps).toHaveBeenCalledOnce();
+  expect(sessions.destroyAllSessionsByUserId).not.toHaveBeenCalled();
+  expect(mutations).toEqual([]);
+  await expect(service.accept(request, body('remove'), true)).rejects.toThrow('original reset choice');
+  const retry = await service.accept(request, erase, true);
+  retry.start();
+  await complete();
+  expect(lifecycle.resetInventory).toHaveBeenCalledOnce();
+  expect(lifecycle.eraseResetApps).toHaveBeenLastCalledWith(targets, expect.any(Function));
 });

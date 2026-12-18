@@ -185,8 +185,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 export default function App({ loaderData }: Route.ComponentProps) {
   return (
     <Providers initialSession={loaderData && 'initialSession' in loaderData ? loaderData.initialSession : undefined}>
-      <Outlet />
-      <OrbisToaster />
+      <OrbisToaster>
+        <Outlet />
+      </OrbisToaster>
       <ConfirmationDialog />
     </Providers>
   );

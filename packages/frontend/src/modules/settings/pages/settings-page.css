@@ -156,9 +156,9 @@
   min-width: 0;
   padding-right: 0;
 }
-.settings-category-list {
+.orbis-selection-group.settings-category-list {
   display: flex;
-  flex-direction: column;
+  flex-flow: column nowrap;
   align-items: stretch;
   gap: 4px;
   padding: 4px;

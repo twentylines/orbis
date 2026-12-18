@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostMemoryService } from '../host-memory.service';
 import { SystemService } from '../system.service';
-import si from 'systeminformation';
+import { nativeSystemProbes as si } from '../native-system-probes';
 import fs from 'node:fs/promises';
 
 afterEach(() => {
@@ -171,6 +171,103 @@ describe('shared telemetry sampling', () => {
     await expect(service.getTelemetry()).rejects.toThrow('probe failed');
     await expect(service.getTelemetry()).resolves.toHaveProperty('sampledAt', 'recovered');
     expect(probes).toBe(2);
+  });
+
+  it('keeps CPU and memory advancing while default network-interface lookup is pending, then recovers with reset baseline', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-15T00:00:00Z'));
+    vi.spyOn(si, 'fsSize').mockResolvedValue([]);
+    let resolveInterface!: (name: string) => void;
+    const defaultInterface = vi.spyOn(si, 'networkInterfaceDefault').mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveInterface = resolve;
+        }),
+    );
+    let rx = 1000;
+    vi.spyOn(fs, 'readFile').mockImplementation(async (path) => {
+      if (path === '/proc/cpuinfo') return '';
+      rx += 500;
+      return `eth0: ${rx} 0 0 0 0 0 0 0 9000 0 0 0 0 0 0 0`;
+    });
+    const service = systemService({} as never, {} as never, {} as never);
+    let tick = 0;
+    Reflect.set(service, 'readHostSystem', async () => ({
+      source: 'legacy',
+      sample: { sampledAt: Date.now(), cpu: { totalPercent: ++tick }, memory: { totalBytes: 1024, availableBytes: 900 - tick, scope: 'host-proc' } },
+    }));
+    const first = await service.getTelemetry();
+    expect(first).toMatchObject({ cpu: { totalPercent: 1 }, network: [], networkStatus: 'refreshing' });
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      const sample = await service.getTelemetry();
+      expect(sample.cpu.totalPercent).toBe(i + 2);
+      expect(sample.networkStatus).toBe(i * 2000 + 2000 < 15_000 ? 'refreshing' : 'unavailable');
+    }
+    expect(defaultInterface).toHaveBeenCalledTimes(1);
+    resolveInterface('eth0');
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    const recovered = await service.getTelemetry();
+    expect(recovered.networkStatus).toBe('current');
+    expect(recovered.network[0]).toMatchObject({ interface: 'eth0', rxBytesPerSecond: null });
+  });
+
+  it('keeps CPU and memory advancing while fallback networkStats is pending with only one outstanding probe', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-15T00:00:00Z'));
+    vi.spyOn(si, 'fsSize').mockResolvedValue([]);
+    vi.spyOn(fs, 'readFile').mockRejectedValue(new Error('proc unavailable'));
+    const fallback = vi.spyOn(si, 'networkStats').mockImplementation(() => new Promise<never>(() => {}));
+    const service = systemService({} as never, {} as never, {} as never);
+    let tick = 0;
+    Reflect.set(service, 'readHostSystem', async () => ({
+      source: 'legacy',
+      sample: { sampledAt: Date.now(), cpu: { totalPercent: ++tick }, memory: { totalBytes: 1024, availableBytes: 512, scope: 'host-proc' } },
+    }));
+    for (let i = 1; i <= 5; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await service.getTelemetry()).toMatchObject({ cpu: { totalPercent: i }, network: [], networkStatus: 'refreshing' });
+    }
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports disk probe deadline expiry, dated fallback, recovery, and load diskStatus', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-15T00:00:00Z'));
+    let resolveDisks!: (disks: Awaited<ReturnType<typeof si.fsSize>>) => void;
+    const disks = vi.spyOn(si, 'fsSize').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDisks = resolve;
+        }),
+    );
+    const service = systemService({} as never, {} as never, {} as never);
+    Reflect.set(service, 'readHostSystem', async () => ({
+      source: 'legacy',
+      sample: {
+        sampledAt: Date.now(),
+        cpu: { totalPercent: 12 },
+        memory: { totalBytes: 8 * 1024 ** 3, availableBytes: 4 * 1024 ** 3, scope: 'host-proc' },
+      },
+    }));
+    Reflect.set(service, 'readRuntimeNetwork', async () => []);
+
+    const coldLoad = await service.getSystemLoad();
+    expect(coldLoad).toMatchObject({ diskSize: 0, diskUsed: 0, percentUsed: 0, diskStatus: 'refreshing' });
+
+    await vi.advanceTimersByTimeAsync(31_000);
+    const expired = await service.getTelemetry();
+    expect(expired.filesystemStatus).toBe('unavailable');
+    expect(disks).toHaveBeenCalledTimes(1);
+
+    resolveDisks([{ fs: '/dev/root', mount: '/', size: 100 * 1024 ** 3, used: 40 * 1024 ** 3, available: 60 * 1024 ** 3 } as never]);
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    const recoveredLoad = await service.getSystemLoad();
+    expect(recoveredLoad).toMatchObject({ diskSize: 100, diskUsed: 40, percentUsed: 40, diskStatus: 'current' });
   });
 });
 

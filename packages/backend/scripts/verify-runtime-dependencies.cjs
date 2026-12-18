@@ -120,10 +120,6 @@ const verifyTarFsRuntime = async (tarFs) => {
   const encoded = await argon2.hash(sample);
   assert.equal(await argon2.verify(encoded, sample), true);
   assert.equal(await argon2.verify(encoded, 'different sample'), false);
-  class Example {}
-  const instance = runtime('class-transformer').plainToInstance(Example, { name: 'Orbis' });
-  assert.ok(instance instanceof Example);
-  assert.equal(instance.name, 'Orbis');
   const Docker = runtime('dockerode');
   const docker = new Docker({ socketPath: '/var/run/docker.sock' });
   assert.equal(typeof docker.getContainer('runtime-probe').inspect, 'function');
@@ -132,11 +128,9 @@ const verifyTarFsRuntime = async (tarFs) => {
   await verifyTarFsRuntime(dockerRequire('tar-fs'));
   const modemRequire = createRequire(createRequire(runtime.resolve('dockerode')).resolve('docker-modem'));
   assert.equal(typeof modemRequire('ssh2').Client, 'function');
-  const swagger = runtime('swagger-ui-dist').getAbsoluteFSPath();
-  for (const asset of ['swagger-ui.css', 'swagger-ui-bundle.js']) assert.ok(fs.statSync(path.join(swagger, asset)).isFile());
   const archives = verifyArchiveRuntime();
   process.stdout.write(
-    `${JSON.stringify({ lockfileSha256: manifest.lockfileSha256, packages: manifest.packages.length, nativeHashVerified: true, transformerVerified: true, dockerClientVerified: true, tarFsRoundTripVerified: true, documentationAssetsVerified: true, ...archives, node: process.version, architecture: process.arch })}\n`,
+    `${JSON.stringify({ lockfileSha256: manifest.lockfileSha256, packages: manifest.packages.length, nativeHashVerified: true, dockerClientVerified: true, tarFsRoundTripVerified: true, ...archives, node: process.version, architecture: process.arch })}\n`,
   );
 })().catch((error) => {
   process.stderr.write(`Runtime dependency verification failed: ${error.message}\n`);

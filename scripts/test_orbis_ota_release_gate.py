@@ -468,6 +468,118 @@ def seal(case, data=None, env=ENV):
                                   dict(env, DRAFT_UPGRADE_CASE=base, DRAFT_ARCHITECTURE=arch))
 
 
+
+class SingleDispatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(gate.__file__).with_name('orbis-release-run.py')
+        spec = importlib.util.spec_from_file_location('release_run', path)
+        cls.flow = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.flow)
+
+    def test_public_same_run_requires_installed_cli_discovery(self):
+        env = dict(ENV, GITHUB_RUN_ID=ENV['DRAFT_TARGET_RUN'])
+        case = gate.SAME_RUNTIME_PUBLIC
+        data = terminal(case, env=env)
+        with self.assertRaisesRegex(gate.Refused, 'CLI'):
+            seal(case, data, env)
+        data['publicCliVerified'] = True
+        with self.assertRaisesRegex(gate.Refused, 'invalid offers'):
+            seal(case, data, env)
+        data['publicRejectionsVerified'] = True
+        self.assertEqual(seal(case, data, env)['case'], case)
+
+    def test_negative_offer_probes_fail_if_digest_validation_is_disabled(self):
+        reader = gate.load_script('orbis-release-check')
+        tag = ENV['DRAFT_TARGET_TAG']
+        name = 'qualified-release-manifest.json'
+        url = f'https://github.com/{gate.REPO}/releases/download/{tag}/{name}'
+        release = dict(tag_name=tag, draft=False, assets=[dict(name=name, browser_download_url=url)])
+        args = reader, (ENV['DRAFT_BRIDGE_TAG'],), (tag, SOURCE, 'sha256:' + 'a' * 64), release
+        runtime.verify_offer_rejections(*args)
+        with patch.object(reader, 'verify_index', return_value=[]), self.assertRaises(runtime.Refused):
+            runtime.verify_offer_rejections(*args)
+
+    def test_host_shards_cover_every_suite_exactly_once(self):
+        spec = importlib.util.spec_from_file_location('host_shards', Path(gate.__file__).with_name('host-test-shard.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        root = Path(__file__).parent
+        groups = module.partition(root)
+        self.assertEqual(groups[0], [root / 'test_orbis_fresh_namespace.py'])
+        self.assertEqual(len(groups), 6)
+        self.assertCountEqual(sum(groups, []), list(root.glob('test_*.py')))
+
+    def test_legacy_modes_and_stale_targets_cannot_auto_publish(self):
+        for predecessor, enabled in [('', 'false'), ('', 'true'), ('invalid', 'true'),
+                                     (ENV['DRAFT_TARGET_TAG'] + '@21', 'true')]:
+            with patch.dict(os.environ, PREDECESSOR=predecessor, COMPATIBLE=enabled, PUBLISH='true'), \
+                 self.assertRaises(self.flow.G['Refused']):
+                self.flow.plan(ENV['DRAFT_TARGET_TAG'], SOURCE)
+        self.assertEqual(self.flow.required('v1.0.0'), gate.STABLE_STOCK_REQUIRED)
+        self.assertEqual(self.flow.required('v1.0.0-rc.1'), gate.SAME_RUNTIME_REQUIRED)
+
+    def test_evidence_requires_both_paired_recoveries_from_this_attempt(self):
+        tag, case = ENV['DRAFT_TARGET_TAG'], self.flow.PAIRED
+        staged = 'orbis-ota-staged-rehearsal-21-2-'
+        proofs = {}
+        for arch in ('amd64', 'arm64'):
+            receipt = seal(gate.SAME_RUNTIME + ('-arm64' if arch == 'arm64' else ''))
+            proofs[staged + gate.SAME_RUNTIME + '-' + arch] = receipt
+            proofs[staged + case + '-' + arch] = dict(case=case, architecture=arch, commit=SOURCE,
+                                                       target=dict(receipt['target']))
+        proofs['orbis-ota-rehearsal-21-2-' + gate.SAME_RUNTIME_PUBLIC + '-amd64'] = seal(gate.SAME_RUNTIME_PUBLIC)
+
+        def download(name, directory):
+            directory.mkdir()
+            (directory / 'rehearsal.json').write_text(json.dumps(proofs[name]))
+
+        with patch.dict(os.environ, GITHUB_RUN_ID='21', GITHUB_RUN_ATTEMPT='2'), \
+             patch.object(self.flow, 'download', download):
+            for public in (False, True):
+                with tempfile.TemporaryDirectory() as work:
+                    self.assertEqual(self.flow.evidence(Path(work), tag, public)['target'], receipt['target'])
+            proofs[staged + case + '-arm64']['target']['digest'] = 'sha256:' + 'f' * 64
+            with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(self.flow.G['Refused'], 'paired recovery'):
+                self.flow.evidence(Path(work), tag, False)
+
+    def test_dry_run_checks_assets_and_notes_without_mutating_public_state(self):
+        pair = seal(gate.SAME_RUNTIME)
+        target = pair['target']
+        publisher = Mock(STAGED_MANIFEST='qualified-release-manifest.json')
+        reader = Mock()
+        reader.PLAN.validate_manifest.return_value = dict(target, commit=SOURCE, runtipiCompatibility='4.12.0',
+                                                         image='ghcr.io/' + gate.REPO)
+
+        def acquire(fetch, directory, *args):
+            (directory / publisher.STAGED_MANIFEST).write_text('{}')
+            return [dict(name=k, digest=v) for k, v in target['assets'].items()]
+
+        def fetch(command, route):
+            self.assertEqual(command, 'api')
+            return json.dumps({'object': {'sha': SOURCE}, 'tag_name': 'v0.9.1'})
+
+        def download(name, directory):
+            self.assertEqual(name, 'orbis-notes-21-2')
+            directory.mkdir()
+            (directory / 'release-notes.md').write_bytes(b'notes')
+
+        publisher.rehearsal_assets.side_effect = acquire
+        with patch.dict(os.environ, GITHUB_RUN_ID='21', GITHUB_RUN_ATTEMPT='2', PUBLISH='false', DIGEST=target['digest'],
+                        PREDECESSOR=ENV['DRAFT_BRIDGE_TAG'] + '@20', NOTES_SHA=hashlib.sha256(b'notes').hexdigest()), \
+             patch.dict(self.flow.G, load_publisher=lambda: publisher, load_script=lambda _: reader,
+                        require_ancestor=Mock(), release=Mock(), verify_public_sentinel=Mock()), \
+             patch.object(self.flow, 'gh', fetch), patch.object(self.flow, 'download', download), \
+             patch.object(self.flow, 'evidence', return_value=pair):
+            with tempfile.TemporaryDirectory() as work, redirect_stdout(StringIO()):
+                self.flow.qualify(Path(work), target['tag'], SOURCE, False)
+            reader.publish_image.assert_not_called()
+            publisher.rehearsal_assets.assert_called_once()
+            with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, NOTES_SHA='0' * 64), \
+                 self.assertRaisesRegex(self.flow.G['Refused'], 'notes changed'):
+                self.flow.qualify(Path(work), target['tag'], SOURCE, False)
+
+
 class UpgradeReleaseGateTest(unittest.TestCase):
 
     def test_optional_catalogue_receipt_requires_the_actual_signed_installed_update(self):

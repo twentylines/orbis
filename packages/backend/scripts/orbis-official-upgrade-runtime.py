@@ -1980,6 +1980,23 @@ def legacy_bridge_updates(credential, predecessor, result):
     return operation
 
 
+def verify_offer_rejections(reader, predecessor, target, release):
+    # These mutations stay in memory. Only the genuine offer can reach apply.
+    tag = target[0]
+    reader.release_asset(release, tag)
+    require(reader.PLAN.POLICY.version_order(predecessor[0], tag) == -1, 'public-release-order-invalid')
+    for check, args in (
+        (reader.release_asset, ({**release, 'tag_name': predecessor[0]}, tag)),
+        (reader.release_asset, ({**release, 'assets': []}, tag)),
+        (reader.verify_index, (b'{}', target[2], target[2])),
+    ):
+        try:
+            check(*args)
+        except ValueError:
+            continue
+        raise Refused('invalid-public-offer-accepted')
+
+
 def fixture(environment, result, resources):
     result['phase'] = 'scope'
     draft_case = environment.get('DRAFT_UPGRADE_CASE', '')
@@ -2456,6 +2473,15 @@ def fixture(environment, result, resources):
                 expected_manifest = QUALIFIED_CORE_MANIFEST if public_discovery else CORE_MANIFEST
                 helper.review(runtime, cookie, predecessor, target, manifest_asset=expected_manifest,
                               channel='stable' if stable_public else 'nightly')
+            if draft_case == SAME_RUNTIME_PUBLIC and environment.get('DRAFT_TARGET_RUN') == environment.get('GITHUB_RUN_ID'):
+                installed = load('orbis-release-check', HOST)
+                release = installed.read_json(f'{installed.GITHUB_API}/releases/tags/{target[0]}', 1024 * 1024)
+                verify_offer_rejections(installed, predecessor, target, release)
+                result['publicRejectionsVerified'] = True
+                cli = subprocess.run(['orbis', 'update', '--check'], capture_output=True, text=True, timeout=150)
+                require(cli.returncode == 0 and cli.stdout.split()[:4] == ['Update', 'available', 'Orbis', target[0]],
+                        'public-cli-offer-mismatch')
+                result['publicCliVerified'] = True
             result['phase'] = 'in-app-update-apply'
             ota_operation = helper.accept(runtime, cookie, predecessor, target, return_to_stable=return_to_stable)
             if accepted_window is not None:

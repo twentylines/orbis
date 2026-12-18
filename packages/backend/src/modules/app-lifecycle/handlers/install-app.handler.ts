@@ -21,6 +21,7 @@ import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import { hasInstallRequestHold, reserveInstallRequest, takeInstallRequestReceipt } from '../install-request-receipt';
 import { AppValidationService } from '../services/app-validation.service';
+import { resetInstallReceipt } from '../services/install-recovery-review.service';
 import { AppJobService } from '../services/app-job.service';
 import { StatusManagerService } from '../services/status-manager.service';
 import { StartAppHandler } from './start-app.handler';
@@ -109,6 +110,14 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
     } finally {
       releaseApp?.();
       release();
+    }
+  }
+
+  async resetReceipt(urn: AppUrn, app: Parameters<typeof resetInstallReceipt>[2]) {
+    try {
+      return await resetInstallReceipt(this.config.get('directories').dataDir, urn, app);
+    } catch {
+      throw new ConflictException('Review the interrupted installation in Apps before erasing data.');
     }
   }
 

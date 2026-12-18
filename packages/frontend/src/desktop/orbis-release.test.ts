@@ -60,6 +60,16 @@ test('shows GC between high-numbered betas and the final release in offers and h
   }
 });
 
+test('cumulative GC notes replace only their own beta series and retain skipped stable releases', () => {
+  const gc = { ...release('v0.9.14-rc.1'), body: 'Changes since 0.9.13' };
+  const history = [release('0.9.14-beta.5'), release('v0.9.14-beta.1'), release('v0.9.13')];
+  const tags = (installed: string) => includedOrbisReleases(gc, installed, history).map((entry) => entry.tag);
+  expect(tags('0.9.12')).toEqual([gc.tag, 'v0.9.13']);
+  expect(tags('v0.9.13')).toEqual([gc.tag]);
+  expect(tags('v0.9.14-beta.1')).toEqual([gc.tag]);
+  expect(includedOrbisReleases(release(gc.tag), 'v0.9.13', history)).toHaveLength(3);
+});
+
 test('groups only the skipped releases and target with the authoritative latest note first', () => {
   const latest = { ...release('v0.1.0-beta.90'), body: 'Latest checked note' };
   const grouped = includedOrbisReleases(latest, 'v0.1.0-beta.87', [

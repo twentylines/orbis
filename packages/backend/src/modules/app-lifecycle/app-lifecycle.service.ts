@@ -1,6 +1,6 @@
 import { hasPendingDockerAdoption } from '../docker-apps/docker-adoption-journal';
 import { DATA_DIR } from '@/common/constants';
-import { createAppUrn } from '@/common/helpers/app-helpers';
+import { createAppUrn, validateAppUrn } from '@/common/helpers/app-helpers';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { DOCKERODE } from '@/modules/docker/docker.module';
@@ -26,7 +26,7 @@ import { RestoreAppHandler } from './handlers/restore-app.handler';
 import { TasksService } from '../tasks/tasks.service';
 import { INSTALLATION_MESSAGE, installationHeld, installationMode } from '@/common/installation-mode';
 import type { RestoreComposeStart } from '../docker/docker.service';
-import { enterBackupMutation } from '@/common/backup-maintenance';
+import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
 import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
 
 @Injectable()
@@ -61,6 +61,7 @@ export class AppLifecycleService {
     data: typeof appEventSchema.infer,
     deliverResponse: (response: typeof appEventResultSchema.infer) => Promise<void>,
     redelivered = false,
+    verifyBeforeExecution?: () => Promise<void>,
   ) {
     let reply = deliverResponse;
     if (installationHeld()) {
@@ -259,6 +260,7 @@ export class AppLifecycleService {
         } else {
           await this.recoverInterruptedRestore(data.appUrn);
         }
+        if (verifyBeforeExecution) await verifyBeforeExecution();
         const command = install
           ? this.commandFactory.createCommand(data, install.ownership)
           : job
@@ -399,6 +401,58 @@ export class AppLifecycleService {
 
   public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean }) {
     return this.admitAppRequest(params.appUrn, () => this.uninstallAppHandler.execute(params.appUrn, { removeBackups: params.removeBackups }), true);
+  }
+
+  /** Only installed Orbis rows can enter a reset. Never discover targets by enumerating Docker or storage. */
+  async resetInventory() {
+    const apps = await this.appRepository.getApps();
+    const targets = [];
+    for (const app of apps) {
+      const urn = validateAppUrn(createAppUrn(app.appName, app.appStoreSlug));
+      if (
+        !['running', 'stopped'].includes(app.status) ||
+        this.mutex.resourceLocks.has(urn) ||
+        (await this.jobs.hasUnsettledJob(urn)) ||
+        (await this.backups.hasPendingRestore(urn)) ||
+        (await hasPendingDockerAdoption(DATA_DIR, urn))
+      )
+        throw new ConflictException('Finish pending app operations before erasing data.');
+      await this.installAppHandler.resetReceipt(urn, app);
+      targets.push({ id: app.id, urn });
+    }
+    return targets;
+  }
+
+  async eraseResetApps(targets: { id: number; urn: string }[], verify: () => Promise<void>) {
+    if (!backupMaintenanceLeaseHeld() || !resetOperationActive()) throw new Error('Reset maintenance is not active.');
+    const remaining = await this.resetInventory();
+    const approved = new Map(targets.map(({ id, urn }) => [id, urn]));
+    if (remaining.some((app) => approved.get(app.id) !== app.urn)) throw new ConflictException('Installed apps changed. Review this reset again.');
+    for (const { id, urn } of remaining) {
+      // Execute the normal guarded uninstall inline while the reset owns maintenance.
+      // A queued job could outlive the authority to erase this particular installation.
+      let removed = false;
+      let receipt: Awaited<ReturnType<InstallAppHandler['resetReceipt']>>;
+      await this.invokeCommand(
+        { command: 'uninstall', appUrn: urn, requestId: crypto.randomUUID(), form: {}, removeBackups: false },
+        async (result) => {
+          if (!result.success) return;
+          await receipt?.retire();
+          await this.appRepository.deleteAppById(id);
+          removed = true;
+        },
+        false,
+        async () => {
+          // Revalidate after acquiring the app mutex, even if another request held it during admission.
+          await verify();
+          const current = await this.appRepository.getAppByUrn(urn);
+          if (!current || current.id !== id) throw new ConflictException('The app changed during reset.');
+          receipt = await this.installAppHandler.resetReceipt(urn, current);
+        },
+      );
+      if (!removed) throw new Error('App removal failed. Review this reset again.');
+    }
+    if ((await this.appRepository.getApps()).length) throw new Error('App removal is incomplete.');
   }
 
   public async resetApp(params: { appUrn: AppUrn }) {

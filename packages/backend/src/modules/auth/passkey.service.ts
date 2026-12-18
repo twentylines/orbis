@@ -131,7 +131,11 @@ export class PasskeyService {
         (req.headers.host?.startsWith('localhost:') || req.headers.host === 'localhost'
           ? `http://${req.headers.host}`
           : (this.origins().find((value) => new URL(value).host === req.headers.host) ?? (isTailnetHost(requestHost) ? requestOrigin : undefined)));
-      await this.context({ ...req, headers: { ...req.headers, origin } } as Request);
+      const ctx = await this.context({ ...req, headers: { ...req.headers, origin } } as Request);
+      if (this.counterSync) {
+        const readiness = await this.counterSync.readiness(ctx);
+        if (!readiness.available) return { available: false, reason: readiness.reason };
+      }
       return { available: true };
     } catch (error) {
       return { available: false, reason: error instanceof Error ? error.message : 'Passkeys require a trusted HTTPS address.' };
@@ -216,6 +220,10 @@ export class PasskeyService {
   });
   registrationOptions = credentialWriters.wrap(async (req: Request, raw: unknown) => {
     const context = await this.context(req);
+    if (this.counterSync) {
+      const readiness = await this.counterSync.readiness(context);
+      if (!readiness.available) throw new ForbiddenException(readiness.reason);
+    }
     const browser = this.browser(req);
     const body = this.object(raw, ['password', 'totpCode', 'name']);
     if (

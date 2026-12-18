@@ -713,7 +713,7 @@ export function CommandSearch() {
                               input.current?.focus({ preventScroll: true });
                             }}
                           >
-                            {label}
+                            <span className="orbis-control-label">{label}</span>
                           </button>
                         ))}
                     </SelectionGroup>

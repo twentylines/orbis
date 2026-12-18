@@ -5,6 +5,7 @@ const loadSchema = type({
   diskUsed: 'number = 0',
   diskSize: 'number = 0',
   percentUsed: 'number = 0',
+  'diskStatus?': type.enumerated('current', 'refreshing', 'stale', 'unavailable'),
   cpuLoad: 'number = 0',
   memoryTotal: 'number = 0',
   percentUsedMemory: 'number = 0',

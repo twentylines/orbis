@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,49 @@ SPEC = importlib.util.spec_from_file_location("orbis_host_packages", Path(__file
 assert SPEC and SPEC.loader
 PACKAGES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGES)
+
+
+class PackageProgressTests(unittest.TestCase):
+    def test_status_and_package_changes(self):
+        kit = object.__new__(PACKAGES.PackageKit)
+        kit.output = io.BytesIO()
+        kit.pk = SimpleNamespace(ProgressType=SimpleNamespace(STATUS=1, PACKAGE_ID=2), status_enum_to_string=str)
+        progress = SimpleNamespace(get_status=lambda: "install", get_package_id=lambda: "foo;1.0;x86_64;private")
+        for kind in (1, 2, 1, 2):
+            kit.progress(progress, kind)
+        progress.get_package_id = lambda: "bar;1.1;noarch;private"
+        kit.progress(progress, 2)
+        self.assertEqual(kit.output.getvalue(), b"Install\nfoo 1.0 x86_64\nbar 1.1 noarch\n")
+
+    def test_package_and_item_events_deduplicate_across_backends_without_repo_data(self):
+        kit = object.__new__(PACKAGES.PackageKit)
+        kit.output = io.BytesIO()
+        kit.pk = SimpleNamespace(ProgressType=SimpleNamespace(STATUS=1, PACKAGE_ID=2, PACKAGE=3, ITEM_PROGRESS=4))
+        ids = ["libzypp;17.2;x86_64;private", "pacman;7.0;x86_64;private",
+                    "mintupdate;7.0;amd64;private", "kernel-core;6.9;aarch64;private"]
+        for package_id in ids:
+            pkg = SimpleNamespace(get_id=lambda: package_id, get_package_id=lambda: package_id)
+            progress = SimpleNamespace(get_package_id=pkg.get_id, get_item_progress=lambda: pkg, get_package=lambda: pkg)
+            for kind in (3, 4, 2, 4):
+                kit.progress(progress, kind)
+        kit.progress(SimpleNamespace(get_package=lambda: None), 3)
+        kit.progress(SimpleNamespace(get_item_progress=lambda: None), 4)
+        kit.progress(SimpleNamespace(get_package_id=lambda: "bad\nname;2;amd64;private"), 2)
+        self.assertEqual(kit.output.getvalue().decode().splitlines(), [
+            "libzypp 17.2 x86_64", "pacman 7.0 x86_64", "mintupdate 7.0 amd64", "kernel-core 6.9 aarch64",
+        ])
+
+    def test_status_only_backend_has_a_plan_before_install_and_does_not_claim_success_on_failure(self):
+        kit = object.__new__(PACKAGES.PackageKit)
+        kit.output = io.BytesIO()
+        kit.transaction = mock.Mock(side_effect=ValueError("transaction stopped"))
+        plan = {"selected": [], "operations": [
+            {"packageId": "openssl;3.5;x86_64;private", "action": "upgrade"},
+            {"packageId": "dependency;2;noarch;private", "action": "install"},
+        ]}
+        with self.assertRaisesRegex(ValueError, "transaction stopped"):
+            kit.apply(plan)
+        self.assertEqual(kit.output.getvalue(), b"Planned upgrade: openssl 3.5 x86_64\nPlanned install: dependency 2 noarch\n")
 
 
 def package(name="service:arm64", *, security=True):

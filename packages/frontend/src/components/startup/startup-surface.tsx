@@ -59,6 +59,7 @@ export function StartupSurface({
   morph = null,
   attention = false,
   expandingAuth = false,
+  resetLabel,
   progress,
   firstBoot = false,
   formationOwner,
@@ -86,6 +87,7 @@ export function StartupSurface({
   morph?: SessionMorph | null;
   attention?: boolean;
   expandingAuth?: boolean;
+  resetLabel?: string;
   progress?: number;
   firstBoot?: boolean;
   formationOwner?: object;
@@ -277,6 +279,9 @@ export function StartupSurface({
             <span className="orbis-startup-message-loading">{title}</span>
             <span className="orbis-startup-message-reset">{resetTitle}</span>
           </h1>
+          {resetting && !needsDetail ? (
+            <output className="orbis-reset-step">{resetLabel ?? (resetPhase === 'handoff' ? 'Preparing setup' : 'Preparing reset')}</output>
+          ) : null}
           {scanning || progress !== undefined ? (
             <div className={percentage === undefined ? 'orbis-startup-scan' : 'orbis-startup-progress-meter'}>
               <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />

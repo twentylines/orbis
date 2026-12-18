@@ -7,6 +7,10 @@ import { mock } from 'vitest-mock-extended';
 import { AuthService } from '../auth/auth.service';
 import { unlockRecovery } from '../system-reset/recovery-session';
 import { AuthGuard } from '../auth/auth.guard';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { HostUpdatesController } from './host-updates.controller';
 import { HostUpdatesService } from './host-updates.service';
 import { HostUpdatesGuard } from './host-updates.guard';
@@ -115,10 +119,34 @@ describe('host update authorization', () => {
     expect(hostUpdates.smartToolsApply).toHaveBeenCalledExactlyOnceWith(planId);
   });
 
+  let dataDir: string;
+  it('only one browser claims a completed update after the correct image starts', async () => {
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'update-notice-'));
+    const old = process.env.ORBIS_VERSION;
+    try {
+      await fs.mkdir(path.join(dataDir, 'state'));
+      const version = 'v0.9.14-rc.1';
+      process.env.ORBIS_VERSION = version;
+      const controller = app.get(HostUpdatesController);
+      const job = { id: 'done', targetTag: version, state: 'complete', startedAt: 1 };
+      const status = { available: true, job, currentTag: version, coreState: 'running', imageMatches: true, coreHealth: 'healthy' };
+      hostUpdates.status.mockResolvedValueOnce({ ...status, imageMatches: false }).mockResolvedValue(status);
+      expect(await controller.completionNotice(job)).toEqual({ show: false });
+      expect(await controller.completionNotice({ id: 'old' })).toEqual({ show: false });
+      const results = await Promise.all([controller.completionNotice(job), controller.completionNotice(job)]);
+      expect(results.filter((r) => r.show)).toHaveLength(1);
+      expect(await controller.completionNotice(job)).toEqual({ show: false });
+    } finally {
+      if (old === undefined) delete process.env.ORBIS_VERSION;
+      else process.env.ORBIS_VERSION = old;
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  });
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [HostUpdatesController],
       providers: [
+        { provide: ConfigurationService, useValue: { get: () => ({ dataDir }) } },
         AuthGuard,
         HostUpdatesGuard,
         { provide: AuthService, useValue: { operatorActionContext: async () => operator } },

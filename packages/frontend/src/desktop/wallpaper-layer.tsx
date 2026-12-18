@@ -199,7 +199,7 @@ export function WallpaperLayer({
   onReveal?: (colours: WallpaperPresentationColours | null) => void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
-  const [revealedSource, setRevealedSource] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<{ source: string; image: string; glass: string } | null>(null);
   const preparedColours = useRef(new WeakMap<HTMLImageElement, WallpaperPresentationColours>());
   const systemReducedMotion = useSyncExternalStore(subscribeMotion, prefersReducedMotion, fullMotion);
   const themePack = useSyncExternalStore(subscribeThemePackAppearance, themePackAppearanceSnapshot, themePackAppearanceSnapshot);
@@ -224,8 +224,8 @@ export function WallpaperLayer({
       ? themePack && publicThemePackWallpaper(themePack)
       : null;
   const fallback = packSource || wallpaperSources[resolveWallpaperKey(choice)];
-  const source = hash ? (custom.source ?? revealedSource) : fallback;
-  const surfaceSource = revealedSource ?? fallback;
+  const source = hash ? (custom.source ?? revealed?.image ?? null) : fallback;
+  const surfaceSource = revealed?.glass ?? fallback;
   const wallpaperFilter = value.lowEffects || !value.wallpaperBlur ? '' : `blur(${value.wallpaperBlur}px)`;
   const wallpaperScale = wallpaperFilter ? 'scale(1.08)' : '';
   const prepare = useCallback(
@@ -248,9 +248,14 @@ export function WallpaperLayer({
     (image: HTMLImageElement) => {
       const current = image.getAttribute('src');
       if (!current || !source || (current !== source && current !== presetPreview(source))) return;
-      // Use the actual decoded srcset candidate for the glass as well. Requesting
-      // the full-size fallback here can blank the material during a preset change.
-      setRevealedSource(image.currentSrc || current);
+      // Keep the first decoded image for the blurred material. Replacing it
+      // again as the full wallpaper arrives can expose the flat base colour.
+      const decoded = image.currentSrc || current;
+      setRevealed((previous) => {
+        if (previous?.source === source && previous.image === decoded) return previous;
+        const glass = previous?.source === source ? previous.glass : decoded;
+        return { source, image: decoded, glass };
+      });
       onReveal?.(automaticColours && prepare(image) ? (preparedColours.current.get(image) ?? null) : null);
     },
     [automaticColours, onReveal, prepare, source],
@@ -284,9 +289,10 @@ export function WallpaperLayer({
   useLayoutEffect(() => {
     const surface = layer.current?.parentElement;
     if (!surface) return;
-    // The pane material and Safari toolbar extension share the displayed wallpaper.
+    // Safari’s toolbar extension follows the unfiltered, full-resolution wallpaper.
     const properties = {
       '--orbis-wallpaper-image': surfaceSource ? `url(${JSON.stringify(surfaceSource)})` : 'none',
+      '--orbis-wallpaper-full': revealed?.image ? `url(${JSON.stringify(revealed.image)})` : 'var(--orbis-wallpaper-image)',
       '--orbis-wallpaper-fit': value.wallpaperFit,
       '--orbis-wallpaper-filter': wallpaperFilter,
       '--orbis-wallpaper-scale': wallpaperScale,
@@ -301,7 +307,7 @@ export function WallpaperLayer({
         else surface.style.removeProperty(property);
       }
     };
-  }, [surfaceSource, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim, wallpaperFilter, wallpaperScale]);
+  }, [surfaceSource, revealed?.image, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim, wallpaperFilter, wallpaperScale]);
   return (
     <div
       ref={layer}

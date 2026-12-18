@@ -7,9 +7,14 @@ import { DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/Dropdo
 import { useAppContext } from '@/context/app-context';
 import { publicSecureAccessOrigin } from './secure-access';
 import { usePlatformAccess } from './platform-access-context';
+import { useQuery } from '@tanstack/react-query';
 import {
   accessModeLabel,
+  appsOnDashboardTailnet,
   isTailscaleAddress,
+  parsePrivateAppRoutes,
+  privateAppAccessMessage,
+  readPlatformAccess,
   tailscaleHybridCapability,
   tailscaleSettingsPath,
   tailscaleSetupMessage,
@@ -141,6 +146,21 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
   const node = access.status?.nativeNode;
   const hybrid = tailscaleHybridCapability(node?.version);
   const privateDashboard = access.status?.dashboardUrl;
+  const settingsApps = useQuery({
+    queryKey: ['orbis-platform-access', 'apps', privateDashboard],
+    queryFn: ({ signal }) => readPlatformAccess('/apps', parsePrivateAppRoutes, access.sessionSignal ? [signal, access.sessionSignal] : [signal]),
+    enabled: Boolean(privateDashboard) && !access.restricted,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const appRoutes =
+    access.apps ?? (privateDashboard && settingsApps.data ? appsOnDashboardTailnet(settingsApps.data.apps, privateDashboard) : undefined);
+  const blockedApps = appRoutes
+    ? Array.from(appRoutes.entries()).filter(
+        ([, entry]) => entry.state !== 'ready' && entry.reason !== 'no-web-interface' && entry.reason !== 'app-stopped',
+      )
+    : [];
+  const readyAppCount = appRoutes ? Array.from(appRoutes.values()).filter((entry) => entry.state === 'ready').length : 0;
   const guidance = privateDashboardOpen ? 'This Dashboard is open through its verified private HTTPS address.' : tailscaleSetupMessage(access.status);
   return (
     <section id="setting-tailscale" className="tailscale-access-settings" aria-labelledby="tailscale-access-heading">
@@ -204,8 +224,26 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
             </dd>
           </div>
         ) : null}
+        {privateDashboard && appRoutes ? (
+          <div>
+            <dt>Private apps</dt>
+            <dd>
+              {readyAppCount} ready
+              {blockedApps.length ? ` · ${blockedApps.length} need attention` : ''}
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <p>{waitingForStatus ? 'Checking the server’s Tailscale status…' : guidance}</p>
+      {blockedApps.length ? (
+        <ul className="tailscale-blocked-apps" aria-label="Apps needing private access setup">
+          {blockedApps.map(([urn, entry]) => (
+            <li key={urn}>
+              <strong>{urn.split(':')[0] ?? urn}</strong>: {privateAppAccessMessage(entry, false, false, access.status)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {access.restricted && access.appsFailed && access.status?.dashboard === 'ready' ? (
         <p>Private app addresses could not be checked. Refresh status to try again.</p>
       ) : null}

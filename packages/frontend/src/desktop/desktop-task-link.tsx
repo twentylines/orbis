@@ -17,7 +17,7 @@ import {
   taskAttentionSession,
   taskAttentionKey,
 } from './task-attention';
-import { useOrbisUpdateOffer } from './use-orbis-update-offer';
+import { useHostUpdateWatch } from './host-update-watch';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import toast from 'react-hot-toast';
@@ -99,9 +99,8 @@ export function DesktopTaskLink() {
   const systemActivity = useSystemTaskActivity(open);
   const location = useLocation();
   const reducedMotion = Boolean(useReducedMotion());
-  // Observe the header's existing update queries without starting another request or polling loop.
-  const { release, installed } = useOrbisUpdateOffer(true);
-  const criticalKey = criticalUpdateAttentionKey(release, installed);
+  const { offer } = useHostUpdateWatch();
+  const criticalKey = criticalUpdateAttentionKey(offer?.release, offer?.installed);
   const keys = useMemo(
     () => [
       ...(tasks.data?.tasks.flatMap((task) => {

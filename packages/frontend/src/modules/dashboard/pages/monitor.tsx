@@ -394,7 +394,7 @@ function ServerMonitor() {
                           setSearchParams(next, { replace: true, preventScrollReset: true });
                         }}
                       >
-                        {label}
+                        <span className="orbis-control-label">{label}</span>
                       </button>
                     ))}
                   </SelectionGroup>

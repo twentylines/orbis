@@ -157,6 +157,9 @@ def gh(*args):
 
 def rehearsal_receipt(result, environment):
     case = environment["DRAFT_UPGRADE_CASE"]
+    if case == SAME_RUNTIME_PUBLIC and environment.get("GITHUB_RUN_ID") == environment["DRAFT_TARGET_RUN"]:
+        need(result.get("publicCliVerified") is True, "The installed CLI did not offer this public release.")
+        need(result.get("publicRejectionsVerified") is True, "The installed reader did not reject invalid offers.")
     phase, *requirements = CASES[case]
     architecture = environment["DRAFT_ARCHITECTURE"]
     need(architecture in {"amd64", "arm64"} and result.get("rehearsalArchitecture") == architecture,
@@ -386,13 +389,17 @@ def download_receipt(run_id, case, work):
 
 def download_stock_receipt(run_id, case, work, pair):
     state = workflow(run_id, REHEARSAL_WORKFLOW)
+    validate_stock_receipt(case, pair, state, lambda: receipt_artifact(run_id, state, work))
+
+
+def validate_stock_receipt(case, pair, state, fetch_receipt):
     base = case.removesuffix("-arm64")
     rollback = base == "stock-412-fresh-rollback"
     expected = STOCK_REHEARSAL_SOURCES.get(pair["commit"], pair["commit"])
     if rollback:
         expected = STOCK_ROLLBACK_REHEARSAL_SOURCES.get(pair["commit"], expected)
     need(state["head_sha"] == expected, "The stock rehearsal used different candidate source.")
-    receipt = receipt_artifact(run_id, state, work)
+    receipt = fetch_receipt()
     architecture = "amd64" if base == case else "arm64"
     mode = STOCK_MODES[base]
     keys = {"schema", "mode", "architecture", "layout", "outcome", "upstream", "target"}
@@ -433,6 +440,13 @@ def chosen_pair(case_runs, public_run, work):
     receipts = [download_receipt(case_runs[case], case, work) for case in sorted(cases - STOCK_REQUIRED)]
     if public_run is not None:
         receipts.append(download_receipt(public_run, public_case, work))
+    pair = validate_pair(receipts, cases)
+    for case in sorted(cases & STOCK_REQUIRED):
+        download_stock_receipt(case_runs[case], case, work, pair)
+    return pair
+
+
+def validate_pair(receipts, cases):
     for item in receipts:
         item.pop("case")
         item.pop("installedOperatorResetVerified", None)
@@ -456,8 +470,6 @@ def chosen_pair(case_runs, public_run, work):
         stock_required == (cases == STABLE_STOCK_REQUIRED),
         "Stock migration promotion requires native stock Keep, Fresh and rollback on both architectures.",
     )
-    for case in sorted(cases & STOCK_REQUIRED):
-        download_stock_receipt(case_runs[case], case, work, pair)
     return pair
 
 
@@ -506,9 +518,9 @@ def verify_public_sentinel(commit, reader):
          and isinstance(signature.get("dsseEnvelope"), dict) and bool(signature["dsseEnvelope"].get("payload")), failure)
 
 
-def release(identity, commit, base, expected_draft, directory, reader, *, require_attestation=False):
+def release(identity, commit, base, expected_draft, directory, reader, *, require_attestation=False, active=None):
     tag = identity["tag"]
-    publication = workflow(identity["publisher"], PUBLISH_WORKFLOW)
+    publication = active or workflow(identity["publisher"], PUBLISH_WORKFLOW)
     need(publication["head_sha"] == commit, "The publisher source changed.")
     need(reader.git_tag_commit(tag) == commit, "The release tag source changed.")
     metadata = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "tagName,isDraft,isPrerelease,assets"))

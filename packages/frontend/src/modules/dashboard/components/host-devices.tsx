@@ -262,7 +262,9 @@ export const HostDevices = memo(function HostDevices({ onHistory }: { onHistory:
                         <div className="host-device-heading">
                           <h4 className="host-device-identifier">{item.interface}</h4>
                           <span className="host-device-link" data-state={item.state}>
-                            {item.state === 'up' ? 'Link up' : item.state === 'down' ? 'Link down' : 'Link unknown'}
+                            <span className="orbis-control-label">
+                              {item.state === 'up' ? 'Link up' : item.state === 'down' ? 'Link down' : 'Link unknown'}
+                            </span>
                           </span>
                         </div>
                       </div>

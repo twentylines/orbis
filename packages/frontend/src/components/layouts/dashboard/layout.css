@@ -291,11 +291,15 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   text-decoration: none;
 }
 .desktop .desktop-update-notice-critical {
-  border-color: color-mix(in srgb, var(--desktop-negative) 48%, transparent);
-  background: color-mix(in srgb, var(--desktop-negative) 14%, var(--desktop-chrome));
+  --critical-accent: var(--orbis-chrome-negative, #efa99a);
+  border-color: color-mix(in srgb, var(--critical-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--critical-accent) 12%, transparent);
+}
+.desktop .desktop-update-notice-critical > svg {
+  color: var(--critical-accent);
 }
 .desktop .desktop-update-notice-critical:is(:hover, :focus-visible, :active) {
-  background: color-mix(in srgb, var(--desktop-negative) 18%, var(--desktop-chrome));
+  background: color-mix(in srgb, var(--critical-accent) 18%, transparent);
 }
 .desktop-system-bar:has(.desktop-update-notice) {
   height: auto;
@@ -414,6 +418,8 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
 }
 .desktop-connection-label {
   display: block;
+  /* Leave room for descenders inside the ellipsis clip. */
+  padding-block: 0.3em;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -701,7 +707,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   --tblr-btn-hover-border-color: var(--desktop-action-hover);
   --tblr-btn-active-bg: var(--desktop-action-active);
 }
-.desktop-view-app .batch-action-desktop-button,
 .desktop-view-app .btn-secondary {
   color: var(--desktop-ink);
   background: color-mix(in srgb, var(--desktop-preset-tint) 10%, transparent);
@@ -709,13 +714,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   border-radius: 10px;
   box-shadow: none;
 }
-.desktop-view-app .batch-action-desktop-button:hover,
 .desktop-view-app .btn-secondary:hover {
   background: color-mix(in srgb, var(--desktop-preset-tint) 20%, transparent);
   border-color: var(--desktop-accent);
-}
-.desktop-batch-controls {
-  margin-bottom: 24px;
 }
 .desktop-batch-controls > button {
   display: flex;
@@ -733,16 +734,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   font-weight: 650;
   cursor: pointer;
 }
-.desktop-batch-controls > button svg:last-child {
-  margin-left: 8px;
-  transition: transform 0.2s ease;
-}
-.desktop-batch-controls[data-open="true"] > button svg:last-child {
-  transform: rotate(180deg);
-}
-.desktop-batch-controls .action-bar {
-  margin-top: 12px;
-  margin-bottom: 0;
+.desktop-batch-controls > button[aria-expanded="true"] {
+  border-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-ink) 10%, transparent);
 }
 .desktop-view-app .form-control,
 .desktop-view-app input,

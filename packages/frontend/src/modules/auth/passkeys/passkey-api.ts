@@ -40,17 +40,17 @@ export function browserPasskeyReason(): string | null {
 export const passkeyAvailabilityOptions = () => ({
   queryKey: ['auth', 'passkeys', 'availability'] as const,
   queryFn: () => request<PasskeyAvailability>('/availability'),
-  staleTime: 60_000,
+  staleTime: 15_000,
   retry: false,
   refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
+  refetchOnReconnect: true,
 });
 export const passkeyListOptions = () => ({
   queryKey: ['auth', 'passkeys', 'list'] as const,
   queryFn: () => request<PasskeyList>(''),
   retry: false,
   refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
+  refetchOnReconnect: true,
 });
 
 let client: Promise<typeof import('@simplewebauthn/browser')> | undefined;

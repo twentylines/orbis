@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { IconAlertTriangle, IconChevronRight } from '@tabler/icons-react';
 import { useIsPresent } from 'framer-motion';
 import { SlidePages, slideDuration, slideEase } from '@/components/ui/SlidePages';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { AmnesiaLogo } from '@/components/orbis-logo/orbis-logo';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
@@ -17,30 +19,54 @@ import {
   resetProofMethod,
   submitReset,
   validResetConfirmation,
-  type ResetAccounts,
+  type ResetChoice,
   type AcceptedReset,
 } from './reset-api';
 import { rememberResetCompletion } from './reset-completion';
 import { ResetBlackout } from './reset-blackout';
 import './system-reset.css';
-export function ResetAccountChoices({ value, onChange }: { value: ResetAccounts | null; onChange: (value: ResetAccounts) => void }) {
+
+const resetChoices = [
+  {
+    id: 'erase',
+    title: 'Erase data',
+    summary: 'Remove Orbis-managed apps and their data.',
+    detail: 'Delete all Orbis accounts, settings, managed apps and their data.',
+  },
+  {
+    id: 'remove',
+    title: 'Reset settings',
+    summary: 'Keep apps and their data.',
+    detail: 'Delete all Orbis accounts and settings. Keep apps and their data.',
+  },
+  { id: 'keep', title: 'Keep accounts', summary: '', detail: 'Clear preferences and saved links. Keep accounts, apps and their data.' },
+] as const;
+
+export function ResetChoices({
+  value,
+  onChange,
+  recovery,
+}: {
+  value: ResetChoice | null;
+  onChange: (value: ResetChoice) => void;
+  recovery?: boolean;
+}) {
   return (
-    <fieldset className="system-reset-choices">
-      <legend>Sign-in accounts</legend>
-      <label>
-        <input type="radio" name="reset-accounts" value="keep" checked={value === 'keep'} onChange={() => onChange('keep')} />
-        <span>
-          <strong>Keep accounts</strong>
-          <span>Keep passwords, passkeys and two-factor authentication.</span>
-        </span>
-      </label>
-      <label>
-        <input type="radio" name="reset-accounts" value="remove" checked={value === 'remove'} onChange={() => onChange('remove')} />
-        <span>
-          <strong>Remove accounts</strong>
-          <span>Remove every Orbis sign-in account and create a new operator during setup.</span>
-        </span>
-      </label>
+    <fieldset className="system-reset-choices" aria-label="Reset options">
+      {resetChoices.map(({ id, title, detail, summary }) =>
+        id === 'keep' && !recovery ? null : (
+          <label key={id} className={id === 'erase' ? 'system-reset-erase' : undefined}>
+            <input type="radio" name="reset-choice" value={id} checked={value === id} onChange={() => onChange(id)} />
+            <span>
+              <strong>
+                {id === 'erase' && <IconAlertTriangle size={17} aria-hidden="true" />}
+                {title}
+              </strong>
+              <span>{recovery ? detail : summary}</span>
+            </span>
+          </label>
+        ),
+      )}
     </fieldset>
   );
 }
@@ -74,7 +100,9 @@ export function SystemResetWizard({
   const reduced = useReducedMotion();
   const pages = useRef<HTMLDivElement>(null);
   const fromHeight = useRef(0);
-  const [accounts, setAccounts] = useState<ResetAccounts | null>(null);
+  const [choice, setChoice] = useState<ResetChoice | null>(null);
+  const warning = step === 2 && choice === 'erase';
+  const confirming = step === (choice === 'erase' ? 3 : 2);
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [proofMethod, setProofMethod] = useState<'checking' | 'password' | 'passkey'>('checking');
@@ -87,7 +115,7 @@ export function SystemResetWizard({
   useLayoutEffect(() => {
     if (open && !wasOpen.current) {
       setStep(0);
-      setAccounts(null);
+      setChoice(null);
       setConfirmation('');
       setError(null);
       setProofMethod('checking');
@@ -99,7 +127,7 @@ export function SystemResetWizard({
     setForward(next > step);
     setStep(next);
     setError(null);
-    if (step === 2) {
+    if (confirming) {
       form.current?.reset();
       setConfirmation('');
     }
@@ -140,7 +168,7 @@ export function SystemResetWizard({
     [],
   );
   const reset = async () => {
-    if (busy || proofMethod === 'checking' || !accounts || !validResetConfirmation(confirmation, accounts)) return;
+    if (!confirming || busy || proofMethod === 'checking' || !choice || !validResetConfirmation(confirmation, choice)) return;
     const values = new FormData(form.current ?? undefined);
     const password = String(values.get('password') ?? '');
     const totpCode = String(values.get('totpCode') ?? '');
@@ -153,11 +181,11 @@ export function SystemResetWizard({
       const method = proofMethod;
       let receipt: AcceptedReset;
       if (method === 'password')
-        receipt = await submitReset(accounts, confirmation, { method, password, ...(totpCode ? { totpCode } : {}) }, controller.signal, recovery);
+        receipt = await submitReset(choice, confirmation, { method, password, ...(totpCode ? { totpCode } : {}) }, controller.signal, recovery);
       else {
         const reason = browserPasskeyReason();
         if (reason) throw new Error(reason);
-        const options = await resetPasskeyOptions(accounts, controller.signal);
+        const options = await resetPasskeyOptions(choice, controller.signal);
         if (options.requiresTotp && !totpCode) {
           setError('Enter the current authentication code before using your passkey.');
           return;
@@ -169,7 +197,7 @@ export function SystemResetWizard({
         });
         controller.signal.throwIfAborted();
         receipt = await submitReset(
-          accounts,
+          choice,
           confirmation,
           { method, challengeId: options.challengeId, response, ...(totpCode ? { totpCode } : {}) },
           controller.signal,
@@ -204,46 +232,64 @@ export function SystemResetWizard({
       form.current?.reset();
     }
   };
+  const selected = resetChoices.find((option) => option.id === choice);
+  function introduction() {
+    if (step === 0)
+      return recovery
+        ? 'An earlier reset was interrupted. Review your original choice to continue.'
+        : 'Resetting Orbis takes you back to setup. You’ll create a new operator account and choose your settings again.';
+    if (step === 1)
+      return recovery
+        ? 'Select the same option you chose before the interruption.'
+        : 'Both options clear Orbis accounts and settings. Choose what happens to your apps.';
+    if (warning) return 'Orbis will uninstall every Docker app it manages and permanently delete the data it stores for those apps.';
+    return 'This action cannot be undone.';
+  }
   const content = (
     <>
       {busy ? <ResetBlackout /> : null}
       <DialogHeader>
         <DialogTitle ref={heading} tabIndex={-1}>
-          {step === 2 ? (recovery ? 'Recover reset' : accounts === 'remove' ? 'Reset and remove accounts?' : 'Reset Orbis?') : 'Reset Orbis'}
+          {warning ? (
+            <span className="system-reset-warning-title">
+              <IconAlertTriangle size={22} aria-hidden="true" />
+              Before you erase
+            </span>
+          ) : confirming ? (
+            recovery ? (
+              'Recover reset'
+            ) : (
+              `${selected?.title}?`
+            )
+          ) : (
+            'Reset Orbis'
+          )}
         </DialogTitle>
       </DialogHeader>
       <div ref={pages} className="system-reset-pages">
         <SlidePages step={step} forward={forward}>
-          <ResetPage
-            intro={
-              step === 0
-                ? 'Return Orbis to setup. Installed applications and their data are always kept.'
-                : step === 1
-                  ? 'Choose what happens to your Orbis sign-in accounts.'
-                  : 'This permanently erases Orbis preferences and saved links.'
-            }
-          >
+          <ResetPage intro={introduction()}>
             {step === 0 ? (
               <>
-                <p>Appearance, workspace, setup progress, update preferences and settings-sync consent will be cleared.</p>
-                <p>
-                  App settings, storage, network access, installed software and server pairing trust stay in place so your applications keep working.
-                </p>
-                {recovery ? (
-                  <InlineFeedback variant="warning">
-                    An interrupted reset needs confirmation. Choose the same account option as the original reset.
-                  </InlineFeedback>
-                ) : null}
+                {!recovery && <p>You can keep your apps and their data or erase them as part of the reset.</p>}
+                <p>Your backups, independent Docker apps and server network settings stay in place.</p>
               </>
             ) : step === 1 ? (
-              <ResetAccountChoices value={accounts} onChange={setAccounts} />
+              <ResetChoices value={choice} onChange={setChoice} recovery={recovery} />
+            ) : warning ? (
+              <>
+                <p>
+                  All Orbis accounts, settings and saved links will also be deleted. Backups and Docker apps you manage outside Orbis will stay in
+                  place.
+                </p>
+                <p>
+                  <strong>This cannot be undone.</strong> Back up anything you want to keep before continuing.
+                </p>
+              </>
             ) : (
               <>
                 <InlineFeedback variant="danger">
-                  {accounts === 'remove'
-                    ? 'Remove all Orbis accounts, passwords, passkeys and two-factor settings.'
-                    : 'Accounts and sign-in security are kept.'}{' '}
-                  Apps and their data are kept.
+                  {selected?.detail} {choice !== 'keep' && 'This includes passwords, passkeys and two-factor settings.'}
                 </InlineFeedback>
                 <form
                   id={formId}
@@ -256,14 +302,14 @@ export function SystemResetWizard({
                 >
                   <Input
                     name="reset-confirmation"
-                    label={`Type ${resetPhrase(accounts)} to confirm`}
+                    label={`Type ${resetPhrase(choice)} to confirm`}
                     autoComplete="off"
                     value={confirmation}
                     onChange={(event) => {
                       setConfirmation(event.target.value);
                       setError(null);
                     }}
-                    aria-invalid={!!confirmation && !validResetConfirmation(confirmation, accounts)}
+                    aria-invalid={!!confirmation && !validResetConfirmation(confirmation, choice)}
                     disabled={busy}
                   />
                   {proofMethod === 'checking' ? <output>Checking sign-in options…</output> : null}
@@ -290,9 +336,9 @@ export function SystemResetWizard({
                 </form>
               </>
             )}
-            {step === 2 ? (
+            {confirming ? (
               <div className="system-reset-message" role="alert">
-                {error || (confirmation && !validResetConfirmation(confirmation, accounts) ? `Enter ${resetPhrase(accounts)} to confirm.` : '')}
+                {error || (confirmation && !validResetConfirmation(confirmation, choice) ? `Enter ${resetPhrase(choice)} to confirm.` : '')}
               </div>
             ) : null}
           </ResetPage>
@@ -302,19 +348,19 @@ export function SystemResetWizard({
         <Button type="button" variant="outline" data-confirmation-cancel disabled={busy} onClick={() => (step ? move(step - 1) : onClose())}>
           {step ? 'Back' : 'Cancel'}
         </Button>
-        {step < 2 ? (
-          <Button type="button" disabled={step === 1 && !accounts} onClick={() => move(step + 1)}>
-            Next
-          </Button>
-        ) : (
+        {confirming ? (
           <Button
             type="submit"
             form={formId}
             intent="danger"
-            disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation, accounts)}
+            disabled={busy || proofMethod === 'checking' || !validResetConfirmation(confirmation, choice)}
             aria-busy={busy}
           >
-            {accounts === 'remove' ? 'Reset and remove accounts' : 'Reset'}
+            {choice === 'keep' ? 'Reset' : selected?.title}
+          </Button>
+        ) : (
+          <Button type="button" disabled={step === 1 && !choice} onClick={() => move(step + 1)}>
+            {warning ? 'Continue' : 'Next'}
           </Button>
         )}
       </DialogFooter>
@@ -355,15 +401,21 @@ export function SystemResetPanel() {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   return (
-    <section id="setting-system-reset" className="system-reset-panel settings-group">
-      <div>
-        <h3>Reset Orbis</h3>
-        <p>Return to setup while keeping installed applications and their data.</p>
+    <section id="setting-system-reset" className="system-reset-panel settings-group settings-about-summary">
+      <div className="settings-about-brand">
+        <AmnesiaLogo />
+        <div>
+          <h3>Reset options</h3>
+          <p>Reset accounts and settings, or erase apps and their data too.</p>
+        </div>
       </div>
       <Button
         ref={anchor}
         type="button"
         intent="danger"
+        size="icon"
+        className="settings-about-action"
+        aria-label="Review reset options"
         aria-haspopup="dialog"
         aria-expanded={open}
         tabIndex={open ? -1 : undefined}
@@ -373,7 +425,7 @@ export function SystemResetPanel() {
           setOpen(true);
         }}
       >
-        Reset
+        <IconChevronRight size={20} aria-hidden="true" />
       </Button>
       <SystemResetWizard anchor={anchor} open={open} onClose={() => setOpen(false)} />
     </section>

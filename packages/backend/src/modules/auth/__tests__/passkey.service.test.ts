@@ -30,6 +30,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
   let auth: AuthService;
   const config = mock<ConfigurationService>();
   const users = mock<UserRepository>();
+  const testPassword = 'test-password';
   const password = mock<PasswordService>();
   const encryption = mock<EncryptionService>();
   const cache = mock<CacheService>();
@@ -58,7 +59,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     }) as unknown as Request;
   const enroll = async (authenticator = passkeyAuthenticator()) => {
     const { options } = await service.registrationOptions(request(), {
-      password: 'fixture-password',
+      password: testPassword,
       name: 'Personal key',
       ...(user.totpEnabled ? { totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') } : {}),
     });
@@ -111,7 +112,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
       Object.assign(user, patch);
       return { ...user };
     });
-    password.verify.mockReset().mockImplementation(async (value) => value === 'fixture-password');
+    password.verify.mockReset().mockImplementation(async (value) => value === testPassword);
     encryption.decrypt.mockReturnValue('JBSWY3DPEHPK3PXP');
     values.clear();
     values.set('session:browser-session', '41');
@@ -186,11 +187,11 @@ describe('audited WebAuthn passkey ceremonies', () => {
   });
   it('binds registration to its authenticated session, consumes failed challenges, requires UV, and expires ceremonies', async () => {
     const key = passkeyAuthenticator();
-    const { options } = await service.registrationOptions(request(), { password: 'fixture-password', name: 'A key' });
+    const { options } = await service.registrationOptions(request(), { password: testPassword, name: 'A key' });
     await expect(service.verifyRegistration(request(undefined, 'another-session'), { response: key.register(options.challenge) })).rejects.toThrow();
     await expect(service.verifyRegistration(request(), { response: key.register(options.challenge, undefined, undefined, false) })).rejects.toThrow();
     await expect(service.verifyRegistration(request(), { response: key.register(options.challenge) })).rejects.toThrow();
-    const next = await service.registrationOptions(request(), { password: 'fixture-password', name: 'A key' });
+    const next = await service.registrationOptions(request(), { password: testPassword, name: 'A key' });
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + PASSKEY_TTL + 1);
     await expect(service.verifyRegistration(request(), { response: key.register(next.options.challenge) })).rejects.toThrow();
   });
@@ -199,7 +200,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     user.totpSecret = 'retained-encrypted';
     user.salt = 'retained-salt';
     await expect(service.registrationOptions(request(), { password: 'wrong', name: 'A key' })).rejects.toThrow();
-    await expect(service.registrationOptions(request(), { password: 'fixture-password', name: 'A key' })).rejects.toThrow();
+    await expect(service.registrationOptions(request(), { password: testPassword, name: 'A key' })).rejects.toThrow();
     const { authenticator, handle } = await enroll();
     const { req, options } = await login();
     const result = await service.verifyLogin(req, { response: authenticator.authenticate(options.challenge, handle) });
@@ -208,7 +209,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     expect([...values.keys()].some((key) => key.startsWith('totp-by-user:'))).toBe(false);
     const sessionsBeforePassword = [...values.keys()].filter((key) => key.startsWith('session:41:')).length;
     users.getUserByUsername.mockResolvedValue({ ...user });
-    const passwordResult = await auth.login({ username: user.username, password: 'fixture-password' });
+    const passwordResult = await auth.login({ username: user.username, password: testPassword });
     expect(passwordResult).toEqual({ totpSessionId: expect.any(String) });
     expect([...values.keys()].filter((key) => key.startsWith('session:41:'))).toHaveLength(sessionsBeforePassword);
     expect(
@@ -217,20 +218,20 @@ describe('audited WebAuthn passkey ceremonies', () => {
       sessionId: expect.any(String),
     });
     expect([...values.keys()].filter((key) => key.startsWith('session:41:'))).toHaveLength(sessionsBeforePassword + 1);
-    await expect(service.remove(request(), { id: authenticator.id, password: 'fixture-password' })).rejects.toThrow();
+    await expect(service.remove(request(), { id: authenticator.id, password: testPassword })).rejects.toThrow();
   });
 
   it('requires explicit fresh-password and TOTP opt-in before adding a TOTP step to passkey sign-in', async () => {
     const { authenticator, handle } = await enroll();
     expect(await service.readPolicy(request())).toEqual({ requireTotpAfterPasskey: false, totpEnabled: false });
-    await expect(service.updatePolicy(request(), { requireTotpAfterPasskey: true, password: 'fixture-password' })).rejects.toThrow(
+    await expect(service.updatePolicy(request(), { requireTotpAfterPasskey: true, password: testPassword })).rejects.toThrow(
       'Enable authenticator codes',
     );
     user.totpEnabled = true;
     user.totpSecret = 'retained-encrypted';
     user.salt = 'retained-salt';
-    await expect(service.updatePolicy(request(), { requireTotpAfterPasskey: true, password: 'fixture-password' })).rejects.toThrow();
-    const body = { requireTotpAfterPasskey: true, password: 'fixture-password', totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') };
+    await expect(service.updatePolicy(request(), { requireTotpAfterPasskey: true, password: testPassword })).rejects.toThrow();
+    const body = { requireTotpAfterPasskey: true, password: testPassword, totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') };
     expect(await service.updatePolicy(request(), body)).toEqual({ requireTotpAfterPasskey: true, totpEnabled: true });
     expect(await service.list(request())).toMatchObject({ policy: { requireTotpAfterPasskey: true, totpEnabled: true } });
     const { req, options } = await login();
@@ -253,7 +254,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     user.totpSecret = 'retained-encrypted';
     user.salt = 'retained-salt';
     await enroll();
-    const body = { requireTotpAfterPasskey: true, password: 'fixture-password', totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') };
+    const body = { requireTotpAfterPasskey: true, password: testPassword, totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') };
     await service.updatePolicy(request(), body);
     store = new PasskeyStore(config);
     auth = new AuthService(
@@ -284,7 +285,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
       Object.assign(user, patch);
       return { ...user };
     });
-    await auth.disableTotp({ userId: 41, password: 'fixture-password' });
+    await auth.disableTotp({ userId: 41, password: testPassword });
     expect((await store.snapshot()).users[41]?.totpAfterPasskey).toBeUndefined();
     expect(await service.readPolicy(request())).toEqual({ requireTotpAfterPasskey: false, totpEnabled: false });
     user.totpEnabled = true;
@@ -309,7 +310,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await expect(
       service.updatePolicy(request(), {
         requireTotpAfterPasskey: true,
-        password: 'fixture-password',
+        password: testPassword,
         totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP'),
       }),
     ).rejects.toThrow();
@@ -321,10 +322,10 @@ describe('audited WebAuthn passkey ceremonies', () => {
     const other = await sessions.createSession(user.id + 1);
     const pending = await login();
     cache.getByPrefix.mockRejectedValueOnce(new Error('cache unavailable'));
-    await expect(service.remove(request(), { id: authenticator.id, password: 'fixture-password' })).rejects.toThrow();
+    await expect(service.remove(request(), { id: authenticator.id, password: testPassword })).rejects.toThrow();
     expect((await store.snapshot()).users[41]?.credentials).toEqual([]);
     await expect(service.verifyLogin(pending.req, { response: authenticator.authenticate(pending.options.challenge, handle) })).rejects.toThrow();
-    await service.remove(request(), { id: authenticator.id, password: 'fixture-password' });
+    await service.remove(request(), { id: authenticator.id, password: testPassword });
     expect(cache.get(`session:${old}`)).toBeUndefined();
     expect(cache.get(`session:${other}`)).toBe('42');
   });
@@ -347,7 +348,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     const signingIn = service.verifyLogin(req, { response: authenticator.authenticate(options.challenge, handle) });
     await vi.waitFor(() => expect(creating).toBe(true));
     let removed = false;
-    const removing = service.remove(request(), { id: authenticator.id, password: 'fixture-password' }).then(() => {
+    const removing = service.remove(request(), { id: authenticator.id, password: testPassword }).then(() => {
       removed = true;
     });
     try {
@@ -371,18 +372,18 @@ describe('audited WebAuthn passkey ceremonies', () => {
     const { authenticator, handle } = await enroll();
     users.getUserByUsername.mockResolvedValue({ ...user });
     let result: Awaited<ReturnType<AuthService['login']>>;
-    if (method === 'password') result = await auth.login({ username: user.username, password: 'fixture-password' });
+    if (method === 'password') result = await auth.login({ username: user.username, password: testPassword });
     else {
       await service.updatePolicy(request(), {
         requireTotpAfterPasskey: true,
-        password: 'fixture-password',
+        password: testPassword,
         totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP'),
       });
       const { req, options } = await login();
       result = await service.verifyLogin(req, { response: authenticator.authenticate(options.challenge, handle) });
     }
     expect(result).toEqual({ totpSessionId: expect.any(String) });
-    const pending = await auth.login({ username: user.username, password: 'fixture-password' });
+    const pending = await auth.login({ username: user.username, password: testPassword });
     let releaseUser!: (value: typeof user) => void;
     users.getUserById.mockImplementationOnce(
       () =>
@@ -394,7 +395,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await vi.waitFor(() => expect(releaseUser).toEqual(expect.any(Function)));
     let removed = false;
     const removing = service
-      .remove(request(), { id: authenticator.id, password: 'fixture-password', totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') })
+      .remove(request(), { id: authenticator.id, password: testPassword, totpCode: TotpAuthenticator.generate('JBSWY3DPEHPK3PXP') })
       .then(() => {
         removed = true;
       });
@@ -416,11 +417,11 @@ describe('audited WebAuthn passkey ceremonies', () => {
 
   it.each(['password', 'session'])('rejects an enrollment whose %s changed while cryptographic verification was in flight', async (changed) => {
     const key = passkeyAuthenticator();
-    const { options } = await service.registrationOptions(request(), { password: 'fixture-password', name: 'A key' });
+    const { options } = await service.registrationOptions(request(), { password: testPassword, name: 'A key' });
     users.getUserById.mockImplementationOnce(async () => {
       const before = { ...user };
       queueMicrotask(() => {
-        if (changed === 'password') user.password = 'replacement-password-hash';
+        if (changed === 'password') user.password = 'replacement-hash';
         else values.delete('session:browser-session');
       });
       return before;
@@ -438,7 +439,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
           finishProof = resolve;
         }),
     );
-    const removal = service.remove(request(), { id: authenticator.id, password: 'fixture-password' });
+    const removal = service.remove(request(), { id: authenticator.id, password: testPassword });
     await vi.waitFor(() => expect(finishProof).toEqual(expect.any(Function)));
     values.delete('session:browser-session');
     finishProof(true);
@@ -564,9 +565,9 @@ describe('audited WebAuthn passkey ceremonies', () => {
         const begin = await service.sensitiveOptions(req, binding);
         if (changed === 'session') values.set('session:other-session', '41');
         if (changed === 'revoked-session') values.delete('session:browser-session');
-        if (changed === 'password') user.password = 'replaced-password-hash';
+        if (changed === 'password') user.password = 'replacement-hash';
         if (changed === 'operator') user.operator = false;
-        if (changed === 'removed-key') await service.remove(req, { id: authenticator.id, password: 'fixture-password' });
+        if (changed === 'removed-key') await service.remove(req, { id: authenticator.id, password: testPassword });
         const body = { challengeId: begin.challengeId, response: authenticator.authenticate(begin.options.challenge, handle) };
         await expect(
           service.verifySensitive(
@@ -621,7 +622,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
       const { authenticator, handle } = await enroll();
       const req = operatorRequest();
       const code = TotpAuthenticator.generate('JBSWY3DPEHPK3PXP');
-      await service.updatePolicy(req, { requireTotpAfterPasskey: true, password: 'fixture-password', totpCode: code });
+      await service.updatePolicy(req, { requireTotpAfterPasskey: true, password: testPassword, totpCode: code });
       const begin = await service.sensitiveOptions(req, binding);
       expect(begin.requiresTotp).toBe(true);
       await expect(
@@ -670,6 +671,36 @@ describe('audited WebAuthn passkey ceremonies', () => {
       const response = authenticator.authenticate(begin.options.challenge, handle);
       delete response.response.userHandle;
       await expect(service.verifySensitive(req, binding, { challengeId: begin.challengeId, response })).resolves.toMatchObject({ userId: 41 });
+    });
+  });
+
+  describe('managed passkey readiness without creating a challenge', () => {
+    it('reports managed origin mismatch and broker outage on availability and recovers when broker returns', async () => {
+      vi.stubEnv('ORBIS_SENTINEL_RECOVERY_ORIGIN', 'https://orbis.example.test');
+      const admission = vi.spyOn(HostCredentialRecoveryBroker.prototype, 'admission').mockResolvedValue({
+        mode: 'managed',
+        binding: 'b'.repeat(64),
+      });
+      const challenge = vi.spyOn(HostCredentialRecoveryBroker.prototype, 'counterChallenge');
+      challenge.mockClear();
+
+      await expect(service.availability(request('https://orbis.example.test'))).resolves.toEqual({ available: true });
+      await expect(service.availability(request('https://orbis.local'))).resolves.toMatchObject({
+        available: false,
+        reason: expect.stringContaining('managed recovery address'),
+      });
+      await expect(service.registrationOptions(request('https://orbis.local'), { password: testPassword, name: 'Wrong origin key' })).rejects.toThrow(
+        /managed recovery address/,
+      );
+      expect(challenge).not.toHaveBeenCalled();
+
+      admission.mockRejectedValueOnce(new Error('broker offline'));
+      await expect(service.availability(request('https://orbis.example.test'))).resolves.toMatchObject({
+        available: false,
+        reason: expect.stringContaining('recovery is offline'),
+      });
+      await expect(service.availability(request('https://orbis.example.test'))).resolves.toEqual({ available: true });
+      expect(challenge).not.toHaveBeenCalled();
     });
   });
 });

@@ -15,7 +15,7 @@ export type OrbisRelease = {
 };
 export type OrbisReleaseCatalog = { releases: OrbisRelease[]; complete: boolean };
 export type OrbisReleaseHistory = OrbisReleaseCatalog & { truncated: boolean; context?: OrbisRelease | null };
-type OrbisBuild = {
+export type OrbisBuild = {
   version: string;
   internalBuild?: string;
   buildNumber?: string | null;
@@ -98,6 +98,10 @@ export function newerOrbisRelease(release: OrbisRelease | undefined, installed: 
   return Boolean(release?.imageManifestUrl && valid(release.tag) && installed && valid(installed) && gt(release.tag, installed));
 }
 
+export function availableOrbisUpdate(release: OrbisRelease | undefined, build: OrbisBuild | undefined) {
+  return newerOrbisRelease(release, build?.version);
+}
+
 export const orbisPublishedReleasesOptions = (channel?: OrbisReleaseChannel) =>
   queryOptions({
     queryKey: ['orbis-published-releases', channel ?? 'selected'],
@@ -117,10 +121,16 @@ export const orbisReleaseHistoryOptions = (installed: string | undefined, target
   });
 
 export function includedOrbisReleases(latest: OrbisRelease, installed: string | undefined, history: OrbisRelease[] = []): OrbisRelease[] {
-  if (!installed || !valid(installed) || !valid(latest.tag) || !gt(latest.tag, installed)) return [latest];
+  const target = valid(latest.tag);
+  if (!installed || !valid(installed) || !target || !gt(target, installed)) return [latest];
+  // Golden Candidate notes already cover the entire beta series for this version.
+  const gcBase = latest.body.trim() && target.match(/^(\d+\.\d+\.\d+)-rc\.1$/)?.[1];
   const releases = new Map(
     history
-      .filter((release) => valid(release.tag) && gt(release.tag, installed) && lte(release.tag, latest.tag))
+      .filter((release) => {
+        const tag = valid(release.tag);
+        return tag && !(gcBase && tag.startsWith(`${gcBase}-beta.`)) && gt(tag, installed) && lte(tag, target);
+      })
       .map((release) => [release.tag, release]),
   );
   const known = releases.get(latest.tag);

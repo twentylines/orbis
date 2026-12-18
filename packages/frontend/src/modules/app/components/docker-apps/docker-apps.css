@@ -414,3 +414,10 @@ body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn
     filter: blur(4px);
   }
 }
+
+.docker-app-removal[data-presentation="anchored"] .docker-review-storage {
+  block-size: 5.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}

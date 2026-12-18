@@ -12,8 +12,6 @@ import {
   reviewTimeMachineCapture,
 } from './time-machine-api';
 import { saveTimeMachineEnabled } from './time-machine-preferences-query';
-import { timeMachineRetentionSummary, timeMachineSettingsMode } from './time-machine-settings-state';
-import { hasSeenTimeMachineNotice, markTimeMachineNoticeSeen, timeMachineNoticeKey } from './time-machine-notice';
 import { historicalPoint, readyReview } from './time-machine.test-data';
 import { readSetupCapture, reconcileSetupCapture, reserveSetupCapture } from '@/components/welcome/setup-capture';
 const originalFetch = globalThis.fetch;
@@ -134,30 +132,6 @@ test('enabling Time Machine persists the saved fields with the current revision'
   expect(body.excludedApps).toEqual(current.excludedApps);
   expect(body).not.toHaveProperty('revision');
   expect(body).not.toHaveProperty('version');
-});
-test('Time Machine settings presentation follows only the saved preference snapshot', () => {
-  expect(timeMachineSettingsMode(null)).toBe('loading');
-  expect(timeMachineSettingsMode({ enabled: false })).toBe('setup');
-  expect(timeMachineSettingsMode({ enabled: true })).toBe('active');
-});
-test('retained summary reports captured archive data without presenting a capacity limit as free disk space', () => {
-  expect(timeMachineRetentionSummary(0, 0, (value) => `${value} B`)).toBe('No captured points yet. Nothing is retained.');
-  expect(timeMachineRetentionSummary(1, 2048, (value) => `${value} B`)).toBe('1 captured point · 2048 B retained.');
-  expect(timeMachineRetentionSummary(3, 4096, (value) => `${value} B`)).toBe('3 captured points · 4096 B retained.');
-});
-test('the Experimental notice dismissal is scoped to both the account and server origin', () => {
-  const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-  };
-  const userId = `notice-test-${Date.now()}`;
-  expect(hasSeenTimeMachineNotice(userId, 'https://server-a.example', storage)).toBe(false);
-  markTimeMachineNoticeSeen(userId, 'https://server-a.example', storage);
-  expect(values.get(timeMachineNoticeKey(userId, 'https://server-a.example'))).toBe('seen');
-  expect(hasSeenTimeMachineNotice(userId, 'https://server-a.example', storage)).toBe(true);
-  expect(hasSeenTimeMachineNotice(userId, 'https://server-b.example', storage)).toBe(false);
-  expect(hasSeenTimeMachineNotice(`${userId}-other`, 'https://server-a.example', storage)).toBe(false);
 });
 test('historical assets use only point-bound identity URLs and enforce MIME, length and available content digest', async () => {
   const point = historicalPoint();

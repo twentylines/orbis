@@ -23,7 +23,7 @@ import * as operationStatus from '@/common/restoration-root-status';
 import { TimeMachineStore } from './time-machine-store';
 import type { Request } from 'express';
 import { ResetState } from '../system-reset/reset-state';
-import { resetSafetyTarHeader } from './reset-safety-tar';
+import { resetSafetyTarHeader } from './tar-header.fixture';
 import { verifyStandaloneWorkerCapability } from './backup-restore-worker-capability';
 
 // This service suite uses real journals and maintenance locks; Docker, authentication and reviewed-source handoff are declared boundaries.
@@ -95,7 +95,7 @@ let worker: Dockerode.ContainerInspectInfo;
 let start: ReturnType<typeof vi.fn>;
 let restart: ReturnType<typeof vi.fn>;
 let archive: ReturnType<typeof vi.fn>;
-const credentials = { password: 'fixture-password', totpCode: '123456' };
+const credentials = { password: 'test-password', totpCode: '123456' };
 const controllerId = '1'.repeat(64);
 const workerId = '3'.repeat(64);
 const imageId = `sha256:${'a'.repeat(64)}`;

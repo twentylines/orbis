@@ -1,10 +1,13 @@
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
-import { Octokit } from 'octokit';
 import semver from 'semver';
 
-const octokit = new Octokit({ retry: { enabled: false }, throttle: { enabled: false } });
-const repository = { owner: 'runtipi', repo: 'runtipi' };
+type News = { tag_name: string; body?: string; draft?: boolean; prerelease?: boolean; created_at: string };
+async function readNews<T>(suffix: string, signal: AbortSignal) {
+  const response = await fetch(`https://api.github.com/repos/runtipi/runtipi/releases${suffix}`, { signal, redirect: 'error' });
+  if (!response.ok) throw new Error('Release request failed');
+  return (await response.json()) as T;
+}
 const freshFor = 60 * 60 * 1000;
 const retryAfterFailure = 60 * 1000;
 
@@ -48,15 +51,15 @@ export class GithubService {
   private async fetchReleaseNews() {
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 3000);
-    const request = { signal: controller.signal };
     try {
       const [latest, history] = await Promise.all([
-        octokit.rest.repos.getLatestRelease({ ...repository, request }),
-        octokit.rest.repos.listReleases({ ...repository, per_page: 100, request }),
+        readNews<News>('/latest', controller.signal),
+        readNews<News[]>('?per_page=100', controller.signal),
       ]);
+      if (!semver.valid(latest.tag_name) || !Array.isArray(history)) throw new Error('Unexpected release data');
       this.snapshot = {
-        latest: { version: latest.data.tag_name, body: latest.data.body ?? '' },
-        releases: history.data
+        latest: { version: latest.tag_name, body: latest.body ?? '' },
+        releases: history
           .filter((release) => !release.prerelease && !release.draft && semver.valid(release.tag_name))
           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
           .map((release) => ({ version: release.tag_name, body: release.body ?? '' })),

@@ -7,6 +7,14 @@ on:
         description: 'New Orbis release candidate tag, for example v0.9.2-beta.22'
         required: true
         type: string
+      predecessor:
+        description: Published predecessor tag@publisher-run-id for a full rehearsal
+        type: string
+        required: false
+      publish_after_qualification:
+        description: Publish the verified candidate and update the installer after all rehearsals
+        type: boolean
+        default: false
       runtipi_412:
         description: 'Use Runtipi 4.12.0. Turn off for 4.10.1 compatibility verification.'
         type: boolean
@@ -31,11 +39,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: orbis-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   metadata:
+    if: github.repository == 'twentylines/orbis' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      number: ${{ steps.plan.outputs.number }}
+      bridge_tag: ${{ steps.plan.outputs.bridge_tag }}
+      bridge_run: ${{ steps.plan.outputs.bridge_run }}
+      cases: ${{ steps.plan.outputs.cases }}
+      sentinel: ${{ steps.plan.outputs.sentinel }}
+      integration: ${{ steps.plan.outputs.integration }}
+      security: ${{ steps.plan.outputs.security }}
       channel: ${{ steps.identity.outputs.channel }}
       priority: ${{ steps.identity.outputs.priority }}
       displayVersion: ${{ steps.identity.outputs.displayVersion }}
@@ -63,6 +86,90 @@ jobs:
           fi
           python3 -B scripts/orbis-release-metadata.py --tag "$RELEASE_TAG" --notes "releases/${RELEASE_TAG}.md" --github-output "$GITHUB_OUTPUT" "${beta_catalogue[@]}"
 
+      - name: Select the exact predecessor and qualification cases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RUNTIPI_COMPATIBILITY: ${{ inputs.runtipi_412 && '4.12.0' || '4.10.1' }}
+          PREDECESSOR: ${{ inputs.predecessor }}
+          COMPATIBLE: ${{ inputs.runtipi_412 && !inputs.rehearsal_only && !inputs.staged_case_runs && !inputs.archived_image_digest }}
+          PUBLISH: ${{ inputs.publish_after_qualification }}
+        run: |
+          python3 scripts/release-artifact-privacy.py draft-scope --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          python3 -B .github/scripts/orbis-release-run.py plan
+          number="$(python3 -B scripts/orbis-build-number.py)"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  build-and-scan:
+    needs: metadata
+    if: inputs.staged_case_runs == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      RELEASE_DIR: ${{ github.workspace }}/.orbis-platform
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      DOCKER_BUILD_SUMMARY: 'false'
+      RELEASE_TAG: ${{ inputs.tag }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -m 700 "$RELEASE_DIR"
+          command -v skopeo || (sudo apt-get update -qq && sudo apt-get install -y skopeo)
+      - uses: ./.github/actions/build-release-image
+        id: build
+        with:
+          platform: linux/${{ matrix.arch }}
+          build-number: ${{ needs.metadata.outputs.number }}
+          output-directory: ${{ env.RELEASE_DIR }}
+          tag: ${{ inputs.tag }}
+          runtipi-compatibility: ${{ inputs.runtipi_412 && '4.12.0' || '4.10.1' }}
+      - name: Inspect the local archive before transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RELEASE_DIR"
+          export TMPDIR="$RELEASE_DIR"
+          args=(--platform "linux/$ARCH" --oci image.oci.tar --tag "$RELEASE_TAG" --commit "$GITHUB_SHA")
+          python3 "$GITHUB_WORKSPACE/scripts/release-artifact-privacy.py" identity "${args[@]}" | jq '{tag,digest:.imageDigest}' > identity.json
+          python3 "$GITHUB_WORKSPACE/scripts/release-artifact-privacy.py" scan "${args[@]}" --report privacy.json &
+          scan=$!
+          cd "$GITHUB_WORKSPACE"
+          bash .github/scripts/orbis-image-security.sh --arch "$ARCH" "$RELEASE_DIR/image.oci.tar" "$RELEASE_DIR/identity.json" "$RELEASE_DIR/image-security"
+          wait "$scan"
+      - name: Export BuildKit caches only after both local checks pass
+        uses: ./.github/actions/build-release-image
+        with:
+          platform: linux/${{ matrix.arch }}
+          build-number: ${{ needs.metadata.outputs.number }}
+          output-directory: ${{ env.RELEASE_DIR }}
+          tag: ${{ inputs.tag }}
+          runtipi-compatibility: ${{ inputs.runtipi_412 && '4.12.0' || '4.10.1' }}
+          verified-base: ${{ steps.build.outputs.runtime-digest }}
+
+      - name: Transfer only the inspected platform and redacted receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: orbis-platform-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ env.RELEASE_DIR }}/image.oci.tar
+            ${{ env.RELEASE_DIR }}/privacy.json
+            ${{ env.RELEASE_DIR }}/image-security/receipt.json
+            ${{ env.RELEASE_DIR }}/image-security/${{ matrix.arch }}.cdx.json
+
   verify:
     needs: metadata
     permissions:
@@ -72,13 +179,24 @@ jobs:
 
   integration:
     needs: metadata
+    if: needs.metadata.outputs.integration != 'true'
     uses: ./.github/workflows/integration-tests.yml
 
   source-security:
+    needs: metadata
+    if: needs.metadata.outputs.security != 'true'
     uses: ./.github/workflows/source-security.yml
 
-  publish:
-    needs: [metadata, verify, integration, source-security]
+  assemble-and-attest:
+    needs: [metadata, verify, integration, source-security, build-and-scan]
+    if: >-
+      always() && !cancelled() && needs.metadata.result == 'success' && needs.verify.result == 'success' &&
+      (needs.integration.result == 'success' || (needs.integration.result == 'skipped' && needs.metadata.outputs.integration == 'true')) &&
+      (needs.source-security.result == 'success' || (needs.source-security.result == 'skipped' && needs.metadata.outputs.security == 'true')) &&
+      (needs.build-and-scan.result == 'success' || (needs.build-and-scan.result == 'skipped' && inputs.staged_case_runs != ''))
+    outputs:
+      digest: ${{ steps.identity.outputs.digest }}
+      notes_sha: ${{ steps.notes.outputs.sha }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -86,9 +204,6 @@ jobs:
       packages: write
       attestations: write
       id-token: write
-    concurrency:
-      group: orbis-release-${{ inputs.tag || github.ref_name }}
-      cancel-in-progress: false
     env:
       RELEASE_DIR: ${{ github.workspace }}/.orbis-release-artifacts
       TMPDIR: ${{ github.workspace }}/.orbis-release-artifacts/tmp
@@ -152,13 +267,15 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: python3 scripts/orbis-release-watermark.py --tag "$RELEASE_TAG" --channel "$RELEASE_CHANNEL" --priority "$RELEASE_PRIORITY" --commit "$RELEASE_SHA" --notes "releases/${RELEASE_TAG}.md" --notes-output release-notes.md --github-output "$GITHUB_OUTPUT"
 
-      - name: Build the release archive
-        if: ${{ inputs.staged_case_runs == '' }}
-        uses: ./.github/actions/build-release-image
-        with:
-          output-directory: ${{ env.RELEASE_DIR }}
-          tag: ${{ env.RELEASE_TAG }}
-          runtipi-compatibility: ${{ env.RUNTIPI_COMPATIBILITY }}
+      - name: Merge verified native archives
+        if: inputs.staged_case_runs == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for arch in amd64 arm64; do
+            gh run download "$GITHUB_RUN_ID" -n "orbis-platform-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch" -D "$RELEASE_DIR/platforms/$arch"
+          done
+          python3 scripts/release-artifact-privacy.py identity --merge-platforms "$RELEASE_DIR/platforms" --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$GITHUB_SHA" --report "$RELEASE_DIR/assembly.json"
 
       - name: Restore the exact signed and rehearsed release bytes
         if: ${{ inputs.staged_case_runs != '' }}
@@ -224,15 +341,20 @@ jobs:
       - name: Inspect every image layer and the exact installer assets before upload
         env:
           RELEASE_SHA: ${{ github.sha }}
-        run: python3 scripts/release-artifact-privacy.py scan --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
+        run: |
+          proof=()
+          if [[ -f "$RELEASE_DIR/assembly.json" ]]; then proof=(--assembled "$RELEASE_DIR/assembly.json"); fi
+          python3 scripts/release-artifact-privacy.py scan "${proof[@]}" --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json"
 
       - name: Check both verified Linux images for actionable package vulnerabilities
+        if: inputs.staged_case_runs != ''
         run: bash .github/scripts/orbis-image-security.sh "$RELEASE_DIR/image.oci.tar" release-manifest.json "$RELEASE_DIR/image-security"
 
       - name: Retain the redacted image security receipt
         if: ${{ always() && hashFiles('.orbis-release-artifacts/image-security/receipt.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          include-hidden-files: true
           name: orbis-image-security-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ env.RELEASE_DIR }}/image-security/receipt.json
@@ -289,7 +411,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish the same scanned OCI archive without rebuilding
-        if: ${{ !inputs.rehearsal_only }}
+        if: ${{ !inputs.rehearsal_only && !inputs.predecessor }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ github.sha }}
@@ -302,7 +424,7 @@ jobs:
           python3 scripts/release-artifact-privacy.py publish --oci "$RELEASE_DIR/image.oci.tar" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --manifest release-manifest.json --installer installer-assets --notes release-notes.md --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json" --create-tag "${archived_image[@]}"
 
       - name: Publish the scanned image under an internal build reference
-        if: ${{ inputs.rehearsal_only }}
+        if: ${{ inputs.rehearsal_only || inputs.predecessor != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -313,16 +435,29 @@ jobs:
           (cd "$RELEASE_DIR/attested-assets" && sha256sum --check "$RELEASE_DIR/core-release.sha256")
 
       - name: Retain the attested installer for the isolated rehearsal
-        if: ${{ inputs.rehearsal_only }}
+        if: ${{ inputs.rehearsal_only || inputs.predecessor != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          include-hidden-files: true
           name: orbis-signed-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.RELEASE_DIR }}/attested-assets/
           if-no-files-found: error
           retention-days: 7
 
+      - name: Bind the final release notes
+        id: notes
+        if: inputs.predecessor != ''
+        run: echo "sha=$(sha256sum release-notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.predecessor != ''
+        with:
+          name: orbis-notes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Create an unpublished update candidate
-        if: ${{ !inputs.rehearsal_only }}
+        if: ${{ !inputs.rehearsal_only && !inputs.predecessor }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPLAY_VERSION: ${{ needs.metadata.outputs.displayVersion }}
@@ -337,9 +472,132 @@ jobs:
           gh release create "$RELEASE_TAG" "$RELEASE_DIR"/attested-assets/* "${flags[@]}" --draft --latest=false
 
       - name: Verify the GitHub candidate is a draft
-        if: ${{ !inputs.rehearsal_only }}
+        if: ${{ !inputs.rehearsal_only && !inputs.predecessor }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view "$RELEASE_TAG" --json tagName,isDraft |
             jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and .isDraft == true' > /dev/null
+
+  rehearse:
+    needs: [metadata, assemble-and-attest]
+    if: always() && !cancelled() && needs.assemble-and-attest.result == 'success' && inputs.predecessor != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        case: ${{ fromJSON(needs.metadata.outputs.cases || '[]') }}
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    uses: ./.github/workflows/draft-upgrade-runtime.yml
+    with:
+      bridge_tag: ${{ needs.metadata.outputs.bridge_tag }}
+      bridge_run: ${{ needs.metadata.outputs.bridge_run }}
+      target_tag: ${{ inputs.tag }}
+      target_run: ${{ format('{0}', github.run_id) }}
+      staged_target: true
+      release_commit: ${{ github.sha }}
+      architecture: ${{ matrix.arch }}
+      rehearsal: ${{ matrix.case }}
+      sentinel_package_run: ${{ matrix.case == 'local-recovery-paired-install' && needs.metadata.outputs.sentinel || '' }}
+      verify_catalogue_update: ${{ matrix.case == 'same-runtime-updates' || matrix.case == 'local-recovery-paired-install' || matrix.case == 'stock-412-keep' || matrix.case == 'stock-412-fresh' }}
+
+  promote:
+    needs: [metadata, assemble-and-attest, rehearse]
+    if: always() && !cancelled() && needs.rehearse.result == 'success' && needs.assemble-and-attest.result == 'success'
+    runs-on: ubuntu-24.04
+    concurrency: orbis-ota-rollout
+    permissions:
+      contents: write
+      packages: write
+      actions: read
+      attestations: read
+    outputs:
+      previous_stable: ${{ steps.gate.outputs.previous_stable }}
+    env:
+      DOCKER_CONFIG: ${{ github.workspace }}/.orbis-release-auth/docker
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: inputs.publish_after_qualification
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          command -v skopeo || (sudo apt-get update -qq && sudo apt-get install -y skopeo)
+      - if: inputs.publish_after_qualification
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify every signed receipt and promote only on explicit dispatch
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          DISPLAY_VERSION: ${{ needs.metadata.outputs.displayVersion }}
+          PREDECESSOR: ${{ inputs.predecessor }}
+          DIGEST: ${{ needs.assemble-and-attest.outputs.digest }}
+          NOTES_SHA: ${{ needs.assemble-and-attest.outputs.notes_sha }}
+          PUBLISH: ${{ inputs.publish_after_qualification }}
+          RUNTIPI_COMPATIBILITY: '4.12.0'
+        run: python3 -B .github/scripts/orbis-release-run.py qualify
+
+  public-verify:
+    needs: [metadata, promote]
+    if: always() && !cancelled() && inputs.publish_after_qualification && needs.promote.result == 'success'
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    uses: ./.github/workflows/draft-upgrade-runtime.yml
+    with:
+      bridge_tag: ${{ needs.metadata.outputs.bridge_tag }}
+      bridge_run: ${{ needs.metadata.outputs.bridge_run }}
+      target_tag: ${{ inputs.tag }}
+      target_run: ${{ format('{0}', github.run_id) }}
+      staged_target: false
+      release_commit: ${{ github.sha }}
+      architecture: amd64
+      rehearsal: public-same-runtime-updates
+
+  installer-approval:
+    needs: [assemble-and-attest, promote, public-verify]
+    if: always() && !cancelled() && inputs.publish_after_qualification && needs.public-verify.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      approval: ${{ steps.gate.outputs.approval }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PREDECESSOR: ${{ inputs.predecessor }}
+          DIGEST: ${{ needs.assemble-and-attest.outputs.digest }}
+          PREVIOUS_STABLE: ${{ needs.promote.outputs.previous_stable }}
+        run: python3 -B .github/scripts/orbis-release-run.py public
+
+  deploy-installer:
+    needs: installer-approval
+    if: always() && !cancelled() && inputs.publish_after_qualification && needs.installer-approval.result == 'success'
+    concurrency: orbis-installer-endpoint
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/installer-deploy.yml
+    with:
+      approval: ${{ needs.installer-approval.outputs.approval }}
+      require_approval: true

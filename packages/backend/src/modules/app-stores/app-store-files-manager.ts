@@ -4,7 +4,7 @@ import { readAppPackageAsset } from '@/modules/app-stores/app-package-links';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import git from 'isomorphic-git';
+import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
 import { withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
@@ -75,7 +75,7 @@ export class AppStoreFilesManager {
 
   private async umbrelRepositoryIdentity(repository: string, directory: string) {
     if (!path.resolve(directory).startsWith(repository + path.sep)) return;
-    const head = await git.resolveRef({ fs, dir: repository, ref: 'HEAD' }).catch(() => undefined);
+    const head = await resolveGitHead(repository);
     if (!head) return;
     const source = await umbrelMetadataIdentity(directory);
     if (source) return `${head}:${source}`;

@@ -26,8 +26,22 @@ const journalFields = {
   phase: "'prepared' | 'preferences' | 'accounts' | 'complete' | 'recovery'",
   createdAt: 'number.integer > 0',
 } as const;
-export const legacyResetJournalSchema = type({ ...journalFields, version: '1' }).narrow(
-  (value) => value.users.length <= 256 && new Set(value.users).size === value.users.length && value.users.every(Number.isSafeInteger),
+export const legacyResetJournalSchema = type({
+  ...journalFields,
+  version: '1',
+  'eraseApps?': type({ '+': 'reject', id: 'number.integer > 0', urn: 'string > 0' }).array(),
+}).narrow(
+  (value) =>
+    (!value.eraseApps ||
+      (value.accounts === 'remove' &&
+        value.phase !== 'complete' &&
+        Buffer.byteLength(JSON.stringify(value)) < 15 * 1024 &&
+        value.eraseApps.every(({ id }) => Number.isSafeInteger(id)) &&
+        new Set(value.eraseApps.map(({ id }) => id)).size === value.eraseApps.length &&
+        new Set(value.eraseApps.map(({ urn }) => urn)).size === value.eraseApps.length)) &&
+    value.users.length <= 256 &&
+    new Set(value.users).size === value.users.length &&
+    value.users.every(Number.isSafeInteger),
 );
 export type LegacyResetJournal = typeof legacyResetJournalSchema.infer;
 export const archiveResetJournalSchema = type({ ...journalFields, version: '2', safety: resetSafetyArchiveCommitmentSchema }).narrow(
@@ -59,7 +73,7 @@ export function assertResetJournalReplacement(previous: ResetJournal | null, nex
 /** Binds durable storage evidence; the resulting journal grants no erasure or restore authority. */
 export function archiveBackedResetJournal(journal: LegacyResetJournal, commitment: ResetSafetyArchiveCommitment) {
   const source = legacyResetJournalSchema.assert(structuredClone(journal));
-  if (source.phase !== 'prepared') throw new Error('The reset archive journal needs a fresh prepared intent.');
+  if (source.eraseApps || source.phase !== 'prepared') throw new Error('The reset archive journal needs a fresh prepared intent.');
   const value = archiveResetJournalSchema.assert({ ...source, version: 2, safety: structuredClone(commitment) });
   Object.freeze(value.users);
   Object.freeze(value.safety.users);

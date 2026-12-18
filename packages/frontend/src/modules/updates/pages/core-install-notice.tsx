@@ -2,9 +2,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren, type RefObject } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import './core-install-notice.css';
-import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { SystemPrompt } from '@/components/notifications/orbis-toaster';
 import { createPortal } from 'react-dom';
 import { useAppContext } from '@/context/app-context';
 import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-update-api';
@@ -115,7 +113,7 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
     closeReview('submitted');
     update.mutate({ tag: review.tag, planId: review.plan.planId });
   };
-  const title = review?.crossesRuntipiBoundary ? 'Compatibility base changes' : 'Update?';
+  const title = review?.crossesRuntipiBoundary ? 'Runtipi base changes' : 'Update?';
   const detail = (
     <>
       {review?.warning ? <p role="note">{review.warning}</p> : null}
@@ -170,24 +168,24 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
             slot,
           )
         : null}
-      {!slot && open ? (
-        <Dialog
-          open
-          onOpenChange={(next) => {
-            if (!next) cancel();
-          }}
-        >
-          <DialogContent hideClose data-action-pill presentation="confirmation" className="core-install-notice" data-action-tint="warning">
-            <DialogHeader>
-              <DialogTitle>{title}</DialogTitle>
-            </DialogHeader>
-            <DialogDescription>
-              {review ? <span>{formatOrbisVersion(review.tag)}</span> : null}
-              {detail}
-            </DialogDescription>
-            <ActionConfirmationChoices cancelLabel="Cancel update" confirmLabel="Update" disabled={disabled} onCancel={cancel} onConfirm={submit} />
-          </DialogContent>
-        </Dialog>
+      {!slot && open && review ? (
+        <SystemPrompt
+          message={
+            <>
+              <strong>
+                {review.crossesRuntipiBoundary
+                  ? `${title} · ${formatOrbisVersion(review.tag)}`
+                  : `Update to Orbis ${formatOrbisVersion(review.tag)}?`}
+              </strong>
+              <div>{detail}</div>
+            </>
+          }
+          cancelLabel="Cancel update"
+          confirmLabel="Update"
+          disabled={disabled}
+          onCancel={cancel}
+          onConfirm={submit}
+        />
       ) : null}
     </ReviewContext.Provider>
   );

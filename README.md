@@ -34,4 +34,4 @@ Orbis is in beta. Moving an existing server? Read the [migration guide](INSTALLA
 
 ---
 
-Maintained by [Sai (@twentylines)](https://github.com/twentylines). Based on [Runtipi](https://github.com/runtipi/runtipi). [GNU GPL v3](LICENSE).
+Maintained by [Sai (@twentylines)](https://github.com/twentylines). Originally based on Runtipi. [GNU GPL v3](LICENSE).

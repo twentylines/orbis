@@ -4,7 +4,7 @@ export const sectionMotionTiming = { surface: 500, travel: 360 } as const;
 export const sectionTravelEasing = 'cubic-bezier(.2, .78, .22, 1)';
 
 export function sectionTravel(direction: number, width: number, glass = false): Keyframe[] {
-  const distance = direction * Math.min(20, width * 0.032);
+  const distance = direction * Math.min(glass ? 20 : 14, width * 0.032);
   // A transform on Home would make the viewport-fixed wallpaper relative to
   // the moving view, then jump back to the viewport at the end of travel.
   if (glass) return [{ left: `${distance}px` }, { left: '0px' }];
