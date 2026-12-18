@@ -1521,7 +1521,16 @@ class InstalledUpdateEvidenceTest(unittest.TestCase):
         target = "v0.9.14"
         binding = f'<main data-job-id="{operation}" data-target-tag="{target}">'.encode("ascii")
         update = {"Content-Type": "text/html; charset=utf-8", "X-Orbis-Update": "1", "Cache-Control": "no-store"}
+        current = {**update, "X-Orbis-Update-Job": operation, "X-Orbis-Update-Target": target}
+        page = binding.replace(b"<main ", b'<!doctype html>\n<html lang="en" ') + b"<head></head><body></body></html>"
         for status, headers, body, expected in (
+            (200, current, page, "maintenance"),
+            (200, update, page, "invalid"),
+            (200, current, page.replace(operation.encode(), b"wrong"), "invalid"),
+            (200, current, page.replace(target.encode(), b"wrong"), "invalid"),
+            (200, {**current, "X-Orbis-Update-Target": "v0.9.15"}, page, "invalid"),
+            (200, {**current, "X-Orbis-Update-Job": "wrong"}, page, "invalid"),
+            (200, current, page + bytes(65536), "invalid"),
             (200, update, b"<!doctype html>" + binding, "maintenance"),
             (200, update, binding.replace(b"v0.9.14", b"v0.9.15"), "invalid"),
             (200, update, binding.replace(operation.encode("ascii"), b"unrelated"), "invalid"),

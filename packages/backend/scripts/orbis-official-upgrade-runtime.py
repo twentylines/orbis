@@ -944,8 +944,18 @@ def sample_reload_document(path, operation, target):
         if marker != '1' or 'no-store' not in {value.strip() for value in cache}:
             return 'invalid'
         body = response.read(64 * 1024 + 1)
-        binding = f'<main data-job-id="{operation}" data-target-tag="{target}">'.encode('ascii')
-        return 'maintenance' if len(body) <= 64 * 1024 and binding in body else 'invalid'
+        if len(body) > 64 * 1024:
+            return 'invalid'
+        binding = f'data-job-id="{operation}" data-target-tag="{target}">'.encode('ascii')
+        # Current responders bind the document root before streaming the scene.
+        # Older responders bind the main element and omit the identity headers.
+        job = response.getheader('X-Orbis-Update-Job')
+        tag = response.getheader('X-Orbis-Update-Target')
+        if job not in (None, operation) or tag not in (None, target):
+            return 'invalid'
+        if body.startswith(b'<!doctype html>\n<html lang="en" ' + binding):
+            return 'maintenance' if (job, tag) == (operation, target) else 'invalid'
+        return 'maintenance' if b'<main ' + binding in body else 'invalid'
     except (OSError, HTTPException):
         return 'invalid'
     finally:
