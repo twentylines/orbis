@@ -483,11 +483,41 @@ class SingleDispatchTests(unittest.TestCase):
         data = terminal(case, env=env)
         with self.assertRaisesRegex(gate.Refused, 'CLI'):
             seal(case, data, env)
+        recovered = dict(env, GITHUB_RUN_ID='111',
+                         GITHUB_WORKFLOW_REF=f'{gate.REPO}/.github/workflows/installer-recovery.yml@refs/heads/main')
+        with self.assertRaisesRegex(gate.Refused, 'CLI'):
+            seal(case, data, recovered)
         data['publicCliVerified'] = True
         with self.assertRaisesRegex(gate.Refused, 'invalid offers'):
             seal(case, data, env)
         data['publicRejectionsVerified'] = True
         self.assertEqual(seal(case, data, env)['case'], case)
+
+    def test_recovery_requires_completed_promotion_and_all_four_rehearsals(self):
+        publisher = gate.load_publisher()
+        publication = dict(id=123, status='completed', conclusion='failure', event='workflow_dispatch',
+                           path='.github/workflows/release.yml', head_sha=SOURCE, head_branch='main',
+                           head_repository=dict(full_name=gate.REPO), run_attempt=1)
+        names = ['promote', 'assemble-and-attest'] + [
+            f'rehearse ({arch}, {case}) / qualify' for arch in ('amd64', 'arm64')
+            for case in ('local-recovery-paired-install', 'same-runtime-updates')]
+        jobs = [dict(name=name, run_id=123, head_sha=SOURCE, status='completed', completed_at='signed',
+                     conclusion='success') for name in names + ['public-verify / qualify']]
+        jobs[-1]['conclusion'] = 'failure'
+
+        def recover():
+            def fetch(_):
+                return json.dumps(dict(total_count=len(jobs), jobs=jobs))
+            return publisher.promoted_nightly(fetch, publication, SOURCE, 123)
+
+        self.assertEqual(recover()['updated_at'], 'signed')
+        for job in jobs[:-1]:
+            with patch.dict(job, conclusion='skipped'), self.assertRaises(ValueError):
+                recover()
+        with patch.dict(publication, run_attempt=2), self.assertRaises(ValueError):
+            recover()
+        with patch.dict(jobs[-1], conclusion='success'), self.assertRaises(ValueError):
+            recover()
 
     def test_negative_offer_probes_fail_if_digest_validation_is_disabled(self):
         reader = gate.load_script('orbis-release-check')
@@ -530,7 +560,8 @@ class SingleDispatchTests(unittest.TestCase):
                                                        target=dict(receipt['target']))
         proofs['orbis-ota-rehearsal-21-2-' + gate.SAME_RUNTIME_PUBLIC + '-amd64'] = seal(gate.SAME_RUNTIME_PUBLIC)
 
-        def download(name, directory):
+        def download(name, directory, run=None):
+            self.assertEqual(run or os.environ['GITHUB_RUN_ID'], name.split('rehearsal-')[1].split('-')[0])
             directory.mkdir()
             (directory / 'rehearsal.json').write_text(json.dumps(proofs[name]))
 
@@ -539,6 +570,10 @@ class SingleDispatchTests(unittest.TestCase):
             for public in (False, True):
                 with tempfile.TemporaryDirectory() as work:
                     self.assertEqual(self.flow.evidence(Path(work), tag, public)['target'], receipt['target'])
+            proofs['orbis-ota-rehearsal-87-1'] = seal(gate.SAME_RUNTIME_PUBLIC)
+            with patch.dict(os.environ, GITHUB_RUN_ID='87', GITHUB_RUN_ATTEMPT='1'), tempfile.TemporaryDirectory() as work:
+                original = dict(id=21, run_attempt=2)
+                self.assertEqual(self.flow.evidence(Path(work), tag, True, original)['target'], receipt['target'])
             proofs[staged + case + '-arm64']['target']['digest'] = 'sha256:' + 'f' * 64
             with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(self.flow.G['Refused'], 'paired recovery'):
                 self.flow.evidence(Path(work), tag, False)

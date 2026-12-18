@@ -61,12 +61,12 @@ def plan(tag, commit):
             security=str(recent('source-security', commit)).lower())
 
 
-def download(name, directory):
+def download(name, directory, run=None):
     directory.mkdir(mode=0o700)
-    gh('run', 'download', os.environ['GITHUB_RUN_ID'], '--repo', repo, '--name', name, '--dir', str(directory))
+    gh('run', 'download', run or os.environ['GITHUB_RUN_ID'], '--repo', repo, '--name', name, '--dir', str(directory))
 
 
-def evidence(work, tag, public):
+def evidence(work, tag, public, original=None):
     run, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
 
     def receipt(case):
@@ -74,7 +74,11 @@ def evidence(work, tag, public):
         base = case.removesuffix('-arm64')
         prefix = 'ota' if base == G['SAME_RUNTIME_PUBLIC'] else 'ota-staged'
         directory = work / case
-        download(f'orbis-{prefix}-rehearsal-{run}-{attempt}-{base}-{arch}', directory)
+        if original and prefix == 'ota':
+            download(f'orbis-ota-rehearsal-{run}-{attempt}', directory)
+        else:
+            source, number = (str(original['id']), original['run_attempt']) if original else (run, attempt)
+            download(f'orbis-{prefix}-rehearsal-{source}-{number}-{base}-{arch}', directory, source)
         body = directory / 'rehearsal.json'
         need(list(directory.iterdir()) == [body] and not body.is_symlink() and 0 < body.stat().st_size <= 4096,
              'Invalid rehearsal receipt.')
@@ -95,6 +99,45 @@ def evidence(work, tag, public):
     return pair
 
 
+def recover(work, tag, harness, review):
+    """Retry public discovery without rebuilding or changing the released tag."""
+    need('-' in tag and G['RUN'].fullmatch(os.environ['PUBLISHER']), 'Expected a Nightly publisher.')
+    run = int(os.environ['PUBLISHER'])
+    fetch = lambda route: gh('api', route)
+    reader = G['load_script']('orbis-release-check')
+    commit = reader.git_tag_commit(tag)
+    G['run']('git', 'merge-base', '--is-ancestor', commit, harness)
+    state = G['load_publisher']().promoted_nightly(fetch, json.loads(fetch(f'repos/{repo}/actions/runs/{run}')), commit, run)
+    pair = evidence(work, tag, review, state)
+    need((pair['commit'], pair['target']['tag'], pair['target']['publisher']) == (commit, tag, run),
+         'Recovery does not match the published Nightly.')
+    if not review:
+        channels = reader.read_json('https://twentylines.github.io/orbis/channels.json', 16384)['channels']
+        outputs(commit=commit, bridge=pair['bridge']['tag'], bridge_run=pair['bridge']['publisher'],
+                stable=channels['stable']['tag'])
+        return
+    verify_public(work, pair, state, reader, harness)
+
+
+def verify_public(work, pair, state, reader, harness):
+    target, commit = pair['target'], pair['commit']
+    tag = target['tag']
+    need(json.loads(gh('api', f'repos/{repo}/git/ref/heads/main'))['object']['sha'] == harness, 'Main advanced.')
+    G['require_ancestor'](pair['sourceCommit'], commit, G['run'])
+    G['release'](pair['bridge'], pair['sourceCommit'], '4.12.0', False, work / 'bridge', reader)
+    G['verify_public_sentinel'](commit, reader)
+    latest = json.loads(gh('api', f'repos/{repo}/releases/latest'))['tag_name']
+    G['release'](target, commit, '4.12.0', False, work / 'target', reader, require_attestation=True, active=state)
+    expected = tag if '-' not in tag else os.environ['PREVIOUS_STABLE']
+    need(latest == expected, 'Unexpected Stable release pointer.')
+    catalogue = reader.read_json(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', 1024 * 1024)
+    need(catalogue['tag_name'] == tag and catalogue['draft'] is False and catalogue['prerelease'] is ('-' in tag)
+         and len(catalogue['assets']) == 4 and {i['name']: i['digest'] for i in catalogue['assets']} == target['assets'],
+         'Anonymous release readback differs from qualification.')
+    outputs(approval=json.dumps(dict(schema='orbis.installer-qualified-approval.v1', tag=tag,
+                                     commit=commit, digest=target['digest'])))
+
+
 def qualify(work, tag, commit, public):
     run = int(os.environ['GITHUB_RUN_ID'])
     attempt = os.environ['GITHUB_RUN_ATTEMPT']
@@ -106,24 +149,14 @@ def qualify(work, tag, commit, public):
     need((pair['commit'], target['tag'], target['publisher'], target['digest']) == (commit, tag, run, os.environ['DIGEST'])
          and f"{bridge['tag']}@{bridge['publisher']}" == os.environ['PREDECESSOR'], 'Rehearsal identity mismatch.')
     reader = G['load_script']('orbis-release-check')
+    if public:
+        return verify_public(work, pair, state, reader, commit)
     G['require_ancestor'](pair['sourceCommit'], commit, G['run'])
     G['release'](bridge, pair['sourceCommit'], '4.12.0', False, work / 'bridge', reader)
     G['verify_public_sentinel'](commit, reader)
     need(json.loads(fetch(f'repos/{repo}/git/ref/heads/main'))['object']['sha'] == commit, 'Main advanced.')
     latest = json.loads(fetch(f'repos/{repo}/releases/latest'))['tag_name']
     stable = '-' not in tag
-    if public:
-        G['release'](target, commit, '4.12.0', False, work / 'target', reader, require_attestation=True, active=state)
-        expected = tag if stable else os.environ['PREVIOUS_STABLE']
-        need(latest == expected, 'Unexpected Stable release pointer.')
-        catalogue = reader.read_json(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', 1024 * 1024)
-        need(catalogue['tag_name'] == tag and catalogue['draft'] is False and catalogue['prerelease'] is (not stable)
-             and len(catalogue['assets']) == 4 and {i['name']: i['digest'] for i in catalogue['assets']} == target['assets'],
-             'Anonymous release readback differs from qualification.')
-        outputs(approval=json.dumps(dict(schema='orbis.installer-qualified-approval.v1', tag=tag,
-                                         commit=commit, digest=target['digest'])))
-        return
-
     assets = work / 'assets'
     assets.mkdir()
     def bounded(route, limit):
@@ -164,7 +197,10 @@ if __name__ == '__main__':
     tag, commit = os.environ['RELEASE_TAG'], os.environ['GITHUB_SHA']
     need(G['TAG'].fullmatch(tag) and G['SHA'].fullmatch(commit) and G['run']('git', 'rev-parse', 'HEAD').decode().strip() == commit,
          'Release checkout mismatch.')
-    if mode == 'plan':
+    if mode in ('recover-plan', 'recover-verify'):
+        with tempfile.TemporaryDirectory() as work:
+            recover(Path(work), tag, commit, mode == 'recover-verify')
+    elif mode == 'plan':
         plan(tag, commit)
     else:
         need(mode in ('qualify', 'public'), 'Unknown release step.')

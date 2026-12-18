@@ -157,7 +157,9 @@ def gh(*args):
 
 def rehearsal_receipt(result, environment):
     case = environment["DRAFT_UPGRADE_CASE"]
-    if case == SAME_RUNTIME_PUBLIC and environment.get("GITHUB_RUN_ID") == environment["DRAFT_TARGET_RUN"]:
+    if case == SAME_RUNTIME_PUBLIC and (
+            environment.get("GITHUB_RUN_ID") == environment["DRAFT_TARGET_RUN"]
+            or environment.get("GITHUB_WORKFLOW_REF", "").endswith("/installer-recovery.yml@refs/heads/main")):
         need(result.get("publicCliVerified") is True, "The installed CLI did not offer this public release.")
         need(result.get("publicRejectionsVerified") is True, "The installed reader did not reject invalid offers.")
     phase, *requirements = CASES[case]

@@ -287,7 +287,11 @@ def acquire(runtime, environment):
                     'released-source-publisher-refused')
             require(released_predecessor(runtime, checkout, selected_commit, commit),
                     'released-source-is-not-candidate-ancestor')
-        if index == 1 and (staged_asset or public_target) and run_info.get('status') == 'in_progress':
+        if (index == 1 and case == 'public-same-runtime-updates' and '-' in tag
+                and environment.get('GITHUB_WORKFLOW_REF') == f'{REPO}/.github/workflows/installer-recovery.yml@refs/heads/main'):
+            verifier = runtime.load('orbis-core-publisher', runtime.SCRIPTS.parent / '.github' / 'scripts')
+            run_info = verifier.promoted_nightly(lambda route: gh('api', route), run_info, selected_commit, run)
+        elif index == 1 and (staged_asset or public_target) and run_info.get('status') == 'in_progress':
             verifier = runtime.load('orbis-core-publisher', runtime.SCRIPTS.parent / '.github' / 'scripts')
             run_info = verifier.active_publication(lambda route: gh('api', route, limit=8 * 1024 * 1024),
                                                    run_info, selected_commit, run, environment)

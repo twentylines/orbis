@@ -2483,12 +2483,19 @@ def fixture(environment, result, resources):
                 expected_manifest = QUALIFIED_CORE_MANIFEST if public_discovery else CORE_MANIFEST
                 helper.review(runtime, cookie, predecessor, target, manifest_asset=expected_manifest,
                               channel='stable' if stable_public else 'nightly')
-            if draft_case == SAME_RUNTIME_PUBLIC and environment.get('DRAFT_TARGET_RUN') == environment.get('GITHUB_RUN_ID'):
+            if draft_case == SAME_RUNTIME_PUBLIC and (
+                    environment.get('DRAFT_TARGET_RUN') == environment.get('GITHUB_RUN_ID')
+                    or environment.get('GITHUB_WORKFLOW_REF', '').endswith('/installer-recovery.yml@refs/heads/main')):
                 installed = load('orbis-release-check', HOST)
                 release = installed.read_json(f'{installed.GITHUB_API}/releases/tags/{target[0]}', 1024 * 1024)
                 verify_offer_rejections(installed, predecessor, target, release)
                 result['publicRejectionsVerified'] = True
-                cli = subprocess.run(['orbis', 'update', '--check'], capture_output=True, text=True, timeout=150)
+                result['phase'] = 'installed-cli-discovery'
+                command = Path('/usr/local/bin/orbis')
+                require(command.is_file() and not command.is_symlink() and command.stat().st_uid == 0
+                        and not command.stat().st_mode & 0o022 and os.access(command, os.X_OK)
+                        and command.read_bytes() == (HOST / 'orbis-host-cli.py').read_bytes(), 'installed-cli-identity-mismatch')
+                cli = subprocess.run([str(command), 'update', '--check'], capture_output=True, text=True, timeout=150)
                 require(cli.returncode == 0 and cli.stdout.split()[:4] == ['Update', 'available', 'Orbis', target[0]],
                         'public-cli-offer-mismatch')
                 result['publicCliVerified'] = True

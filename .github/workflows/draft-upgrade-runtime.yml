@@ -156,6 +156,17 @@ jobs:
             echo "ghcr.io/$GITHUB_REPOSITORY@$digest"
           } | xargs -P4 -n1 docker pull --quiet
 
+      # The installer refuses a group-writable CLI directory. Hosted Ubuntu
+      # images can grant the runner group write access to /usr/local/bin.
+      - name: Prepare the disposable runner's command directory
+        if: inputs.rehearsal == 'public-same-runtime-updates'
+        run: |
+          for dir in /usr/local /usr/local/bin; do
+            test -d "$dir" && test ! -L "$dir" || exit 1
+            sudo chown root:root "$dir"
+            sudo chmod go-w "$dir"
+          done
+
       - name: Rehearse the signed draft pair
         shell: bash
         run: |
