@@ -1453,7 +1453,8 @@ class HostServiceTests(unittest.TestCase):
             SERVICE.write_private(SERVICE.UPDATE.journal_path(snapshot), {"stage": "rolled-back"})
             raise RuntimeError("synthetic start failure")
 
-        with mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=fail_after_rollback):
+        with (mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=fail_after_rollback),
+              mock.patch.object(SERVICE.HOST, "current_core", return_value={"state": "running", "health": "healthy"})):
             _, launch = self.service.apply(planned["planId"])
             launch()
             job = self.wait_for_job()
@@ -1468,11 +1469,13 @@ class HostServiceTests(unittest.TestCase):
             SERVICE.write_private(SERVICE.UPDATE.journal_path(snapshot), {"stage": "aborted", **failure})
             raise RuntimeError("SECRET_MARKER /private/password.env")
 
-        with mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=reject_release):
+        with (mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=reject_release),
+              mock.patch.object(SERVICE.HOST, "current_core", return_value={"state": "running", "health": "healthy"})):
             _, launch = self.service.apply(planned["planId"])
             launch()
             job = self.wait_for_job()
         self.assertEqual(job["state"], "failed")
+        self.assertTrue(job["maintenanceSettled"])
         self.assertIn(SERVICE.UPDATE.FAILURE_MESSAGES["controller-preservation-unsupported"], job["message"])
         self.assertIn("The update stopped before restarting Orbis.", job["message"])
         self.assertNotIn("SECRET_MARKER", json.dumps(job))
@@ -1530,7 +1533,8 @@ class HostServiceTests(unittest.TestCase):
             SERVICE.write_private(SERVICE.UPDATE.journal_path(snapshot), {"stage": "rolled-back", **failure})
             raise RuntimeError("SECRET_MARKER /private/password.env")
 
-        with mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=fail_after_rollback):
+        with (mock.patch.object(SERVICE.UPDATE, "apply_update", side_effect=fail_after_rollback),
+              mock.patch.object(SERVICE.HOST, "current_core", return_value={"state": "running", "health": "healthy"})):
             _, launch = self.service.apply(planned["planId"])
             launch()
             job = self.wait_for_job()
