@@ -43,6 +43,9 @@ def plan(tag, commit):
     enabled = os.environ['COMPATIBLE'] == 'true'
     need(enabled == bool(predecessor) and (enabled or os.environ['PUBLISH'] == 'false'),
          'Supply a predecessor tag@run for a coordinated release. Legacy draft modes cannot publish.')
+    archive = os.environ.get('ARCHIVED_IMAGE_DIGEST')
+    if enabled and archive:
+        need('-' not in tag and G['DIGEST'].fullmatch(archive), 'Expected an exact archived Stable digest.')
     if enabled:
         bridge, _, run = predecessor.partition('@')
         need(G['TAG'].fullmatch(bridge) and G['RUN'].fullmatch(run), 'Invalid predecessor tag@run.')
@@ -187,7 +190,7 @@ def qualify(work, tag, commit, public):
         G['verify_next_beta_publication'](tag)
     privacy = G['load_script']('release-artifact-privacy')
     privacy.publish_image(None, target['digest'], tag, Path(os.environ['DOCKER_CONFIG']) / 'config.json',
-                          commit, create_tag=True, promote=True)
+                          commit, create_tag=True, promote=True, archived_image_digest=os.environ.get('ARCHIVED_IMAGE_DIGEST') or None)
     flags = [] if stable else ['--prerelease']
     gh('release', 'create', tag, *map(str, sorted(assets.iterdir())), '--verify-tag', '--draft', '--latest=false',
        '--title', 'Orbis ' + os.environ['DISPLAY_VERSION'], '--notes-file', str(notes), *flags)

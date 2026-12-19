@@ -579,6 +579,12 @@ class SingleDispatchTests(unittest.TestCase):
         self.assertEqual(self.flow.required('v1.0.0'), gate.STABLE_STOCK_REQUIRED)
         self.assertEqual(self.flow.required('v1.0.0-rc.1'), gate.SAME_RUNTIME_REQUIRED)
 
+    def test_archive_input_requires_exact_digest_and_stable_target(self):
+        for tag, archive in [('v0.9.14', 'latest'), ('v0.9.14-rc.1', 'sha256:' + 'a' * 64)]:
+            with patch.dict(os.environ, PREDECESSOR='v0.9.13@21', COMPATIBLE='true', PUBLISH='true',
+                            ARCHIVED_IMAGE_DIGEST=archive), self.assertRaisesRegex(self.flow.G['Refused'], 'archived Stable'):
+                self.flow.plan(tag, SOURCE)
+
     def test_evidence_requires_both_paired_recoveries_from_this_attempt(self):
         tag, case = ENV['DRAFT_TARGET_TAG'], self.flow.PAIRED
         staged = 'orbis-ota-staged-rehearsal-21-2-'

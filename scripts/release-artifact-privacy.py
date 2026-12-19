@@ -958,7 +958,7 @@ def verify_archived_image(digest, headers):
 
 def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None,
                   archived_image_digest=None, promote=False):
-    if promote and (candidate or not create_tag or archived_image_digest is not None):
+    if promote and (candidate or not create_tag or (archived_image_digest is not None and '-' in tag)):
         reject('invalid-image-promotion')
     if (candidate and create_tag) or (not candidate and candidate_ref is not None):
         reject('invalid-candidate-publication')
