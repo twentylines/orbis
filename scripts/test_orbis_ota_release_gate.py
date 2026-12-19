@@ -486,6 +486,7 @@ def terminal(case, arch="amd64", env=ENV):
         result["legacyResponderRemoved"] = True
         if env["DRAFT_TARGET_TAG"] == "v0.9.14":
             result["installedCliCurrentVerified"] = True
+            result["coldTargetVerified"] = True
         result["postOtaLocalRecoveryVerified"] = True
     return result
 
@@ -1100,6 +1101,8 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             base = case.removesuffix("-arm64")
             result = terminal(base, "amd64" if case == base else "arm64", env)
             receipt = seal(case, result, env)
+            with self.assertRaisesRegex(gate.Refused, "target image must be absent"):
+                seal(case, {**result, "coldTargetVerified": False}, env)
             with self.assertRaisesRegex(gate.Refused, "upgraded CLI"):
                 seal(case, {**result, "installedCliCurrentVerified": False}, env)
             self.assertIs(receipt.pop("legacyResponderCleanupVerified"), True)

@@ -2505,9 +2505,16 @@ def fixture(environment, result, resources):
                 result['phase'] = 'installed-cli-discovery'
                 if not first_cli:
                     cli = installed_cli_check()
-                    require(cli.returncode == 0 and cli.stdout.split()[:4] == ['Update', 'available', 'Orbis', target[0]],
+                    policy = installed.PLAN.POLICY
+                    label = policy.display_version(policy.parse_version(target[0]))
+                    require(cli.returncode == 0 and cli.stdout.split() in (['Update', 'available', 'Orbis', target[0]],
+                                                                        ['Update', 'available', 'Orbis', *label.split()]),
                             'public-cli-offer-mismatch')
                     result['publicCliVerified'] = True
+            if same_runtime:
+                cached = run([*DOCKER, 'image', 'ls', '-a', '--digests', '--no-trunc', '--format', '{{.Digest}}']).splitlines()
+                require(target[2] not in cached, 'upgrade-target-already-cached')
+                result['coldTargetVerified'] = True
             result['phase'] = 'in-app-update-apply'
             ota_operation = helper.accept(runtime, cookie, predecessor, target, return_to_stable=return_to_stable)
             if accepted_window is not None:

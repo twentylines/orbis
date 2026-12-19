@@ -263,6 +263,8 @@ def rehearsal_receipt(result, environment):
         if first_installed_cli(bridge_tag, target_tag):
             need(result.get("installedCliCurrentVerified") is True, "The upgraded CLI did not verify the installed release.")
             approval["installedCliCurrentVerified"] = True
+            need(result.get("coldTargetVerified") is True, "The target image must be absent before the upgrade.")
+            approval["coldTargetVerified"] = True
         need(result.get("postOtaLocalRecoveryVerified") is True,
              "The installed rehearsal did not verify local recovery after the update.")
         approval["postOtaLocalRecoveryVerified"] = True
@@ -318,6 +320,8 @@ def validate_receipt(receipt, case):
                  "The rehearsal receipt did not verify temporary update responder cleanup.")
             if first_installed_cli(bridge.get("tag"), target_tag):
                 keys.add("installedCliCurrentVerified")
+                keys.add("coldTargetVerified")
+                need(receipt.get("coldTargetVerified") is True, "The cold upgrade check is missing.")
                 need(receipt.get("installedCliCurrentVerified") is True, "The upgraded CLI check is missing.")
             keys.add("postOtaLocalRecoveryVerified")
             need(receipt.get("postOtaLocalRecoveryVerified") is True,

@@ -159,7 +159,7 @@ jobs:
       # The installer refuses a group-writable CLI directory. Hosted Ubuntu
       # images can grant the runner group write access to /usr/local/bin.
       - name: Prepare the disposable runner's command directory
-        if: inputs.rehearsal == 'public-same-runtime-updates'
+        if: inputs.rehearsal == 'public-same-runtime-updates' || inputs.rehearsal == 'same-runtime-updates'
         run: |
           for dir in /usr/local /usr/local/bin; do
             test -d "$dir" && test ! -L "$dir" || exit 1
