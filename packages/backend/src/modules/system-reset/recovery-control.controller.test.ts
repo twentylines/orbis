@@ -7,7 +7,7 @@ const shutdown = vi.hoisted(() => vi.fn());
 vi.mock('@/common/restoration-status', () => ({ readOperationStatus: status, notifyShutdown: shutdown }));
 const actor = { userId: 1, sessionBinding: 'current', securityBinding: 'current' };
 const auth = { operatorActionContext: vi.fn(), verifySensitiveAction: vi.fn() };
-const host = { recoveryControl: vi.fn(), recoverySettings: vi.fn() };
+const host = { interruptUpdate: vi.fn(), recoveryControl: vi.fn(), recoverySettings: vi.fn() };
 const docker = { withDockerApp: vi.fn(), powerTarget: vi.fn() };
 const controller = new RecoveryControlController(auth as never, host as never, docker as never);
 const request = {} as Request;
@@ -60,28 +60,31 @@ it('waits for maintenance and suspends once without another confirmation', async
   }
 });
 
-it.each(['suspend', 'stop-orbis', 'restart', 'shutdown', 'uninstall'])('reauthenticates before %s and forwards no secrets', async (action) => {
-  vi.useFakeTimers();
-  try {
-    host.recoveryControl.mockImplementation(async () => {
-      expect(backupMaintenanceActive()).toBe(true);
-      return { state: action === 'shutdown' || action === 'restart' ? 'restarting' : 'accepted', jobId: 'job' };
-    });
-    await controller.control(request, {
-      ...body,
-      action,
-      confirmation: action === 'uninstall' ? body.confirmation : action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : undefined,
-    });
-    expect(auth.verifySensitiveAction).toHaveBeenCalledExactlyOnceWith(1, 'example', '123456');
-    expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith(action);
-    if (action === 'shutdown' || action === 'stop-orbis') expect(shutdown).toHaveBeenCalledExactlyOnceWith(action);
-    else expect(shutdown).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(16000);
-    expect(backupMaintenanceActive()).toBe(false);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+it.each(['suspend', 'stop-orbis', 'restart-orbis', 'restart', 'shutdown', 'uninstall'])(
+  'reauthenticates before %s and forwards no secrets',
+  async (action) => {
+    vi.useFakeTimers();
+    try {
+      host.recoveryControl.mockImplementation(async () => {
+        expect(backupMaintenanceActive()).toBe(true);
+        return { state: action === 'shutdown' || action === 'restart' ? 'restarting' : 'accepted', jobId: 'job' };
+      });
+      await controller.control(request, {
+        ...body,
+        action,
+        confirmation: action === 'uninstall' ? body.confirmation : action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : undefined,
+      });
+      expect(auth.verifySensitiveAction).toHaveBeenCalledExactlyOnceWith(1, 'example', '123456');
+      expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith(action);
+      if (action === 'shutdown' || action === 'stop-orbis') expect(shutdown).toHaveBeenCalledExactlyOnceWith(action);
+      else expect(shutdown).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(16000);
+      expect(backupMaintenanceActive()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('binds the unlock to the authenticated session, security state and operator and revokes it on lock', async () => {
   const { recoveryToken } = await controller.unlock(request, { password: 'fixture', totpCode: '123456' });
@@ -134,4 +137,40 @@ it('only saves host targets resolved from a fresh inventory in an unlocked recov
   expect(host.recoverySettings).toHaveBeenCalledWith(undefined, { powerKey, name: 'Photos', ids: ['resolved'] });
   await controller.settings(request, { recoveryToken, docker: { powerKey, stop: false } });
   expect(host.recoverySettings).toHaveBeenLastCalledWith(undefined, { powerKey });
+});
+
+it('allows confirmed shutdown during a stuck operation without releasing its lease or bypassing auth', async () => {
+  vi.useFakeTimers();
+  const release = await acquireBackupMaintenance(new AbortController().signal);
+  try {
+    const stop = { ...body, action: 'stop-orbis', confirmation: 'SHUT DOWN ORBIS' };
+    status.mockResolvedValue({ state: 'updating' });
+    auth.operatorActionContext.mockResolvedValueOnce(actor).mockResolvedValueOnce({ ...actor, sessionBinding: 'expired' });
+    await expect(controller.control(request, stop)).rejects.toThrow();
+    expect(host.recoveryControl).not.toHaveBeenCalled();
+    host.recoveryControl.mockResolvedValue({ state: 'accepted', jobId: 'job' });
+    await controller.control(request, stop);
+    expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith('stop-orbis');
+    expect(shutdown).toHaveBeenCalledExactlyOnceWith('stop-orbis');
+    await expect(controller.control(request, stop)).rejects.toThrow();
+    vi.advanceTimersByTime(16000);
+    expect(backupMaintenanceActive()).toBe(true);
+    expect(status).not.toHaveBeenCalled();
+  } finally {
+    release();
+    vi.useRealTimers();
+  }
+});
+
+it('binds an interruption to a specific update and an unlocked operator', async () => {
+  const { recoveryToken } = await controller.unlock(request, { password: 'fixture' });
+  const jobId = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  const stop = { action: 'interrupt', confirmation: 'STOP UPDATE', recoveryToken, jobId };
+  for (const invalid of [{ jobId: '*' }, { confirmation: '' }, { recoveryToken: 'expired' }, { extra: true }]) {
+    await expect(controller.control(request, { ...stop, ...invalid })).rejects.toThrow();
+  }
+  status.mockResolvedValue({ state: 'updating' });
+  await controller.control(request, stop);
+  expect(host.interruptUpdate).toHaveBeenCalledExactlyOnceWith(jobId);
+  expect(shutdown).not.toHaveBeenCalled();
 });

@@ -671,6 +671,40 @@ class ControllerUpdateTests(unittest.TestCase):
         self.handoff_reader = patch.start()
         self.addCleanup(patch.stop)
 
+    def replacement_boundary(self):
+        self.select_no_backup()
+        self.updater.check_no_backup_handoff(self.record)
+        self.record.update(phase='replacing', unbackedWritesPossible=True,
+                           sourceRetirement={'phase':'retired','handoffSha256':self.record['noBackupHandoffSha256']},
+                           coreNetwork={'goal':'target','id':'f' * 64, 'active':None, 'retirement':None,
+                                        'peers':{n:[C.CORE_NETWORK] for n in self.record['peers']}})
+        self.updater.validate_retirement = mock.Mock(return_value=self.record['sourceRetirement'])
+        self.updater.optional_container = mock.Mock(return_value=None)
+        self.enterContext(mock.patch.object(C.CoreNetwork, 'verify'))
+        candidate = self.objects['2' * 64]
+        candidate.update(Name='/runtipi', RestartCount=0)
+        candidate['State'].update(Status='created', StartedAt='0001-01-01T00:00:00Z')
+        return candidate
+
+    def test_resume_never_started_replacement_and_recheck_running_target_without_replay(self):
+        self.replacement_boundary()
+        self.updater.resume_replacement(self.updater.read())
+        self.assertEqual(self.calls, [['start', n * 64] for n in '452'])
+        self.calls.clear()
+        self.record['phase'] = 'replacing'
+        self.updater.resume_replacement(self.updater.read())
+        self.assertEqual(self.calls, [])
+
+    def test_resume_rejects_partial_start_and_changed_handoff(self):
+        candidate = self.replacement_boundary()
+        for obj, changes in [(candidate['State'], {'Status':'exited'}), (candidate, {'RestartCount':1}),
+                             (self.objects['4' * 64]['State'], {'Running':True, 'Status':'running'}),
+                             (self.record['sourceRetirement'], {'handoffSha256':'e' * 64}),
+                             (self.record['coreNetwork'], {'goal':'source'})]:
+            with self.subTest(changes=changes), mock.patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.updater.resume_replacement(self.updater.read())
+        self.assertFalse(self.calls)
+
     def test_large_app_inventory_checks_every_definition_in_bounded_batches(self):
         apps = {f'{n:064x}': {**self.objects['1' * 64], 'Id': f'{n:064x}'} for n in range(34)}
         self.record['appIdentities'] = {key: {'running': False, 'startedAt': raw['State']['StartedAt'],

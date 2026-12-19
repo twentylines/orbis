@@ -33,7 +33,7 @@ class CommandTests(unittest.TestCase):
         with_context.start()
         self.addCleanup(with_context.stop)
         for name, value in (
-                ('STATE', self.directory), ('POLICY', self.directory / 'shutdown.json'), ('run', mock.Mock()), ('address', mock.Mock(return_value='http://localhost')),
+                ('STATE', self.directory), ('POLICY', self.directory / 'shutdown.json'), ('run', mock.Mock(return_value='')), ('address', mock.Mock(return_value='http://localhost')),
                 ('docker', mock.Mock()), ('host_info', mock.Mock(return_value={'state': 'idle', 'job': None})),
                 ('wait_ready', mock.Mock()), ('stop_containers', mock.Mock())):
             patch = mock.patch.object(cli, name, value)
@@ -42,7 +42,7 @@ class CommandTests(unittest.TestCase):
 
     def test_start_waits_for_shutdown_and_takes_exclusive_lock(self):
         path = self.directory / 'lock'
-        for command in ('start', 'resume'):
+        for command in ('start', 'resume', 'shutdown'):
             with self.subTest(command=command), path.open('a') as shutdown, path.open('a') as startup:
                 cli.fcntl.flock(shutdown, cli.fcntl.LOCK_EX)
                 output = io.StringIO()
@@ -56,7 +56,7 @@ class CommandTests(unittest.TestCase):
         path = self.directory / 'lock'
         with path.open('a') as owner, path.open('a') as other, mock.patch.object(cli.time, 'sleep') as sleep:
             cli.fcntl.flock(owner, cli.fcntl.LOCK_EX)
-            for command in ('shutdown', 'suspend', 'restart'):
+            for command in ('suspend', 'restart'):
                 with self.assertRaisesRegex(RuntimeError, 'Another Orbis command'):
                     cli.acquire_command_lock(other, command)
             sleep.assert_not_called()
@@ -161,7 +161,7 @@ class CommandTests(unittest.TestCase):
         cli.stop(True, self.stack, self.units, {})
         saved = json.loads((cli.STATE / 'resume.json').read_text())
         self.assertEqual(saved, {'units': sorted(self.units), 'apps': [self.app]})
-        cli.run.assert_called_once_with('systemctl', 'stop', *self.units, timeout=180)
+        cli.run.assert_called_with('systemctl', 'stop', *self.units, timeout=180)
         cli.docker.reset_mock()
         cli.start(self.stack, [], saved)
         cli.docker.assert_any_call('start', self.app, timeout=180)
@@ -278,13 +278,48 @@ class CommandTests(unittest.TestCase):
             cli.start(self.stack, self.units, {})
         self.assertTrue(checkpoint.exists())
 
-    def test_active_job_or_maintenance_blocks_shutdown(self):
-        for info in ({'job': {'state': 'running'}}, {'state': 'restoring'}):
-            cli.host_info.return_value = info
-            with self.assertRaises(RuntimeError):
-                cli.stop(True, self.stack, self.units, {})
-            cli.stop_containers.assert_not_called()
-            cli.run.assert_not_called()
+    def test_shutdown_supersedes_interrupted_update_without_waking_or_replaying_it(self):
+        cli.host_info.side_effect = RuntimeError('Host unavailable')
+        cli.docker.return_value = ''
+        self.stack[cli.CORE] = ('candidate', 'created')
+        cli.stop(True, self.stack, self.units, {})
+        cli.host_info.assert_not_called()
+        cli.stop_containers.assert_any_call([self.stack[n][0] for n in (cli.PROXY, cli.QUEUE, cli.DB)])
+        cli.run.assert_called_with('systemctl', 'stop', *self.units, timeout=180)
+        self.assertTrue((cli.STATE / 'resume.json').exists())
+
+    def test_shutdown_stops_only_owned_workers_and_rechecks_container_ids(self):
+        unit = 'orbis-upgrade-reconcile-12345678-1234-4234-8234-123456789abc.service'
+        cli.run.return_value = unit + ' loaded active running\norbis-upgrade-site.service loaded active running'
+        cli.docker.return_value = ''
+        with mock.patch.object(cli, 'inventory', return_value={**self.stack, cli.CORE: ('replacement', 'running')}):
+            cli.stop(True, self.stack, self.units, {})
+        cli.run.assert_any_call('systemctl', 'stop', unit, timeout=180)
+        cli.stop_containers.assert_any_call(['replacement'])
+        self.assertNotIn('orbis-upgrade-site.service', str(cli.run.call_args_list))
+
+    def test_shutdown_during_controller_rename(self):
+        cli.docker.return_value = ''
+        del self.stack[cli.CORE]
+        cli.stop(True, self.stack, self.units, {})
+        cli.stop_containers.assert_any_call([self.stack[n][0] for n in (cli.PROXY, cli.QUEUE, cli.DB)])
+
+    def test_interrupt_stops_only_the_selected_job(self):
+        job = '12345678-1234-4234-8234-123456789abc'
+        unit = 'orbis-upgrade-' + job + '.service'
+        cli.run.return_value = unit + ' loaded active running\n' + unit.replace('1234', '5678')
+        self.assertTrue(cli.stop_update_workers(job))
+        cli.run.assert_called_with('systemctl', 'stop', unit, timeout=180)
+        self.assertFalse(cli.stop_update_workers('other'))
+
+    def test_restart_still_checks_maintenance(self):
+        cli.host_info.return_value = {'job': {'state': 'interrupted'}}
+        with self.assertRaises(RuntimeError):
+            cli.stop(False, self.stack, self.units, {})
+        cli.stop_containers.assert_not_called()
+
+    def test_release_label(self):
+        self.assertEqual(cli.release_label('v0.9.14-rc.2'), '0.9.14 GC.2')
 
     def test_unrelated_units_are_not_stopped(self):
         cli.run.return_value = 'orbis-host.service loaded active running\norbis-other.service active\ndocker.service'
@@ -296,7 +331,8 @@ class CommandTests(unittest.TestCase):
               mock.patch.object(cli.subprocess, 'call', return_value=0) as call,
               mock.patch.dict(cli.os.environ), mock.patch.object(cli.os, 'umask')):
             service = ['/usr/bin/python3', '-I', '-B', '/opt/orbis/host-service/orbis-host-service.py']
-            self.assertEqual(cli.main(['recovery']), 0)
+            with mock.patch.object(cli, 'setting', side_effect=AssertionError('Recovery must not depend on the dashboard configuration')):
+                self.assertEqual(cli.main(['recovery']), 0)
             call.assert_called_once_with([*service, '--sentinel'])
             self.assertEqual(cli.main(['recovery', 'enroll']), 0)
             call.assert_called_with([*service, '--sentinel-enroll', '/fixture', 'default'])

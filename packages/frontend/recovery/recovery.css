@@ -524,6 +524,13 @@ progress {
   flex: none;
   color: #d5d3d1;
 }
+.dashboard-power button:last-child {
+  --tint: #c9daff;
+  --surface: #263142;
+  background: var(--surface);
+  border-color: #394b66;
+  grid-column: 1 / -1;
+}
 .dashboard-power button:first-child {
   --tint: #edc680;
   --surface: #3a3124;

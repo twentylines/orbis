@@ -47,6 +47,18 @@ class SentinelRecoveryAccessTests(unittest.TestCase):
                     attempts.append(mock.call(job["id"]))
                 self.assertEqual(send.call_args_list, attempts)
 
+    def test_console_stops_only_a_reconfirmed_stuck_job(self):
+        job = dict(id="12345678-1234-4234-8234-123456789abc", targetTag="v0.9.14-rc.2", phase="restarting", state="running")
+        for fresh in (job, {**job, 'state':'complete'}):
+            with mock.patch.object(SERVICE.os, 'geteuid', return_value=0), mock.patch.object(SERVICE.sys.stdin, 'isatty', return_value=True), \
+                    mock.patch('builtins.input', return_value='stop'), mock.patch('builtins.print'), \
+                    mock.patch.object(SERVICE, '_console_request', side_effect=[job, fresh]), mock.patch.object(SERVICE, 'load_script') as load:
+                self.assertEqual(SERVICE.sentinel_console(), 0 if fresh == job else 1)
+                if fresh == job:
+                    load.return_value.stop_update_workers.assert_called_once_with(job['id'])
+                else:
+                    load.assert_not_called()
+
     def write_profile(self, **changes):
         self.profile.write_text(json.dumps({**self.config, **changes}))
         self.profile.chmod(0o600)

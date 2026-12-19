@@ -76,6 +76,7 @@ function renderLocalUpdates({
   setupPackages,
   jobState,
   packageRefresh = false,
+  archived = false,
   operatingSystem = 'Ubuntu 24.04 LTS',
   releaseBody = 'Release notes',
   releaseChannel = 'stable',
@@ -101,6 +102,7 @@ function renderLocalUpdates({
   setupPackages?: string[];
   jobState?: 'running' | 'complete';
   packageRefresh?: boolean;
+  archived?: boolean;
   operatingSystem?: string;
   releaseBody?: string;
   releaseChannel?: 'stable' | 'nightly';
@@ -218,7 +220,8 @@ function renderLocalUpdates({
           state: jobState,
           kind: packageRefresh ? 'refresh' : undefined,
           message: 'Recorded package operation',
-          lastUpdate: packageRefresh && jobState === 'complete' ? { id: 'previous', state: 'complete' } : undefined,
+          lastUpdateOutput: archived ? { text: 'Archived installation output' } : undefined,
+          lastUpdate: !archived && packageRefresh && jobState === 'complete' ? { id: 'previous', state: 'complete' } : undefined,
         }
       : null,
   });
@@ -417,6 +420,7 @@ test('system history keeps the last check and status in the OS header until the 
   expect(ready).not.toContain('Last update');
   expect(active).not.toContain('aria-label="Updating system"');
   expect(active).toContain('desktop-os-operation');
+  expect(renderLocalUpdates({ jobState: 'complete', packageRefresh: true, readyCount: 0, archived: true })).toContain('Last update');
   expect(renderLocalUpdates({ jobState: 'complete', packageRefresh: true, readyCount: 0 })).toContain('Last update');
   expect(renderLocalUpdates({ jobState: 'complete', packageRefresh: true, readyCount: 1 })).not.toContain('Last update');
   const complete = renderLocalUpdates({ jobState: 'complete', readyCount: 0, operatingSystem: 'Fedora Linux 45' });

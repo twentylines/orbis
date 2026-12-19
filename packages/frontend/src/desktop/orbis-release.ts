@@ -1,7 +1,7 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 import { gt, lte, rcompare, valid } from 'semver';
-import type { OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
+import { type OrbisReleaseChannel, parseOrbisVersion } from '@runtipi/common/schemas/orbis-release-channel';
 
 export type OrbisRelease = {
   tag: string;
@@ -124,17 +124,17 @@ export function includedOrbisReleases(latest: OrbisRelease, installed: string | 
   const target = valid(latest.tag);
   if (!installed || !valid(installed) || !target || !gt(target, installed)) return [latest];
   // Golden Candidate notes already cover the earlier betas and candidates for this version.
-  const gcBase = latest.body.trim() && target.match(/^(\d+\.\d+\.\d+)-rc\.\d+$/)?.[1];
-  const releases = new Map(
-    history
-      .filter((release) => {
-        const tag = valid(release.tag);
-        return tag && !(gcBase && (tag.startsWith(`${gcBase}-beta.`) || tag.startsWith(`${gcBase}-rc.`))) && gt(tag, installed) && lte(tag, target);
-      })
-      .map((release) => [release.tag, release]),
-  );
-  const known = releases.get(latest.tag);
-  releases.set(latest.tag, { ...latest, kind: latest.kind ?? known?.kind, publishedAt: latest.publishedAt ?? known?.publishedAt ?? null });
+  const parsed = parseOrbisVersion(target);
+  const gcBase = latest.body.trim() && parsed?.prerelease === 'rc' ? parsed.base : null;
+  const releases = new Map<string, OrbisRelease>();
+  for (const release of history) {
+    const tag = valid(release.tag);
+    if (!tag || !gt(tag, installed) || !lte(tag, target)) continue;
+    if (tag !== target && gcBase && parseOrbisVersion(tag)?.base === gcBase) continue;
+    releases.set(tag, release);
+  }
+  const known = releases.get(target);
+  releases.set(target, { ...latest, kind: latest.kind ?? known?.kind, publishedAt: latest.publishedAt ?? known?.publishedAt ?? null });
   return [...releases.values()].sort((a, b) => rcompare(a.tag, b.tag));
 }
 

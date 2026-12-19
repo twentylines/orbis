@@ -41,7 +41,10 @@ export type PackageUpdateJob = {
   message?: string;
   rebootRequired?: boolean;
 };
-export type PackageUpdateStatus = { available: boolean; job: (PackageUpdateJob & { lastUpdate?: PackageUpdateJob }) | null };
+export type PackageUpdateStatus = {
+  available: boolean;
+  job: (PackageUpdateJob & { lastUpdate?: PackageUpdateJob; lastUpdateOutput?: PackageUpdateJob['output'] }) | null;
+};
 export type ServerRestartStatus = {
   available: boolean;
   reason?: string;

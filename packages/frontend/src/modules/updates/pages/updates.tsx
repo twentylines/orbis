@@ -32,6 +32,7 @@ import './updates.css';
 import { useCluster } from '@/desktop/cluster';
 import { ClusterUpdates } from '@/desktop/cluster-updates';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
+import { UpdateTerminal } from './update-terminal';
 import { SystemUpdateActivity, SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
 import { UpdateCheckButton } from './update-check-button';
 import { compatibilityReviewTime, useCompatibilityResult } from './use-compatibility-result';
@@ -782,7 +783,13 @@ function LocalUpdates() {
           </div>
           <section className="desktop-updates-card desktop-updates-host" aria-label="Operating system">
             <PackagePages
-              history={lastPackageUpdate?.state === 'complete' ? <SystemUpdateProgress job={lastPackageUpdate} /> : null}
+              history={
+                lastPackageUpdate?.state === 'complete' ? (
+                  <SystemUpdateProgress job={lastPackageUpdate} />
+                ) : latestPackageJob?.kind === 'refresh' && latestPackageJob.state === 'complete' && latestPackageJob.lastUpdateOutput?.text ? (
+                  <UpdateTerminal output={latestPackageJob.lastUpdateOutput} state="archived" />
+                ) : null
+              }
               available={user.operator && !systemJobActive && Boolean(packageInventory?.packageCount)}
               fullUpgrade={fullUpgrade}
               renderPackages={(lastUpdate, log) => (

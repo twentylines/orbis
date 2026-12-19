@@ -192,7 +192,7 @@ type HostPackageJob = {
 
 export type HostPackageJobStatus = {
   available: boolean;
-  job: (HostPackageJob & { lastUpdate?: HostPackageJob }) | null;
+  job: (HostPackageJob & { lastUpdate?: HostPackageJob; lastUpdateOutput?: HostPackageJob['output'] }) | null;
 };
 
 export type HostRestartStatus = {
@@ -1111,7 +1111,11 @@ export class HostUpdatesService {
     );
   }
 
-  recoveryControl(action: 'suspend' | 'stop-orbis' | 'uninstall' | 'restart' | 'shutdown') {
+  interruptUpdate(jobId: string) {
+    return this.call<{ jobId: string; state: 'accepted' }>('/v1/recovery/control', { action: 'interrupt', jobId });
+  }
+
+  recoveryControl(action: 'restart-orbis' | 'suspend' | 'stop-orbis' | 'uninstall' | 'restart' | 'shutdown') {
     return this.call<{ jobId: string; state: 'accepted' | 'restarting' }>('/v1/recovery/control', { action });
   }
 

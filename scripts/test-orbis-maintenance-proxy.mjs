@@ -4,7 +4,32 @@ import { once } from 'node:events';
 import { afterEach, test } from 'node:test';
 import http from 'node:http';
 import { runInNewContext } from 'node:vm';
-import { createSuspensionServer, createMaintenanceServer, proxyToOrbis } from './orbis-host-maintenance-responder.mjs';
+import {
+  validateCoreUpdateProgress,
+  permittedDuringMaintenance,
+  createSuspensionServer,
+  createMaintenanceServer,
+  proxyToOrbis,
+} from './orbis-host-maintenance-responder.mjs';
+
+test('diagnostics admit only public stop codes on terminal failures', () => {
+  const job = {
+    id: 'bf3483e2-abd5-4ef4-b9fd-3572d895ba09',
+    targetTag: 'v0.9.14-rc.3',
+    state: 'interrupted',
+    phase: 'restarting',
+    issue: 'mount-table-changed',
+  };
+  assert.equal(validateCoreUpdateProgress({ version: 1, job }).job.issue, job.issue);
+  for (const issue of ['private path', 'constructor', { message: 'private' }]) {
+    const safe = validateCoreUpdateProgress({ version: 1, job: { ...job, issue } });
+    assert.equal(safe.job.state, 'interrupted');
+    assert.equal(Object.hasOwn(safe.job, 'issue'), false);
+  }
+  for (const patch of [{ state: 'running' }, { message: 'private' }]) {
+    assert.throws(() => validateCoreUpdateProgress({ version: 1, job: { ...job, ...patch } }));
+  }
+});
 
 const servers = [];
 afterEach(async () => {
@@ -134,7 +159,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
   assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.doesNotMatch(html, /Live from Sentinel|<summary|<select/);
-  assert.match(html, /id="recovery"[^>]*>Open Sentinel<\/button>/);
+  assert.match(html, /id="recovery"[^>]*>Use recovery key<\/button>/);
   assert.doesNotMatch(html, /interstellar-v1/);
   assert.match(html, /class="orbit-limb"/);
   assert.ok(
@@ -143,7 +168,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     ),
   );
   assert.match(html, /<\/main>\s*<ol id="steps"/);
-  assert.match(html, /id="sentinel"[^>]*>Open Sentinel<\/a>/);
+  assert.match(html, /id="sentinel"[^>]*><svg[\s\S]*?<\/svg>Open Sentinel<\/a>/);
   assert.match(html, /class="transfer" data-active="true" data-measured="false"/);
   const head = await fetch(pageUrl, { method: 'HEAD', headers: { accept: 'text/html' } });
   assert.equal(head.headers.get('x-orbis-update-job'), id);
@@ -197,6 +222,10 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     },
     '#status': { textContent: 'Checking update progress' },
     '#detail': {},
+    '#failure': {},
+    '#report': {},
+    '#stop-code': {},
+    '#stop-phase': {},
     progress: {
       hidden: false,
       parentElement: transfer,
@@ -370,8 +399,21 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(transfer.dataset.active, 'false');
   assert.equal(elements.progress.hidden, true);
   assert.equal(elements['#sentinel'].hidden, false);
+  assert.match(elements['#failure'].textContent, /initial checks/);
+  job = { id, targetTag, state: 'interrupted', phase: 'restarting', issue: 'mount-table-changed' };
+  await advance();
+  assert.match(elements['#failure'].textContent, /Storage mounts changed/);
+  assert.equal(elements['#stop-code'].textContent, 'MOUNT_TABLE_CHANGED');
+  assert.equal(elements['#stop-phase'].textContent, 'Restarting Orbis');
+  assert.equal(elements['#report'].hidden, false);
+  job = null;
+  await advance();
+  assert.equal(elements['#report'].hidden, false);
+  assert.equal(elements['#status'].textContent, 'Update interrupted');
   job = { id, targetTag, state: 'running', phase: 'updating-sentinel' };
   await advance();
+  assert.equal(elements['#report'].hidden, true);
+  assert.equal(elements['#failure'].hidden, true);
   assert.equal(elements['#status'].textContent, 'Updating Sentinel');
   assert.equal(elements['#steps'].children[1].dataset.state, 'current');
   assert.deepEqual(transfer.dataset, { active: 'true', measured: 'false' });
@@ -424,7 +466,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   await advance('online');
   bypassResponder = false;
   assert.deepEqual(browserProbes, []);
-  assert.equal(elements['#status'].textContent, 'Reconnecting');
+  assert.equal(elements['#status'].textContent, 'Update failed');
   assert.equal(storage.get(storageSlot), marker);
   operationReady = false;
   queueReady = false;
@@ -452,7 +494,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
 
 test('temporary handoff stays available through an active job and drains after verified terminal health', { timeout: 12000 }, async () => {
   const id = '11111111-1111-4111-8111-111111111111';
-  const targetTag = 'v0.9.14';
+  const targetTag = 'v0.9.14-rc.2';
   let phase = 'restarting';
   let state = 'running';
   let maintenance = 'checking';
@@ -483,7 +525,7 @@ test('temporary handoff stays available through an active job and drains after v
     assert.equal(result.headers.get('X-Orbis-Update'), '1');
     const document = await result.text();
     assert.match(document, new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));
-    assert.match(document, /<h1>Orbis 0\.9\.14<\/h1>/);
+    assert.match(document, /<h1>Orbis 0\.9\.14 GC\.2<\/h1>/);
   }
   assert.equal((await fetch(`${origin + probe}?state=ready`, { method: 'POST' })).status, 204);
   assert.equal((await fetch(origin + probe)).status, 204);
@@ -703,4 +745,32 @@ test('Sentinel can serve recovery while both Orbis and operation status are down
   assert.equal(response.headers.get('x-orbis-console'), 'sentinel');
   assert.match(response.headers.get('content-security-policy'), /script-src 'sha256-/);
   assert.equal(await response.text(), html);
+});
+
+test('maintenance admits protected Sentinel control without opening general mutation routes', () => {
+  assert.equal(permittedDuringMaintenance('POST', '/api/system-reset/control'), true);
+  for (const route of ['/api/system-reset', '/api/system-reset/settings', '/api/host-updates/apply', '/api/system-reset/control/other']) {
+    assert.equal(permittedDuringMaintenance('POST', route), false);
+  }
+});
+
+test('an unavailable operation journal cannot block authenticated recovery routes', async () => {
+  const port = await listen(
+    createMaintenanceServer({
+      readState: async () => {
+        throw Error('unavailable');
+      },
+      proxy: (_, response) => response.writeHead(401).end(),
+    }),
+  );
+  const url = `http://127.0.0.1:${port}`;
+  for (const [method, path] of [
+    ['GET', 'system-reset/unlock'],
+    ['GET', 'host-updates/status'],
+    ['POST', 'system-reset/control'],
+    ['POST', 'host-updates/recover'],
+  ]) {
+    assert.equal((await fetch(`${url}/api/${path}`, { method })).status, 401);
+  }
+  assert.equal((await fetch(`${url}/api/host-updates/apply`, { method: 'POST' })).status, 503);
 });

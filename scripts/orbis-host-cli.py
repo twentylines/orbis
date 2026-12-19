@@ -254,7 +254,7 @@ def active_units():
     return sorted(UNITS.intersection(line.split()[0] for line in units.splitlines() if line.strip()))
 
 
-def inventory():
+def inventory(*, shutdown=False):
     template = ('{{.Names}}\t{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.service"}}'
                 '\t{{.Label "com.docker.compose.project.working_dir"}}')
     result = {}
@@ -263,7 +263,7 @@ def inventory():
         name, identity, state, service, directory = row.split('\t')
         if name == service and name in SERVICES and Path(directory) == root:
             result[name] = (identity, state)
-    if set(result) != set(SERVICES):
+    if set(result) != set(SERVICES) and not (shutdown and set(result) == {DB, QUEUE, PROXY}):
         raise RuntimeError('The Orbis Compose stack is incomplete or belongs to another directory.')
     return result
 
@@ -462,8 +462,30 @@ def wake_legacy_worker(target, units):
     return False
 
 
+def stop_update_workers(operation=None, *, reconciliation=None):
+    # These units have KillMode=control-group and Restart=no. Wait for
+    # systemd to reap the entire group before re-reading Docker state.
+    workers = run('systemctl', 'list-units', '--state=active,activating,deactivating,reloading', '--plain',
+                  '--no-legend', '--no-pager', 'orbis-upgrade-*.service')
+    owned = []
+    for row in workers.splitlines():
+        if not row.strip():
+            continue
+        name = row.split()[0]
+        match = re.fullmatch(r'orbis-upgrade-(?:reconcile-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.service', name)
+        if (match and (operation is None or match[1] == operation)
+                and (reconciliation is None or name.startswith('orbis-upgrade-reconcile-') == reconciliation)):
+            owned.append(name)
+    if owned:
+        run('systemctl', 'stop', *owned, timeout=180)
+    return bool(owned)
+
+
 def stop(full, stack, units, saved):
-    if HOST in units:
+    if full:
+        if stop_update_workers():
+            stack = inventory(shutdown=True)
+    elif HOST in units:
         require_idle()
     elif not saved:
         raise RuntimeError('Orbis Host is unavailable. Check orbis status before stopping.')
@@ -476,7 +498,7 @@ def stop(full, stack, units, saved):
         temp = STATE / 'resume.tmp'
         temp.write_text(json.dumps(saved))
         temp.replace(STATE / 'resume.json')
-    if stack[CORE][1] == 'running':
+    if CORE in stack and stack[CORE][1] == 'running':
         with phase('Suspending Orbis'):
             stop_containers([stack[CORE][0]])
     if full:
@@ -524,7 +546,17 @@ def start(stack, units, saved, *, animate=True):
     if docker_warning:
         print('Check Docker apps in Orbis. Some could not restart.')
     (STATE / 'resume.json').unlink(missing_ok=True)
+    if (host_info().get('job') or {}).get('state') in ('interrupted', 'recovering', 'running'):
+        print('Orbis is in maintenance. Run orbis recovery to check the update.')
+        return
     ready()
+
+
+def release_label(tag):
+    path = Path('/opt/orbis/host-service/orbis-release-policy.py') if Path(__file__) == COMMAND else Path(__file__).with_name('orbis-release-policy.py')
+    policy = runpy.run_path(str(path))
+    parsed = policy['parse_version'](tag)
+    return policy['display_version'](parsed) if parsed else tag
 
 
 def core_offer(status):
@@ -555,7 +587,7 @@ def update_orbis(check_only):
         return 0
     tag = offer.get('tag')
     build = offer.get('buildNumber')
-    print('Update available  Orbis ' + tag + (f'  Build {build}' if build else ''))
+    print('Update available  Orbis ' + release_label(tag) + (f'  Build {build}' if build else ''))
     if check_only or not sys.stdin.isatty():
         return 0
     with phase('Checking the release and available storage'):
@@ -614,18 +646,17 @@ def logs(args):
 
 
 def acquire_command_lock(lock, command):
-    # Sentinel can still be stopping containers when the operator returns
-    # to the terminal. Only queue starts, never a delayed stop or restart.
+    # Never break an existing lock. Shutdown can follow a concurrent start.
     deadline = None
     while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if command not in ('start', 'resume'):
+            if command not in ('start', 'resume', 'shutdown'):
                 raise RuntimeError('Another Orbis command is running. Try again when it finishes.') from None
             if deadline is None:
-                print('Waiting for the current Orbis command to finish before starting…', flush=True)
+                print('Waiting for the current Orbis command to finish…', flush=True)
                 deadline = time.monotonic() + 180
             if time.monotonic() >= deadline:
                 raise RuntimeError('Still busy after 3 minutes. Check orbis status before trying again.') from None
@@ -656,15 +687,16 @@ def main(args):
         os.execv('/usr/bin/sudo', ['sudo', '--', str(COMMAND), *args])
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin'
     os.umask(0o077)
+    service = '/opt/orbis/host-service/orbis-host-service.py'
+    if command == 'recovery' and not rest:
+        return subprocess.call(['/usr/bin/python3', '-I', '-B', service, '--sentinel'])
     env = Path('/etc/orbis/host-service.env')
     root = Path(setting(env, 'ORBIS_ROOT', ''))
     context = setting(env, 'ORBIS_DOCKER_CONTEXT', 'default')
     if not root.is_absolute():
         raise ValueError('Orbis Host is not configured.')
     if command == 'recovery':
-        service = '/opt/orbis/host-service/orbis-host-service.py'
-        action = ['--sentinel-enroll', str(root), context] if rest else ['--sentinel']
-        return subprocess.call(['/usr/bin/python3', '-I', '-B', service, *action])
+        return subprocess.call(['/usr/bin/python3', '-I', '-B', service, '--sentinel-enroll', str(root), context])
     if command == 'url':
         print(address())
         return 0
@@ -679,7 +711,7 @@ def main(args):
     if command in ('status', 'doctor', 'version'):
         stack, units = inventory(), active_units()
         info = host_info() if HOST in units else {}
-        print('Orbis  ' + (info.get('currentTag') or setting(root / '.env', 'RUNTIPI_VERSION', 'offline')))
+        print('Orbis  ' + release_label(info.get('currentTag') or setting(root / '.env', 'RUNTIPI_VERSION', 'offline')))
         if command == 'version':
             return 0
         for name, (_, state) in stack.items():
@@ -698,10 +730,11 @@ def main(args):
         raise RuntimeError('The Orbis CLI state directory must be private to root.')
     with (STATE / 'lock').open('a') as lock:
         acquire_command_lock(lock, command)
-        stack, units = inventory(), active_units()
+        stack = inventory(shutdown=True) if command == 'shutdown' else inventory()
+        units = active_units()
         path = STATE / 'resume.json'
         saved = json.loads(path.read_text()) if path.exists() else {}
-        if not saved and stack[CORE][1] == 'exited' and command != 'suspend' and wake_suspended(stack[CORE][0]):
+        if command not in ('suspend', 'shutdown') and not saved and stack[CORE][1] == 'exited' and wake_suspended(stack[CORE][0]):
             stack, units = inventory(), active_units()
             if command in ('start', 'resume', 'restart'):
                 ready()

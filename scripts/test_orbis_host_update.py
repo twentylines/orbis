@@ -431,6 +431,41 @@ class OrbisHostUpdateTests(unittest.TestCase):
                 self.assertEqual(json.loads(journal.read_text())['failureStage'], stage)
                 self.assertFalse(any(call[0] in {'compose', 'stop', 'start'} for call in fake.calls))
 
+    def test_recover_verified_replacement_without_rolling_back_unbacked_data(self):
+        self.recover_replacement(stopped=False)
+
+    def test_recover_stopped_worker_without_failure_report(self):
+        self.recover_replacement(stopped=True)
+
+    def recover_replacement(self, *, stopped):
+        checkpoint = {'backupPolicy':'none', 'storage':{'backupScope':UPDATE.CONTROLLER.SCOPE},
+                      'journal':str(UPDATE.checkpoint_path(self.snapshot))}
+        record = {'schema':UPDATE.NO_BACKUP_JOURNAL_SCHEMA, 'backupPolicy':'none',
+                  'backupScope':UPDATE.CONTROLLER.SCOPE, 'checkpoint':checkpoint, 'root':str(self.root),
+                  'snapshot':str(self.snapshot), 'dockerContext':'test-daemon', 'failureStage':'staged',
+                  'failureCode':'recovery-required', 'stage':'recovery-required','progressPhase':'restarting',
+                  'previousDigest':CURRENT['digest'], 'targetDigest':TARGET['digest'], 'targetPublication':TARGET}
+        if stopped:
+            record.update(stage='staged')
+            record.pop('failureStage')
+            record.pop('failureCode')
+        UPDATE.write_journal(self.snapshot, record)
+        runtime = mock.Mock()
+        runtime.read.return_value = {'schema': UPDATE.CONTROLLER.NO_BACKUP_POLICY, 'checkpoint': checkpoint, 'phase': 'replacing'}
+        runtime.commit.return_value = False
+        (self.root / 'orbis-compose.yml').write_text(UPDATE.HOST.STAGE.staged_content(TARGET))
+        with mock.patch.object(UPDATE.CONTROLLER, 'ControllerUpdate', return_value=runtime), mock.patch.object(UPDATE, 'rollback') as rollback, \
+                mock.patch.object(UPDATE, 'prepared_image_matches', return_value=True), mock.patch.object(UPDATE.HOST, 'write_state'), \
+                mock.patch.object(UPDATE.HOST, 'published_installation_fingerprint'), mock.patch.object(UPDATE.HOST, 'current_core',
+                return_value={'image':TARGET['image']+'@'+TARGET['digest'], 'state':'running','health':'healthy'}):
+            result = UPDATE.recover(self.root, CURRENT, TARGET, 'test-daemon', self.snapshot)
+            self.assertEqual(result['result'], 'healthy')
+            runtime.resume_replacement.assert_called_once_with(runtime.read.return_value)
+            runtime.restore_policies.assert_called_once_with(target=True)
+            runtime.commit.assert_called_once()
+            rollback.assert_not_called()
+            self.assertNotIn('failureCode', json.loads(UPDATE.journal_path(self.snapshot).read_text()))
+
     def test_no_backup_recovery_never_uses_legacy_rollback_after_handoff(self):
         checkpoint = {'backupPolicy': 'none', 'storage': {'backupScope': UPDATE.CONTROLLER.SCOPE}}
         record = {'schema': UPDATE.NO_BACKUP_JOURNAL_SCHEMA, 'backupPolicy': 'none',

@@ -51,7 +51,8 @@ def parse_release_notes(notes: str) -> tuple[str, str, str]:
 
 
 def release_metadata(tag: str, notes_path: Path) -> dict[str, object]:
-    if not POLICY.is_published_release_tag(tag):
+    parsed = POLICY.parse_published_tag(tag)
+    if parsed is None:
         raise ValueError("tag must be a strict published Orbis release tag")
     if notes_path.name != f"{tag}.md":
         raise ValueError("release notes filename must match the tag")
@@ -66,9 +67,6 @@ def release_metadata(tag: str, notes_path: Path) -> dict[str, object]:
     except UnicodeDecodeError as error:
         raise ValueError("release notes must be UTF-8") from error
 
-    parsed = POLICY.parse_version(tag)
-    if parsed is None:
-        raise ValueError("tag must be a strict published Orbis release tag")
     body, kind, priority = parse_release_notes(notes)
     if not body.strip():
         raise ValueError("release notes must contain a changelog")

@@ -10,12 +10,14 @@ import { SentinelStatusError, sentinelStatusLabel, sentinelStatusOptions } from 
 
 const spring = { type: 'spring', stiffness: 390, damping: 24 } as const;
 
-function SentinelUpdateStatus({ jobs, pending, unavailable }: SentinelUpdateView) {
+function SentinelUpdateStatus({ jobs, pending, unavailable, runningVersion }: SentinelUpdateView & { runningVersion?: string | null }) {
   const reduced = useReducedMotion();
   const sorted = [...jobs].sort((a, b) => b.updatedAt - a.updatedAt);
   const activeJobs = sorted.filter(sentinelUpdateActive);
   const visibleJobs = activeJobs.length ? activeJobs : sorted.slice(0, 1);
-  const showJobs = !pending && !unavailable && visibleJobs.length > 0 && visibleJobs[0]?.phase !== 'complete';
+  const latest = visibleJobs[0];
+  const alreadyRunning = latest?.phase === 'prepared' && latest.version === runningVersion;
+  const showJobs = !pending && !unavailable && latest && latest.phase !== 'complete' && !alreadyRunning;
   return (
     <AnimatePresence initial={false}>
       {unavailable || showJobs ? (
@@ -121,7 +123,9 @@ export function SentinelStatus({
           <dd>{current.availableVersion}</dd>
         </dl>
       ) : null}
-      {operator && updateProgress ? <SentinelUpdateStatus {...updateProgress} /> : null}
+      {operator && updateProgress ? (
+        <SentinelUpdateStatus {...updateProgress} runningVersion={state === 'healthy' ? current?.installedVersion : null} />
+      ) : null}
     </section>
   );
 }

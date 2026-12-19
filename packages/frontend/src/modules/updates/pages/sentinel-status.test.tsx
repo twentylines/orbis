@@ -32,8 +32,9 @@ function render({ value, error, active = true, operator = false }: RenderOptions
   return markup;
 }
 
-function renderProgress(updateProgress: SentinelUpdateView, operator = true) {
+function renderProgress(updateProgress: SentinelUpdateView, operator = true, status?: Status) {
   const client = new QueryClient();
+  if (status) client.setQueryData(sentinelStatusOptions(true).queryKey, status);
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <SentinelStatus active operator={operator} updateProgress={updateProgress} />
@@ -199,4 +200,12 @@ test('idle Sentinel shows no installer report or history, but keeps recovery inf
   const rollback: SentinelUpdateJob = { ...complete, phase: 'rolled-back', updatedAt: 300 };
   expect(renderProgress({ jobs: [complete, rollback], pending: false, unavailable: false })).toContain('Sentinel update failed and was rolled back');
   expect(renderProgress({ jobs: [rollback, { ...complete, updatedAt: 400 }], pending: false, unavailable: false })).not.toContain('rolled back');
+});
+
+test('a prepared record does not repeat the version already verified as running', () => {
+  const prepared: SentinelUpdateJob = { ...observed, phase: 'prepared', download: null, version: '0.1.0-dev.11' };
+  const progress = { jobs: [prepared], pending: false, unavailable: false };
+  expect(renderProgress(progress, true, healthy)).not.toContain('desktop-sentinel-jobs');
+  expect(renderProgress(progress, true, { ...healthy, installedVersion: '0.1.0-dev.10' })).toContain('desktop-sentinel-jobs');
+  expect(renderProgress({ ...progress, jobs: [{ ...prepared, phase: 'failed' }] }, true, healthy)).toContain('Sentinel update failed');
 });

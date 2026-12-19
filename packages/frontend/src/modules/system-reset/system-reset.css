@@ -122,10 +122,12 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
   }
 }
 
-/* Keep the anchored panel and its actions stationary during validation. */
+.system-reset-message:empty {
+  display: none;
+}
 .system-reset-message {
   line-height: 1.4;
-  block-size: 2.8em;
+  max-block-size: 2.8em;
   overflow: auto;
   overflow-wrap: anywhere;
   color: var(--tblr-danger-text-emphasis, var(--tblr-body-color));

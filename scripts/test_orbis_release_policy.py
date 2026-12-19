@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import runpy
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,16 @@ FIXTURES = json.loads((ROOT / "packages/common/src/schemas/fixtures/orbis-releas
 
 
 class OrbisReleasePolicyTests(unittest.TestCase):
+    def test_shared_labels_across_installer_and_publisher(self):
+        launcher = runpy.run_path(str(ROOT / "scripts/install-orbis.py"))
+        guided = runpy.run_path(str(ROOT / "scripts/orbis-install-ui.py"))
+        for tag, expected in FIXTURES["labels"].items():
+            with self.subTest(tag=tag):
+                self.assertEqual(POLICY.display_version(POLICY.parse_published_tag(tag)), expected)
+                self.assertEqual(launcher["display_release"](tag), expected)
+                self.assertEqual(guided["display_release"](tag), expected)
+                self.assertEqual(guided["display_release"](tag[1:]), expected)
+
     def test_shared_version_classification_fixtures(self):
         for case in FIXTURES["versions"]:
             with self.subTest(version=case["version"]):

@@ -1591,6 +1591,9 @@ class ControllerUpdate:
             record['unbackedWritesPossible'] = True
             self.save(record)
         CoreNetwork(self).move(record, 'target')
+        self.activate_target(record, candidate, progress)
+
+    def activate_target(self, record, candidate, progress):
         self.start_peers(record)
         if (review := self.migration_review(record)) is not None:
             self.wait_migration_peers(record)
@@ -1608,6 +1611,48 @@ class ControllerUpdate:
             progress('verifying')
         record['phase'] = 'active'
         self.save(record)
+
+    def resume_replacement(self, record):
+        # The write marker precedes the first peer start. Never replay a
+        # partial start or restore old data after crossing that boundary.
+        retirement = self.validate_retirement(record)
+        network = record['coreNetwork']
+        if (not unbacked(record) or record['phase'] != 'replacing' or record.get('unbackedWritesPossible') is not True
+                or retirement['phase'] != 'retired' or retirement.get('reconstructionId')
+                or not record.get('noBackupHandoffSha256') or retirement.get('handoffSha256') != record['noBackupHandoffSha256']
+                or network['goal'] != 'target' or network['active'] is not None or network['retirement'] is not None
+                or any(nets != [CORE_NETWORK] for nets in network['peers'].values())
+                or self.optional_container(record['source']['Id']) is not None
+                or self.optional_container(record['candidateName']) is not None):
+            raise ValueError('The replacement is not at a verified restart boundary')
+        self.check_no_backup_handoff(record)
+        self.preserved(record)
+        candidate = self.runtime.inspect(record['candidateId'])
+        self.runtime.check_intent(candidate, record['body'])
+        self.check_candidate_networks(record, candidate)
+        self.require_reset_mount(record, candidate=candidate)
+        self.require_cli_storage(record, candidate=candidate)
+        state = candidate['State']
+        running = state['Status'] == 'running' and state['Running'] is True and (state.get('Health') or {}).get('Status') == 'healthy'
+        fresh = (state['Status'] == 'created' and state['Running'] is False and not state.get('Error')
+                 and state['StartedAt'] == '0001-01-01T00:00:00Z' and candidate.get('RestartCount') == 0)
+        if (candidate['Id'] != record['candidateId'] or candidate['Name'] != '/runtipi'
+                or candidate['Image'] != record['targetImageId'] or self.runtime.definition(candidate) != record['candidateDefinition']
+                or not (fresh or running) or self.migration_review(record) is not None):
+            raise ValueError('The reviewed replacement changed or startup is incomplete')
+        for peer in record['peers'].values():
+            live = self.runtime.inspect(peer['Id'])
+            if (live['HostConfig']['RestartPolicy'] != {'Name': 'no', 'MaximumRetryCount': 0}
+                    or live['State']['Running'] is not running
+                    or live['State']['Status'] != ('running' if running else 'exited')
+                    or (fresh and live['State']['StartedAt'] != peer['State']['StartedAt'])):
+                raise ValueError('The database or queue is outside the restart boundary')
+        if self.read() != record:
+            raise ValueError('The protected controller handoff changed during recovery')
+        if fresh:
+            self.activate_target(record, candidate, None)
+        else:
+            self.healthy(record, candidate['Id'], record['targetImageId'])
 
     def healthy(self, record, identifier, image):
         deadline = time.monotonic() + 180

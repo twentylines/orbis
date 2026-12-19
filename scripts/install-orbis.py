@@ -116,6 +116,7 @@ def require_supported_host():
         raise ValueError("Orbis requires 64-bit ARM64 or AMD64 Linux. 32-bit Raspberry Pi OS is unsupported; use a 64-bit Raspberry Pi OS or Ubuntu installation")
 
 
+# The launcher must validate and show the choices before the installer bundle is available.
 def release_channel(tag):
     if not isinstance(tag, str) or len(tag) > 80 or not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?", tag) or any(int(number) > 9_007_199_254_740_991 for number in re.findall(r"[0-9]+", tag)):
         raise ValueError("The selected release tag is invalid")

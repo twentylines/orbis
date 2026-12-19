@@ -113,6 +113,23 @@ export async function readSentinelCapture(raw, options = {}) {
   return { body, contentType };
 }
 
+const updateIssues = {
+  'mount-table-changed': 'Storage mounts changed during the network proxy check.',
+  'snapshot-source-read-failed': 'Orbis couldn’t read all the files needed for the backup.',
+  'snapshot-copy-failed': 'Orbis couldn’t finish copying the backup.',
+  'snapshot-source-changed': 'Installation files changed while Orbis was backing them up.',
+  'snapshot-copy-mismatch': 'The backup didn’t match the original installation.',
+  'snapshot-seal-failed': 'Orbis couldn’t save the backup verification record.',
+  'source-bootstrap-preservation-unsupported': 'Orbis couldn’t preserve the current network and security settings for restart.',
+  'controller-preservation-unsupported': 'The installed updater can’t safely switch to this version.',
+  'permission-denied': 'The host denied access to a required resource.',
+  'file-missing': 'The host couldn’t find a required file.',
+  'system-error': 'The operating system reported an error.',
+  'rollback-failed': 'Orbis couldn’t restore the previous installation.',
+  'recovery-required': 'There’s no automatic backup for this update.',
+  'update-step-failed': 'The updater didn’t record a more specific cause.',
+};
+
 export function validateCoreUpdateProgress(value) {
   const object = (item) => item && typeof item === 'object' && !Array.isArray(item);
   const count = (item) => Number.isSafeInteger(item) && item >= 0;
@@ -120,8 +137,18 @@ export function validateCoreUpdateProgress(value) {
   const job = value.job;
   if (job === null) return value;
   if (
+    object(job) &&
+    Object.hasOwn(job, 'issue') &&
+    ['interrupted', 'failed'].includes(job.state) &&
+    (typeof job.issue !== 'string' || !Object.hasOwn(updateIssues, job.issue))
+  ) {
+    const { issue: _issue, ...base } = job;
+    return validateCoreUpdateProgress({ version: 1, job: base });
+  }
+  if (
     !object(job) ||
-    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component'].includes(key)) ||
+    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component', 'issue'].includes(key)) ||
+    (job.issue !== undefined && !['failed', 'interrupted'].includes(job.state)) ||
     typeof job.id !== 'string' ||
     !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(job.id) ||
     typeof job.targetTag !== 'string' ||
@@ -202,7 +229,10 @@ export async function readRootCoreProgress(options = {}) {
       const request = http.get(
         {
           socketPath: socket,
-          headers: { 'X-Orbis-Progress': 'components' },
+          headers: {
+            'X-Orbis-Progress': 'components',
+            ...(version === 2 && !options.sentinel && !options.legacyObserver ? { 'X-Orbis-Diagnostics': '1' } : {}),
+          },
           path: options.sentinel ? '/v2/sentinel/core-progress' : `/v${version}/core-operation/progress`,
           signal,
         },
@@ -292,22 +322,23 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
+function isRecoveryRequest(method, pathname) {
+  if (method === 'GET') return /^\/api\/(?:system-reset\/unlock|host-updates\/status)\/?$/.test(pathname);
+  return method === 'POST' && /^\/api\/(?:system-reset\/(?:unlock|session|lock|control)|host-updates\/recover)\/?$/.test(pathname);
+}
+
 export function permittedDuringMaintenance(method, pathname) {
-  if (method === 'GET' && /^\/api\/system-reset\/unlock\/?$/.test(pathname)) return true;
-  if (method === 'POST' && /^\/api\/system-reset\/(?:unlock|session|lock)\/?$/.test(pathname)) return true;
+  if (isRecoveryRequest(method, pathname)) return true;
   if (method === 'GET' && /^\/api\/(?:host-updates\/versions|system\/sentinel(?:\/update-progress)?)\/?$/.test(pathname)) return true;
   if (
     method === 'GET' &&
-    /^\/api\/(?:health|user-context|installation\/status|system\/build|host-updates\/status|system-backups\/restores|auth\/passkeys\/availability)\/?$/.test(
-      pathname,
-    )
+    /^\/api\/(?:health|user-context|installation\/status|system\/build|system-backups\/restores|auth\/passkeys\/availability)\/?$/.test(pathname)
   )
     return true;
   if (method === 'POST' && /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname)) return true;
   return (
     method === 'POST' &&
-    (/^\/api\/host-updates\/recover\/?$/.test(pathname) ||
-      /^\/api\/system-backups\/restores\/[a-f0-9-]{36}\/(?:recover|cancel)\/?$/.test(pathname) ||
+    (/^\/api\/system-backups\/restores\/[a-f0-9-]{36}\/(?:recover|cancel)\/?$/.test(pathname) ||
       /^\/api\/system-backups\/time-machine\/points\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/recover\/?$/.test(pathname))
   );
 }
@@ -615,7 +646,7 @@ function watchCoreUpdate() {
     restarting: 'Restarting Orbis',
     starting: 'Starting Orbis',
     verifying: downgrading ? 'Finishing the downgrade' : 'Finishing the update',
-    recovering: 'Restoring the previous version',
+    recovering: 'Recovering Orbis',
   };
   const phaseNames = Object.keys(phaseLabels);
   const storageSlot = 'orbis-operation-continuity-v1';
@@ -686,7 +717,9 @@ function watchCoreUpdate() {
     const timer = deadline ? setTimeout(() => deadline.abort(), 2500) : undefined;
     try {
       const response = await fetch(url, {
-        ...(probePage ? { method: 'HEAD', headers: { Accept: 'text/html' } } : { headers: { 'X-Orbis-Progress': 'components' } }),
+        ...(probePage
+          ? { method: 'HEAD', headers: { Accept: 'text/html' } }
+          : { headers: { 'X-Orbis-Progress': 'components', 'X-Orbis-Diagnostics': '1' } }),
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
@@ -717,7 +750,7 @@ function watchCoreUpdate() {
   function show(element, text) {
     if (element.textContent === text) return;
     element.textContent = text;
-    if (element === status && canTravel())
+    if (element === status && !('interrupted' in document.documentElement.dataset) && canTravel())
       element.animate?.(
         [
           { opacity: 0, translate: '0 3px' },
@@ -725,6 +758,40 @@ function watchCoreUpdate() {
         ],
         { duration: 250, easing: 'ease-out' },
       );
+  }
+
+  const failure = document.querySelector('#failure');
+  const report = document.querySelector('#report');
+  const stoppedAt = {
+    preparing: 'Orbis couldn’t finish the initial checks.',
+    downloading: 'The download stopped before it finished.',
+    'updating-sentinel': 'The Sentinel update didn’t finish.',
+    'updating-host': 'The Orbis Host update didn’t finish.',
+    installing: 'Orbis couldn’t finish installation.',
+    restarting: 'Orbis stopped during restart.',
+    starting: 'Orbis couldn’t finish starting up.',
+    verifying: 'Orbis couldn’t verify the new installation.',
+    recovering: 'Automatic recovery didn’t finish.',
+  };
+  function showFailure(job) {
+    failure.hidden = !job;
+    report.hidden = !job;
+    if (!job) {
+      delete document.documentElement.dataset.interrupted;
+      return;
+    }
+    document.documentElement.dataset.interrupted = '';
+    const cause = Object.hasOwn(updateIssues, job.issue) ? updateIssues[job.issue] : '';
+    const step = stoppedAt[job.phase];
+    show(
+      failure,
+      cause && job.issue !== 'recovery-required'
+        ? cause
+        : [step, cause].filter(Boolean).join(' ') || 'The updater stopped without recording a cause.',
+    );
+    const code = cause ? job.issue : job.phase ? `${job.phase}-${job.state}` : job.state;
+    show(document.querySelector('#stop-code'), code.replaceAll('-', '_').toUpperCase());
+    show(document.querySelector('#stop-phase'), phaseLabels[job.phase] || 'Not recorded');
   }
 
   let lastProgress;
@@ -821,6 +888,9 @@ function watchCoreUpdate() {
     } else {
       message = 'Orbis will reopen automatically.';
     }
+    // A missed poll must not discard a confirmed failure or collapse its details.
+    if (!job && lastProgress?.needsAttention) return false;
+    showFailure(lastProgress?.needsAttention ? job : null);
     show(status, statusText);
     show(detail, message);
     transfer.dataset.measured = String(measured);
@@ -832,7 +902,7 @@ function watchCoreUpdate() {
     const offerRecovery = lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000);
     const keyRecovery = !sentinelAvailable && job?.state === 'interrupted' && location.protocol === 'https:';
     if (!sentinelAvailable) sentinel.href = '/recovery/';
-    sentinel.hidden = !offerRecovery || keyRecovery;
+    sentinel.hidden = !offerRecovery;
     if (recovery) {
       recovery.hidden = !keyRecovery;
       if (dialog.open && job && job.state !== 'interrupted') dialog.close();
@@ -1265,8 +1335,38 @@ ${starFieldStyle}
   }
   button:hover, #sentinel:hover { background: #b4c8f026; }
   :is(button, a):focus-visible { outline: 2px solid #d2e7ff; outline-offset: 4px; }
-  :is(#sentinel, #recovery, #confirm) { color: #101929; background: var(--light); border-color: transparent; }
-  :is(#sentinel, #recovery, #confirm):hover { background: #edf4ff; }
+  :is(#sentinel, #confirm) { color: #101929; background: var(--light); border-color: transparent; }
+  :is(#sentinel, #confirm):hover { background: #edf4ff; }
+  .identity, .actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .75rem; }
+  .identity { flex-direction: column; gap: 1rem; }
+  .actions { inline-size: 100%; }
+  .actions:not(:has(> :not([hidden]))) { display: none; }
+  :root[data-interrupted] .orbit-limb { top: 84%; }
+  :root[data-interrupted] body { grid-template-rows: auto; padding-block: 2rem; }
+  :root[data-interrupted] main {
+    justify-items: start; text-align: start; inline-size: min(100%, 32rem); gap: 1.5rem;
+  }
+  :root[data-interrupted] .identity { flex-direction: row; gap: .7rem; color: var(--light); }
+  :root[data-interrupted] .mark { inline-size: 2.6rem; }
+  :root[data-interrupted] h1 { font-size: 1.125rem; letter-spacing: -.015em; }
+  :root[data-interrupted] .readout { min-block-size: 0; justify-items: start; gap: .85rem; }
+  :root[data-interrupted] #status { color: #fafafa; font-size: clamp(1.8rem, 5vw, 2.65rem); line-height: 1.13; letter-spacing: -.04em; font-weight: 620; }
+  :root[data-interrupted] .transfer { display: none; }
+  #failure { color: #c7c9ce; font-size: 1.0625rem; line-height: 1.55; max-inline-size: 44ch; text-wrap: pretty; }
+  :root[data-interrupted] .actions { justify-content: start; gap: .7rem; }
+  .actions :is(button, a) { gap: .6rem; padding-inline: 1.1rem; }
+  .actions svg { flex: none; inline-size: 1.3rem; block-size: 1.3rem; }
+  #report { inline-size: 100%; box-sizing: border-box; border-top: 1px solid #ffffff30; padding-top: 1rem; }
+  #report dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: .45rem 1.5rem; margin: 0 0 1rem; font-size: .9rem; }
+  #report dt, #report p { color: #bbbec6; }
+  #report dd { margin: 0; }
+  #report code { font-size: .95em; color: var(--light); user-select: all; }
+  #report p { font-size: .9rem; text-wrap: pretty; }
+  :root[data-interrupted] .orbit-sky { mask-image: linear-gradient(150deg, #000, #0004 58%, #000 88%); }
+  @media (max-width: 36rem), (max-height: 34rem) {
+    :root[data-interrupted] .orbit-limb { top: 96%; opacity: .45; }
+    :root[data-interrupted] .actions > :is(a,button) { flex: 1 1 auto; }
+  }
   dialog {
     width: min(26rem, calc(100% - 2rem)); box-sizing: border-box; padding: clamp(1rem, 5vw, 1.6rem);
     background: color-mix(in srgb, var(--tint) 14%, #090b0f); border: 1px solid #ffffff21; color: #f0f5ff; border-radius: 1.25rem;
@@ -1286,13 +1386,21 @@ ${starFieldStyle}
   }
   #steps[hidden], #sentinel[hidden], [hidden] { display: none; }
 `;
-const updateScript = `${healthyQueue.toString()}\n${watchCoreUpdate.toString()}\n(${prepareUpdatePage.toString()})();`;
+const updateScript = `const updateIssues = ${JSON.stringify(updateIssues)};\n${healthyQueue.toString()}\n${watchCoreUpdate.toString()}\n(${prepareUpdatePage.toString()})();`;
 const cspHash = (value) => `'sha256-${createHash('sha256').update(value).digest('base64')}'`;
 const updatePolicy = `default-src 'none'; img-src 'self'; script-src ${cspHash(updateScript)}; style-src ${cspHash(updateStyle)}; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`;
 
 function updateDocument(request, response, binding, state) {
   const heading = state === 'downgrading' ? 'Downgrading Orbis' : 'Updating Orbis';
-  const version = /^v(\d+\.\d+\.\d+)/.exec(binding.targetTag)?.[1];
+  const [, base, gc] = /^v(\d+\.\d+\.\d+)(?:-rc\.(\d+)$)?/.exec(binding.targetTag) ?? [];
+  const version = gc ? `${base} GC${gc === '1' ? '' : `.${gc}`}` : base;
+  const eye = `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <g stroke="currentColor" stroke-width="3.25" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M35 8a19 19 0 0 0-28 9L3 24c5 8 12 12 21 12a12 12 0 0 0 12-12" />
+        <path d="M13 40a19 19 0 0 0 28-9l4-7c-5-8-12-12-21-12a12 12 0 0 0-12 12" />
+      </g>
+      <circle cx="24" cy="24" r="5" fill="currentColor" />
+    </svg>`;
   const body = `<!doctype html>
 <html lang="en" data-job-id="${binding.id}" data-target-tag="${binding.targetTag}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1313,6 +1421,7 @@ function updateDocument(request, response, binding, state) {
   </div>
 </div><div class="orbit-passage"></div></div>
 <main>
+<div class="identity">
 <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
   <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.2">
     <path id="arm" d="M32.19 27C31.93 26.82 31.25 26.2 30.65 25.92C30.06 25.65 29.34 25.44 28.61 25.37C27.87 25.31 27.03 25.34 26.23 25.54C25.42 25.73 24.55 26.05 23.76 26.53C22.97 27.01 22.17 27.64 21.49 28.39C20.81 29.15 20.17 30.07 19.7 31.07C19.23 32.08 18.85 33.24 18.66 34.43C18.48 35.63 18.44 36.95 18.6 38.24C18.77 39.54 19.12 40.91 19.68 42.2C20.23 43.49 20.99 44.81 21.94 45.98C22.89 47.15 24.05 48.28 25.36 49.21C26.67 50.14 28.19 50.96 29.79 51.54C31.39 52.12 33.18 52.54 34.98 52.68C36.78 52.81 38.71 52.74 40.58 52.38C42.45 52.02 44.4 51.4 46.2 50.52C48 49.63 49.8 48.47 51.38 47.08C52.96 45.69 54.47 44.01 55.69 42.17C56.91 40.33 58.2 37.06 58.7 36.03"/>
@@ -1321,21 +1430,33 @@ function updateDocument(request, response, binding, state) {
   <g fill="currentColor"><circle cx="32" cy="32" r="3.2"/><circle cx="20" cy="11" r=".7"/><circle cx="52" cy="24" r=".9"/><circle cx="39" cy="55" r=".6"/></g>
 </svg>
 <h1>${version ? `Orbis ${version}` : heading}</h1>
+</div>
 <div class="readout">
   <p id="status" role="status">Checking update progress</p>
+  <p id="failure" hidden></p>
   <div class="transfer" data-active="true" data-measured="false"><progress aria-label="Checking update progress"></progress></div>
   <p id="detail">Orbis will reopen automatically.</p>
 </div>
-<a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>Open Sentinel</a>
-<button id="recovery" type="button" aria-haspopup="dialog" hidden>Open Sentinel</button>
+<div class="actions">
+<a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>${eye}Open Sentinel</a>
+<button id="recovery" type="button" aria-haspopup="dialog" hidden>Use recovery key</button>
 <button id="return" type="button" hidden>Return to Orbis</button>
+</div>
+<section id="report" hidden aria-label="Error details">
+  <dl>
+    <dt>Last step</dt><dd id="stop-phase"></dd>
+    <dt>Stop code</dt><dd><code id="stop-code"></code></dd>
+    <dt>Update ID</dt><dd><code>${binding.id}</code></dd>
+  </dl>
+  <p>You can also run <code>orbis recovery</code> on the server.</p>
+</section>
 <dialog id="local-recovery" aria-labelledby="recovery-title">
   <h2 id="recovery-title">Sentinel recovery</h2>
   <p id="notice" role="status"></p>
   <input type="file" id="key" aria-label="Saved Sentinel key">
   <footer><button type="button" id="dismiss">Cancel</button><button type="button" id="confirm" hidden>Confirm recovery</button></footer>
 </dialog>
-<noscript><p>Enable JavaScript to follow the update and reopen Orbis automatically.</p></noscript>
+<noscript><p>Enable JavaScript to follow the update, or run <code>orbis recovery</code> on the server.</p></noscript>
 </main>
 <ol id="steps" aria-label="Update stages"><li>Checks</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
 </body></html>`;
@@ -1595,6 +1716,9 @@ export function createMaintenanceServer(options = {}) {
           const progress = binding
             ? await readBoundCoreProgress(binding, hostProgress, workerProgress, sentinelProgress, response)
             : validateCoreUpdateProgress(await hostProgress());
+          if (progress.job?.issue && request.headers['x-orbis-diagnostics'] !== '1') {
+            return json(response, 200, { ...progress, job: { ...progress.job, issue: undefined } });
+          }
           if (progress.job?.component && request.headers['x-orbis-progress'] !== 'components') {
             return json(response, 200, { ...progress, job: { ...progress.job, component: undefined } });
           }
@@ -1603,6 +1727,8 @@ export function createMaintenanceServer(options = {}) {
           return json(response, 503, { code: 'CORE_UPDATE_PROGRESS_UNAVAILABLE' });
         }
       }
+      // Dispatch protected recovery before a broken or stalled status reader can block it.
+      if (isRecoveryRequest(request.method, pathname)) return forward(request, response);
       const state = binding ? await read().catch(() => ({ state: 'checking' })) : await read();
       const readOnly = ['GET', 'HEAD'].includes(request.method);
       if (readOnly && /^\/api\/system\/(?:restoration-status|operation-status)\/?$/.test(pathname)) {

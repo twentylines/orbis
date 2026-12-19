@@ -514,15 +514,6 @@ def replacement(root, reader, manifest, state, mode, confirm, display=None, *, b
     return result
 
 
-def release_order(tag):
-    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", tag)
-    if not match:
-        raise ValueError("The installed release cannot be compared safely; use the Update Center")
-    pre = match[4]
-    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part) for part in (pre or "").split("."))
-    return (*map(int, match.group(1, 2, 3)), int(pre is None), identifiers if pre else ())
-
-
 class HostStatusUnavailableError(ValueError):
     pass
 
@@ -742,7 +733,10 @@ def update_existing(root, reader, target, display, *, without_host_service=False
     target_nightly = (selected_channel or ("stable" if HOST.PLAN.POLICY.is_stable_release_tag(target["tag"]) else "nightly")) == "nightly"
     if without_host_service and (channel["channel"] == "nightly" or target_nightly):
         raise ValueError("Nightly updates and returning to Stable require the host service; no update was made")
-    if release_order(target["tag"]) < release_order(current["tag"]):
+    order = HOST.PLAN.POLICY.version_order(target["tag"], current["tag"], published=True)
+    if order is None:
+        raise ValueError("The installed release cannot be compared safely; use the Update Center")
+    if order < 0:
         raise ValueError(f"Installed {UI.display_release(current['tag'])} is newer than this installer. Use the latest installer; no downgrade was made")
     if current["tag"] == target["tag"] and current["digest"] != target["digest"]:
         raise ValueError("The same release tag has a different digest; inspect its published identity before updating")

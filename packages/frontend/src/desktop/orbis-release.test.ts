@@ -76,6 +76,8 @@ test('a revised GC supersedes earlier candidates without repeating their cumulat
   expect(formatOrbisVersion(gc.tag)).toBe('0.9.14 GC.2');
   expect(newerOrbisRelease(gc, previous.tag)).toBe(true);
   expect(newerOrbisRelease(previous, gc.tag)).toBe(false);
+  const known = { ...release('0.9.14-rc.2'), kind: 'maintenance' as const, publishedAt: '2026-12-19T08:00:00Z' };
+  expect(includedOrbisReleases(gc, previous.tag, [known])).toEqual([{ ...gc, kind: known.kind, publishedAt: known.publishedAt }]);
   const history = [previous, release('v0.9.14-beta.5'), release('v0.9.13')];
   expect(includedOrbisReleases(gc, 'v0.9.12', history).map((entry) => entry.tag)).toEqual([gc.tag, 'v0.9.13']);
 });

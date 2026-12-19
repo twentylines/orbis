@@ -37,6 +37,8 @@ LIMIT = 16 * 1024 * 1024
 class MountTableChanged(ValueError):
     """Only a read-only review may start over after a mount change."""
 
+    code = "mount-table-changed"
+
 
 def fail(reason='review changed'):
     return ValueError('Proxy adoption stopped: ' + reason + '. Preserve the original container, identity and private journal for reconciliation.')
@@ -875,6 +877,20 @@ class Adoption:
 
 def verified_authority(root, context, proxy, runtime=None):
     adoption = Adoption(root, context, runtime)
+    try:
+        return _verify_authority(adoption, proxy)
+    except MountTableChanged:
+        # An unrelated Docker start can change the mount table. Repeat the
+        # complete read-only review once, including during controller startup.
+        fresh = adoption.runtime.inspect(proxy['Id'])
+        if (fresh['Id'] != proxy['Id'] or fresh['State']['StartedAt'] != proxy['State']['StartedAt']
+                or adoption.runtime.definition(fresh) != adoption.runtime.definition(proxy)):
+            raise fail('live proxy changed during alias review')
+        return _verify_authority(adoption, fresh)
+
+
+def _verify_authority(adoption, proxy):
+    root = adoption.root
     record = adoption.read()
     if (proxy.get('Name') != '/' + NAME or not proxy.get('State', {}).get('Running') or proxy['State'].get('Paused') or proxy['State'].get('Restarting')
             or record['phase'] != 'verified'):
@@ -909,15 +925,7 @@ def verified_preserved_pair(root, context, live, runtime=None):
     """Identify the verified live proxy and its exact, quiescent original."""
     adoption = Adoption(root, context, runtime)
     try:
-        try:
-            receipt = verified_authority(root, context, live, adoption.runtime)
-        except MountTableChanged:
-            # Docker creates transient mounts even for unrelated container starts.
-            # Repeat the entire authority check once, before any installation effect.
-            fresh = adoption.runtime.inspect(live['Id'])
-            if fresh['Id'] != live['Id']:
-                raise fail('live proxy changed during alias review')
-            receipt = verified_authority(root, context, fresh, adoption.runtime)
+        receipt = verified_authority(root, context, live, adoption.runtime)
         record = adoption.read()
         original = record['plan']['proxy']
         source = adoption.runtime.inspect(original['Id'])

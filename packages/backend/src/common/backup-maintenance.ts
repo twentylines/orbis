@@ -19,6 +19,17 @@ import {
 } from '../modules/host-updates/host-core-capture-empty-abort-client';
 
 let held = false;
+let shuttingDown = false;
+
+// Stop admitting mutations without waiting for, or releasing, another owner's lease.
+export function holdShutdown() {
+  if (shuttingDown) throw new ServiceUnavailableException('Shutdown already requested.');
+  shuttingDown = true;
+  return () => {
+    shuttingDown = false;
+    if (!backupMaintenanceActive()) for (const notify of available) notify();
+  };
+}
 let acquiring = false;
 // Production queue consumers must remain closed until backup journals have been checked.
 let recoveryRequired = process.env.NODE_ENV === 'production';
@@ -68,6 +79,7 @@ const available = new Set<() => void>();
 const requests = new WeakMap<Request, { release: () => void; entered: boolean; disconnected: boolean }>();
 
 export const backupMaintenanceActive = () =>
+  shuttingDown ||
   held ||
   acquiring ||
   recoveryRequired ||
@@ -78,6 +90,7 @@ export const backupMaintenanceActive = () =>
   captureRecoveryRequired ||
   captureInitializing;
 export const backupMaintenanceOutsideResetActive = () =>
+  shuttingDown ||
   held ||
   acquiring ||
   recoveryRequired ||
@@ -273,7 +286,7 @@ export function borrowBackupMutation(parent: () => void, operation?: string): ((
 export class BackupDrainBusyError extends Error {}
 
 export async function acquireBackupMaintenance(signal: AbortSignal): Promise<() => void> {
-  if (held || acquiring) throw new BackupDrainBusyError('Another full backup is in progress.');
+  if (shuttingDown || held || acquiring) throw new BackupDrainBusyError('Another full backup is in progress.');
   acquiring = true;
   const deadline = Date.now() + 30_000;
   try {
@@ -323,11 +336,11 @@ export async function acquireBackupMaintenance(signal: AbortSignal): Promise<() 
 }
 
 // The console needs read-only Host status before it can display its unlock form.
-// They never admit the protected operation or write dashboard preferences.
+// Control validates the operator and applies its own per-action maintenance checks.
 export function recoverySessionRoute(method: string, path: string) {
   return (
     (method === 'GET' && /^\/api\/(?:host-updates\/status|system-reset\/unlock)\/?$/.test(path)) ||
-    (method === 'POST' && /^\/api\/system-reset\/(?:unlock|session|lock)\/?$/.test(path))
+    (method === 'POST' && /^\/api\/system-reset\/(?:unlock|session|lock|control)\/?$/.test(path))
   );
 }
 
@@ -336,6 +349,9 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   if (pathname.startsWith('/api/system-backups')) response.setHeader('Cache-Control', 'no-store');
   if (!pathname.startsWith('/api/') || /^\/api\/health\/?$/.test(pathname)) return next();
   if (recoverySessionRoute(request.method, pathname)) return next();
+  // Host checks the exact interrupted job. Stale recovery flags must not mask it.
+  if (!held && !acquiring && !shuttingDown && !resetActive && request.method === 'POST' && /^\/api\/host-updates\/recover\/?$/.test(pathname))
+    return next();
   if (captureRecoveryRequired || captureInitializing) {
     if (request.method === 'POST' && /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
       return next();
@@ -352,7 +368,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   }
   if (/^\/api\/system-backups(?:\/|$)/.test(pathname)) return next();
   // Reset acquires and retains the same drain itself; counting its admission request would deadlock it.
-  if (request.method === 'POST' && /^\/api\/system-reset(?:\/(?:recover|passkey-options|control))?\/?$/.test(pathname)) return next();
+  if (request.method === 'POST' && /^\/api\/system-reset(?:\/(?:recover|passkey-options))?\/?$/.test(pathname)) return next();
   // A held restore must still admit fresh operator authentication for protected recovery.
   if (
     (restoreRecoveryRequired || settingsRestoreRecoveryRequired) &&

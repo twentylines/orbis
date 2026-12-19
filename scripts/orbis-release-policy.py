@@ -17,7 +17,6 @@ CORE_MANIFEST = "release-manifest.json"
 QUALIFIED_CORE_MANIFEST = "qualified-release-manifest.json"
 QUALIFIED_CORE_BASE = "4.12.0"
 VERSION = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(beta|rc)\.(0|[1-9][0-9]*))?$")
-PUBLISHED_TAG = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?$")
 PRERELEASE_RANK = {"beta": 0, "rc": 1, None: 2}
 
 
@@ -39,11 +38,17 @@ def parse_version(value: object) -> dict[str, object] | None:
     }
 
 
+def parse_published_tag(tag: object) -> dict[str, object] | None:
+    return parse_version(tag) if isinstance(tag, str) and tag.startswith("v") else None
+
+
 def is_published_release_tag(tag: object) -> bool:
-    return isinstance(tag, str) and len(tag) <= 80 and PUBLISHED_TAG.fullmatch(tag) is not None and parse_version(tag) is not None
+    return parse_published_tag(tag) is not None
 
 
-def display_version(parsed: dict[str, object]) -> str:
+def display_version(parsed: dict[str, object] | None) -> str:
+    if parsed is None:
+        return "version unavailable"
     stage, iteration = parsed['prerelease'], parsed['iteration']
     if stage is None:
         return str(parsed['base'])
@@ -53,19 +58,18 @@ def display_version(parsed: dict[str, object]) -> str:
 
 
 def is_stable_release_tag(tag: object) -> bool:
-    parsed = parse_version(tag) if is_published_release_tag(tag) else None
+    parsed = parse_published_tag(tag)
     return parsed is not None and parsed["prerelease"] is None
 
 
 def release_allowed_on_channel(tag: object, channel: object) -> bool:
-    if channel not in ("stable", "nightly") or not is_published_release_tag(tag):
-        return False
-    return channel == "nightly" or is_stable_release_tag(tag)
+    parsed = parse_published_tag(tag)
+    return parsed is not None and (channel == "nightly" or (channel == "stable" and parsed["prerelease"] is None))
 
 
-def version_order(first: object, second: object) -> int | None:
-    a = parse_version(first)
-    b = parse_version(second)
+def version_order(first: object, second: object, *, published=False) -> int | None:
+    parse = parse_published_tag if published else parse_version
+    a, b = parse(first), parse(second)
     if a is None or b is None:
         return None
     for left, right in zip(a["numbers"], b["numbers"]):

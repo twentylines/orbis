@@ -1,4 +1,5 @@
 import { lt, valid } from 'semver';
+import { formatOrbisVersion } from './orbis-version';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
 
 export type ComponentProgress = { completed: number; total: number };
@@ -96,7 +97,7 @@ export function coreUpdateTitle(phase: CoreUpdateWatch['phase'] | 'interrupted',
     offline: 'Restarting Orbis',
     starting: 'Starting Orbis',
     checking: operation === 'downgrade' ? 'Finishing the downgrade' : 'Finishing the update',
-    recovering: 'Restoring the previous version',
+    recovering: 'Recovering Orbis',
     failed: operation === 'downgrade' ? 'Downgrade failed' : 'Update failed',
     interrupted: operation === 'downgrade' ? 'Downgrade interrupted' : 'Update interrupted',
     ready: 'Orbis is ready',
@@ -217,13 +218,14 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
         outcome,
         message:
           outcome === 'rolled-back'
-            ? `The ${action} did not complete. Orbis ${currentTag} was restored.`
-            : `The ${action} stopped before restart. Orbis ${currentTag} is still running.`,
+            ? `The ${action} did not complete. Orbis ${formatOrbisVersion(currentTag)} was restored.`
+            : `The ${action} stopped before restart. Orbis ${formatOrbisVersion(currentTag)} is still running.`,
       };
     }
     return { ...next, phase: 'failed', message: job.message || '' };
   }
-  if (job.state === 'recovering' || job.phase === 'recovering') return { ...next, phase: 'recovering', message: 'Restoring the previous version.' };
+  if (job.state === 'recovering' || job.phase === 'recovering')
+    return { ...next, phase: 'recovering', message: 'Checking the installation and recovering Orbis.' };
   if (job.state !== 'complete' && job.phase === 'restarting') return { ...next, phase: 'offline', message: restartingMessage };
   if (job.state !== 'complete' && job.phase === 'starting')
     return { ...next, phase: 'starting', message: coreUpdatePhaseMessage('starting') ?? next.message };

@@ -12,7 +12,11 @@ export type ShutdownSettings = {
   stopDocker?: { powerKey: string; name: string }[];
 };
 
-export async function sentinelRequest<T>(operation: 'unlock' | 'lock' | 'settings' | 'session', body?: object, signal?: AbortSignal): Promise<T> {
+export async function sentinelRequest<T>(
+  operation: 'unlock' | 'lock' | 'settings' | 'session' | 'control',
+  body?: object,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await dashboardFetch(`/api/system-reset/${operation}`, {
     keepalive: operation === 'lock',
     method: body ? 'POST' : 'GET',

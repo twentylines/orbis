@@ -51,14 +51,14 @@ class InstallerUpdateTests(unittest.TestCase):
             self.assertEqual(update.call_args.args[:3], (root, docker.return_value, TARGET))
             replacement.assert_not_called()
 
-    def exercise(self, *, target=TARGET, status=None, apply_error=None, channel='nightly'):
+    def exercise(self, *, current=CURRENT, target=TARGET, status=None, apply_error=None, channel='nightly'):
         root = Path('/opt/owned-server')
         channel_reads = [
             {'channel': channel, 'revision': 'initial'},
             {'channel': 'nightly', 'revision': 'selected'},
         ] if channel == 'stable' else [{'channel': channel, 'revision': 'initial'}]
         upgrade = SimpleNamespace(SERVICE=SimpleNamespace(
-            installed_manifest=mock.Mock(return_value=CURRENT),
+            installed_manifest=mock.Mock(return_value=current),
             read_channel=mock.Mock(side_effect=channel_reads),
         ), SETUP=SimpleNamespace(SOCKET_FILE=Path('/run/orbis/host.sock'),
                                 installed_credentials_only=mock.Mock(return_value=False)), upgrade=mock.Mock(),
@@ -112,10 +112,19 @@ class InstallerUpdateTests(unittest.TestCase):
         self.assertEqual(sum(endpoint == '/v1/apply' for endpoint, _ in calls), 1)
         self.assertEqual(sum(endpoint == '/v1/status' for endpoint, _ in calls), 3)
 
-    def test_semver_numeric_prereleases_and_stable_order(self):
-        self.assertLess(GUIDE.release_order('v0.1.0-beta.9'), GUIDE.release_order('v0.1.0-beta.10'))
-        self.assertLess(GUIDE.release_order('v0.1.0-beta.100'), GUIDE.release_order('v0.1.0'))
-        self.assertLess(GUIDE.release_order('v0.1.0'), GUIDE.release_order('v0.2.0-beta.1'))
+    def test_installer_advances_in_published_order_only(self):
+        for older, newer in (('v0.1.0-beta.9', 'v0.1.0-beta.10'), ('v0.1.0-beta.100', 'v0.1.0'),
+                             ('v0.1.0', 'v0.2.0-beta.1'), ('v0.9.14-rc.2', 'v0.9.14-rc.10')):
+            with self.subTest(older=older, newer=newer):
+                result, _, _ = self.exercise(current={**CURRENT, 'tag': older}, target={**TARGET, 'tag': newer})
+                self.assertEqual(result['result'], 'orbis-updated')
+                with self.assertRaisesRegex(ValueError, 'no downgrade'):
+                    self.exercise(current={**CURRENT, 'tag': newer}, target={**TARGET, 'tag': older})
+
+    def test_unpublished_versions_are_rejected_before_install(self):
+        for tag in ('0.9.14', 'v0.9.14-rc.02', 'v0.9.14-preview.1'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'cannot be compared safely'):
+                self.exercise(target={**TARGET, 'tag': tag})
 
 
 class UpdateServiceTests(unittest.TestCase):

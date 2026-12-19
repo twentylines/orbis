@@ -38,10 +38,11 @@ it('keeps unfinished core preparation independent and admits status/sign-in whil
     ['POST', '/api/auth/login'],
     ['GET', '/api/health'],
     ['GET', '/api/system-backups/time-machine/points/fixture/core-preparations/fixture'],
+    ['POST', '/api/host-updates/recover'],
     ['POST', '/api/apps'],
   ])
     backupMaintenanceMiddleware({ method, originalUrl } as Request, response as unknown as Response, next);
-  expect(next).toHaveBeenCalledTimes(4);
+  expect(next).toHaveBeenCalledTimes(5);
   expect(response.status).toHaveBeenCalledExactlyOnceWith(503);
 });
 it('retains independent restore and backup recovery holds until both are cleared', async () => {
@@ -398,7 +399,7 @@ it('wakes a queued mutation when a pending maintenance request is cancelled', as
   }
 });
 
-it('keeps Sentinel authentication reachable during the drain without admitting settings mutations', async () => {
+it('keeps Sentinel authentication and control reachable during the drain without admitting settings mutations', async () => {
   const release = await acquireBackupMaintenance(new AbortController().signal);
   try {
     const response = Object.assign(new EventEmitter(), { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() });
@@ -408,11 +409,12 @@ it('keeps Sentinel authentication reachable during the drain without admitting s
       ['POST', 'unlock'],
       ['POST', 'lock'],
       ['POST', 'session'],
+      ['POST', 'control'],
       ['POST', 'settings'],
     ])
-      backupMaintenanceMiddleware({ method, originalUrl: '/api/system-reset/' + path } as Request, response as unknown as Response, next);
+      backupMaintenanceMiddleware({ method, originalUrl: `/api/system-reset/${path}` } as Request, response as unknown as Response, next);
     backupMaintenanceMiddleware({ method: 'GET', originalUrl: '/api/host-updates/status' } as Request, response as unknown as Response, next);
-    expect(next).toHaveBeenCalledTimes(5);
+    expect(next).toHaveBeenCalledTimes(6);
     expect(response.status).toHaveBeenCalledExactlyOnceWith(503);
   } finally {
     release();

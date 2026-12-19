@@ -46,6 +46,7 @@ JOURNAL_SCHEMA = "orbis.update.v1"
 NO_BACKUP_JOURNAL_SCHEMA = "orbis.update-no-backup.v1"
 TERMINAL_STAGES = {"complete", "rolled-back", "aborted"}
 FAILURE_MESSAGES = {**SNAPSHOT.FAILURE_MESSAGES, "recovery-required": "This update has no automatic data backup. Preserve its state for local recovery review.", "source-bootstrap-preservation-unsupported": "The source controller cannot safely restart with its current network, cache and TLS state. Review the source bootstrap before updating.", "controller-preservation-unsupported": "This Orbis version cannot be installed with the current updater. Choose a newer version."}
+FAILURE_MESSAGES["mount-table-changed"] = "Host storage mounts changed during the proxy check."
 FAILURE_STAGES = {"preparing", "downloading", "pulled", "stopping", "stopped", "snapshotting", "snapshot-ready", "handoff-ready", "staged"}
 PROGRESS_PHASES = {"restarting", "starting", "verifying"}
 DOWNLOAD_SCHEMA = "orbis.download-progress.v1"
@@ -421,6 +422,8 @@ def require_local_recovery(snapshot, record):
 
 def failure_details(stage: object, error: Exception) -> dict[str, str]:
     code = getattr(error, "code", None)
+    if code == "mount-table-changed" and isinstance(error, ValueError):
+        return {"failureStage": stage if isinstance(stage, str) and stage in FAILURE_STAGES else "unknown", "failureCode": code, "failureType": "MountTableChanged"}
     name = next((kind.__name__ for kind in (SNAPSHOT.SnapshotError, PermissionError, FileNotFoundError, OSError, ValueError, RuntimeError) if isinstance(error, kind)), "Exception")
     return {
         "failureStage": stage if isinstance(stage, str) and stage in FAILURE_STAGES else "unknown",
@@ -436,7 +439,7 @@ def safe_failure(record: dict | None) -> dict[str, str]:
     if (
         not isinstance(stage, str) or stage not in FAILURE_STAGES | {"unknown"}
         or not isinstance(code, str) or code not in FAILURE_MESSAGES.keys() | {"update-step-failed"}
-        or not isinstance(name, str) or name not in {"SnapshotError", "PermissionError", "FileNotFoundError", "OSError", "ValueError", "RuntimeError", "Exception"}
+        or not isinstance(name, str) or name not in {"MountTableChanged", "SnapshotError", "PermissionError", "FileNotFoundError", "OSError", "ValueError", "RuntimeError", "Exception"}
     ):
         return {}
     return {"failureStage": stage, "failureCode": code, "failureType": name}
@@ -940,6 +943,10 @@ def finish_staged_update(root, context, target, snapshot, record, scoped_runtime
         publish_progress("restarting")
         start_core(root, context)
         publish_progress("verifying")
+    publish_healthy_target(root, context, target, record, scoped_runtime)
+
+
+def publish_healthy_target(root, context, target, record, scoped_runtime):
     core = HOST.current_core(root, context)
     if core.get("image") != f"{target['image']}@{target['digest']}" or core.get("state") != "running" or core.get("health") != "healthy":
         raise RuntimeError("new Orbis core did not reach the verified image and healthy state")
@@ -949,6 +956,24 @@ def finish_staged_update(root, context, target, snapshot, record, scoped_runtime
         record["controllerCleanupRequired"] = scoped_runtime.commit()
     elif record.get("backupScope") == "controller":
         restore_core_policies(root, context, record["checkpoint"])
+
+
+def recover_replacement(root, context, target, snapshot, record, runtime, protected):
+    override = root / 'orbis-compose.yml'
+    # A stopped worker cannot write failure details after systemd reaps it.
+    interrupted = (record.get('stage') == 'staged' and not any(key in record for key in ('failureStage', 'failureCode', 'failureType')))
+    recorded = (record.get('stage') == 'recovery-required' and record.get('failureStage') == 'staged'
+                and record.get('failureCode') == 'recovery-required')
+    if (not (interrupted or recorded) or record.get('progressPhase') != 'restarting' or record.get('targetPublication') != target
+            or record.get('backupScope') != CONTROLLER.SCOPE or 'retainedSource' in record
+            or protected['checkpoint']['journal'] != str(checkpoint_path(snapshot))
+            or override.is_symlink() or override.read_text() != HOST.STAGE.staged_content(target)
+            or not prepared_image_matches(context, target, root, protected.get('targetImageId'))):
+        require_local_recovery(snapshot, record)
+    runtime.resume_replacement(protected)
+    publish_healthy_target(root, context, target, record, runtime)
+    for key in ('failureStage', 'failureCode', 'failureType'):
+        record.pop(key, None)
 
 
 def can_resume_before_cutover(root, context, target, snapshot, record, runtime, protected):
@@ -1126,9 +1151,12 @@ def recover(root: Path, current: dict[str, str], target: dict[str, str], context
             if protected is not None:
                 if not CONTROLLER.unbacked(protected) or protected.get('checkpoint') != record['checkpoint']:
                     raise ValueError('The protected controller update policy changed')
-                if protected.get('phase') == 'committed' or record.get('stage') == 'recovery-required':
+                replacing = protected.get('phase') == 'replacing' and record.get('progressPhase') == 'restarting'
+                if protected.get('phase') == 'committed' or record.get('stage') == 'recovery-required' or (replacing and record.get('stage') == 'staged'):
                     if protected.get('phase') == 'committed':
                         record['controllerCleanupRequired'] = runtime.commit()
+                    elif replacing:
+                        recover_replacement(root, context, target, snapshot, record, runtime, protected)
                     else:
                         if (record.get('failureStage') != 'staged' or record.get('failureCode') != 'recovery-required'
                                 or not can_resume_before_cutover(root, context, target, snapshot, record, runtime, protected)):

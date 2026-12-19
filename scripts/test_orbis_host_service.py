@@ -599,6 +599,40 @@ class HostServiceTests(unittest.TestCase):
         self.assertEqual(SERVICE.read_private(self.service.job_file)['state'], 'running')
         self.assertFalse(self.service.busy)
 
+    def test_dashboard_restart_rechecks_immutable_id_and_never_restarts_host(self):
+        target = 'a' * 64
+        with mock.patch.object(self.service, 'recovery_controller_id', return_value=target) as identity, \
+                mock.patch.object(SERVICE.HOST, 'host_lock', return_value=nullcontext()), mock.patch.object(SERVICE.time, 'sleep'), \
+                mock.patch.object(SERVICE.subprocess, 'run') as command, mock.patch.object(SERVICE.threading, 'Thread') as thread:
+            receipt, launch = self.service.recovery_control('restart-orbis')
+            self.assertEqual(receipt['state'], 'accepted')
+            launch()
+            thread.call_args.kwargs['target']()
+            self.assertEqual(identity.call_count, 2)
+            command.assert_called_once_with(['/usr/bin/docker','--context','test-daemon','restart','--time','45',target],
+                                            capture_output=True, timeout=60, check=True)
+            self.service.require_healthy_core.assert_not_called()
+
+    def test_sentinel_interrupt_targets_one_current_worker_and_observes_exit(self):
+        identifier = str(uuid.uuid4())
+        job = {'id': identifier, 'state': 'running', 'worker': {'schema': 'fixture'}}
+        SERVICE.write_private(self.service.job_file, job)
+        with self.assertRaises(ValueError):
+            self.service.interrupt_update(str(uuid.uuid4()))
+        with mock.patch.object(SERVICE, 'load_script') as load, mock.patch.object(self.service, 'start_status_observation') as observe, \
+                mock.patch.object(SERVICE.threading, 'Thread', side_effect=lambda target, daemon: mock.Mock(start=target)):
+            receipt, launch = self.service.interrupt_update(identifier)
+            self.assertEqual(receipt, {'jobId':identifier,'state':'accepted'})
+            load.assert_not_called()
+            launch()
+            load.return_value.stop_update_workers.assert_called_once_with(identifier, reconciliation=False)
+            observe.assert_called_once_with(job)
+            SERVICE.write_private(self.service.job_file, {**job, 'state':'complete'})
+            launch()
+            load.return_value.stop_update_workers.assert_called_once()
+            with self.assertRaises(ValueError):
+                self.service.interrupt_update(identifier)
+
     def test_independent_interrupted_job_cannot_enter_the_legacy_recovery_worker(self):
         identifier = str(uuid.uuid4())
         job = {'schema': 'orbis.host-service-job.v1', 'id': identifier,
@@ -1204,6 +1238,13 @@ class HostServiceTests(unittest.TestCase):
             public = self.service.core_operation_progress()
         self.assertEqual(public['job']['state'], 'interrupted')
         self.assertIsNone(public['job']['phase'])
+        for failure_type, issue in [('MountTableChanged', 'mount-table-changed'), ('ValueError', 'recovery-required')]:
+            with mock.patch.object(self.service, 'read_core_operation_record', side_effect=[
+                    job, {**journal, 'failureType': failure_type, 'progressPhase': 'restarting'}]):
+                report = self.service.interruption_details(public)
+            self.assertEqual(report['job'], {**public['job'], 'phase': 'restarting', 'issue': issue})
+        with mock.patch.object(self.service, 'read_core_operation_record', side_effect=ValueError('private')):
+            self.assertEqual(self.service.interruption_details(public), public)
         for change in ({'backupPolicy': 'automatic'}, {'checkpoint': {'backupPolicy': 'automatic'}},
                        {'schema': SERVICE.UPDATE.JOURNAL_SCHEMA}, {'checkpoint': []},
                        {'backupScope': 'other'}):
@@ -1375,6 +1416,28 @@ class HostServiceTests(unittest.TestCase):
         job["lastUpdate"]["id"] = "../invalid"
         SERVICE.write_private(self.service.package_job_file, job)
         self.assertNotIn("lastUpdate", self.service.package_job_status()["job"])
+
+    def test_legacy_refresh_recovers_only_the_previous_install_log_not_a_success_result(self):
+        self.enterContext(mock.patch.object(SERVICE.HOST.AUTHORITY, "OWNER", os.geteuid()))
+        identifier = str(uuid.uuid4())
+        log = self.state / f'package-job-{identifier}.log'
+        log.write_text("Installed curl\ntoken=private-value\n")
+        log.chmod(0o600)
+        SERVICE.write_private(self.state / f'package-plan-{identifier}.json', {
+            'schema':'orbis.package-plan.v1', 'id':identifier, 'operations':[{}], 'root':str(self.service.root)})
+        for schema, root in [('orbis.package-refresh.v1', str(self.service.root)), ('orbis.package-plan.v1', '/other')]:
+            other = str(uuid.uuid4())
+            path = self.state / f'package-job-{other}.log'
+            path.write_text('wrong log')
+            path.chmod(0o600)
+            SERVICE.write_private(self.state / f'package-plan-{other}.json', {
+                'schema':schema, 'id':other, 'operations':[{}], 'root':root})
+        job = {'id':str(uuid.uuid4()), 'kind':'refresh', 'state':'complete'}
+        result = self.service.public_package_job(job)
+        self.assertNotIn('lastUpdate', result)
+        self.assertEqual(result['lastUpdateOutput']['text'], 'Installed curl\ntoken=[redacted]\n')
+        log.unlink()
+        self.assertNotIn('lastUpdateOutput', self.service.public_package_job(job))
 
     def test_only_stopped_index_refreshes_are_retryable_not_failed_installations(self):
         job = {"id": str(uuid.uuid4()), "state": "failed", "kind": "refresh"}
@@ -1615,6 +1678,17 @@ class HostServiceTests(unittest.TestCase):
                 self.assertEqual(self.service.core_operation_progress(), expected)
                 self.assertEqual(self.service.core_operation_progress(), expected)
                 self.assertNotIn('PRIVATE_FIXTURE', json.dumps(expected))
+            SERVICE.write_private(self.service.job_file, {**job, 'state': 'interrupted'})
+            journal.update(stage='staged', progressPhase='restarting', failureStage='staged',
+                           failureCode='update-step-failed', failureType='PermissionError')
+            SERVICE.UPDATE.write_journal(snapshot, journal)
+            plain = self.service.core_operation_progress()
+            self.assertNotIn('issue', plain['job'])
+            details = self.service.interruption_details(plain)
+            self.assertEqual(details['job']['phase'], 'restarting')
+            self.assertEqual(details['job']['issue'], 'permission-denied')
+            self.assertNotIn('PRIVATE_FIXTURE', json.dumps(details))
+            self.assertEqual(self.service.interruption_details({'job': {**plain['job'], 'id': 'other'}})['job'].get('issue'), None)
             journal['snapshot'] = str(self.snapshots / 'other')
             SERVICE.UPDATE.write_journal(snapshot, journal)
             with self.assertRaises(ValueError):

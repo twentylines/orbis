@@ -204,6 +204,22 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     retry: false,
     refetchInterval: ({ state }) => (state.data && sentinelUpdateActive(state.data) ? 2000 : 15000),
   });
+  const interrupt = useMutation({
+    retry: false,
+    mutationFn: async (jobId: string) => {
+      const result = await sentinelRequest<{ jobId: string; state: string }>('control', {
+        action: 'interrupt',
+        jobId,
+        confirmation: 'STOP UPDATE',
+        recoveryToken: grant?.recoveryToken,
+      });
+      if (result?.jobId !== jobId || result.state !== 'accepted') throw Error();
+    },
+    onSettled: async () => {
+      setReview(undefined);
+      await host.refetch();
+    },
+  });
   const recover = useMutation({
     retry: false,
     mutationFn: (jobId: string) => hostRequest('recover', { jobId }),
@@ -246,7 +262,13 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     return (
       <section className="sign-in">
         <h2>Orbis recovery</h2>
-        <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>
+        {update?.state === 'interrupted' ? (
+          <output>
+            On the server, run <code>orbis recovery</code> to restart or restore Orbis. To stop it, run <code>orbis shutdown</code>.
+          </output>
+        ) : (
+          <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>
+        )}
         {update ? (
           <p>
             Orbis {formatOrbisVersion(update.targetTag)} ·{' '}
@@ -297,6 +319,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         onLock={lock}
         blocked={powerBlocked || current?.coreHealth !== 'healthy'}
         suspendBlocked={powerBlocked}
+        recoveryRequired={busy || interrupted}
         services={
           <div className="components">
             <ComponentStatus
@@ -343,6 +366,31 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                     ) : null}
                   </>
                 ) : null}
+                {busy && job && validCoreUpdate(job.id, job.targetTag) ? (
+                  <div className="controller-return">
+                    {review === `stop-${job.id}` ? (
+                      <>
+                        <p>Stopping an update can leave Orbis offline. You may need to recover it before it starts again.</p>
+                        <div className="return-actions">
+                          <button type="button" className="quiet" disabled={interrupt.isPending} onClick={() => setReview(undefined)}>
+                            Cancel
+                          </button>
+                          <button type="button" disabled={!active || interrupt.isPending} onClick={() => interrupt.mutate(job.id)}>
+                            Confirm stop
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <button type="button" disabled={!active || interrupt.isPending} onClick={() => setReview(`stop-${job.id}`)}>
+                        Stop update
+                      </button>
+                    )}
+                    {interrupt.variables === job.id && interrupt.isError ? (
+                      <output>Stop could not be confirmed. Run orbis recovery on the server.</output>
+                    ) : null}
+                    {interrupt.variables === job.id && interrupt.isSuccess ? <output>Stop requested. Waiting for the worker to exit.</output> : null}
+                  </div>
+                ) : null}
                 {interrupted ? (
                   <div className="controller-return">
                     <p className="description">The update to Orbis {formatOrbisVersion(job.targetTag)} stopped before it finished.</p>
@@ -351,7 +399,11 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                     ) : null}
                     {review === job.id ? (
                       <>
-                        <p>Orbis may restart or return to its previous version. Your apps will stay installed.</p>
+                        <p>
+                          {job.backupPolicy === 'none'
+                            ? 'No backup was made. Recovery can restart a verified installation, but cannot restore older data.'
+                            : 'Recovery checks the installed version before restarting Orbis. Restoring the previous version requires a verified rollback point.'}
+                        </p>
                         <div className="return-actions">
                           <button type="button" className="quiet" disabled={recover.isPending} onClick={() => setReview(undefined)}>
                             Cancel
@@ -375,7 +427,11 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                 ) : null}
               </section>
             ) : null}
-            {lastSentinel && lastSentinel.phase !== 'complete' ? <SentinelHistory job={lastSentinel} /> : null}
+            {lastSentinel &&
+            lastSentinel.phase !== 'complete' &&
+            !(lastSentinel.phase === 'prepared' && companion?.state === 'healthy' && companion.installedVersion === lastSentinel.version) ? (
+              <SentinelHistory job={lastSentinel} />
+            ) : null}
           </>
         }
         access={

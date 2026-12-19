@@ -177,6 +177,20 @@ class AdoptionTests(unittest.TestCase):
         self.assertIsNot(calls[0], calls[1])
         self.assertEqual(self.engine.calls, before)
 
+    def test_controller_authority_rechecks_churn_but_rejects_a_proxy_restart(self):
+        self.apply()
+        live = self.engine.inspect('e' * 64)
+        original = M.require_aliases.side_effect
+        def transient(*args, **kwargs):
+            M.require_aliases.side_effect = original
+            raise M.MountTableChanged()
+        M.require_aliases.side_effect = transient
+        self.assertEqual(M.verified_authority(self.root, 'local', live, self.engine)['proxyId'], live['Id'])
+        self.engine.rows[live['Id']]['State']['StartedAt'] = started()
+        M.require_aliases.side_effect = transient
+        with self.assertRaisesRegex(ValueError, 'live proxy changed'):
+            M.verified_authority(self.root, 'local', live, self.engine)
+
     def test_preserved_pair_rejects_a_new_writer_on_retry(self):
         self.apply()
         live = self.engine.inspect('e' * 64)

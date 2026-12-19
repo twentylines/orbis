@@ -1827,10 +1827,11 @@ class HostService:
         if (current.get("job") or {}).get("state") == "restarting":
             raise ValueError("the server is restarting; wait for it to reconnect")
 
-    def require_power_ready(self, *, suspending=False) -> None:
+    def require_power_ready(self, *, suspending=False, dashboard_restart=False) -> None:
         self.require_restart_clear()
-        self.require_healthy_core(suspending=suspending)
-        if not suspending:
+        if not dashboard_restart:
+            self.require_healthy_core(suspending=suspending)
+        if not (suspending or dashboard_restart):
             self.require_package_clear()
         if self.maintenance_file.exists() or self.maintenance_file.is_symlink():
             raise ValueError("host helper maintenance is in progress")
@@ -1839,6 +1840,8 @@ class HostService:
         core_job = read_private(self.job_file)
         if core_job and core_job.get("state") in {"running", "recovering", "interrupted"}:
             raise ValueError("resolve the Orbis core update before restarting the server")
+        if dashboard_restart:
+            return
         if suspending:
             # An OS refresh or an old package error doesn't affect the wake listener.
             # Keep Host available to any active package worker.
@@ -1912,32 +1915,55 @@ class HostService:
                     if not suspending or not isinstance(error.__cause__, BlockingIOError) or attempt == 10:
                         raise
                     time.sleep(.2)
-            if not suspending:
-                guard.enter_context(package_locks())
-            self.require_power_ready(suspending=suspending)
+            if action == 'restart-orbis':
+                self.require_power_ready(dashboard_restart=True)
+            else:
+                if not suspending:
+                    guard.enter_context(package_locks())
+                self.require_power_ready(suspending=suspending)
             yield
+
+    def interrupt_update(self, identifier):
+        job = read_private(self.job_file)
+        if (not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier
+                or not job or job.get('id') != identifier or not job.get('worker')
+                or job.get('state') not in ('running', 'interrupted', 'recovering')):
+            raise ValueError('The selected update is not active')
+
+        def stop():
+            try:
+                if read_private(self.job_file) != job:
+                    return
+                cli = load_script("orbis-host-cli.py", "orbis_interrupt_cli")
+                cli.stop_update_workers(identifier, reconciliation=job['state'] != 'running')
+                if job['state'] == 'running':
+                    self.start_status_observation(job)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"Could not confirm update interruption ({type(exc).__name__})", file=sys.stderr)
+
+        return {"jobId": identifier, "state": "accepted"}, lambda: threading.Thread(target=stop, daemon=True).start()
 
     def recovery_control(self, action: str) -> tuple[dict, Callable[[], None]]:
         if action in ("restart", "shutdown"):
             plan = self.restart_plan(action)
             return self.restart_apply(plan["planId"], action)
-        if action not in ("suspend", "stop-orbis", "uninstall"):
+        if action not in ("suspend", "stop-orbis", "restart-orbis", "uninstall"):
             raise ValueError("Choose one recovery action.")
+        identifier = str(uuid.uuid4())
+        if action == "stop-orbis":
+            # The existing CLI records the running apps and units for a later
+            # bare "orbis" invocation. It must outlive this Host process.
+            # Use the CLI shipped with this Host, even on upgrades where the
+            # terminal command still points to a previous installation.
+            command = Path(__file__).with_name("orbis-host-cli.py")
+            if not command.is_file() or command.is_symlink() or command.stat().st_uid or command.stat().st_mode & 0o022:
+                raise ValueError("Orbis could not verify the shutdown command.")
+            subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-stop-" + identifier, "--collect",
+                            "--on-active=2s", "--timer-property=AccuracySec=1s", "/usr/bin/python3", "-I", "-B", str(command), "shutdown"],
+                           capture_output=True, timeout=6, check=True)
+            return {"jobId": identifier, "state": "accepted"}, lambda: None
         with self.lock, self.dashboard_control_guard(action):
             target = self.recovery_controller_id()
-            identifier = str(uuid.uuid4())
-            if action == "stop-orbis":
-                # The existing CLI records the running apps and units for a later
-                # bare "orbis" invocation. It must outlive this Host process.
-                # Use the CLI shipped with this Host, even on upgrades where the
-                # terminal command still points to a previous installation.
-                command = Path(__file__).with_name("orbis-host-cli.py")
-                if not command.is_file() or command.is_symlink() or command.stat().st_uid or command.stat().st_mode & 0o022:
-                    raise ValueError("Orbis could not verify the shutdown command.")
-                subprocess.run(["/usr/bin/systemd-run", "--unit=orbis-stop-" + identifier, "--collect",
-                                "--on-active=2s", "--timer-property=AccuracySec=1s", "/usr/bin/python3", "-I", "-B", str(command), "shutdown"],
-                               capture_output=True, timeout=6, check=True)
-                return {"jobId": identifier, "state": "accepted"}, lambda: None
             responder = None
             if action == "suspend":
                 if not sentinel_component_status()["available"]:
@@ -1969,7 +1995,8 @@ class HostService:
                                             "/usr/bin/python3", "-I", "-B", "-S", str(Path(__file__).with_name("orbis-host-maintenance-overlay.py")),
                                             str(os.getpid() if park else 0), self.context, target, responder], capture_output=True, timeout=8, check=True)
                         else:
-                            subprocess.run([*docker, "stop", "--time", "45", target], capture_output=True, timeout=60, check=True)
+                            operation = "restart" if action == "restart-orbis" else "stop"
+                            subprocess.run([*docker, operation, "--time", "45", target], capture_output=True, timeout=60, check=True)
                         if action == "uninstall":
                             # Only the dashboard. Keep app containers, mounts, database,
                             # proxy, Host and Sentinel for independent recovery.
@@ -2173,6 +2200,30 @@ class HostService:
             "output": terminal_tail(self.state_dir / f"package-job-{identifier}.log"),
         }
 
+    def previous_package_output(self, refresh):
+        # Older Hosts replaced the job on refresh. A log is evidence of a
+        # transaction, never proof of success. Cache only its identity.
+        cached = getattr(self, '_package_history', None)
+        if cached is None or cached[0] != refresh:
+            latest = None
+            for path in self.state_dir.glob('package-job-*.log'):
+                identifier = path.stem.removeprefix('package-job-')
+                try:
+                    if str(uuid.UUID(identifier)) != identifier or identifier == refresh:
+                        continue
+                    info = path.lstat()
+                    if not stat.S_ISREG(info.st_mode) or not info.st_size or (latest and info.st_mtime_ns <= latest[0]):
+                        continue
+                    plan = self.read_core_operation_record(self.state_dir / f'package-plan-{identifier}.json')
+                    if (plan.get('schema') == 'orbis.package-plan.v1' and plan.get('id') == identifier
+                            and plan.get('root') == str(self.root) and plan.get('operations')):
+                        latest = (info.st_mtime_ns, path)
+                except (OSError, ValueError):
+                    continue
+            cached = self._package_history = (refresh, latest[1] if latest else None)
+        if cached[1]:
+            return terminal_tail(cached[1])
+
     def public_package_job(self, job: dict) -> dict:
         details = self.package_job_details(job)
         previous = job.get("lastUpdate")
@@ -2182,6 +2233,13 @@ class HostService:
                 details["lastUpdate"] = self.package_job_details(previous)
             except (ValueError, OSError):
                 # A damaged historical log must not block the current transaction.
+                pass
+        if job.get('kind') == 'refresh' and job.get('state') == 'complete' and previous is None:
+            try:
+                output = self.previous_package_output(job['id'])
+                if output and output['text']:
+                    details['lastUpdateOutput'] = output
+            except (OSError, ValueError):
                 pass
         upgrade_preflight = self.package_upgrade_preflight_retryable(job, self.state_dir, self.root)
         return {
@@ -2538,6 +2596,40 @@ class HostService:
     @staticmethod
     def read_sentinel_progress():
         return sentinel_update_sample()
+
+    def interruption_details(self, progress):
+        # Only the maintenance page opts in. Keep private errors and paths off the public route.
+        public = progress.get('job')
+        if not public or public['state'] not in ('failed', 'interrupted'):
+            return progress
+        try:
+            job = self.read_core_operation_record(self.job_file)
+            if (job['id'] != public['id'] or job['targetTag'] != public['targetTag']
+                    or job['state'] not in ('failed', 'interrupted', 'rolled-back')):
+                return progress
+            snapshot = self.snapshots / f"orbis-{job['targetTag']}-{job['id']}"
+            journal = self.read_core_operation_record(UPDATE.journal_path(snapshot), optional=True)
+            if not self.update_journal_matches(job, journal):
+                return progress
+            failure = UPDATE.safe_failure(journal)
+            phase = failure.get('failureStage')
+            if phase == 'staged' and journal.get('progressPhase') in UPDATE.PROGRESS_PHASES:
+                phase = journal['progressPhase']
+            elif phase in UPDATE.FAILURE_STAGES - {'preparing', 'downloading'}:
+                phase = 'installing'
+            elif phase not in ('preparing', 'downloading'):
+                phase = public['phase']
+            issue = failure.get('failureCode')
+            if issue in ('recovery-required', 'update-step-failed'):
+                issue = {'MountTableChanged': 'mount-table-changed', 'PermissionError': 'permission-denied',
+                         'FileNotFoundError': 'file-missing', 'OSError': 'system-error'}.get(failure['failureType'], issue)
+            if journal.get('stage') == 'rollback-failed':
+                issue, phase = 'rollback-failed', 'recovering'
+            if issue:
+                return {**progress, 'job': {**public, 'phase': phase, 'issue': issue}}
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return progress
 
     def core_operation_progress(self):
         # A producer can atomically replace a protected record during its read.
@@ -4045,6 +4137,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 progress = self.server.service.core_operation_progress()
                 if self.path == "/v1/core-operation/progress":
                     progress = component_runner().progress_protocol().legacy_progress(progress)
+                elif self.headers.get("X-Orbis-Progress") == "components" and self.headers.get("X-Orbis-Diagnostics") == "1":
+                    progress = self.server.service.interruption_details(progress)
                 elif self.headers.get("X-Orbis-Progress") != "components":
                     progress = component_runner().progress_protocol().phase_progress(progress)
                 self.send_json(200, progress)
@@ -5008,9 +5102,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             try:
                 data = self.body(1024)
-                if set(data) != {"action"} or not isinstance(data["action"], str):
+                if set(data) == {"action", "jobId"} and data["action"] == "interrupt":
+                    result, launch = self.server.service.interrupt_update(data["jobId"])
+                elif set(data) == {"action"} and isinstance(data["action"], str):
+                    result, launch = self.server.service.recovery_control(data["action"])
+                else:
                     raise ValueError("Choose one recovery action.")
-                result, launch = self.server.service.recovery_control(data["action"])
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 self.send_json(409, {"error": "This server is not ready for maintenance."})
                 return
@@ -5228,9 +5325,11 @@ def sentinel_console():
             print("  No update is recorded. No changes made.")
             return 0
         phase = job["phase"] or job["state"]
-        print(f'  {job["targetTag"]}    {job["state"]}    {phase.replace("-", " ")}')
+        version = POLICY.display_version(POLICY.parse_version(job["targetTag"]))
+        print(f'  Orbis {version}    {job["state"]}    {phase.replace("-", " ")}')
         if job["state"] == "interrupted":
-            print("  Recovery may restart Orbis or restore its previous release.")
+            print("  Recover the verified release. A previous version is restored only with a safe rollback point.")
+            print("  To stop Orbis instead, leave this menu and run orbis shutdown.")
             if input("  Type recover to continue, or press Enter to leave: ").strip() == "recover":
                 _console_request(job["id"])
                 print("  Recovery requested. Run this command again to check progress.")
@@ -5238,7 +5337,20 @@ def sentinel_console():
         if job["state"] not in ("queued", "running", "recovering"):
             print("  Only interrupted updates can be recovered from this console.")
             return 0
-        if input("  Enter to refresh, q to leave: ").strip().lower() != "":
+        print("  If the update is stuck, stop it before recovery. Unsaved changes can be lost.")
+        answer = input("  Type stop to interrupt this update, Enter to refresh, or q to leave: ").strip().lower()
+        if answer == "stop":
+            if _console_request() != job:
+                print("  The update changed. Check its status again.")
+                return 1
+            cli = load_script("orbis-host-cli.py", "orbis_interrupt_cli")
+            stopped = cli.stop_update_workers(job["id"])
+            # Host verifies worker exit and the protected journal before recovery.
+            cli.host_info()
+            print("  Update worker stopped." if stopped else "  No active update worker found.")
+            print("  Run orbis recovery again to review the result, or orbis shutdown to stop Orbis.")
+            return 0
+        if answer != "":
             return 0
 
 

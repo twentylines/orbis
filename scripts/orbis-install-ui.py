@@ -6,6 +6,7 @@ import json
 import os
 import math
 import re
+import runpy
 import signal
 import shutil
 import sys
@@ -14,6 +15,10 @@ import threading
 import time
 import textwrap
 import uuid
+from pathlib import Path
+
+
+POLICY = runpy.run_path(str(Path(__file__).with_name("orbis-release-policy.py")))
 
 
 def retry_download(action, ask=None):
@@ -56,15 +61,7 @@ def pull_image(image, context, *, directory, log_prefix, label, failure, display
 
 
 def display_release(tag):
-    match = re.fullmatch(r"v?(\d+\.\d+\.\d+)(?:-(beta|rc)\.(\d+))?", tag) if isinstance(tag, str) else None
-    if match is None:
-        return "version unavailable"
-    base, stage, iteration = match.groups()
-    if stage is None:
-        return base
-    if stage == "rc":
-        return f"{base} GC" if iteration == "1" else f"{base} GC.{iteration}"
-    return f"{base} {stage} {iteration}"
+    return POLICY["display_version"](POLICY["parse_version"](tag))
 
 
 def star_position(index, tick, width, height=12):

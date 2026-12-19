@@ -3,7 +3,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Header, 
 import { requireRecovery, sameOperator, unlockRecovery } from './recovery-session';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { acquireBackupMaintenance, backupMaintenanceActive, BackupDrainBusyError } from '@/common/backup-maintenance';
+import { acquireBackupMaintenance, backupMaintenanceActive, BackupDrainBusyError, holdShutdown } from '@/common/backup-maintenance';
 import { notifyShutdown, readOperationStatus } from '@/common/restoration-status';
 import { AuthService } from '../auth/auth.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -94,8 +94,28 @@ export class RecoveryControlController {
     const invalid = () => new BadRequestException('Confirm one recovery action.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
     const { action, password, totpCode, confirmation, recoveryToken } = body as Record<string, unknown>;
+    if (action === 'interrupt') {
+      const { jobId } = body as Record<string, unknown>;
+      if (
+        typeof jobId !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(jobId) ||
+        confirmation !== 'STOP UPDATE' ||
+        Object.keys(body).length !== 4 ||
+        !recoveryToken
+      )
+        throw invalid();
+      const actor = await this.auth.operatorActionContext(request);
+      requireRecovery(actor, recoveryToken);
+      if (request.aborted) throw invalid();
+      return this.host.interruptUpdate(jobId);
+    }
     if (
-      (action !== 'restart' && action !== 'shutdown' && action !== 'suspend' && action !== 'stop-orbis' && action !== 'uninstall') ||
+      (action !== 'restart-orbis' &&
+        action !== 'restart' &&
+        action !== 'shutdown' &&
+        action !== 'suspend' &&
+        action !== 'stop-orbis' &&
+        action !== 'uninstall') ||
       Object.keys(body).some(
         (key) =>
           !(recoveryToken === undefined ? ['action', 'password', 'totpCode', 'confirmation'] : ['action', 'confirmation', 'recoveryToken']).includes(
@@ -113,7 +133,8 @@ export class RecoveryControlController {
       throw invalid();
 
     const busy = () => new ConflictException('Wait for the current operation to finish.');
-    if (action !== 'suspend' && backupMaintenanceActive()) throw busy();
+    const stopping = action === 'stop-orbis' || action === 'restart-orbis';
+    if (!stopping && action !== 'suspend' && backupMaintenanceActive()) throw busy();
     const actor = await this.auth.operatorActionContext(request);
     if (recoveryToken !== undefined) requireRecovery(actor, recoveryToken);
     else await this.auth.verifySensitiveAction(actor.userId, password as string, totpCode);
@@ -126,15 +147,17 @@ export class RecoveryControlController {
       }
       if (request.aborted || drain.aborted) throw busy();
     }
-    if (backupMaintenanceActive() || (await readOperationStatus()).state !== 'idle') throw busy();
+    if (!stopping && (backupMaintenanceActive() || (await readOperationStatus()).state !== 'idle')) throw busy();
     // The admission request is exempt from the mutation count, like reset.
-    const release = await acquireBackupMaintenance(drain).catch((error) => {
-      if (error instanceof BackupDrainBusyError) throw busy();
-      throw error;
-    });
+    const release = stopping
+      ? holdShutdown()
+      : await acquireBackupMaintenance(drain).catch((error) => {
+          if (error instanceof BackupDrainBusyError) throw busy();
+          throw error;
+        });
     try {
       const current = await this.auth.operatorActionContext(request);
-      if (request.aborted || !sameOperator(current, actor) || (await readOperationStatus()).state !== 'idle') throw busy();
+      if (request.aborted || !sameOperator(current, actor) || (!stopping && (await readOperationStatus()).state !== 'idle')) throw busy();
       if (recoveryToken !== undefined) requireRecovery(current, recoveryToken);
       const receipt = await this.host.recoveryControl(action);
       if (receipt.jobId && ((action === 'stop-orbis' && receipt.state === 'accepted') || (action === 'shutdown' && receipt.state === 'restarting'))) {

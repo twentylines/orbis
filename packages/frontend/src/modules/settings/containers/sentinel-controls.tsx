@@ -38,6 +38,11 @@ const actions = {
     detail:
       'Orbis pauses its dashboard and background services to free up memory. Your apps keep running. Anyone who can reach the dashboard can wake Orbis, but sign-in is still required.',
   },
+  'restart-orbis': {
+    title: 'Restart Orbis',
+    detail: 'Restart the dashboard and background services. Apps and the server stay online. Unsaved work may be lost.',
+    pending: 'Restart requested. Waiting for Orbis…',
+  },
   'stop-orbis': {
     title: 'Shut down Orbis',
     detail: (
@@ -49,7 +54,7 @@ const actions = {
   },
   reset: {
     title: 'Reset Orbis',
-    detail: 'Return to setup and erase preferences, saved links and update settings. Installed apps and their data stay in place.',
+    detail: 'Return to setup. Choose what to erase.',
     pending: 'Returning to setup…',
   },
   uninstall: {
@@ -73,6 +78,7 @@ const options = {
   settings: [IconSettings, 'Manage shutdown exceptions'],
   versions: [IconVersions, 'Choose an update or downgrade'],
   suspend: [IconMoon, 'Pause Orbis services and keep your apps running'],
+  'restart-orbis': [IconRefresh, 'Restart only the dashboard'],
   'stop-orbis': [IconPower, 'Stop Orbis and managed apps except those you choose in Settings'],
   reset: [IconRestore, 'Clear preferences and return to setup'],
   uninstall: [IconTrash, 'Keep apps and their data'],
@@ -90,8 +96,15 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
   const signal = AbortSignal.timeout(70_000);
   if (action === 'reset') {
     const accounts = data.get('accounts');
-    if (accounts !== 'remove' && accounts !== 'keep') return 'Choose what to do with sign-in accounts.';
-    const receipt = await submitReset(accounts, confirmation, { method: 'sentinel', recoveryToken }, signal);
+    if (accounts !== 'remove' && accounts !== 'keep' && accounts !== 'erase') return 'Choose what to erase.';
+    const receipt = await submitReset(
+      accounts,
+      confirmation,
+      accounts === 'erase'
+        ? { method: 'password', password: String(data.get('password') ?? ''), totpCode: String(data.get('totpCode') ?? '') || undefined }
+        : { method: 'sentinel', recoveryToken },
+      signal,
+    );
     rememberResetCompletion(receipt);
     markResetAccepted();
     beginResetStartup('accepted');
@@ -124,7 +137,8 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
   }
   const receipt = await response.json();
   if (
-    receipt?.state !== (action === 'suspend' || action === 'stop-orbis' || action === 'uninstall' ? 'accepted' : 'restarting') ||
+    receipt?.state !==
+      (action === 'suspend' || action === 'stop-orbis' || action === 'restart-orbis' || action === 'uninstall' ? 'accepted' : 'restarting') ||
     typeof receipt.jobId !== 'string'
   )
     throw new Error();
@@ -137,6 +151,7 @@ export function SentinelControls({
   access,
   blocked,
   suspendBlocked = blocked,
+  recoveryRequired,
   token,
   onLock,
   onShutdown,
@@ -150,6 +165,7 @@ export function SentinelControls({
   access: ReactNode;
   blocked: boolean;
   suspendBlocked?: boolean;
+  recoveryRequired: boolean;
 }) {
   const [selected, select] = useState<Selection>('overview');
   const [sending, setSending] = useState(false);
@@ -171,7 +187,7 @@ export function SentinelControls({
     }, 250);
     return () => window.clearInterval(tick);
   }, [action]);
-  const actionBlocked = action === 'suspend' ? suspendBlocked : blocked;
+  const actionBlocked = action === 'restart-orbis' ? recoveryRequired : action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && blocked;
   const page = action ? 'overview' : selected;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -182,11 +198,11 @@ export function SentinelControls({
     if (action === 'reset') panel.querySelector<HTMLElement>('#action-title')?.focus({ preventScroll: true });
     return () => panel.close?.();
   }, [action]);
-  const policy = useShutdownSettings(token, action === 'stop-orbis' && !blocked);
+  const policy = useShutdownSettings(token, action === 'stop-orbis');
   const running = policy.data?.apps.filter((app) => app.running) ?? [];
   const exceptions = running.filter((app) => policy.data?.keepRunning.includes(app.urn)).map((app) => app.urn);
   const nav = useRef<HTMLElement>(null);
-  const [resetScope, setResetScope] = useState<'keep' | 'remove' | null>(null);
+  const [resetScope, setResetScope] = useState<'keep' | 'remove' | 'erase' | null>(null);
   const phrase = action === 'uninstall' ? 'UNINSTALL ORBIS' : action === 'reset' && resetScope ? resetPhrase(resetScope) : null;
   function choose(next: Selection) {
     if (submitted.current || sending) return;
@@ -203,7 +219,7 @@ export function SentinelControls({
     else nav.current?.querySelector('button')?.focus({ preventScroll: true });
   }
   useEffect(() => {
-    if (accepted !== 'restart') return;
+    if (accepted !== 'restart' && accepted !== 'restart-orbis') return;
     const controller = new AbortController();
     const poll = window.setInterval(async () => {
       try {
@@ -223,13 +239,17 @@ export function SentinelControls({
   }, [accepted]);
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || delay || actionBlocked || submitted.current || (action === 'stop-orbis' && (!policy.isSuccess || policy.isFetching))) return;
+    if (!action || delay || actionBlocked || submitted.current) return;
     submitted.current = true;
     setFeedback('');
     setSending(true);
     const data = new FormData(event.currentTarget);
     const phraseInput = event.currentTarget.elements.namedItem('confirmation');
     if (phraseInput instanceof HTMLInputElement) phraseInput.value = '';
+    for (const name of ['password', 'totpCode']) {
+      const field = event.currentTarget.elements.namedItem(name);
+      if (field instanceof HTMLInputElement) field.value = '';
+    }
     try {
       const problem = await submit(action, data, token, onLock);
       if (!problem) {
@@ -379,12 +399,13 @@ export function SentinelControls({
       <div className="workspace" key={page} tabIndex={-1} ref={workspace}>
         {page === 'overview' ? (
           <section id="overview" className="dashboard" aria-label="System controls">
-            {overview}
+            {actionBlocked && action && recoveryRequired ? null : overview}
             <section>
               <h2>Orbis power</h2>
               <div className="action-pair dashboard-power">
                 {item('suspend', actions.suspend.title)}
                 {item('stop-orbis', actions['stop-orbis'].title)}
+                {item('restart-orbis', actions['restart-orbis'].title)}
               </div>
             </section>
             <section>
@@ -397,7 +418,7 @@ export function SentinelControls({
             </section>
             <section>
               <h2>Maintenance</h2>
-              <p>Your apps and their data stay installed.</p>
+              <p>Change or remove this installation.</p>
               <div className="action-pair maintenance">
                 {item('reset', actions.reset.title)}
                 {item('uninstall', actions.uninstall.title)}
@@ -408,6 +429,7 @@ export function SentinelControls({
           <SentinelSettings token={token} onLock={onLock} onSubmitting={setSending} />
         ) : selected === 'versions' ? (
           <>
+            {recoveryRequired ? overview : null}
             <SentinelVersions token={token} blocked={blocked} onSubmitting={setSending} />
             {history}
           </>
@@ -433,9 +455,9 @@ export function SentinelControls({
               <p>
                 {action === 'stop-orbis' && !policy.data ? (
                   policy.isError ? (
-                    'Shutdown settings are unavailable.'
+                    'Saved shutdown settings still apply. The list of affected apps is unavailable.'
                   ) : (
-                    'Checking shutdown settings…'
+                    'Orbis will stop using your saved shutdown settings. The host stays on.'
                   )
                 ) : action === 'stop-orbis' && exceptions.length ? (
                   <>Orbis, Sentinel and other managed apps will stop. The host stays on. {startInstruction}</>
@@ -461,21 +483,42 @@ export function SentinelControls({
                 </div>
               ) : null}
               {actionBlocked ? (
-                <output>Finish the current operation before continuing.</output>
+                recoveryRequired ? (
+                  overview
+                ) : (
+                  <output>Recovery needs a working controller. Run orbis recovery on the server.</output>
+                )
               ) : (
                 <>
                   {action === 'reset' ? (
                     <SentinelSelect
-                      label="Sign-in accounts"
+                      label="Reset options"
                       name="accounts"
-                      placeholder="Choose what to keep"
+                      placeholder="Choose a reset option"
                       value={resetScope ?? ''}
                       options={[
+                        { value: 'erase', label: 'Erase data' },
                         { value: 'keep', label: 'Keep all accounts' },
                         { value: 'remove', label: 'Remove all accounts' },
                       ]}
-                      onValueChange={(value) => setResetScope(value === 'keep' || value === 'remove' ? value : null)}
+                      onValueChange={(value) => setResetScope(value === 'keep' || value === 'remove' || value === 'erase' ? value : null)}
                     />
+                  ) : null}
+                  {action === 'reset' && resetScope === 'erase' ? (
+                    <>
+                      <p role="alert">
+                        Erase all accounts, settings, Orbis-managed Docker apps and their data. Backups and independent Docker apps stay in place.
+                        This cannot be undone.
+                      </p>
+                      <label>
+                        Current account password
+                        <input type="password" name="password" autoComplete="current-password" required maxLength={1024} />
+                      </label>
+                      <label>
+                        Authentication code if enabled
+                        <input name="totpCode" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" maxLength={6} />
+                      </label>
+                    </>
                   ) : null}
                   {phrase ? (
                     <label>
@@ -493,15 +536,15 @@ export function SentinelControls({
                 <button
                   type="submit"
                   className={action === 'shutdown' || action === 'stop-orbis' ? 'power-off' : undefined}
-                  disabled={
-                    delay > 0 ||
-                    actionBlocked ||
-                    sending ||
-                    (action === 'reset' && !resetScope) ||
-                    (action === 'stop-orbis' && (policy.isFetching || !policy.isSuccess))
-                  }
+                  disabled={delay > 0 || actionBlocked || sending || (action === 'reset' && !resetScope)}
                 >
-                  {sending ? 'Confirming…' : delay ? `Wait ${delay}s` : actions[action].title}
+                  {sending
+                    ? 'Confirming…'
+                    : delay
+                      ? `Wait ${delay}s`
+                      : action === 'reset' && resetScope === 'erase'
+                        ? 'Erase data'
+                        : actions[action].title}
                 </button>
               </div>
             </form>

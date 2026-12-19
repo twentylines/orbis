@@ -115,31 +115,34 @@ test('suspend goes directly from the confirmation to the power screen only after
   client.clear();
 });
 
-test('shutdown sends one acknowledgement only after the warning is confirmed', async () => {
-  const client = new QueryClient();
-  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <SentinelConsole />
-    </QueryClientProvider>,
-  );
-  await unlock(view);
-  const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
-  fireEvent.click(view.getByRole('button', { name: /Shut down Orbis/ }));
-  await view.findByText('orbis', { selector: 'code' });
-  expect(controlCalls()).toHaveLength(0);
-  expect(view.getByRole('dialog').querySelector('input')).toBeNull();
-  vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'accepted', jobId: 'test' }));
-  fireEvent.click(view.getByRole('button', { name: 'Shut down Orbis' }));
-  await view.findByText(/Shutting down Orbis/);
-  await client.invalidateQueries({ queryKey: ['orbis-host-update-status'] });
-  expect(view.queryByText(/Waiting for the Orbis controller/)).toBeNull();
-  expect(view.queryByRole('dialog')).toBeNull();
-  expect(controlCalls()).toHaveLength(1);
-  expect(JSON.parse(String(controlCalls()[0]?.[1]?.body))).toEqual({ action: 'stop-orbis', recoveryToken: token, confirmation: 'SHUT DOWN ORBIS' });
-  view.unmount();
-  client.clear();
-});
+test.each([null, { state: 'interrupted', id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', targetTag: 'v0.9.14-rc.2' }])(
+  'shutdown sends one acknowledgement only after the warning is confirmed with job %j',
+  async (job) => {
+    const client = new QueryClient();
+    vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: job ? 'unavailable' : 'healthy', job });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <SentinelConsole />
+      </QueryClientProvider>,
+    );
+    await unlock(view);
+    const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
+    fireEvent.click(view.getByRole('button', { name: /Shut down Orbis/ }));
+    await view.findByText('orbis', { selector: 'code' });
+    expect(controlCalls()).toHaveLength(0);
+    expect(view.getByRole('dialog').querySelector('input')).toBeNull();
+    vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'accepted', jobId: 'test' }));
+    fireEvent.click(view.getByRole('button', { name: 'Shut down Orbis' }));
+    await view.findByText(/Shutting down Orbis/);
+    await client.invalidateQueries({ queryKey: ['orbis-host-update-status'] });
+    expect(view.queryByText(/Waiting for the Orbis controller/)).toBeNull();
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect(controlCalls()).toHaveLength(1);
+    expect(JSON.parse(String(controlCalls()[0]?.[1]?.body))).toEqual({ action: 'stop-orbis', recoveryToken: token, confirmation: 'SHUT DOWN ORBIS' });
+    view.unmount();
+    client.clear();
+  },
+);
 
 test.each(['Restart host', 'Shut down host'])('%s waits five seconds and still needs an explicit confirmation', async (name) => {
   const client = new QueryClient();
@@ -260,7 +263,7 @@ test('the console separates power and dashboard actions, and cancel restores the
   suspend.focus();
   expect(fireEvent.keyDown(suspend, { key: 'ArrowRight' })).toBe(false);
   expect(document.activeElement?.textContent).toContain('Shut down Orbis');
-  for (const name of ['Suspend Orbis', 'Shut down Orbis', 'Reset Orbis', 'Uninstall dashboard', 'Restart host', 'Shut down host']) {
+  for (const name of ['Suspend Orbis', 'Shut down Orbis', 'Restart Orbis', 'Reset Orbis', 'Uninstall dashboard', 'Restart host', 'Shut down host']) {
     const opener = view.getByRole('button', { name: new RegExp(name) });
     fireEvent.click(opener);
     expect(view.queryByLabelText('Operator password')).toBeNull();
@@ -271,8 +274,8 @@ test('the console separates power and dashboard actions, and cancel restores the
     }
     if (name === 'Uninstall dashboard') expect(view.getByText('Type UNINSTALL ORBIS to confirm')).toBeTruthy();
     if (name === 'Reset Orbis') {
-      const trigger = view.getByRole('button', { name: 'Sign-in accounts' });
-      expect(trigger.textContent).toBe('Choose what to keep');
+      const trigger = view.getByRole('button', { name: 'Reset options' });
+      expect(trigger.textContent).toBe('Choose a reset option');
       expect(document.activeElement).toBe(view.getByRole('heading', { name: 'Reset Orbis' }));
     }
     fireEvent.click(view.getByText('Cancel'));
@@ -334,7 +337,7 @@ test('Sentinel covers a pending reset and restores the form if the server reject
   try {
     await unlock(view);
     fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
-    fireEvent.keyDown(view.getByRole('button', { name: 'Sign-in accounts' }), { key: 'ArrowDown' });
+    fireEvent.keyDown(view.getByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
     fireEvent.click(await view.findByRole('menuitemradio', { name: 'Keep all accounts' }));
     const input = view.getByLabelText('Type RESET ORBIS to confirm');
     fireEvent.change(input, { target: { value: 'RESET ORBIS' } });
@@ -364,7 +367,7 @@ test('leaving recovery discards the unlock and any pending confirmations', async
   );
   await unlock(view);
   fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
-  fireEvent.keyDown(view.getByRole('button', { name: 'Sign-in accounts' }), { key: 'ArrowDown' });
+  fireEvent.keyDown(view.getByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
   fireEvent.click(await view.findByRole('menuitemradio', { name: 'Remove all accounts' }));
   expect(view.getByLabelText('Type REMOVE ACCOUNTS to confirm')).toBeTruthy();
   fireEvent(window, new Event('pagehide'));
@@ -554,4 +557,63 @@ test.each([
     close.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+test('a stuck update can be stopped only after review, without submitting a restore', async () => {
+  const client = new QueryClient();
+  const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'unavailable',
+    job: { state: 'running', id, targetTag: 'v0.9.14-rc.2', phase: 'restarting' },
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  fireEvent.click(await view.findByText('Stop update'));
+  fireEvent.click(view.getByText('Cancel'));
+  const calls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
+  expect(calls()).toHaveLength(0);
+  fireEvent.click(view.getByText('Stop update'));
+  vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'accepted', jobId: id }));
+  fireEvent.click(view.getByText('Confirm stop'));
+  await view.findByText(/Stop requested/);
+  expect(calls()).toHaveLength(1);
+  expect(JSON.parse(String(calls()[0]?.[1]?.body))).toEqual({ action: 'interrupt', jobId: id, recoveryToken: token, confirmation: 'STOP UPDATE' });
+  view.unmount();
+  client.clear();
+});
+
+test('reset offers takeover during an update and requires fresh credentials for app erasure', async () => {
+  const client = new QueryClient();
+  const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'healthy',
+    job: { state: 'running', id, targetTag: 'v0.9.14-rc.2', phase: 'restarting' },
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
+  expect(view.getByRole('dialog').contains(view.getByText('Stop update'))).toBe(true);
+  expect(view.queryByRole('button', { name: 'Reset options' })).toBeNull();
+  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ['orbis-host-update-status'] });
+  });
+  fireEvent.keyDown(await view.findByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
+  fireEvent.click(await view.findByRole('menuitemradio', { name: 'Erase data' }));
+  expect(view.getByRole('alert').textContent).toContain('Orbis-managed Docker apps');
+  expect(view.getByLabelText('Current account password').hasAttribute('required')).toBe(true);
+  expect(view.getByLabelText('Type ERASE DATA to confirm').hasAttribute('required')).toBe(true);
+  expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => url === '/api/system-reset')).toBe(false);
+  view.unmount();
+  client.clear();
 });
