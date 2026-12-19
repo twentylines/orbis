@@ -475,6 +475,8 @@ def validate_pair(receipts, cases):
         item.pop("reloadDocumentVerified", None)
         item.pop("legacyResponderCleanupVerified", None)
         item.pop("postOtaLocalRecoveryVerified", None)
+        item.pop("coldTargetVerified", None)
+        item.pop("installedCliCurrentVerified", None)
     pair = receipts[0]
     need(("-" not in pair["target"]["tag"]) == (cases in STABLE_CASE_SETS),
          "Stable promotion requires fresh install and update evidence on both architectures.")

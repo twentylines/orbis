@@ -1095,6 +1095,14 @@ class UpgradeReleaseGateTest(unittest.TestCase):
         prior = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.12", DRAFT_TARGET_TAG="v0.9.13-beta.1")
         self.assertTrue(set(fields).isdisjoint(seal(gate.SAME_RUNTIME, env=prior)))
 
+    def test_first_stable_upgrade_and_fresh_proofs_bind_to_the_same_pair(self):
+        env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
+        cases = gate.STABLE_STOCK_REQUIRED
+        proofs = [gate.validate_receipt(seal(case, env=env), case)
+                  for case in (*sorted(cases - gate.STOCK_REQUIRED), gate.SAME_RUNTIME_PUBLIC)]
+        pair = gate.validate_pair(proofs, cases)
+        self.assertEqual(pair["target"]["tag"], env["DRAFT_TARGET_TAG"])
+
     def test_first_stable_update_requires_observed_responder_removal_on_both_architectures(self):
         env = dict(ENV, DRAFT_BRIDGE_TAG="v0.9.13", DRAFT_TARGET_TAG="v0.9.14")
         for case in (gate.SAME_RUNTIME, gate.SAME_RUNTIME + "-arm64", gate.SAME_RUNTIME_PUBLIC):
