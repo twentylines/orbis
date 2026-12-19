@@ -107,6 +107,10 @@ def image_layer_sizes(target, metadata=None):
     return sizes
 
 
+class InvalidDownloadSample(ValueError):
+    """An unusable layer counter, independent of image verification."""
+
+
 class DownloadProgress:
     """Aggregate compressed download counters; extraction counters use different units."""
     def __init__(self, publish, *, clock=time.monotonic, wall_clock=time.time, expected_reference=None):
@@ -206,22 +210,22 @@ class DownloadProgress:
         layer = self.layers[identifier]
         if status == "Already exists":
             if layer["current"]:
-                raise ValueError("Docker returned conflicting cached download progress")
+                raise InvalidDownloadSample("Docker returned conflicting cached download progress")
             layer.update(total=0, downloaded=True, complete=True, cached=True)
         elif status == "Downloading":
             detail = value.get("progressDetail")
             if not isinstance(detail, dict):
-                raise ValueError("Docker returned invalid download counters")
+                raise InvalidDownloadSample("Docker returned invalid download counters")
             current, total = detail.get("current"), detail.get("total")
             if (type(current) is not int or not 0 <= current <= DOWNLOAD_LIMIT
                     or (total is not None and (type(total) is not int or not current <= total <= DOWNLOAD_LIMIT))
                     or layer["cached"]):
-                raise ValueError("Docker returned invalid download counters")
+                raise InvalidDownloadSample("Docker returned invalid download counters")
+            if total is None and layer["total"] is not None and current > layer["total"]:
+                raise InvalidDownloadSample("Docker download exceeds its reported layer size")
             layer["current"] = max(layer["current"], current)
             if total is not None:
                 layer["total"] = max(layer["total"] or 0, total, layer["current"])
-            elif layer["total"] is not None and layer["current"] > layer["total"]:
-                raise ValueError("Docker download exceeds its reported layer size")
         elif status in {"Download complete", "Extracting", "Pull complete"}:
             layer["downloaded"] = True
             if layer["total"] is not None:
@@ -355,7 +359,11 @@ def pull_verified_image(context, target, root, publish, *, cancelled=None):
                     if len(line) > PULL_LINE_LIMIT or events > 200000:
                         raise ValueError("Docker download progress exceeds its event limit")
                     if line.strip():
-                        succeeded = tracker.event(json.loads(line)) or succeeded
+                        try:
+                            succeeded = tracker.event(json.loads(line)) or succeeded
+                        except InvalidDownloadSample:
+                            # Keep reading for the exact pull result. Inspection below is mandatory.
+                            continue
                 if len(pending) > PULL_LINE_LIMIT:
                     raise ValueError("Docker download progress exceeds its line limit")
             if pending.strip() or not succeeded:

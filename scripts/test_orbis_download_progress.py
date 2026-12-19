@@ -297,6 +297,21 @@ class DownloadStreamTests(unittest.TestCase):
         self.assertEqual(paths, ["/images/create?fromImage=ghcr.io%2Ftwentylines%2Forbis&tag=sha256%3A" + "a" * 64,
                                  "/images/ghcr.io%2Ftwentylines%2Forbis%40sha256%3A" + "a" * 64 + "/json"])
 
+    def test_unusable_layer_samples_never_authorize_or_abort_a_verified_pull(self):
+        samples = [layer("a", "Downloading", 5, 20),
+                   {"id": "a" * 12, "status": "Downloading", "progressDetail": {"total": 20}},
+                   layer("a", "Downloading", 21, 20), layer("a", "Downloading", 22),
+                   layer("b", "Already exists"), layer("b", "Downloading", 1, 2)]
+        output, paths = self.stream(self.body(*samples, SUCCESS))
+        self.assertEqual(len(paths), 2)
+        self.assertEqual((output[-1]["phase"], output[-1]["currentBytes"]), ("complete", 5))
+        with self.assertRaisesRegex(RuntimeError, "complete result"):
+            self.stream(self.body(*samples))
+        with self.assertRaisesRegex(RuntimeError, "download"):
+            self.stream(self.body(*samples, {"error": "failed"}, SUCCESS))
+        with self.assertRaisesRegex(ValueError, "verified reference"):
+            self.stream(self.body(*samples, SUCCESS), inspection={"Id": TARGET["digest"], "RepoDigests": []})
+
     def test_error_http_failure_truncation_and_no_final_confirmation_fail(self):
         for body, status in ((self.body({"error": "SECRET"}), 200), (self.body(SUCCESS), 500),
                              (b'{"status":"incomplete"', 200), (self.body(layer("a", "Already exists")), 200),
