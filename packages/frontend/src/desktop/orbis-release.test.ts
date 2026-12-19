@@ -70,6 +70,16 @@ test('cumulative GC notes replace only their own beta series and retain skipped 
   expect(includedOrbisReleases(release(gc.tag), 'v0.9.13', history)).toHaveLength(3);
 });
 
+test('a revised GC supersedes earlier candidates without repeating their cumulative notes', () => {
+  const gc = { ...release('v0.9.14-rc.2'), body: 'Changes since 0.9.13' };
+  const previous = release('v0.9.14-rc.1');
+  expect(formatOrbisVersion(gc.tag)).toBe('0.9.14 GC.2');
+  expect(newerOrbisRelease(gc, previous.tag)).toBe(true);
+  expect(newerOrbisRelease(previous, gc.tag)).toBe(false);
+  const history = [previous, release('v0.9.14-beta.5'), release('v0.9.13')];
+  expect(includedOrbisReleases(gc, 'v0.9.12', history).map((entry) => entry.tag)).toEqual([gc.tag, 'v0.9.13']);
+});
+
 test('groups only the skipped releases and target with the authoritative latest note first', () => {
   const latest = { ...release('v0.1.0-beta.90'), body: 'Latest checked note' };
   const grouped = includedOrbisReleases(latest, 'v0.1.0-beta.87', [

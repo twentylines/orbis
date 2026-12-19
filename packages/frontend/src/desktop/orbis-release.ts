@@ -123,13 +123,13 @@ export const orbisReleaseHistoryOptions = (installed: string | undefined, target
 export function includedOrbisReleases(latest: OrbisRelease, installed: string | undefined, history: OrbisRelease[] = []): OrbisRelease[] {
   const target = valid(latest.tag);
   if (!installed || !valid(installed) || !target || !gt(target, installed)) return [latest];
-  // Golden Candidate notes already cover the entire beta series for this version.
-  const gcBase = latest.body.trim() && target.match(/^(\d+\.\d+\.\d+)-rc\.1$/)?.[1];
+  // Golden Candidate notes already cover the earlier betas and candidates for this version.
+  const gcBase = latest.body.trim() && target.match(/^(\d+\.\d+\.\d+)-rc\.\d+$/)?.[1];
   const releases = new Map(
     history
       .filter((release) => {
         const tag = valid(release.tag);
-        return tag && !(gcBase && tag.startsWith(`${gcBase}-beta.`)) && gt(tag, installed) && lte(tag, target);
+        return tag && !(gcBase && (tag.startsWith(`${gcBase}-beta.`) || tag.startsWith(`${gcBase}-rc.`))) && gt(tag, installed) && lte(tag, target);
       })
       .map((release) => [release.tag, release]),
   );

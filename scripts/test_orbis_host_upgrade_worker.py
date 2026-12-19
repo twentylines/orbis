@@ -437,6 +437,17 @@ class WorkerTests(unittest.TestCase):
         self.component_runner.finalize.assert_not_called()
         self.assertEqual(SERVICE.read_private(self.service.job_file), self.job)
 
+    def test_failure_stage_uses_only_fixed_labels(self):
+        def require_aliases():
+            raise ValueError('private container name and path')
+        def update_plan():
+            require_aliases()
+        try:
+            update_plan()
+        except ValueError as error:
+            self.assertEqual(L.failure_stage(error), 'proxy storage review')
+        self.assertEqual(L.failure_stage(RuntimeError('private path')), 'worker verification')
+
     def test_failed_source_preparation_cannot_enter_the_controller_transaction(self):
         self.staged()
         L.prepare_worker_source.side_effect=ValueError('source could not be verified')

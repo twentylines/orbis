@@ -159,6 +159,49 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(b'private synthetic identity', (self.adoption.identity / 'acme.json').read_bytes())
         self.assertEqual(0o600, (self.adoption.identity / 'acme.json').stat().st_mode & 0o777)
         self.assertEqual(0o700, self.adoption.identity.stat().st_mode & 0o777)
+    def test_preserved_pair_rechecks_transient_mount_change_once_without_mutation(self):
+        self.apply()
+        live = self.engine.inspect('e' * 64)
+        before = copy.deepcopy(self.engine.calls)
+        original = M.require_aliases.side_effect
+        calls = []
+        def transient(*args, **kwargs):
+            calls.append(args[1])
+            if len(calls) == 1:
+                raise M.MountTableChanged()
+            return original(*args, **kwargs)
+        M.require_aliases.side_effect = transient
+        pair = M.verified_preserved_pair(self.root, 'local', live, self.engine)
+        self.assertEqual(pair['liveId'], live['Id'])
+        self.assertEqual(len(calls), 2)
+        self.assertIsNot(calls[0], calls[1])
+        self.assertEqual(self.engine.calls, before)
+
+    def test_preserved_pair_rejects_a_new_writer_on_retry(self):
+        self.apply()
+        live = self.engine.inspect('e' * 64)
+        original = M.require_aliases.side_effect
+        def add_writer(*args, **kwargs):
+            other = copy.deepcopy(self.engine.rows['d' * 64])
+            other['Id'] = 'f' * 64
+            self.engine.rows[other['Id']] = other
+            M.require_aliases.side_effect = original
+            raise M.MountTableChanged()
+        M.require_aliases.side_effect = add_writer
+        with self.assertRaisesRegex(ValueError, 'unreviewed container'):
+            M.verified_preserved_pair(self.root, 'local', live, self.engine)
+
+    def test_preserved_pair_still_fails_closed_on_persistent_churn_or_unsafe_writer(self):
+        self.apply()
+        live = self.engine.inspect('e' * 64)
+        for error, count in ((M.MountTableChanged(), 2), (ValueError('unsafe writer'), 1)):
+            with self.subTest(error=error):
+                M.require_aliases.reset_mock()
+                M.require_aliases.side_effect = error
+                with self.assertRaises(type(error)):
+                    M.verified_preserved_pair(self.root, 'local', live, self.engine)
+                self.assertEqual(M.require_aliases.call_count, count)
+
     def test_preserved_pair_requires_current_protected_authority_and_exact_original(self):
         self.apply()
         live = self.engine.inspect('e' * 64)

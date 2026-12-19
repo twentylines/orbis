@@ -42,7 +42,7 @@ LIST_FORMAT = (
 )
 CORE_FORMAT = '{"id":{{json .Id}},"imageId":{{json .Image}},"mounts":{{json .Mounts}},"labels":{{json .Config.Labels}},"restartPolicy":{{json .HostConfig.RestartPolicy}}}'
 IMAGE_FORMAT = '{"version":{{json (index .Config.Labels "org.opencontainers.image.version")}}}'
-PORT_FORMAT = '{"bindings":{{json .NetworkSettings.Ports}}}'
+PORT_FORMAT = '{"id":{{json .Id}},"bindings":{{json .NetworkSettings.Ports}}}'
 
 
 class InspectionError(RuntimeError):
@@ -125,6 +125,29 @@ class DockerReader:
         if len(rows) > 4096:
             raise InspectionError("Docker container inventory exceeds the discovery limit")
         return rows
+
+    def inspect_many(self, identifiers: list[str], template: str) -> dict[str, dict]:
+        """Read one bounded inventory, without retaining it across reviews."""
+        if (len(identifiers) > 4096 or any(not isinstance(value, str) or not IDENTIFIER.fullmatch(value) for value in identifiers)
+                or len(set(identifiers)) != len(identifiers)):
+            raise InspectionError("The inspection inventory contains invalid container identities")
+        records = {}
+        received = 0
+        for offset in range(0, len(identifiers), 32):
+            selected = identifiers[offset:offset + 32]
+            try:
+                body = self._read(["container", "inspect", "--format", template, *selected])
+                received += len(body.encode("utf-8"))
+                if received > 32 * 1024 * 1024:
+                    raise InspectionError("The inspection inventory exceeds its total size limit")
+                rows = [json.loads(line) for line in body.splitlines()]
+            except (json.JSONDecodeError, UnicodeError) as error:
+                raise InspectionError("Docker returned invalid inspection data") from error
+            if (len(rows) != len(selected) or any(not isinstance(row, dict) or row.get("id") not in selected for row in rows)
+                    or len({row["id"] for row in rows}) != len(selected)):
+                raise InspectionError("Docker changed the requested inspection inventory")
+            records.update((row["id"], row) for row in rows)
+        return records
 
     def core(self, identifier: str) -> dict:
         return self._object(["container", "inspect", "--format", CORE_FORMAT, identifier])
@@ -252,10 +275,14 @@ def inspect_container(reader: DockerReader, row: dict, inventory: dict | None = 
 def published_ports(reader: DockerReader, rows: list[dict], *, wanted=None) -> list[dict]:
     wanted = CORE_PORTS if wanted is None else wanted
     ports = []
-    for row in rows:
-        if row["state"] not in {"running", "restarting", "paused"} or not row["publishedPorts"]:
-            continue
-        bindings = reader.ports(row["id"]).get("bindings")
+    active = [row for row in rows if row["state"] in {"running", "restarting", "paused"} and row["publishedPorts"]]
+    batch = getattr(reader, 'inspect_many', None)
+    records = batch([row['id'] for row in active], PORT_FORMAT) if callable(batch) else None
+    for row in active:
+        record = records[row['id']] if records is not None else reader.ports(row["id"])
+        if 'bindings' not in record:
+            raise InspectionError("Docker returned incomplete published ports")
+        bindings = record["bindings"]
         if bindings is None:
             continue
         if not isinstance(bindings, dict):
@@ -441,11 +468,15 @@ def discover(reader: DockerReader, *, resolve_app_owners=None, resolve_registere
     rows = reader.containers()
     validate_rows(rows)
     installations, internal = [], []
+    prefixes = ('orbis-controller-', 'orbis-bootstrap-', 'orbis-retained-')
+    batch = getattr(reader, 'inspect_many', None)
+    candidates = [row['id'] for row in rows if row['name'].startswith(prefixes)]
+    internal_inventory = batch(candidates, CORE_FORMAT) if callable(batch) else None
     for row in rows:
         brand = image_brand(row["image"])
         core = None
-        if row['name'].startswith(('orbis-controller-', 'orbis-bootstrap-', 'orbis-retained-')):
-            core = inspect_container(reader, row)
+        if row['name'].startswith(prefixes):
+            core = inspect_container(reader, row, internal_inventory)
             descriptor = internal_descriptor(reader, row, core)
             if descriptor is not None:
                 internal.append(descriptor)

@@ -34,6 +34,10 @@ NAME = 'runtipi-reverse-proxy'
 LIMIT = 16 * 1024 * 1024
 
 
+class MountTableChanged(ValueError):
+    """Only a read-only review may start over after a mount change."""
+
+
 def fail(reason='review changed'):
     return ValueError('Proxy adoption stopped: ' + reason + '. Preserve the original container, identity and private journal for reconciliation.')
 
@@ -208,10 +212,17 @@ def require_aliases(root, containers, source_id, target_id=None, reviewed_writer
     if mountinfo is None and sys.platform == 'linux':
         mountinfo = Path('/proc/self/mountinfo')
     mounts = L.R._mount_entries(mountinfo) if mountinfo is not None else None
+    # Coordinates depend only on this mount snapshot. Never reuse them on retry.
+    coordinates = {}
+    def resolve(path):
+        if path not in coordinates:
+            coordinates[path] = mount_coordinates(path, mounts)
+        return coordinates[path]
+
     def exposes(source, protected):
         return any(a_dev == b_dev and overlap(a_path, b_path)
-                   for a_dev, a_path in mount_coordinates(source, mounts)
-                   for b_dev, b_path in mount_coordinates(protected, mounts))
+                   for a_dev, a_path in resolve(source)
+                   for b_dev, b_path in resolve(protected))
     for raw in containers:
         identifier = raw['Id']
         for mount in raw.get('Mounts', []):
@@ -235,7 +246,7 @@ def require_aliases(root, containers, source_id, target_id=None, reviewed_writer
                 if identifier != source_id and identifier not in reviewed_writers:
                     raise fail('unreviewed container can write proxy configuration')
     if mountinfo is not None and L.R._mount_entries(mountinfo) != mounts:
-        raise fail('host mount topology changed during alias review')
+        raise MountTableChanged('Proxy adoption stopped: host mount topology changed during alias review.')
 
 
 @contextmanager
@@ -344,11 +355,19 @@ class Adoption:
         self.directory, self.identity = paths(self.root)
         self.journal = self.directory / 'adoption.json'
 
-    def inventory(self):
+    def inventory(self, *, mounts_only=False):
         before = {r['id'] for r in self.runtime.reader.containers()}
         if len(before) > 4096 or any(not re.fullmatch(r'[a-f0-9]{64}', item) for item in before):
             raise fail('invalid container inventory')
-        result = [self.runtime.inspect(item) for item in sorted(before)]
+        batch = getattr(self.runtime.reader, 'inspect_many', None)
+        if mounts_only and callable(batch):
+            rows = batch(sorted(before), '{"id":{{json .Id}},"Mounts":{{json .Mounts}}}')
+            if any(not isinstance(row.get('Mounts'), list) or
+                   any(not isinstance(mount, dict) for mount in row['Mounts']) for row in rows.values()):
+                raise fail('container mount inventory is invalid')
+            result = [{'Id': key, 'Mounts': row['Mounts']} for key, row in rows.items()]
+        else:
+            result = [self.runtime.inspect(item) for item in sorted(before)]
         if {r['id'] for r in self.runtime.reader.containers()} != before:
             raise fail('container inventory changed')
         return result
@@ -873,7 +892,7 @@ def verified_authority(root, context, proxy, runtime=None):
     source = adoption.runtime.inspect(record['plan']['proxy']['Id'])
     if source['State'].get('Running') or source['HostConfig'].get('RestartPolicy', {}).get('Name') != 'no':
         raise fail('retained original is not quiescent')
-    require_aliases(Path(root), adoption.inventory(), source['Id'], proxy['Id'], receipt['reviewedConfigWriters'])
+    require_aliases(Path(root), adoption.inventory(mounts_only=True), source['Id'], proxy['Id'], receipt['reviewedConfigWriters'])
     with sealed_execution(Path(root), record) as (observed, _, _):
         if observed != receipt['static'] or observed['metadata']['ctime_ns'] > started_ns(proxy['State']['StartedAt']):
             raise fail('static bytes changed after reviewed proxy start')
@@ -890,7 +909,15 @@ def verified_preserved_pair(root, context, live, runtime=None):
     """Identify the verified live proxy and its exact, quiescent original."""
     adoption = Adoption(root, context, runtime)
     try:
-        receipt = verified_authority(root, context, live, adoption.runtime)
+        try:
+            receipt = verified_authority(root, context, live, adoption.runtime)
+        except MountTableChanged:
+            # Docker creates transient mounts even for unrelated container starts.
+            # Repeat the entire authority check once, before any installation effect.
+            fresh = adoption.runtime.inspect(live['Id'])
+            if fresh['Id'] != live['Id']:
+                raise fail('live proxy changed during alias review')
+            receipt = verified_authority(root, context, fresh, adoption.runtime)
         record = adoption.read()
         original = record['plan']['proxy']
         source = adoption.runtime.inspect(original['Id'])

@@ -248,6 +248,20 @@ class InstallationDiscoveryTests(unittest.TestCase):
         self.assertEqual(old["nameConflicts"][0]["container"], "runtipi")
         self.assertEqual(len({item["id"] for item in report["installations"]}), 2)
 
+    def test_batch_ports_match_ids_even_if_docker_reorders_responses(self):
+        reader = DETECT.DockerReader("test")
+        rows = [container(i, name=str(i), ports="published") for i in range(80)]
+        def read(args):
+            return "\n".join(json.dumps({"id": key, "bindings": {"80/tcp": [{"HostPort": "80"}]}
+                                         if key == rows[0]["id"] else {}}) for key in reversed(args[4:]))
+        with mock.patch.object(reader, "_read", side_effect=read) as inspect:
+            self.assertEqual(DETECT.published_ports(reader, rows),
+                             [dict(port=80, container="0", containerId=rows[0]["id"])])
+            self.assertEqual(inspect.call_count, 3)
+        with mock.patch.object(reader, "_read", return_value=json.dumps({"id": rows[0]["id"]})):
+            with self.assertRaises(DETECT.InspectionError):
+                DETECT.published_ports(reader, rows[:1])
+
     def test_unrelated_paused_proxy_ports_are_reported_and_ipv6_is_deduplicated(self):
         proxy = container(2, name="proxy", image="example/proxy:1", project="other", service="web", root="/other", state="paused", ports="0.0.0.0:80->80/tcp, [::]:80->80/tcp")
         bindings = {proxy["id"]: {"80/tcp": [{"HostPort": "80", "HostIp": "0.0.0.0"}, {"HostPort": "80", "HostIp": "::"}], "443/tcp": None}}

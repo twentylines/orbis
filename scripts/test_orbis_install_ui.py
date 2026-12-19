@@ -26,7 +26,7 @@ class TerminalStream(io.StringIO):
 
 class InstallerPresentationTests(unittest.TestCase):
     def test_human_release_names_do_not_change_channel_or_invent_beta_labels(self):
-        for tag, expected in (("v1.2.3", "1.2.3"), ("v0.5.0-beta.1", "0.5.0 beta 1"), ("v1.1.0-beta.2", "1.1.0 beta 2"), ("v1.1.3-beta.2", "1.1.3 beta 2"), ("v1.2.0", "1.2.0"), ("v0.1.0-beta.126", "0.1.0 beta 126"), ("v0.9.14-rc.1", "0.9.14 GC"), ("v1.0.0-rc.2", "1.0.0 rc 2")):
+        for tag, expected in (("v1.2.3", "1.2.3"), ("v0.5.0-beta.1", "0.5.0 beta 1"), ("v1.1.0-beta.2", "1.1.0 beta 2"), ("v1.1.3-beta.2", "1.1.3 beta 2"), ("v1.2.0", "1.2.0"), ("v0.1.0-beta.126", "0.1.0 beta 126"), ("v0.9.14-rc.1", "0.9.14 GC"), ("v1.0.0-rc.2", "1.0.0 GC.2")):
             self.assertEqual(UI.display_release(tag), expected)
             output = io.StringIO()
             UI.Presentation(stream=output).banner(tag)

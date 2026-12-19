@@ -47,8 +47,8 @@ def display_version(parsed: dict[str, object]) -> str:
     stage, iteration = parsed['prerelease'], parsed['iteration']
     if stage is None:
         return str(parsed['base'])
-    if stage == 'rc' and iteration == 1:
-        return f"{parsed['base']} GC"
+    if stage == 'rc':
+        return f"{parsed['base']} GC" + ("" if iteration == 1 else f".{iteration}")
     return f"{parsed['base']} {stage} {iteration}"
 
 

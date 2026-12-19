@@ -62,7 +62,9 @@ def display_release(tag):
     base, stage, iteration = match.groups()
     if stage is None:
         return base
-    return f"{base} GC" if (stage, iteration) == ("rc", "1") else f"{base} {stage} {iteration}"
+    if stage == "rc":
+        return f"{base} GC" if iteration == "1" else f"{base} GC.{iteration}"
+    return f"{base} {stage} {iteration}"
 
 
 def star_position(index, tick, width, height=12):

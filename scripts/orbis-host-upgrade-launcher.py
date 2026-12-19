@@ -1302,6 +1302,29 @@ def run_reconciliation(state, operation):
             raise
 
 
+def failure_stage(error):
+    # Worker tracebacks and exception messages can include private app data.
+    # Only log fixed diagnostic labels from the deepest known operation.
+    stages = {
+        'prepare_worker_source': 'release authentication',
+        'hold_worker_target': 'component verification',
+        'prepare_release': 'Sentinel preparation',
+        'host_observation': 'host health',
+        'update_plan': 'update review',
+        'verify_release': 'registry verification',
+        'discover': 'Docker inventory',
+        'require_aliases': 'proxy storage review',
+        'pull_verified_image': 'image download',
+        'apply_update': 'controller update',
+    }
+    stage = 'worker verification'
+    trace = error.__traceback__
+    while trace:
+        stage = stages.get(trace.tb_frame.f_code.co_name, stage)
+        trace = trace.tb_next
+    return stage
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run one accepted Orbis update outside the Host service.')
     parser.add_argument('action', choices=('run', 'source-check', 'reconcile', 'dispatch-reconciliation'))
@@ -1317,8 +1340,8 @@ def main():
             run_reconciliation(arguments.state_dir, arguments.operation)
         else:
             run_worker(arguments.state_dir, arguments.operation)
-    except (OSError, ValueError, RuntimeError):
-        print('The accepted update requires reconciliation; its source and execution records were preserved.', file=sys.stderr)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f'Orbis stopped during {failure_stage(error)}. Update records were preserved for recovery.', file=sys.stderr)
         return 1
     return 0
 

@@ -33,7 +33,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             "prerelease": True, "priority": "normal", "kind": "maintenance",
         })
         rc = METADATA.release_metadata("v2.4.0-rc.2", self.notes_file("v2.4.0-rc.2", "notes"))
-        self.assertEqual(rc["displayVersion"], "2.4.0 rc 2")
+        self.assertEqual(rc["displayVersion"], "2.4.0 GC.2")
         self.assertEqual(rc["channel"], "nightly")
         stable = METADATA.release_metadata("v2.4.0", self.notes_file("v2.4.0", "notes"))
         self.assertEqual((stable["displayVersion"], stable["channel"], stable["prerelease"]), ("2.4.0", "stable", False))

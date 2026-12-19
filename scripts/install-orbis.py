@@ -133,7 +133,10 @@ def display_release(tag):
     base, separator, suffix = tag[1:].partition("-")
     if not separator:
         return base
-    return f"{base} GC" if suffix == "rc.1" else base + " " + suffix.replace(".", " ")
+    stage, _, iteration = suffix.partition(".")
+    if stage == "rc":
+        return f"{base} GC" if iteration == "1" else f"{base} GC.{iteration}"
+    return f"{base} {stage} {iteration}"
 
 
 def terminal_choice(reader, writer, question, options, default=0):
