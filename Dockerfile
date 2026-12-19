@@ -96,7 +96,7 @@ RUN bun run bundle
 RUN bun packages/backend/scripts/package-runtime-dependencies.ts /app/packages/backend /app/runtime-node-modules /app/bun.lock
 
 # ---- RUNNER ----
-FROM runner_base AS runner
+FROM runner_base AS runtime_base
 
 ENV NODE_ENV="production"
 
@@ -117,6 +117,8 @@ WORKDIR /app
 
 COPY --from=wake_builder /orbis-wake /usr/local/bin/orbis-wake
 RUN --network=none --mount=type=bind,source=packages/backend/scripts/verify-orbis-wake.mjs,target=/verify-wake.mjs node /verify-wake.mjs
+
+FROM runtime_base AS application
 COPY --from=builder /app/runtime-node-modules ./node_modules
 COPY --from=builder /app/packages/backend/scripts/verify-node-security.cjs ./verify-node-security.cjs
 COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cjs ./verify-runtime-dependencies.cjs
@@ -124,7 +126,7 @@ RUN node ./verify-node-security.cjs --verify-alpine && node ./verify-runtime-dep
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/packages/backend/dist ./
 RUN test -s /app/sentinel-recovery-source.mjs && test -s /app/sentinel-recovery-auth.mjs
-RUN test -s /app/orbis-cli.mjs && chmod 0755 /app/orbis-cli.mjs && ln -s /app/orbis-cli.mjs /usr/local/bin/orbis-cli
+RUN test -s /app/orbis-cli.mjs && chmod 0755 /app/orbis-cli.mjs
 COPY --from=builder /app/packages/backend/src/restore-install-hold-capability.json ./restore-install-hold-capability.json
 COPY --from=builder /app/packages/backend/src/retained-terminal-capability.json ./retained-terminal-capability.json
 COPY --from=builder /app/packages/backend/src/retained-app-engine-capability.json ./retained-app-engine-capability.json
@@ -148,5 +150,11 @@ RUN mv main.js main.mjs && mv restore-worker.js restore-worker.mjs && mv retaine
     mv core-clean-target-bootstrap-worker.js core-clean-target-bootstrap-worker.mjs && \
     mv core-restoration-worker.js core-restoration-worker.mjs && \
     mv core-live-reconciliation-worker.js core-live-reconciliation-worker.mjs
+
+# Ship the checked application as one layer. Older hosts can reject Docker's
+# progress samples during parallel pulls of many tiny layers.
+FROM runtime_base AS runner
+RUN --network=none --mount=type=bind,from=application,source=/app,target=/payload \
+    cp -a /payload/. /app/ && ln -s /app/orbis-cli.mjs /usr/local/bin/orbis-cli
 
 CMD ["node", "--max-semi-space-size=4", "./main.mjs"]

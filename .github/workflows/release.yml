@@ -491,6 +491,46 @@ jobs:
           gh release view "$RELEASE_TAG" --json tagName,isDraft |
             jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and .isDraft == true' > /dev/null
 
+  # The installed upgrade uses the predecessor's downloader. Also exercise the
+  # one we're about to ship, on independent runners with no Orbis image cache.
+  candidate-download:
+    needs: assemble-and-attest
+    if: always() && !cancelled() && needs.assemble-and-attest.result == 'success' && inputs.predecessor != ''
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require a verified cold pull by the outgoing Host
+        env:
+          DIGEST: ${{ needs.assemble-and-attest.outputs.digest }}
+          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 -I -B - <<'PY'
+          import os, re, runpy, subprocess
+          from pathlib import Path
+          image = 'ghcr.io/' + os.environ['GITHUB_REPOSITORY']
+          digest = os.environ['DIGEST']
+          if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+              raise SystemExit('Missing candidate digest')
+          def docker(*args):
+              return subprocess.check_output(['docker', '--context', 'default', *args], text=True).strip()
+          if docker('image', 'ls', '--quiet', image):
+              raise SystemExit('Expected a clean runner')
+          pull = runpy.run_path('scripts/orbis-host-update.py')['pull_verified_image']
+          target = dict(image=image, digest=digest, tag=os.environ['TAG'])
+          verified = pull('default', target, Path.cwd(), lambda _: None)
+          actual = docker('image', 'inspect', '--format', '{{.Id}} {{.Architecture}}', image + '@' + digest)
+          if actual != verified + ' ' + os.environ['ARCH']:
+              raise SystemExit('Candidate image identity or architecture mismatch')
+          PY
+
   rehearse:
     needs: [metadata, assemble-and-attest]
     if: always() && !cancelled() && needs.assemble-and-attest.result == 'success' && inputs.predecessor != ''
@@ -517,8 +557,8 @@ jobs:
       verify_catalogue_update: ${{ matrix.case == 'same-runtime-updates' || matrix.case == 'local-recovery-paired-install' || matrix.case == 'stock-412-keep' || matrix.case == 'stock-412-fresh' }}
 
   promote:
-    needs: [metadata, assemble-and-attest, rehearse]
-    if: always() && !cancelled() && needs.rehearse.result == 'success' && needs.assemble-and-attest.result == 'success'
+    needs: [metadata, assemble-and-attest, rehearse, candidate-download]
+    if: always() && !cancelled() && needs.rehearse.result == 'success' && needs.assemble-and-attest.result == 'success' && needs.candidate-download.result == 'success'
     runs-on: ubuntu-24.04
     concurrency: orbis-ota-rollout
     permissions:
