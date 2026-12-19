@@ -31,6 +31,19 @@ RUNS = {case: index for index, case in enumerate(sorted(CASES), 101)}
 
 
 class DashboardTransportTests(unittest.TestCase):
+    def test_failed_download_remains_failed_and_diagnostics_never_include_raw_logs(self):
+        digest = 'sha256:' + 'b' * 64
+        lines = 'connection reset https://private.example/token'
+        result = {'passed': False, 'phase': 'in-app-update-apply', 'error': 'ota-download-not-verified'}
+        with patch.object(runtime, 'target_pin', return_value=('tag', SOURCE, digest)), patch.object(
+                runtime, 'run', side_effect=[json.dumps([runtime.IMAGE + '@' + digest]), lines]) as probe:
+            runtime.failure_readback({}, result)
+        self.assertEqual(result, {'passed': False, 'phase': 'in-app-update-apply', 'error': 'ota-download-not-verified',
+                                  'downloadDigestPresent': True, 'recentDockerSignals': ['network']})
+        self.assertIn('inspect', probe.call_args_list[0].args[0])
+        with patch.object(runtime, 'run', side_effect=runtime.Refused('private')):
+            self.assertEqual(runtime.download_readback(digest), {'downloadDigestPresent': None})
+
     def test_stock_link_readback_preserves_browser_and_cli_authentication(self):
         stock = runtime.load('orbis-official-stock-adoption', Path(runtime.__file__).parent)
         authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43

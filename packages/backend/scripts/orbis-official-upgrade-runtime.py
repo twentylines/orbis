@@ -2989,6 +2989,28 @@ def legacy_overlay_preflight(service, saved):
     return {'stage': 'controller-snapshot', 'outcome': 'verified'}
 
 
+def download_readback(digest):
+    """Only report fixed signals. Docker messages can contain private URLs."""
+    evidence = {}
+    try:
+        refs = run([*DOCKER, 'image', 'inspect', '--format', '{{json .RepoDigests}}', f'{IMAGE}@{digest}'], timeout=8)
+        values = json.loads(refs)
+        evidence['downloadDigestPresent'] = isinstance(values, list) and f'{IMAGE}@{digest}' in values
+    except (OSError, ValueError, subprocess.SubprocessError):
+        evidence['downloadDigestPresent'] = None
+    try:
+        logs = run(['/usr/bin/journalctl', '-u', 'docker.service', '--since=-90s', '-n', '100',
+                    '--quiet', '--no-pager', '--output=cat'], timeout=8).lower()
+        signals = {'timeout': ('timeout', 'deadline exceeded'), 'rate-limit': ('too many requests', '429 too many'),
+                   'network': ('connection reset', 'unexpected eof', 'no such host'),
+                   'unavailable': ('manifest unknown', '503 service unavailable', 'bad gateway'),
+                   'storage': ('no space left', 'input/output error'), 'integrity': ('digest mismatch', 'checksum failed')}
+        evidence['recentDockerSignals'] = [key for key, terms in signals.items() if any(term in logs for term in terms)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return evidence
+
+
 def failure_readback(environment, result):
     phase = result.get('phase')
     if phase not in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
@@ -2997,6 +3019,9 @@ def failure_readback(environment, result):
         return
     try:
         upgrade = target_pin(environment)
+        if phase == 'in-app-update-apply' and result.get('error') == 'ota-download-not-verified':
+            result.update(download_readback(upgrade[2]))
+            return
         predecessor = source_pin(upgrade)
         bridge = phase in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback')
         source, target, intent = (STABLE, predecessor, 'bridge-intent') if bridge else (predecessor, upgrade, 'apply-intent')
