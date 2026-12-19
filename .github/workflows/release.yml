@@ -217,6 +217,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
 
       - name: Verify the draft publication scope before building
         env:
@@ -577,6 +579,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
       - if: inputs.publish_after_qualification
         run: |
           mkdir -p "$DOCKER_CONFIG"
@@ -633,6 +637,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}

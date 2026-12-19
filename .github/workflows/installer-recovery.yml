@@ -30,6 +30,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,6 +70,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}

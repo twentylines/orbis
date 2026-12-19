@@ -37,6 +37,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the archive behind the source snapshot
+        run: bash .github/scripts/verify-orbis-history.sh
 
       - name: Require installed upgrade evidence and publish the appropriate release
         id: promotion
