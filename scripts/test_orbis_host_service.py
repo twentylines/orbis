@@ -1218,12 +1218,14 @@ class HostServiceTests(unittest.TestCase):
         def abort(*args, **options):
             SERVICE.UPDATE.write_journal(snapshot, {'stage': 'aborted'})
             return {'result': 'aborted-before-downtime', 'releaseTag': CURRENT['tag']}
-        with mock.patch.object(SERVICE.UPDATE, 'read_journal', return_value={'stage': 'pulled'}), \
-                mock.patch.object(SERVICE.UPDATE, 'recover', side_effect=abort):
+        with (mock.patch.object(SERVICE.UPDATE, 'read_journal', return_value={'stage': 'pulled'}),
+              mock.patch.object(SERVICE.UPDATE, 'recover', side_effect=abort),
+              mock.patch.object(SERVICE.HOST, 'current_core', return_value={'state': 'running', 'health': 'healthy'})):
             _, launch = self.service.recover(planned['planId'])
             launch()
             result = self.wait_for_job()
         self.assertEqual(result['state'], 'failed')
+        self.assertTrue(result['maintenanceSettled'])
         self.assertIn('stopped before restarting', result['message'])
         self.assertNotIn('restored', result['message'])
 
@@ -1763,14 +1765,15 @@ class HostServiceTests(unittest.TestCase):
         SERVICE.write_private(self.service.job_file, job)
         with self.assertRaisesRegex(ValueError, "resolve the previous host update"):
             self.service.plan(TARGET["tag"])
-        with mock.patch.object(SERVICE.UPDATE, "read_journal", return_value={"stage": "staged"}), mock.patch.object(
-            SERVICE.UPDATE, "recover", return_value={"result": "rolled-back"}
-        ) as recover:
+        with (mock.patch.object(SERVICE.UPDATE, "read_journal", return_value={"stage": "staged"}),
+              mock.patch.object(SERVICE.UPDATE, "recover", return_value={"result": "rolled-back"}) as recover,
+              mock.patch.object(SERVICE.HOST, "current_core", return_value={"state": "running", "health": "healthy"})):
             accepted, launch = self.service.recover(planned["planId"])
             self.assertEqual(accepted["state"], "recovering")
             launch()
             result = self.wait_for_job()
         self.assertEqual(result["state"], "rolled-back")
+        self.assertTrue(result["maintenanceSettled"])
         self.assertEqual(recover.call_args.args[4], Path(job["snapshot"]))
         self.assertEqual(recover.call_args.kwargs["controller_state_dir"], self.state)
 
