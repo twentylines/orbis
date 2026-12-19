@@ -88,36 +88,6 @@ describe('SentinelService local status', () => {
     chmodSync(socketPath, 0o600);
   }
 
-  it('allows only update key status and explicit fingerprint replacement through the dashboard', async () => {
-    process.env.ORBIS_HOST_SOCKET = socketPath;
-    const fingerprint = 'a'.repeat(64);
-    const change = { action: 'change', fingerprint, previous: null };
-    await start((req, res) => {
-      expect(req.method).toBe('POST');
-      expect(req.url).toBe('/v1/sentinel/update-key');
-      let body = '';
-      req.on('data', (chunk) => {
-        body += chunk;
-      });
-      req.on('end', () => {
-        expect(JSON.parse(body)).toEqual(change);
-        res.end(JSON.stringify({ fingerprint }));
-      });
-    });
-    const service = new TestService();
-    for (const input of [
-      { ...change, privateKey: 'invalid' },
-      { action: 'recover', fingerprint },
-      { ...change, previous: 'broken' },
-      { ...change, fingerprint: 'invalid' },
-      {},
-    ])
-      await expect(service.updateKey(input)).rejects.toThrow();
-    expect(calls).toBe(0);
-    await expect(service.updateKey(change)).resolves.toEqual({ fingerprint });
-    expect(calls).toBe(1);
-  });
-
   it('reads the exact endpoint, accepts null versions and coalesces cached reads', async () => {
     await start((req, res) => {
       expect(req.method).toBe('GET');
@@ -133,7 +103,7 @@ describe('SentinelService local status', () => {
   });
 
   it('loads the full Sentinel document without Host and falls back to the protected relay during an upgrade', async () => {
-    const html = '<!doctype html>' + 'x'.repeat(900000);
+    const html = `<!doctype html>${'x'.repeat(900000)}`;
     const routes: string[] = [];
     await start((req, res) => {
       expect(req.method).toBe('GET');
@@ -153,7 +123,7 @@ describe('SentinelService local status', () => {
   it('rejects an oversized console even when the transport envelope fits', async () => {
     process.env.ORBIS_SENTINEL_SOCKET = socketPath;
     delete process.env.ORBIS_HOST_SOCKET;
-    await start((_req, res) => res.end(JSON.stringify({ version: 1, html: '<!doctype html>' + 'x'.repeat(1024 * 1024) })));
+    await start((_req, res) => res.end(JSON.stringify({ version: 1, html: `<!doctype html>${'x'.repeat(1024 * 1024)}` })));
     expect(await new TestService().consoleDocument()).toBeNull();
   });
 

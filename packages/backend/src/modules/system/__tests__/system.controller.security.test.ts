@@ -148,10 +148,9 @@ describe('SystemController certificate security', () => {
     expect(sentinel.readRecoveryAccess).not.toHaveBeenCalled();
   });
 
-  it('requires a same-origin HTTPS Main operator session for recovery handoffs and key activation', async () => {
+  it('requires a same-origin HTTPS Main operator session for portal enrollment', async () => {
     sentinel.recoveryKeyHandoff.mockResolvedValue({ state: 'acknowledged' });
-    sentinel.updateKey.mockResolvedValue({ fingerprint: null });
-    for (const action of ['enrollment/save-key', 'enrollment/confirm-key', 'update-key'] as const) {
+    for (const action of ['enrollment/save-key', 'enrollment/confirm-key'] as const) {
       const endpoint = `/system/sentinel/${action}`;
       for (const [token, protocol, origin] of [
         ['synthetic-operator', 'https', 'https://main.example'],
@@ -178,7 +177,7 @@ describe('SystemController certificate security', () => {
       expect(accepted.status).toBe(200);
       expect(accepted.headers['cache-control']).toBe('no-store');
     }
-    expect(sentinel.updateKey).toHaveBeenCalledExactlyOnceWith({});
+    await request(app.getHttpServer()).post('/system/sentinel/update-key').send({}).expect(404);
     expect(sentinel.recoveryKeyHandoff.mock.calls).toEqual([
       ['save', {}],
       ['confirm', {}],

@@ -38,13 +38,9 @@ For a verified installation that still needs recovery, a compatible Sentinel aut
 
 ### Local recovery for an interrupted update
 
-Choose **Settings → About → Open Sentinel** to open recovery in a new tab. You can also open `/recovery/` at your Orbis address while signed in as an operator. If one appears, review the version and confirm recovery. Your apps stay installed. Orbis may restart or return to its previous version.
+Choose **Settings → About → Recovery** or open `/recovery/` at your Orbis address. Select **Open Sentinel** on the interrupted update screen. Unlock the controls with your operator account and review the affected version. Orbis can restart or restore a verified previous installation.
 
-To prepare for a dashboard interruption, open Settings over HTTPS and choose **Save recovery key** under **Offline update recovery**. Save the key, then choose the saved file to finish setup. Keep the file private and separate from the server. Orbis records the fingerprint of the public key. The private key stays on your device. **Replace key** invalidates the old file once you confirm the new copy. **Turn off** revokes it.
-
-If an update stops while the dashboard is offline, open the same secure Orbis address. Select **Open Sentinel**, choose your file and confirm recovery. This works while the update page and Orbis Host are running. The key only authorizes recovery of that interrupted update. It cannot sign you in to the dashboard or the separate administrator portal.
-
-If the update page itself cannot load, the server also provides `orbis recovery`. Older hosts use the full command below. Run it from an administrator terminal on the server or in an interactive SSH session.
+If the dashboard cannot start, use the independently enrolled portal if available, or run `orbis recovery` in an administrator terminal on the server or over SSH. Older hosts use the full command below.
 
 ```sh
 sudo /usr/bin/python3 -I -B /opt/orbis/host-service/orbis-host-service.py --sentinel

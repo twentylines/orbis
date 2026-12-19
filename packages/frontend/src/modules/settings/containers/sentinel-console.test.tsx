@@ -501,12 +501,8 @@ test('the controls prioritise power choices and leave completed updates in the v
   expect(versions.getAttribute('aria-current')).toBe('page');
   expect(view.getByRole('region', { name: 'Recent installations' }).textContent).toContain('Orbis 0.9.14 beta 5');
   expect(view.getByText('Recent installations').closest('details')).toBeNull();
-  fireEvent.keyDown(versions, { key: 'ArrowDown' });
-  const key = view.getByRole('button', { name: 'Recovery key' });
-  expect(key.getAttribute('aria-current')).toBe('page');
+  expect(view.queryByRole('button', { name: 'Recovery key' })).toBeNull();
   expect(view.queryByText('Back to controls')).toBeNull();
-  fireEvent.keyDown(key, { key: 'ArrowUp' });
-  expect(document.activeElement).toBe(versions);
   fireEvent.keyDown(versions, { key: 'ArrowUp' });
   expect(controls.getAttribute('aria-current')).toBe('page');
   expect(document.activeElement).toBe(controls);

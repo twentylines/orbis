@@ -498,7 +498,6 @@ class HostService:
         if type(recover_interrupted_job) is not bool or type(credentials_only) is not bool:
             raise ValueError("host recovery mode must be explicit")
         self.credentials_only = credentials_only
-        self.sentinel_access_lock = threading.Lock()
         self.HOST = HOST
         self.retained_restore_manager = None
         self.retained_restore_manager_type = None
@@ -3190,43 +3189,6 @@ class HostService:
         self.core_operation_maintenance()
         DISCOVERY.refresh_existing_tailnet(self.root, self.context)
 
-    def sentinel_update_access(self, body):
-        """One revocable key per installation. Only the job-bound responder verifies signatures."""
-        request = DISCOVERY.unique_json(body)
-        if self.credentials_only or type(request) is not dict:
-            raise ValueError('Invalid recovery request')
-        path = self.state_dir / 'sentinel-update-key.json'
-        info = self.root.stat()
-        installation = [str(self.root), self.context, info.st_dev, info.st_ino]
-
-        def fingerprint(value):
-            return type(value) is str and re.fullmatch('[0-9a-f]{64}', value)
-
-        with self.sentinel_access_lock:
-            stored = read_private(path)
-            current = None
-            if stored is not None and stored.get('installation') == installation:
-                current = stored.get('fingerprint')
-                if current is not None and not fingerprint(current):
-                    raise ValueError('Invalid recovery key')
-            if request == {'action': 'status'}:
-                return {'fingerprint': current}, None
-            if set(request) == {'action', 'previous', 'fingerprint'} and request['action'] == 'change':
-                new = request['fingerprint']
-                if request['previous'] != current or (new is not None and not fingerprint(new)):
-                    raise ValueError('Recovery key has changed')
-                write_private(path, {'installation': installation, 'fingerprint': new})
-                return {'fingerprint': new}, None
-            if (set(request) != {'action', 'fingerprint', 'jobId', 'targetTag'} or request['action'] != 'recover'
-                    or not current or not fingerprint(request['fingerprint'])
-                    or not secrets.compare_digest(current, request['fingerprint'])):
-                raise ValueError('Recovery key is not active')
-            job = self.core_operation_progress()['job']
-            if (not job or job['state'] != 'interrupted' or job['id'] != request['jobId']
-                    or job['targetTag'] != request['targetTag']):
-                raise ValueError('Interrupted update has changed')
-            return self.recover(job['id'])
-
     def recover(self, job_id: str) -> tuple[dict, Callable[[], None]]:
         if self.status_observation == job_id:
             raise ValueError("the host is already observing this operation")
@@ -4365,7 +4327,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
                 self.send_json(409, {'error': 'The app storage binding could not be verified.'})
             return
-        if self.path in _BROWSER_KEY_ROUTES or self.path == '/v1/sentinel/update-key':
+        if self.path in _BROWSER_KEY_ROUTES:
             self.close_connection = True
             try:
                 if not trusted_capture_peer(self.connection):
@@ -4381,14 +4343,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self.rfile.read(int(lengths[0]))
                 if len(body) != int(lengths[0]):
                     raise ValueError('Recovery handoff body is incomplete.')
-                if self.path == '/v1/sentinel/update-key':
-                    result, launch = self.server.service.sentinel_update_access(body)
-                    try:
-                        self.send_json(202 if launch else 200, result)
-                    finally:
-                        if launch:
-                            launch()
-                    return
                 self.send_json(200, sentinel_browser_key(self.path, body))
             except (OSError, ValueError, RuntimeError):
                 self.send_json(409, {'error': 'Recovery handoff could not be completed.'})

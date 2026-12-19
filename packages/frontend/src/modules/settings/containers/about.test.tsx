@@ -355,7 +355,7 @@ test('a partial hardware response leaves recovery fallback usable', () => {
   expect(markup).toContain('href="/recovery/"');
 });
 
-test('About links to Sentinel and leaves recovery key management inside the console', () => {
+test('About links to Sentinel without offering a recovery file', () => {
   const access = { state: 'storage-review', portalUrl: null, unitState: null } as const;
   for (const secureConnection of [true, false]) {
     const markup = render({ operator: true, access, secureConnection });

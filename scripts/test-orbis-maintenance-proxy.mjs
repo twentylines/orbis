@@ -159,7 +159,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.match(html, /<h1>Orbis 0\.9\.2<\/h1>/);
   assert.match(html, /data-target-tag="v0\.9\.2-beta\.19"/);
   assert.doesNotMatch(html, /Live from Sentinel|<summary|<select/);
-  assert.match(html, /id="recovery"[^>]*>Use recovery key<\/button>/);
+  assert.doesNotMatch(html, /Use recovery key|local-recovery|orbis-update-key|type="file"/);
   assert.doesNotMatch(html, /interstellar-v1/);
   assert.match(html, /class="orbit-limb"/);
   assert.ok(
@@ -657,17 +657,12 @@ test('Sentinel observes only the bound active release and Host certifies complet
   assert.equal((await fetch(`${base}/updates`)).headers.get('x-orbis-update-job'), job.id);
 });
 
-test('an offline recovery proof is single-use and covers the origin, interrupted job and release', async () => {
+test('a retired update key cannot request a challenge or start recovery', async () => {
   const id = '11111111-1111-4111-8111-111111111111';
   const tag = 'v0.9.14-beta.3';
-  const recovered = [];
   const port = await listen(
     createMaintenanceServer({
       coreProgressBinding: `${id}:${tag}:${'c'.repeat(64)}`,
-      recoverBoundUpdate: async (request) => {
-        recovered.push(request);
-        return true;
-      },
     }),
   );
   const origin = `https://127.0.0.1:${port}`;
@@ -677,22 +672,8 @@ test('an offline recovery proof is single-use and covers the origin, interrupted
       headers: { 'Content-Type': 'application/json', Origin: address },
       body: JSON.stringify(body),
     });
-  assert.equal((await send({}, 'https://other.example')).status, 403);
-  assert.equal((await send({}, origin.replace('https', 'http'))).status, 403);
-  const { nonce } = await (await send({})).json();
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const spki = Buffer.from(await crypto.subtle.exportKey('spki', pair.publicKey));
-  async function proof(target) {
-    const bytes = Buffer.from(['orbis-update-key-v1', origin, id, target, nonce].join('\n'));
-    const signature = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, bytes)).toString('base64');
-    return { nonce, signature, publicKey: spki.toString('base64') };
-  }
-  assert.equal((await send(await proof('v0.9.14-beta.1'))).status, 403);
-  const payload = await proof(tag);
-  assert.equal((await send({ ...payload, jobId: id })).status, 403);
-  assert.equal((await send(payload)).status, 202);
-  assert.equal((await send(payload)).status, 403);
-  assert.deepEqual(recovered, [{ action: 'recover', jobId: id, targetTag: tag, fingerprint: createHash('sha256').update(spki).digest('hex') }]);
+  assert.equal((await send({})).status, 404);
+  assert.equal((await send({ nonce: 'a'.repeat(64), publicKey: 'old', signature: 'old' })).status, 404);
 });
 
 test('suspension serves a black screen and only an explicit same-origin power press can wake the dashboard', async () => {

@@ -19,7 +19,6 @@ const RECOVERY_ACCESS_ENDPOINT = '/v1/sentinel/recovery-access';
 const RECOVERY_TRANSPORT_ENDPOINT = '/v1/sentinel/recovery-transport';
 const TAILSCALE_RECOVERY_STATUS_ENDPOINT = '/v1/sentinel/tailscale-recovery-status';
 const LOCAL_RECOVERY_PORTAL = 'https://localhost:9443/sentinel/recovery/';
-const UPDATE_KEY = '/v1/sentinel/update-key';
 const UPDATE_PROGRESS_ENDPOINT = '/v1/sentinel/update-progress';
 const DIRECT_CONSOLE_ENDPOINT = '/sentinel/api/v1/console';
 const CONSOLE_ENDPOINT = '/v1/sentinel/console';
@@ -260,26 +259,6 @@ export class SentinelService {
     return promise;
   }
 
-  async updateKey(body: unknown) {
-    const fingerprint = (value: unknown): value is string | null =>
-      value === null || (typeof value === 'string' && /^[a-f0-9]{64}(?![\s\S])/.test(value));
-    const status = exactObject(body, ['action']) && body.action === 'status';
-    if (
-      !status &&
-      !(
-        exactObject(body, ['action', 'previous', 'fingerprint']) &&
-        body.action === 'change' &&
-        fingerprint(body.previous) &&
-        fingerprint(body.fingerprint)
-      )
-    )
-      throw new BadRequestException('Choose a recovery key.');
-    const result = await this.readProtected(process.env.ORBIS_HOST_SOCKET, UPDATE_KEY, 128, JSON.stringify(body));
-    if (!exactObject(result, ['fingerprint']) || !fingerprint(result.fingerprint))
-      throw new ConflictException('Refresh recovery access and try again.');
-    return { fingerprint: result.fingerprint };
-  }
-
   async recoveryKeyHandoff(action: keyof typeof KEY_ROUTES, value: unknown) {
     const saving = action === 'save';
     const fields = [...KEY_BINDING, 'handoff', ...(saving ? [] : ['recoveryKey'])];
@@ -331,7 +310,7 @@ export class SentinelService {
 
   private async readProtected(
     socketPath: string | undefined,
-    endpoint: ReadEndpoint | KeyRoute | HandoffEndpoint | typeof UPDATE_KEY,
+    endpoint: ReadEndpoint | KeyRoute | HandoffEndpoint,
     maxBytes: number,
     requestBody?: string,
   ): Promise<unknown> {
@@ -371,7 +350,7 @@ export class SentinelService {
 
   private request(
     socketPath: string,
-    endpoint: ReadEndpoint | KeyRoute | HandoffEndpoint | typeof UPDATE_KEY,
+    endpoint: ReadEndpoint | KeyRoute | HandoffEndpoint,
     signal: AbortSignal,
     maxBytes: number,
     requestBody?: string,

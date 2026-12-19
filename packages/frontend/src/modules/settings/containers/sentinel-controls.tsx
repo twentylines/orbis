@@ -9,7 +9,6 @@ import {
   IconArrowRight,
   IconSettings,
   IconVersions,
-  IconKey,
   IconMoon,
   IconRestore,
   IconTrash,
@@ -84,7 +83,6 @@ const options = {
   uninstall: [IconTrash, 'Keep apps and their data'],
   restart: [IconRefresh, 'Restart the server and all apps'],
   shutdown: [IconPower, 'Power off the entire server'],
-  key: [IconKey, 'Manage offline recovery'],
 } as const;
 type Action = keyof typeof actions;
 type Selection = keyof typeof options;
@@ -148,7 +146,6 @@ export function SentinelControls({
   overview,
   history,
   services,
-  access,
   blocked,
   suspendBlocked = blocked,
   recoveryRequired,
@@ -162,7 +159,6 @@ export function SentinelControls({
   overview: ReactNode;
   history: ReactNode;
   services: ReactNode;
-  access: ReactNode;
   blocked: boolean;
   suspendBlocked?: boolean;
   recoveryRequired: boolean;
@@ -343,7 +339,7 @@ export function SentinelControls({
   });
   const item = (id: Selection, label: string) => {
     const [Icon, hint] = options[id];
-    const shortLabel = id === 'versions' ? 'Versions' : id === 'key' ? 'Key' : id === 'uninstall' ? 'Uninstall' : null;
+    const shortLabel = id === 'versions' ? 'Versions' : id === 'uninstall' ? 'Uninstall' : null;
     return (
       <button
         type="button"
@@ -385,7 +381,6 @@ export function SentinelControls({
     <nav className="commands" ref={nav} aria-label="Recovery controls">
       {item('overview', 'Controls')}
       {item('versions', 'Switch version')}
-      {item('key', 'Recovery key')}
       {item('settings', 'Settings')}
     </nav>
   );
@@ -433,11 +428,6 @@ export function SentinelControls({
             <SentinelVersions token={token} blocked={blocked} onSubmitting={setSending} />
             {history}
           </>
-        ) : selected === 'key' ? (
-          <section className="key-panel">
-            <h2>Recovery key</h2>
-            {access}
-          </section>
         ) : null}
         {action ? (
           <dialog

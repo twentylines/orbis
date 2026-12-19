@@ -21,7 +21,6 @@ import { coreJobIsActive, coreUpdatePhaseMessage, validCoreUpdate, type CoreUpda
 import { formatOrbisVersion } from '@/desktop/orbis-version';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { readSentinelJson, sentinelStatusOptions, sentinelStatusLabel } from '@/modules/updates/sentinel-status';
-import { SentinelActivation } from './sentinel-activation';
 import './sentinel-console.css';
 
 function ComponentStatus({ name, version, state }: { name: string; version?: string | null; state: string }) {
@@ -88,7 +87,7 @@ function SentinelHistory({ job }: { job: SentinelUpdateJob }) {
 }
 
 // The standalone document uses Orbis operator authorization. Never send a dashboard
-// session or an update key to a separately enrolled Sentinel origin.
+// session to a separately enrolled Sentinel origin.
 function SessionTimer({ expires }: { expires: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -433,11 +432,6 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
               <SentinelHistory job={lastSentinel} />
             ) : null}
           </>
-        }
-        access={
-          <section className="availability" aria-label="Recovery access">
-            <SentinelActivation active={authorized} secure={window.isSecureContext && location.protocol === 'https:'} />
-          </section>
         }
       />
     </>

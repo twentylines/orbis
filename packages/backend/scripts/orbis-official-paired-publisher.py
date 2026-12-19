@@ -8,6 +8,9 @@ import re
 
 CASE = 'local-recovery-paired-install'
 SENTINEL_PACKAGES = {
+    '50488543142': {'version': '0.1.0-dev.65',
+                    'sha256': '8ea3ad93194052c50edceb95b6f48d603517c12e22d369e2799ca9b910fa2a6f',
+                    'sourceCommit': 'f7a5946c7b03258f63ccf90525589e2c3bdb3fd5'},
     '50484887549': {'version': '0.1.0-dev.64',
                     'sha256': '4c90aa0c2c4c41516decbe1044ed9e2ba5269319f6293d2f64100c6cb0158215',
                     'sourceCommit': 'bc74be001e5feebfcde1bd6ce34dec8a48b84e7c'},

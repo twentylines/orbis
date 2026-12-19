@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, createPublicKey, randomBytes, verify, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const socketPath = '/run/orbis/host.sock';
 const upgradeProgressPath = '/run/orbis/upgrade-progress';
@@ -549,91 +549,9 @@ function watchCoreUpdate() {
   const transfer = progress.parentElement;
   const sentinel = document.querySelector('#sentinel');
   const steps = document.querySelector('#steps');
-  const recovery = document.querySelector('#recovery');
   const back = document.querySelector('#return');
   back?.addEventListener('click', async () => {
     if (!back.hidden && (await controllerReady()) && lastProgress?.job.state === 'failed') returnToOrbis();
-  });
-  const dialog = document.querySelector('#local-recovery');
-  const keyInput = document.querySelector('#key');
-  const confirm = document.querySelector('#confirm');
-  const notice = document.querySelector('#notice');
-  let authorization;
-  let attempt = 0;
-  function resetRecovery() {
-    attempt++;
-    authorization = null;
-    confirm.hidden = true;
-    keyInput.hidden = false;
-    keyInput.value = '';
-    show(notice, 'Choose the Sentinel key saved in Settings to recover this update.');
-  }
-  recovery?.addEventListener('click', () => {
-    resetRecovery();
-    dialog.showModal();
-  });
-  document.querySelector('#dismiss')?.addEventListener('click', () => dialog.close());
-  dialog?.addEventListener('close', resetRecovery);
-  keyInput?.addEventListener('change', async () => {
-    const file = keyInput.files[0];
-    if (!file) return;
-    try {
-      if (location.protocol !== 'https:' || file.size > 2048) throw new Error();
-      const key = JSON.parse(await file.text());
-      if (key.format !== 'orbis-update-key-v1' || key.origin !== location.origin || typeof key.publicKey !== 'string') throw new Error();
-      const privateKey = await crypto.subtle.importKey(
-        'pkcs8',
-        Uint8Array.from(atob(key.privateKey), (c) => c.charCodeAt(0)),
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        false,
-        ['sign'],
-      );
-      if (!dialog.open || keyInput.files[0] !== file) return;
-      authorization = { privateKey, publicKey: key.publicKey };
-      keyInput.value = '';
-      keyInput.hidden = true;
-      show(notice, 'Orbis may restart or return to the previous version. Your apps will stay installed.');
-      confirm.hidden = false;
-      confirm.focus();
-    } catch {
-      resetRecovery();
-      show(notice, 'Choose the Sentinel key saved for this address.');
-    }
-  });
-  confirm?.addEventListener('click', async () => {
-    if (!authorization || lastProgress?.job?.state !== 'interrupted') return;
-    const pending = ++attempt;
-    const { privateKey, publicKey } = authorization;
-    authorization = null;
-    confirm.hidden = true;
-    show(notice, 'Starting recovery…');
-    async function send(body) {
-      const response = await fetch('/_orbis/sentinel-recovery', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        credentials: 'omit',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw new Error();
-      return response.json();
-    }
-    try {
-      const { nonce } = await send({});
-      if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) throw new Error();
-      const message = ['orbis-update-key-v1', location.origin, jobId, targetTag, nonce].join('\n');
-      const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, new TextEncoder().encode(message));
-      if (attempt !== pending || !dialog.open || lastProgress?.job?.state !== 'interrupted') return;
-      if (!(await send({ nonce, publicKey, signature: btoa(String.fromCharCode(...new Uint8Array(sig))) })).accepted) throw new Error();
-      if (attempt !== pending) return;
-      show(notice, 'Recovery started. Orbis will reopen automatically.');
-    } catch {
-      if (attempt !== pending) return;
-      resetRecovery();
-      show(notice, 'Check the update status. If it is still interrupted, choose your current key and try again.');
-    }
   });
   let sentinelAvailable = false;
   const downgrading = document.title === 'Downgrading Orbis';
@@ -900,13 +818,8 @@ function watchCoreUpdate() {
     progress.setAttribute('aria-label', statusText);
     if (!job) unavailableSince ??= Date.now();
     const offerRecovery = lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000);
-    const keyRecovery = !sentinelAvailable && job?.state === 'interrupted' && location.protocol === 'https:';
     if (!sentinelAvailable) sentinel.href = '/recovery/';
     sentinel.hidden = !offerRecovery;
-    if (recovery) {
-      recovery.hidden = !keyRecovery;
-      if (dialog.open && job && job.state !== 'interrupted') dialog.close();
-    }
     // A failed attempt can finish with the original release verified. Wait
     // for the actual dashboard route before leaving the maintenance scene.
     if (back) back.hidden = !restored || returning;
@@ -1335,8 +1248,8 @@ ${starFieldStyle}
   }
   button:hover, #sentinel:hover { background: #b4c8f026; }
   :is(button, a):focus-visible { outline: 2px solid #d2e7ff; outline-offset: 4px; }
-  :is(#sentinel, #confirm) { color: #101929; background: var(--light); border-color: transparent; }
-  :is(#sentinel, #confirm):hover { background: #edf4ff; }
+  #sentinel { color: #101929; background: var(--light); border-color: transparent; }
+  #sentinel:hover { background: #edf4ff; }
   .identity, .actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .75rem; }
   .identity { flex-direction: column; gap: 1rem; }
   .actions { inline-size: 100%; }
@@ -1367,18 +1280,6 @@ ${starFieldStyle}
     :root[data-interrupted] .orbit-limb { top: 96%; opacity: .45; }
     :root[data-interrupted] .actions > :is(a,button) { flex: 1 1 auto; }
   }
-  dialog {
-    width: min(26rem, calc(100% - 2rem)); box-sizing: border-box; padding: clamp(1rem, 5vw, 1.6rem);
-    background: color-mix(in srgb, var(--tint) 14%, #090b0f); border: 1px solid #ffffff21; color: #f0f5ff; border-radius: 1.25rem;
-    box-shadow: 0 2rem 6rem #0007;
-  }
-  dialog::backdrop { background: #040812b8; backdrop-filter: blur(10px); }
-  dialog h2 { font-size: 1.25rem; margin: 0 0 .65rem; }
-  dialog p { color: #c6d2e4; margin-block: 1rem 1.5rem; text-wrap: balance; }
-  dialog input { max-width: 100%; margin-bottom: 1.2rem; font: inherit; }
-  dialog input::file-selector-button { border: none; border-radius: .75rem; padding: .7rem; cursor: pointer; }
-  dialog footer { display: flex; flex-wrap: wrap; gap: .65rem; }
-  dialog button { flex: 1 1 10rem; padding-inline: .75rem; text-wrap: balance; }
   @media (forced-colors: active) {
     .sky { display: none; }
     progress, .transfer[data-measured="false"] progress { appearance: auto; opacity: 1; }
@@ -1439,7 +1340,6 @@ function updateDocument(request, response, binding, state) {
 </div>
 <div class="actions">
 <a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>${eye}Open Sentinel</a>
-<button id="recovery" type="button" aria-haspopup="dialog" hidden>Use recovery key</button>
 <button id="return" type="button" hidden>Return to Orbis</button>
 </div>
 <section id="report" hidden aria-label="Error details">
@@ -1450,12 +1350,6 @@ function updateDocument(request, response, binding, state) {
   </dl>
   <p>You can also run <code>orbis recovery</code> on the server.</p>
 </section>
-<dialog id="local-recovery" aria-labelledby="recovery-title">
-  <h2 id="recovery-title">Sentinel recovery</h2>
-  <p id="notice" role="status"></p>
-  <input type="file" id="key" aria-label="Saved Sentinel key">
-  <footer><button type="button" id="dismiss">Cancel</button><button type="button" id="confirm" hidden>Confirm recovery</button></footer>
-</dialog>
 <noscript><p>Enable JavaScript to follow the update, or run <code>orbis recovery</code> on the server.</p></noscript>
 </main>
 <ol id="steps" aria-label="Update stages"><li>Checks</li><li>Sentinel</li><li>Host</li><li>Orbis</li><li>Restart</li><li>Verify</li></ol>
@@ -1520,93 +1414,10 @@ export function proxyToOrbis(request, response, options = {}) {
   request.pipe(upstream);
 }
 
-// A recovery key authorizes only the interrupted update pinned to this responder.
-// The Host compares the active fingerprint again under the revocation lock.
-async function recoverBoundUpdate(payload) {
-  const before = await coreProgressSocketIdentity(socketPath);
-  const body = JSON.stringify(payload);
-  const accepted = await new Promise((resolve, reject) => {
-    const request = http.request(
-      {
-        socketPath,
-        path: '/v1/sentinel/update-key',
-        method: 'POST',
-        agent: false,
-        signal: AbortSignal.timeout(10000),
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      },
-      (response) => {
-        response.resume();
-        resolve(response.statusCode === 202);
-      },
-    );
-    request.on('error', reject);
-    request.end(body);
-  });
-  return accepted && (await coreProgressSocketIdentity(socketPath)) === before;
-}
-
-function recoveryRequests(binding, recover) {
-  const challenges = new Map();
-  return async (request, response) => {
-    const deny = () => json(response, 403, { accepted: false });
-    const origin = request.headers.origin;
-    if (
-      !binding ||
-      request.method !== 'POST' ||
-      request.headers['content-type'] !== 'application/json' ||
-      !origin ||
-      origin !== `https://${request.headers.host}` ||
-      request.headers['transfer-encoding'] ||
-      !/^[1-9][0-9]{0,2}$/.test(request.headers['content-length'] ?? '')
-    )
-      return deny();
-    request.setTimeout(5000, () => request.destroy());
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    if (body === '{}') {
-      const nonce = randomBytes(32).toString('hex');
-      if (challenges.size >= 64) challenges.delete(challenges.keys().next().value);
-      challenges.set(nonce, Date.now() + 60000);
-      return json(response, 200, { nonce });
-    }
-    try {
-      const payload = JSON.parse(body);
-      const { nonce, publicKey, signature } = payload;
-      if (
-        Object.keys(payload).sort().join() !== 'nonce,publicKey,signature' ||
-        !(challenges.get(nonce) > Date.now()) ||
-        typeof publicKey !== 'string' ||
-        typeof signature !== 'string'
-      )
-        return deny();
-      const spki = Buffer.from(publicKey, 'base64');
-      const sig = Buffer.from(signature, 'base64');
-      if (spki.length !== 91 || sig.length !== 64 || spki.toString('base64') !== publicKey || sig.toString('base64') !== signature) return deny();
-      const key = createPublicKey({ key: spki, type: 'spki', format: 'der' });
-      const message = ['orbis-update-key-v1', origin, binding.id, binding.targetTag, nonce].join('\n');
-      if (
-        key.asymmetricKeyType !== 'ec' ||
-        key.asymmetricKeyDetails.namedCurve !== 'prime256v1' ||
-        !verify('sha256', Buffer.from(message), { key, dsaEncoding: 'ieee-p1363' }, sig)
-      )
-        return deny();
-      challenges.delete(nonce);
-      const fingerprint = createHash('sha256').update(spki).digest('hex');
-      if (await recover({ action: 'recover', fingerprint, jobId: binding.id, targetTag: binding.targetTag }))
-        return json(response, 202, { accepted: true });
-    } catch {
-      // No details about the key, Host or operation leave this process.
-    }
-    return deny();
-  };
-}
-
 export function createMaintenanceServer(options = {}) {
   const read = options.readState ?? maintenanceState;
   const directory = options.assets ?? assets;
   const binding = progressBinding(options.coreProgressBinding);
-  const recoveryRequest = recoveryRequests(binding, options.recoverBoundUpdate ?? recoverBoundUpdate);
   const privateProbe = binding && /^[a-f0-9]{64}$/.test(options.privateProbe ?? '') ? Buffer.from(options.privateProbe) : null;
   const hostProgress = options.readProgress ?? readRootCoreProgress;
   const sentinelProgress = options.readSentinelProgress ?? (options.readProgress ? null : readRootCoreProgress);
@@ -1667,11 +1478,11 @@ export function createMaintenanceServer(options = {}) {
           )
             return json(response, 200, { url: portal.href });
         } catch {
-          /* Recovery stays available through the same-origin key form. */
+          /* Recovery stays available through the same-origin console. */
         }
         return json(response, 200, { url: null });
       }
-      if (request.url === '/_orbis/sentinel-recovery') return await recoveryRequest(request, response);
+      if (pathname === '/_orbis/sentinel-recovery') return json(response, 404, { code: 'NOT_FOUND' });
       if (pathname === '/_orbis/private-update-readiness') {
         const supplied = request.headers['x-orbis-private-update-probe'];
         const authorized =

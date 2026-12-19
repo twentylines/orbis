@@ -2023,57 +2023,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class SentinelUpdateKeyTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.service = object.__new__(SERVICE.HostService)
-        self.service.state_dir = Path(temporary.name)
-        self.service.root = self.service.state_dir / 'installation'
-        self.service.root.mkdir()
-        self.service.context = 'default'
-        self.service.credentials_only = False
-        self.service.sentinel_access_lock = threading.Lock()
-        self.job = {'id': str(uuid.uuid4()), 'targetTag': TARGET['tag'], 'state': 'interrupted'}
-        self.service.core_operation_progress = mock.Mock(return_value={'job': self.job})
-        self.service.recover = mock.Mock(return_value=({'state': 'recovering'}, mock.Mock()))
-        self.fingerprint = 'b' * 64
-        self.request = dict(action='recover', fingerprint=self.fingerprint, jobId=self.job['id'], targetTag=self.job['targetTag'])
-
-    def call(self, **request):
-        return self.service.sentinel_update_access(json.dumps(request).encode())
-
-    def test_verifier_is_persistent_revocable_and_bound_to_installation(self):
-        self.assertEqual(self.call(action='status'), ({'fingerprint': None}, None))
-        self.call(action='change', previous=None, fingerprint=self.fingerprint)
-        self.assertEqual(self.call(action='status')[0]['fingerprint'], self.fingerprint)
-        self.assertEqual((self.service.state_dir / 'sentinel-update-key.json').stat().st_mode & 0o777, 0o600)
-        for changes in ({'previous': None}, {'fingerprint': 'invalid'}, {'privateKey': 'invalid'}):
-            with self.assertRaises(ValueError):
-                self.call(**{**dict(action='change', previous=self.fingerprint, fingerprint=None), **changes})
-        self.service.context = 'other'
-        self.assertIsNone(self.call(action='status')[0]['fingerprint'])
-        self.service.context = 'default'
-        self.call(action='change', previous=self.fingerprint, fingerprint=None)
-        with self.assertRaises(ValueError):
-            self.call(**self.request)
-        self.service.recover.assert_not_called()
-
-    def test_only_matching_interrupted_job_can_recover(self):
-        self.call(action='change', previous=None, fingerprint=self.fingerprint)
-        for changes in ({'jobId': str(uuid.uuid4())}, {'targetTag': CURRENT['tag']}, {'fingerprint': 'd' * 64}, {'extra': True}):
-            with self.assertRaises(ValueError):
-                self.call(**{**self.request, **changes})
-        self.job['state'] = 'running'
-        with self.assertRaises(ValueError):
-            self.call(**self.request)
-        self.service.recover.assert_not_called()
-        self.job['state'] = 'interrupted'
-        self.assertEqual(self.call(**self.request)[0]['state'], 'recovering')
-        self.service.recover.assert_called_once_with(self.job['id'])
-        self.service.credentials_only = True
-        with self.assertRaises(ValueError):
-            self.call(action='status')
+class SentinelBootTests(unittest.TestCase):
+    def test_legacy_update_keys_cannot_start_recovery(self):
+        handler = object.__new__(SERVICE.Handler)
+        handler.path = "/v1/sentinel/update-key"
+        handler.server = mock.Mock()
+        handler.server.service.credentials_only = False
+        handler.send_json = mock.Mock()
+        handler.do_POST()
+        handler.send_json.assert_called_once_with(404, {"error": "not found"})
+        handler.server.service.recover.assert_not_called()
 
     def test_boot_priority_unit_matches_recovery_pin(self):
         admission = SERVICE.load_script('orbis-host-recovery-admission.py', 'test_unit_pin')
