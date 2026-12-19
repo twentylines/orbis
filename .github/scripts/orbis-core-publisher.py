@@ -61,8 +61,8 @@ def verified_attestations(manifest, commit, work, *, bundle=None):
         return json.loads(POLICY.run_verifier(command, temporary, environment=environment))
 
 
-def promoted_nightly(fetch, publication, commit, run):
-    """Recover only a completed promotion whose subsequent public test failed."""
+def promoted_release(fetch, publication, commit, run, *, stable=False, require_public=False):
+    """Accept only a failed Nightly public check or a failed installer check after public verification."""
     repo = POLICY.REPOSITORY
     if not (publication.get('status') == 'completed' and publication.get('conclusion') == 'failure'
             and publication.get('id') == run and publication.get('event') == 'workflow_dispatch'
@@ -76,13 +76,23 @@ def promoted_nightly(fetch, publication, commit, run):
     required = {'assemble-and-attest', 'promote'}
     required.update(f'rehearse ({arch}, {case}) / qualify' for arch in ('amd64', 'arm64')
                     for case in ('local-recovery-paired-install', 'same-runtime-updates'))
+    public = 'public-verify / qualify'
+    verified = jobs.get(public, {}).get('conclusion') == 'success'
+    failed = 'installer-approval' if verified else public
+    if stable:
+        required.update(f'candidate-download ({arch})' for arch in ('amd64', 'arm64'))
+        required.update(f'rehearse ({arch}, {case}) / qualify' for arch in ('amd64', 'arm64')
+                        for case in ('stable-fresh-install', 'stock-412-fresh', 'stock-412-keep', 'stock-412-fresh-rollback'))
+    if stable or require_public:
+        required.add(public)
     if (len(jobs) != page['total_count'] or len(jobs) != len(page['jobs'])
             or any(j['run_id'] != run or j['head_sha'] != commit or j['status'] != 'completed' for j in jobs.values())
             or any(jobs.get(name, {}).get('conclusion') != 'success' for name in required)
-            or {name for name, j in jobs.items() if j['conclusion'] not in ('success', 'skipped')} != {'public-verify / qualify'}
-            or jobs['public-verify / qualify']['conclusion'] != 'failure'):
+            or {name for name, j in jobs.items() if j['conclusion'] not in ('success', 'skipped')} != {failed}
+            or jobs[failed]['conclusion'] != 'failure'
+            or (verified and jobs.get('deploy-installer', {}).get('conclusion') != 'skipped')):
         raise ValueError('unverified-previous-promotion')
-    return {**publication, 'updated_at': jobs['assemble-and-attest']['completed_at']}
+    return {**publication, 'public_verified': verified, 'updated_at': jobs['assemble-and-attest']['completed_at']}
 
 
 def active_publication(fetch, publication, commit, run, environment):

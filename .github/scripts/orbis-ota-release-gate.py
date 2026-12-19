@@ -358,9 +358,12 @@ def validate_receipt(receipt, case):
     return receipt
 
 
-def workflow(run_id, path):
+def workflow(run_id, path, published_tag=None):
     need(RUN.fullmatch(str(run_id)), "A workflow run ID is invalid.")
     state = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
+    if path == PUBLISH_WORKFLOW and published_tag and state.get("conclusion") == "failure":
+        return load_publisher().promoted_release(lambda route: gh("api", route), state, state["head_sha"], run_id,
+                                                 stable="-" not in published_tag, require_public=True)
     need(
         state["path"].partition("@")[0] == path and state["head_branch"] == "main"
         and state["head_repository"]["full_name"] == REPO and state["event"] == "workflow_dispatch"
@@ -540,7 +543,7 @@ def verify_public_sentinel(commit, reader):
 
 def release(identity, commit, base, expected_draft, directory, reader, *, require_attestation=False, active=None):
     tag = identity["tag"]
-    publication = active or workflow(identity["publisher"], PUBLISH_WORKFLOW)
+    publication = active or workflow(identity["publisher"], PUBLISH_WORKFLOW, None if expected_draft else tag)
     need(publication["head_sha"] == commit, "The publisher source changed.")
     need(reader.git_tag_commit(tag) == commit, "The release tag source changed.")
     metadata = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "tagName,isDraft,isPrerelease,assets"))

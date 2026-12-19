@@ -8,6 +8,7 @@ import runpy
 import sys
 import tempfile
 import subprocess
+from urllib.error import HTTPError
 
 HERE = Path(__file__).resolve().parent
 G = runpy.run_path(str(HERE / 'orbis-ota-release-gate.py'))
@@ -51,7 +52,7 @@ def plan(tag, commit):
         need(G['TAG'].fullmatch(bridge) and G['RUN'].fullmatch(run), 'Invalid predecessor tag@run.')
         reader = G['load_script']('orbis-release-check')
         need(reader.PLAN.POLICY.version_order(bridge, tag) == -1, 'Expected an earlier predecessor.')
-        state = G['workflow'](int(run), G['PUBLISH_WORKFLOW'])
+        state = G['workflow'](int(run), G['PUBLISH_WORKFLOW'], bridge)
         need(reader.git_tag_commit(bridge) == state['head_sha'], 'Predecessor publisher mismatch.')
         pin = G['load_script']('orbis-host-upgrade-target').sentinel_identity(
             Path('scripts/orbis-sentinel-install.py').read_bytes())['release']
@@ -77,7 +78,7 @@ def evidence(work, tag, public, original=None):
         base = case.removesuffix('-arm64')
         prefix = 'ota' if base == G['SAME_RUNTIME_PUBLIC'] else 'ota-staged'
         directory = work / case
-        if original and prefix == 'ota':
+        if original and prefix == 'ota' and not original['public_verified']:
             download(f'orbis-ota-rehearsal-{run}-{attempt}', directory)
         else:
             source, number = (str(original['id']), original['run_attempt']) if original else (run, attempt)
@@ -94,7 +95,7 @@ def evidence(work, tag, public, original=None):
         receipts.append(G['validate_receipt'](receipt(case), case))
     pair = G['validate_pair'](receipts, cases)
     for case in sorted(cases & G['STOCK_REQUIRED']):
-        G['validate_stock_receipt'](case, pair, {'head_sha': os.environ['GITHUB_SHA']}, lambda: receipt(case))
+        G['validate_stock_receipt'](case, pair, original or {'head_sha': os.environ['GITHUB_SHA']}, lambda: receipt(case))
     for arch in ('amd64', 'arm64'):
         proof = receipt(PAIRED + ('-arm64' if arch == 'arm64' else ''))
         need(proof == dict(case=PAIRED, architecture=arch, commit=pair['commit'], target=pair['target']),
@@ -104,22 +105,39 @@ def evidence(work, tag, public, original=None):
 
 def recover(work, tag, harness, review):
     """Retry public discovery without rebuilding or changing the released tag."""
-    need('-' in tag and G['RUN'].fullmatch(os.environ['PUBLISHER']), 'Expected a Nightly publisher.')
+    need(G['RUN'].fullmatch(os.environ['PUBLISHER']), 'Expected a release publisher.')
     run = int(os.environ['PUBLISHER'])
     fetch = lambda route: gh('api', route)
     reader = G['load_script']('orbis-release-check')
     commit = reader.git_tag_commit(tag)
     G['run']('git', 'merge-base', '--is-ancestor', commit, harness)
-    state = G['load_publisher']().promoted_nightly(fetch, json.loads(fetch(f'repos/{repo}/actions/runs/{run}')), commit, run)
+    state = G['load_publisher']().promoted_release(
+        fetch, json.loads(fetch(f'repos/{repo}/actions/runs/{run}')), commit, run, stable='-' not in tag)
     pair = evidence(work, tag, review, state)
     need((pair['commit'], pair['target']['tag'], pair['target']['publisher']) == (commit, tag, run),
-         'Recovery does not match the published Nightly.')
+         'Recovery does not match the published release.')
     if not review:
         channels = reader.read_json('https://twentylines.github.io/orbis/channels.json', 16384)['channels']
         outputs(commit=commit, bridge=pair['bridge']['tag'], bridge_run=pair['bridge']['publisher'],
-                stable=channels['stable']['tag'])
+                stable=channels['stable']['tag'], public_verified=str(state['public_verified']).lower())
         return
     verify_public(work, pair, state, reader, harness)
+
+
+def public_catalogue(target, reader):
+    tag = target['tag']
+    route = f'repos/{repo}/releases/tags/{tag}'
+    try:
+        return reader.read_json(f'https://api.github.com/{route}', 1024 * 1024)
+    except HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+    # A shared runner can exhaust the anonymous API quota. Check public downloads directly.
+    for name, limit in G['release_assets']('target').items():
+        data, _ = reader.read_url(f'https://github.com/{repo}/releases/download/{tag}/{name}', limit)
+        need('sha256:' + hashlib.sha256(data).hexdigest() == target['assets'][name],
+             'Anonymous download differs from qualification.')
+    return json.loads(gh('api', route))
 
 
 def verify_public(work, pair, state, reader, harness):
@@ -133,7 +151,7 @@ def verify_public(work, pair, state, reader, harness):
     G['release'](target, commit, '4.12.0', False, work / 'target', reader, require_attestation=True, active=state)
     expected = tag if '-' not in tag else os.environ['PREVIOUS_STABLE']
     need(latest == expected, 'Unexpected Stable release pointer.')
-    catalogue = reader.read_json(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', 1024 * 1024)
+    catalogue = public_catalogue(target, reader)
     need(catalogue['tag_name'] == tag and catalogue['draft'] is False and catalogue['prerelease'] is ('-' in tag)
          and len(catalogue['assets']) == 4 and {i['name']: i['digest'] for i in catalogue['assets']} == target['assets'],
          'Anonymous release readback differs from qualification.')

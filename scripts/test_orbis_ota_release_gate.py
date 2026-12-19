@@ -535,10 +535,10 @@ class SingleDispatchTests(unittest.TestCase):
                      conclusion='success') for name in names + ['public-verify / qualify']]
         jobs[-1]['conclusion'] = 'failure'
 
-        def recover():
+        def recover(**options):
             def fetch(_):
                 return json.dumps(dict(total_count=len(jobs), jobs=jobs))
-            return publisher.promoted_nightly(fetch, publication, SOURCE, 123)
+            return publisher.promoted_release(fetch, publication, SOURCE, 123, **options)
 
         self.assertEqual(recover()['updated_at'], 'signed')
         for job in jobs[:-1]:
@@ -548,6 +548,41 @@ class SingleDispatchTests(unittest.TestCase):
             recover()
         with patch.dict(jobs[-1], conclusion='success'), self.assertRaises(ValueError):
             recover()
+
+        for rule in (dict(stable=True), dict(require_public=True)):
+            with self.assertRaises(ValueError):
+                recover(**rule)
+        jobs[-1]['conclusion'] = 'success'
+        for arch in ('amd64', 'arm64'):
+            jobs.append(dict(jobs[0], name=f'candidate-download ({arch})'))
+            for case in ('stable-fresh-install', 'stock-412-fresh', 'stock-412-keep', 'stock-412-fresh-rollback'):
+                jobs.append(dict(jobs[0], name=f'rehearse ({arch}, {case}) / qualify'))
+        jobs.append(dict(jobs[0], name='installer-approval', conclusion='failure'))
+        jobs.append(dict(jobs[0], name='deploy-installer', conclusion='skipped'))
+        self.assertTrue(recover(stable=True, require_public=True)['public_verified'])
+        for job in jobs[:-1]:
+            with patch.dict(job, conclusion='skipped'), self.assertRaises(ValueError):
+                recover(stable=True)
+        with patch.dict(jobs[-1], conclusion='success'), self.assertRaises(ValueError):
+            recover(stable=True)
+
+    def test_rate_limit_still_requires_exact_anonymous_downloads(self):
+        reader = Mock()
+        assets = {name: 'sha256:' + hashlib.sha256(name.encode()).hexdigest() for name in gate.release_assets('target')}
+        target = dict(tag='v0.9.14', assets=assets)
+        reader.read_url.side_effect = lambda url, limit: (url.split('/')[-1].encode(), {})
+        with patch.object(self.flow, 'gh', return_value='{"draft":false}') as api:
+            for code in (403, 429):
+                reader.read_json.side_effect = HTTPError('url', code, 'limit', {}, None)
+                self.assertEqual(self.flow.public_catalogue(target, reader), dict(draft=False))
+            self.assertEqual(reader.read_url.call_count, 2 * len(assets))
+            assets['qualified-release-manifest.json'] = 'sha256:' + '0' * 64
+            with self.assertRaises(self.flow.G['Refused']):
+                self.flow.public_catalogue(target, reader)
+            reader.read_json.side_effect = HTTPError('url', 404, 'missing', {}, None)
+            with self.assertRaises(HTTPError):
+                self.flow.public_catalogue(target, reader)
+            self.assertEqual(api.call_count, 2)
 
     def test_negative_offer_probes_fail_if_digest_validation_is_disabled(self):
         reader = gate.load_script('orbis-release-check')
@@ -608,8 +643,12 @@ class SingleDispatchTests(unittest.TestCase):
                     self.assertEqual(self.flow.evidence(Path(work), tag, public)['target'], receipt['target'])
             proofs['orbis-ota-rehearsal-87-1'] = seal(gate.SAME_RUNTIME_PUBLIC)
             with patch.dict(os.environ, GITHUB_RUN_ID='87', GITHUB_RUN_ATTEMPT='1'), tempfile.TemporaryDirectory() as work:
-                original = dict(id=21, run_attempt=2)
+                original = dict(id=21, run_attempt=2, public_verified=False)
                 self.assertEqual(self.flow.evidence(Path(work), tag, True, original)['target'], receipt['target'])
+                del proofs["orbis-ota-rehearsal-87-1"]
+                with tempfile.TemporaryDirectory() as other:
+                    original["public_verified"] = True
+                    self.assertEqual(self.flow.evidence(Path(other), tag, True, original)["target"], receipt["target"])
             proofs[staged + case + '-arm64']['target']['digest'] = 'sha256:' + 'f' * 64
             with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(self.flow.G['Refused'], 'paired recovery'):
                 self.flow.evidence(Path(work), tag, False)
