@@ -913,6 +913,20 @@ def require_host():
         raise ReplacementError('Run replacement as root on the Linux Docker host')
 
 
+def failure_sites(error):
+    # Rollback wraps the original error. Keep source locations without recording its arguments.
+    sites = []
+    cause = error.__cause__
+    if cause is not None:
+        trace = cause.__traceback__
+        while trace:
+            source = Path(trace.tb_frame.f_code.co_filename)
+            if source.parent == Path(__file__).parent and re.fullmatch(r"orbis-[a-z0-9-]+\.py", source.name):
+                sites.append(f"{source.name}:{trace.tb_lineno}")
+            trace = trace.tb_next
+    return sites[-10:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("review", "apply", "recover"))
@@ -962,7 +976,7 @@ def main():
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         message = str(error) if isinstance(error, (ReplacementError, COMPAT.CompatibilityError, FRESH.FreshError, TX.TransactionError, TX.STORAGE.StorageError)) else "Replacement could not finish; inspect the private journal before continuing"
-        print(json.dumps({"schema": SCHEMA, "result": "replacement-failed", "message": message}), file=sys.stderr)
+        print(json.dumps({"schema": SCHEMA, "result": "replacement-failed", "message": message, "sites": failure_sites(error)}), file=sys.stderr)
         return 2
 
 

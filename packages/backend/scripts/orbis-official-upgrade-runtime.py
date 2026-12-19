@@ -468,6 +468,11 @@ def installer_failure(path, signals=()):
             if (detail.get('result') != 'replacement-failed'
                     or not isinstance(detail.get('message'), str)):
                 continue
+            sites = detail.get('sites')
+            if (isinstance(sites, list) and 0 < len(sites) <= 10
+                    and all(isinstance(site, str) and re.fullmatch(r'orbis-[a-z0-9-]{1,64}\.py:[1-9][0-9]{0,4}', site)
+                            and (SCRIPTS / site.split(':')[0]).is_file() for site in sites)):
+                evidence['installerFailureSites'] = sites
             line = b'Orbis installation stopped: ' + detail['message'].encode('utf-8', 'replace')
         for prefix in (b'Orbis installer could not start: ', b'Orbis installation stopped: '):
             if line.startswith(prefix):
@@ -481,7 +486,7 @@ def installer_failure(path, signals=()):
                                   message, maxsplit=1)[0] if evidence.get('installerStep') == 'apply-replacement' else message
                 matches = [(exact, len(text), site) for text, exact, site in signals
                            if (reason == text if exact else reason.startswith(text))]
-                if matches:
+                if matches and 'installerFailureSites' not in evidence:
                     specificity = max((exact, length) for exact, length, _ in matches)
                     evidence['installerFailureSites'] = sorted({site for exact, length, site in matches
                                                                if (exact, length) == specificity})[:4]
