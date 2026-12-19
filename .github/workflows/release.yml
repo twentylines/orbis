@@ -434,6 +434,18 @@ jobs:
             --report "$RELEASE_DIR/privacy-receipt.json" --registry-auth "$DOCKER_CONFIG/config.json"
           (cd "$RELEASE_DIR/attested-assets" && sha256sum --check "$RELEASE_DIR/core-release.sha256")
 
+      - name: Verify anonymous downloads for both platforms before testing installed clients
+        if: inputs.predecessor != ''
+        run: |
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' release-manifest.json)
+          probe=$(mktemp -d)
+          trap 'rm -rf -- "$probe"' EXIT
+          # The publisher has credentials, but installed hosts pull anonymously.
+          # Verify all blobs on this runner, leaving both upgrade runners cold.
+          skopeo copy --src-no-creds --all --preserve-digests --retry-times 3 \
+            "docker://ghcr.io/$GITHUB_REPOSITORY@$digest" "oci:$probe:verified"
+          jq -e --arg digest "$digest" 'any(.manifests[]; .digest == $digest)' "$probe/index.json"
+
       - name: Retain the attested installer for the isolated rehearsal
         if: ${{ inputs.rehearsal_only || inputs.predecessor != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

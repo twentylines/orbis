@@ -3011,6 +3011,20 @@ def download_readback(digest):
     return evidence
 
 
+def probe_failed_download(target):
+    """Repeat only the image read on the failed disposable runner. Never apply."""
+    try:
+        update = load('orbis-host-update', HOST)
+        update.pull_verified_image('default', dict(image=IMAGE, digest=target[2], tag=target[0]),
+                                   ROOT, lambda _: None)
+        return 'verified-on-second-read'
+    except Exception as error:
+        for frame in reversed(traceback.extract_tb(error.__traceback__)):
+            if Path(frame.filename) == HOST / 'orbis-host-update.py':
+                return f'orbis-host-update.py:{frame.lineno}'
+        return 'unavailable'
+
+
 def failure_readback(environment, result):
     phase = result.get('phase')
     if phase not in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback', 'guided-target', 'terminal-readback',
@@ -3021,6 +3035,8 @@ def failure_readback(environment, result):
         upgrade = target_pin(environment)
         if phase == 'in-app-update-apply' and result.get('error') == 'ota-download-not-verified':
             result.update(download_readback(upgrade[2]))
+            if environment.get('DRAFT_UPGRADE_CASE') == 'same-runtime-updates':
+                result['downloadProbe'] = probe_failed_download(upgrade)
             return
         predecessor = source_pin(upgrade)
         bridge = phase in ('guided-bridge', 'legacy-in-app-bridge', 'bridge-readback')

@@ -44,6 +44,20 @@ class DashboardTransportTests(unittest.TestCase):
         with patch.object(runtime, 'run', side_effect=runtime.Refused('private')):
             self.assertEqual(runtime.download_readback(digest), {'downloadDigestPresent': None})
 
+    def test_draft_probe_only_repeats_the_exact_image_read_and_cannot_pass_the_gate(self):
+        target = ('tag', SOURCE, 'sha256:' + 'd' * 64)
+        result = {'passed': False, 'phase': 'in-app-update-apply', 'error': 'ota-download-not-verified'}
+        with patch.object(runtime, 'target_pin', return_value=target), patch.object(
+                runtime, 'download_readback', return_value={}), patch.object(runtime, 'load') as load:
+            runtime.failure_readback({'DRAFT_UPGRADE_CASE': 'same-runtime-updates'}, result)
+            load.return_value.pull_verified_image.assert_called_once_with(
+                'default', dict(image=runtime.IMAGE, digest=target[2], tag='tag'), runtime.ROOT, unittest.mock.ANY)
+            self.assertEqual(result['downloadProbe'], 'verified-on-second-read')
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['error'], 'ota-download-not-verified')
+            load.return_value.pull_verified_image.side_effect = ValueError('secret')
+            self.assertEqual(runtime.probe_failed_download(target), 'unavailable')
+
     def test_stock_link_readback_preserves_browser_and_cli_authentication(self):
         stock = runtime.load('orbis-official-stock-adoption', Path(runtime.__file__).parent)
         authorization = 'OrbisSession 550e8400-e29b-41d4-a716-446655440000.' + 'a' * 43
