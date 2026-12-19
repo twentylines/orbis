@@ -1136,8 +1136,9 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         assets = _scope(runtime, target, attempt, bundle, result)
         runtime.build(operator_session, target)
         runtime.require(runtime.check_host(target)['job'] is None, 'paired-root-baseline-refused')
-        _prepared_access(runtime, operator_session, local_recovery.PREPARED_ACCESS)
-        selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel='nightly')
+        result['localRecoveryInstallerPhases'] = local_recovery.installer_recovery_status(WORK / 'source' / 'installer.log')
+        channel = 'nightly' if '-' in target[0] else 'stable'
+        selection, selection_sha = runtime.executed_launcher(release, 'source', target, channel=channel)
         source = selection / 'scripts'
         launcher = runtime.load('orbis-host-upgrade-launcher')
         for name, (size, digest) in release[2].items():
@@ -1147,11 +1148,11 @@ def prepare(runtime, local_recovery, release, target, *, attempt, bundle, operat
         host = runtime.load('orbis-host', source)
         namespace = host.AUTHORITY.LAYOUT.namespace(runtime.ROOT)
         scope = SimpleNamespace(root=runtime.ROOT, context='default', HOST=host)
-        result['localRecoveryInstallerPhases'] = local_recovery.installer_recovery_status(WORK / 'source' / 'installer.log')
-        runtime.require(result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'ingress-registered',
-                        'paired-root-installer-registration-refused')
         directory, records = local_recovery.read_registration(runtime, product, selection, selection_sha,
                                                               runtime.ROOT, namespace, result)
+        runtime.require(result['localRecoveryInstallerPhases'].get('recoveryWorker') == 'ingress-registered',
+                        'paired-root-installer-registration-refused')
+        _prepared_access(runtime, operator_session, local_recovery.PREPARED_ACCESS)
         request_body, review_body, approval_body, ingress_body = records
         request, review, _, ingress = map(json.loads, records)
         review_sha, approval_sha = runtime.sha(review_body), runtime.sha(approval_body)

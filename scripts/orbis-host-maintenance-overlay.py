@@ -286,7 +286,8 @@ class CoreOverlay:
 
         def existing():
             reply = self.runtime.engine('GET', '/containers/' + name + '/json', allow_missing=True)
-            return None if reply is None else self.P.metadata(reply)
+            # Docker echoes the full signed node -e script in Config.Cmd and Args.
+            return None if reply is None else self.P.metadata(reply, string_limit=max(65536, len(body['Cmd'][-1])))
 
         if existing() is None:
             try:

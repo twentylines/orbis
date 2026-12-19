@@ -479,6 +479,9 @@ def installer_failure(path, signals=()):
                         evidence['installerErrno'] = category
                 reason = re.split(rb'\. (?:Nothing was replaced|The original Runtipi installation was recovered|Preserve )',
                                   message, maxsplit=1)[0] if evidence.get('installerStep') == 'apply-replacement' else message
+                field = re.fullmatch(rb'A newly created controller differs from its recorded configuration intent: ([A-Za-z]{2,24})', reason)
+                if field and field[1] in b'Image Env Labels ExposedPorts Volumes Cmd Entrypoint Hostname Healthcheck User WorkingDir StopSignal Shell StopTimeout ArgsEscaped Tty OpenStdin other'.split():
+                    evidence['controllerField'] = field[1].decode()
                 matches = [(exact, len(text), site) for text, exact, site in signals
                            if (reason == text if exact else reason.startswith(text))]
                 if matches:
@@ -2824,7 +2827,8 @@ def worker_failure_sites(supervision, operation):
     selected = str(supervision.operation_directory(STATE, operation) / 'selection/scripts')
     origins = (bootstrap, selected, str(HOST))
     files = {item.name for item in SCRIPTS.glob('orbis-*.py')}
-    sites = []
+    sites = [{'file': match[1], 'line': int(match[2])} for match in re.finditer(
+        r'^Orbis helper failure site ([a-z0-9-]+\.py):([1-9][0-9]{0,4})$', output, re.MULTILINE) if match[1] in files]
     for origin in origins:
         pattern = re.escape(origin) + r'/([a-z0-9-]+\.py)", line ([1-9][0-9]{0,4}), in [a-zA-Z_][a-zA-Z0-9_<>]*'
         locations = [{'file': match[1], 'line': int(match[2])}

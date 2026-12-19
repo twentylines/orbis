@@ -168,7 +168,11 @@ def qualify(work, tag, commit, public):
     manifest = reader.PLAN.validate_manifest(json.loads((assets / publisher.STAGED_MANIFEST).read_bytes()))
     need((manifest['tag'], manifest['commit'], manifest['digest'], manifest['runtipiCompatibility'], manifest['image'])
          == (tag, commit, target['digest'], '4.12.0', f'ghcr.io/{repo}'), 'Signed image identity mismatch.')
-    need(manifest.get('minimumOtaVersion') == bridge['tag'], 'OTA minimum does not match the tested predecessor.')
+    floor = manifest.get('minimumOtaVersion')
+    if tag == 'v0.9.14':
+        need(floor is None, 'Sentinel dev.65 requires the original v1 manifest.')
+        floor = reader.PLAN.POLICY.ota_minimum(tag)
+    need(floor == bridge['tag'], 'OTA minimum does not match the tested predecessor.')
     download(f'orbis-notes-{run}-{attempt}', work / 'notes')
     notes = work / 'notes/release-notes.md'
     need(hashlib.sha256(notes.read_bytes()).hexdigest() == os.environ['NOTES_SHA'], 'Release notes changed.')

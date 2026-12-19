@@ -432,7 +432,10 @@ def _matches_body(record, raw, intended):
         if key == "Env":
             actual, item = sorted(actual or []), sorted(item or [])
         if actual != item:
-            raise ReplacementError("A newly created controller differs from its recorded configuration intent")
+            field = key if key in {"Image", "Env", "Labels", "ExposedPorts", "Volumes", "Cmd", "Entrypoint",
+                                   "Hostname", "Healthcheck", "User", "WorkingDir", "StopSignal", "Shell",
+                                   "StopTimeout", "ArgsEscaped", "Tty", "OpenStdin"} else "other"
+            raise ReplacementError("A newly created controller differs from its recorded configuration intent: " + field)
     actual_host, intended_host = canonical_host(raw["HostConfig"]), canonical_host(intended["HostConfig"])
     defaults = record["review"]["image"].get("loggingDefaults")
     if defaults is not None:
@@ -823,6 +826,8 @@ def _apply_record(record, reader, *, permit=None):
                     permit.abort_pre_cutover(record)
             except Exception as recovery:
                 raise ReplacementError('Fresh needs protected recovery; preserve the original, journal, checkpoint and Root receipts') from recovery
+            if isinstance(error, ReplacementError) and str(error).startswith("A newly created controller differs from"):
+                raise ReplacementError(f"{error}. The original Runtipi installation was recovered") from error
             raise ReplacementError('Replacement failed; the original Runtipi installation was recovered') from error
         record["failure"] = {
             "stage": record["stage"], "type": type(error).__name__,

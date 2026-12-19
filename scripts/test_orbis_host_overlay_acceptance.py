@@ -367,7 +367,8 @@ class OverlayAcceptanceTests(unittest.TestCase):
         self.service.job_file.write_text(json.dumps(job))
         self.service.job_file.chmod(0o600)
         self.overlay.accept(job)
-        previous, candidate = 'signed predecessor fixture', 'signed candidate fixture'
+        previous = 'signed predecessor fixture'
+        candidate = Path(__file__).with_name('orbis-host-maintenance-responder.mjs').read_text()
         record['intents']['responder']['body']['Cmd'] = ['--input-type=module', '-e', previous]
         record['source']['overlay'] = {'proxyId': 'p' * 64, 'network': 'fixture', 'routers': {
             'dashboard': {'rule': 'PathPrefix(`/`)', 'entrypoint': 'web', 'priority': 101, 'tls': False},
@@ -397,6 +398,7 @@ class OverlayAcceptanceTests(unittest.TestCase):
         self.runtime.proxy_routers.return_value = {
             'installed-app@docker': {'status': 'enabled', 'entryPoints': ['web'], 'priority': 200},
         }
+        raw['Config'] = {'Cmd': self.runtime.overlay_body(record)['Cmd']}
         data = H.IDENTITY.PUBLICATION.canonical(raw)
         self.runtime.engine.side_effect = [None, OSError('response lost'), data, data]
         with mock.patch.object(self.overlay, 'unchanged_source'), mock.patch.object(self.overlay, 'verify_legacy_responder') as verify:
