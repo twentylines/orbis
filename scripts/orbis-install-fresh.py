@@ -205,7 +205,11 @@ def cache(file, *, clear=False, require_empty=False):
             if tables != [("keyv",)] or [item[1] for item in columns] != ["key", "value"] or triggers:
                 raise FreshError("An unknown cache format needs a separate Fresh migration review")
             if clear:
+                # Read-only WAL checks can create sidecars that block the next ownership check.
+                # Let SQLite checkpoint under its own lock. Orbis re-enables WAL on startup.
                 db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+                    raise FreshError("The authentication cache is still in use")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("DELETE FROM keyv")
                 db.commit()

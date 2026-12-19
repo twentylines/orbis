@@ -160,6 +160,28 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(self.cache_count(), 0)
         self.assertTrue((self.root / "state/seed").exists())
 
+    def test_fresh_wal_cache_allows_repeated_ownership_checks_before_resume(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        FRESH.cache(self.db)
+        FRESH.cache(self.db, clear=True)
+        for _ in range(3):
+            FRESH.cache(self.db, require_empty=True)
+        self.assertEqual(self.cache_count(), 0)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+
+    def test_fresh_does_not_discard_an_active_cache_journal(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("BEGIN")
+            db.execute("SELECT * FROM keyv").fetchall()
+            with self.assertRaises(FRESH.FreshError):
+                FRESH.cache(self.db, clear=True)
+            with self.assertRaisesRegex(FRESH.FreshError, "journals"):
+                FRESH.cache(self.db, require_empty=True)
+        self.assertEqual(self.cache_count(), 7)
+
     def test_unknown_sqlite_tables_and_triggers_refuse_without_deleting_data(self):
         with closing(sqlite3.connect(self.db)) as db:
             db.execute("CREATE TABLE unrelated (value TEXT)")
