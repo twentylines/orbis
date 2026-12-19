@@ -150,6 +150,17 @@ class ReplacementTests(unittest.TestCase):
                 self.assertEqual(REPLACE.candidate(self.record, self.reader)["Id"], NEW)
         self.assertEqual(self.raw, before)
 
+    def test_build_number_comes_only_from_the_target_image(self):
+        self.reader.incoming["Env"].append("ORBIS_BUILD_NUMBER=261220b")
+        self.raw["Config"]["Env"].extend(["ORBIS_BUILD_NUMBER=stale", "ORBIS_STALE=1"])
+        self.record["quiescedConfiguration"] = REPLACE.APPS.digest({key: self.raw[key] for key in ("Config", "HostConfig")})
+        for phase in ("hold", "resume", "normal"):
+            with self.subTest(phase=phase):
+                environment = self.create(phase)["Env"]
+                self.assertIn("ORBIS_BUILD_NUMBER=261220b", environment)
+                self.assertNotIn("ORBIS_BUILD_NUMBER=stale", environment)
+                self.assertNotIn("ORBIS_STALE=1", environment)
+
     def test_normal_activation_restores_ports_without_installer_flags(self):
         body = self.create("normal")
         environment = dict(item.split("=", 1) for item in body["Env"])

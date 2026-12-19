@@ -1425,6 +1425,7 @@ export function createMaintenanceServer(options = {}) {
   const forward =
     options.proxy ?? ((request, response, onUnavailable) => proxyToOrbis(request, response, { ...options.upstream, onUnavailable, onEventStream }));
   let draining = temporaryHandoff;
+  let handoffComplete = false;
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
@@ -1532,8 +1533,20 @@ export function createMaintenanceServer(options = {}) {
       }
       // Dispatch protected recovery before a broken or stalled status reader can block it.
       if (isRecoveryRequest(request.method, pathname)) return forward(request, response);
-      const state = binding ? await read().catch(() => ({ state: 'checking' })) : await read();
       const readOnly = ['GET', 'HEAD'].includes(request.method);
+      const documentRoute =
+        binding &&
+        readOnly &&
+        !pathname.startsWith('/api/') &&
+        (request.headers.accept?.includes('text/html') ||
+          (['/', '/updates', '/login'].includes(pathname) && (!request.headers.accept || request.headers.accept === '*/*')));
+      // The temporary route already checks terminal state and queue health in the background.
+      // Page reloads must not wait on the Host socket while Host itself is being replaced.
+      if (temporaryHandoff && documentRoute) {
+        const showUpdate = () => updateDocument(request, response, binding, 'updating');
+        return handoffComplete ? forward(request, response, showUpdate) : showUpdate();
+      }
+      const state = binding ? await read().catch(() => ({ state: 'checking' })) : await read();
       if (readOnly && /^\/api\/system\/(?:restoration-status|operation-status)\/?$/.test(pathname)) {
         if (binding && state.state === 'idle' && /^\/api\/system\/operation-status\/?$/.test(pathname) && url.searchParams.get('client') === '1')
           return forward(request, response);
@@ -1541,14 +1554,7 @@ export function createMaintenanceServer(options = {}) {
       }
       if (request.method === 'GET' && pathname === '/api/health' && state.state !== 'idle')
         return json(response, 200, { status: 'ok', maintenance: true });
-      if (
-        binding &&
-        state.state !== 'restoring' &&
-        readOnly &&
-        !pathname.startsWith('/api/') &&
-        (request.headers.accept?.includes('text/html') ||
-          (['/', '/updates', '/login'].includes(pathname) && (!request.headers.accept || request.headers.accept === '*/*')))
-      ) {
+      if (documentRoute && state.state !== 'restoring') {
         const showUpdate = () => updateDocument(request, response, binding, state.state);
         if (state.state !== 'idle') return showUpdate();
         const progress = await readBoundCoreProgress(binding, hostProgress, workerProgress).catch(() => null);
@@ -1584,6 +1590,7 @@ export function createMaintenanceServer(options = {}) {
             (await controllerQueueReady(options.upstream));
           if (superseded || settled) {
             // Keep forwarding while Traefik observes the failed health check.
+            handoffComplete = true;
             draining = true;
             timer = setTimeout(() => {
               server.close();

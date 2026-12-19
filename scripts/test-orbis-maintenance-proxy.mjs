@@ -508,7 +508,7 @@ test('temporary handoff stays available through an active job and drains after v
   const responder = createMaintenanceServer({
     temporaryHandoff: true,
     coreProgressBinding: `${id}:${targetTag}:${'a'.repeat(64)}`,
-    readState: async () => ({ state: maintenance }),
+    readState: async () => (maintenance === 'checking' ? Promise.race([]) : { state: maintenance }),
     readProgress: async () => ({ version: 1, job: { id, targetTag, state, phase } }),
     upstream: { hostname: '127.0.0.1', port: upstream },
   });
@@ -517,7 +517,7 @@ test('temporary handoff stays available through an active job and drains after v
   const probe = '/_orbis/responder-readiness';
   assert.equal((await fetch(origin + probe)).status, 503);
   for (const route of ['/', '/updates']) {
-    const result = await fetch(origin + route, { headers: { Accept: 'text/html' } });
+    const result = await fetch(origin + route, { headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(1000) });
     assert.equal(result.headers.get('X-Orbis-Update'), '1');
     const document = await result.text();
     assert.match(document, new RegExp(`data-job-id="${id}" data-target-tag="${targetTag}"`));

@@ -289,8 +289,13 @@ REPLACEMENT_STAGES = {
 }
 
 
+def transaction_directories(workdir, prefix):
+    return [path for root in ('*', 'release-*/selection')
+            for path in (workdir / 'custody').glob(f'{root}/transactions/{prefix}-*')]
+
+
 def replacement_directories(workdir):
-    return list((workdir / 'custody').glob('*/transactions/replacement-*'))
+    return transaction_directories(workdir, 'replacement')
 
 
 def capture_replacement_progress(workdir, progress):
@@ -505,7 +510,7 @@ def guided_adoption(runtime, target, release, mode):
     if process.returncode:
         code, evidence = runtime.installer_failure(log_path, signals)
         if evidence.get('installerStep') == 'enable-sentinel':
-            directories = list((workdir / 'custody').glob('*/transactions/sentinel-install-*'))
+            directories = transaction_directories(workdir, 'sentinel-install')
             if len(directories) == 1:
                 directory = directories[0]
                 activation = directory / 'activate-sentinel.stdout'

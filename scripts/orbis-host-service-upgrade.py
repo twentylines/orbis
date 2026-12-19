@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 
@@ -718,25 +718,6 @@ def prepare_legacy_update_page(root, context, operation, responder_sha):
 HOST_UPGRADE_CHECKPOINTS = 5
 
 
-@contextmanager
-def report_helper_failure():
-    # Older coordinators consume the exception on rollback. Keep only source
-    # locations in the worker journal, never arguments or exception text.
-    try:
-        yield
-    except Exception as error:
-        import traceback
-        for _ in range(4):
-            if error is None:
-                break
-            for frame, line in traceback.walk_tb(error.__traceback__):
-                path = Path(frame.f_code.co_filename)
-                if path.parent == Path(__file__).parent and re.fullmatch(r'orbis-[a-z0-9-]+\.py', path.name):
-                    print(f'Orbis helper failure site {path.name}:{line}', file=sys.stderr)
-            error = error.__cause__
-        raise
-
-
 def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *, source_custody=None, retain=None, lock_fds=None, checkpoint=None) -> dict:
     if os.geteuid() != 0:
         raise ValueError("helper upgrade requires root privileges")
@@ -750,8 +731,7 @@ def upgrade(root: Path, context: str, source: Path, confirmation: str | None, *,
     lock_options = {} if lock_fds is None else {'inherited': lock_fds}
     standalone = lock_fds is None and retain is None
     package_options = {'package_root': root} if standalone else {}
-    with (report_helper_failure() if retain else nullcontext(),
-          HOST.host_lock(root, **lock_options), SERVICE.package_locks() if standalone else nullcontext(),
+    with (HOST.host_lock(root, **lock_options), SERVICE.package_locks() if standalone else nullcontext(),
           SETUP.hold_source_selection(source, source_custody) as selection):
         ready = preflight(root, context, source, **package_options)
         if (

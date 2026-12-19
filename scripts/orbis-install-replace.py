@@ -356,11 +356,8 @@ def _controller_payload(record, reader, phase):
     previous_environment = dict(item.split("=", 1) for item in prior.get("Env", []) if "=" in item)
     for entry in body.get("Env", []):
         key, separator, item = entry.partition("=")
-        if separator and (key not in previous_environment or previous_environment[key] != item):
+        if separator and not key.startswith("ORBIS_") and (key not in previous_environment or previous_environment[key] != item):
             environment[key] = item
-    for key in list(environment):
-        if key.startswith("ORBIS_"):
-            del environment[key]
     environment.update(ORBIS_VERSION=value["target"]["tag"], ORBIS_COMMIT=value["target"]["commit"], ORBIS_IMAGE_DIGEST=value["target"]["digest"])
     if value.get("mode") == "fresh" and record.get("freshReset"):
         key = FRESH.secret(Path(value["root"]))
@@ -432,10 +429,7 @@ def _matches_body(record, raw, intended):
         if key == "Env":
             actual, item = sorted(actual or []), sorted(item or [])
         if actual != item:
-            field = key if key in {"Image", "Env", "Labels", "ExposedPorts", "Volumes", "Cmd", "Entrypoint",
-                                   "Hostname", "Healthcheck", "User", "WorkingDir", "StopSignal", "Shell",
-                                   "StopTimeout", "ArgsEscaped", "Tty", "OpenStdin"} else "other"
-            raise ReplacementError("A newly created controller differs from its recorded configuration intent: " + field)
+            raise ReplacementError("A newly created controller differs from its recorded configuration intent")
     actual_host, intended_host = canonical_host(raw["HostConfig"]), canonical_host(intended["HostConfig"])
     defaults = record["review"]["image"].get("loggingDefaults")
     if defaults is not None:
@@ -826,8 +820,6 @@ def _apply_record(record, reader, *, permit=None):
                     permit.abort_pre_cutover(record)
             except Exception as recovery:
                 raise ReplacementError('Fresh needs protected recovery; preserve the original, journal, checkpoint and Root receipts') from recovery
-            if isinstance(error, ReplacementError) and str(error).startswith("A newly created controller differs from"):
-                raise ReplacementError(f"{error}. The original Runtipi installation was recovered") from error
             raise ReplacementError('Replacement failed; the original Runtipi installation was recovered') from error
         record["failure"] = {
             "stage": record["stage"], "type": type(error).__name__,

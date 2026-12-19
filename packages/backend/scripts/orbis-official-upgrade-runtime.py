@@ -479,9 +479,6 @@ def installer_failure(path, signals=()):
                         evidence['installerErrno'] = category
                 reason = re.split(rb'\. (?:Nothing was replaced|The original Runtipi installation was recovered|Preserve )',
                                   message, maxsplit=1)[0] if evidence.get('installerStep') == 'apply-replacement' else message
-                field = re.fullmatch(rb'A newly created controller differs from its recorded configuration intent: ([A-Za-z]{2,24})', reason)
-                if field and field[1] in b'Image Env Labels ExposedPorts Volumes Cmd Entrypoint Hostname Healthcheck User WorkingDir StopSignal Shell StopTimeout ArgsEscaped Tty OpenStdin other'.split():
-                    evidence['controllerField'] = field[1].decode()
                 matches = [(exact, len(text), site) for text, exact, site in signals
                            if (reason == text if exact else reason.startswith(text))]
                 if matches:
@@ -932,13 +929,15 @@ def progress_route_readback(operation):
     return result
 
 
-def sample_reload_document(path, operation, target):
+def sample_reload_document(path, operation, target, failure=None):
     connection = HTTPConnection('127.0.0.1', PORT, timeout=2)
     try:
         connection.request('GET', path, headers={'Accept': 'text/html', 'Cache-Control': 'no-cache'})
         response = connection.getresponse()
         content_type = (response.getheader('Content-Type') or '').split(';')[0].strip().lower()
         if response.status != 200 or content_type != 'text/html':
+            if failure is not None:
+                failure.setdefault('status', response.status)
             return 'invalid'
         marker = response.getheader('X-Orbis-Update')
         if marker is None:
@@ -959,7 +958,9 @@ def sample_reload_document(path, operation, target):
         if body.startswith(b'<!doctype html>\n<html lang="en" ' + binding):
             return 'maintenance' if (job, tag) == (operation, target) else 'invalid'
         return 'maintenance' if b'<main ' + binding in body else 'invalid'
-    except (OSError, HTTPException):
+    except (OSError, HTTPException) as error:
+        if failure is not None:
+            failure.setdefault('transport', 'timeout' if isinstance(error, TimeoutError) else 'connection')
         return 'invalid'
     finally:
         connection.close()
@@ -1001,6 +1002,7 @@ def observe_progress(target, result, *, accepted_window=None, legacy_handoff=Fal
     documents = {name: dict.fromkeys(('application', 'maintenance', 'invalid'), 0) for name in UPDATE_RELOAD_PATHS}
     validate = load('orbis-host-sentinel-observer').validate_progress
     handoff = False
+    reload_failure = {}
     def collect():
         nonlocal handoff
         last_operation = None
@@ -1012,9 +1014,11 @@ def observe_progress(target, result, *, accepted_window=None, legacy_handoff=Fal
                 last_operation = work[0]
                 if (accepted_window is not None and 'start' in accepted_window
                         and accepted_window['start'] <= started <= accepted_window.get('end', float('inf'))):
-                    kinds = {name: sample_reload_document(path, last_operation, target) for name, path in UPDATE_RELOAD_PATHS.items()}
+                    kinds = {name: sample_reload_document(path, last_operation, target, reload_failure) for name, path in UPDATE_RELOAD_PATHS.items()}
                     for name, kind in kinds.items():
                         documents[name][kind] += 1
+                        if kind == 'invalid' and 'route' not in reload_failure:
+                            reload_failure.update(route=name, sample=len(samples), phase=work[1])
                     if legacy_handoff and not handoff and work[0] == accepted_window['operation'] and 'maintenance' in kinds.values():
                         handoff = sample_update_handoff(work[0])
             elif missing_reason in ('http-502', 'http-503') and last_operation and not route_gap:
@@ -1049,6 +1053,8 @@ def observe_progress(target, result, *, accepted_window=None, legacy_handoff=Fal
             result['targetProgress']['firstUnavailableReadback'] = route_gap[0]
         if accepted_window is not None:
             result['targetProgress']['reloadDocuments'] = documents
+            if reload_failure:
+                result['targetProgress']['reloadFailure'] = reload_failure
             if legacy_handoff:
                 result['targetProgress']['legacyResponderObserved'] = handoff
             if {'start', 'end', 'operation'} <= accepted_window.keys():
@@ -2562,6 +2568,10 @@ def fixture(environment, result, resources):
         result['phase'] = 'installed-operator-reset'
         credential = store_cli.verify_installed_operator_reset(sys.modules[__name__], credential, target)
         result['installedOperatorResetVerified'] = True
+    if legacy_handoff:
+        require(result['targetProgress'].get('legacyResponderObserved') is True, 'temporary-update-responder-not-observed')
+        verify_update_handoff_removed(ota_operation)
+        result['legacyResponderRemoved'] = True
     cookie = session('login', credential)
     try:
         build(cookie, target)
@@ -2570,9 +2580,6 @@ def fixture(environment, result, resources):
                         for path in UPDATE_RELOAD_PATHS.values()), 'installed-update-reload-return-refused')
             result['reloadReturnVerified'] = True
         if legacy_handoff:
-            require(result['targetProgress'].get('legacyResponderObserved') is True, 'temporary-update-responder-not-observed')
-            verify_update_handoff_removed(ota_operation)
-            result['legacyResponderRemoved'] = True
             result['phase'] = 'post-ota-local-recovery'
             recovery.verify_post_ota(sys.modules[__name__], cookie, target, ota_operation)
             result['postOtaLocalRecoveryVerified'] = True
@@ -2827,8 +2834,7 @@ def worker_failure_sites(supervision, operation):
     selected = str(supervision.operation_directory(STATE, operation) / 'selection/scripts')
     origins = (bootstrap, selected, str(HOST))
     files = {item.name for item in SCRIPTS.glob('orbis-*.py')}
-    sites = [{'file': match[1], 'line': int(match[2])} for match in re.finditer(
-        r'^Orbis helper failure site ([a-z0-9-]+\.py):([1-9][0-9]{0,4})$', output, re.MULTILINE) if match[1] in files]
+    sites = []
     for origin in origins:
         pattern = re.escape(origin) + r'/([a-z0-9-]+\.py)", line ([1-9][0-9]{0,4}), in [a-zA-Z_][a-zA-Z0-9_<>]*'
         locations = [{'file': match[1], 'line': int(match[2])}
