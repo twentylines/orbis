@@ -572,8 +572,12 @@ def core_offer(status):
     if offer is None:
         return None
     policy = runpy.run_path('/opt/orbis/host-service/orbis-release-policy.py')
-    if (not isinstance(offer, dict) or set(offer) != {'tag'} or not policy['is_published_release_tag'](offer['tag'])
-            or policy['version_order'](offer['tag'], status['currentTag']) != 1):
+    if (not isinstance(offer, dict) or set(offer) - {'tag', 'installerRequired', 'installedStatus'}
+            or not policy['is_published_release_tag'](offer.get('tag'))
+            or ('installedStatus' in offer and offer['installedStatus'] not in ('critical', 'deprecated'))
+            or ('installerRequired' in offer and offer['installerRequired'] is not True)
+            or (policy['version_order'](offer['tag'], status['currentTag']) != 1
+                and not (offer.get('installedStatus') and offer['tag'] == status['currentTag'] and not offer.get('installerRequired')))):
         raise ValueError('The release does not follow the installed version.')
     return offer
 
@@ -593,6 +597,17 @@ def update_orbis(check_only):
         print('Orbis is up to date.')
         return 0
     tag = offer.get('tag')
+    if offer.get('installedStatus') == 'critical':
+        print('Security warning: this build has a critical vulnerability.')
+    elif offer.get('installedStatus') == 'deprecated':
+        print('This build is deprecated. Automatic updates may no longer work.')
+    if tag == status.get('currentTag'):
+        print('No newer release is available on this channel.')
+        return 0
+    if offer.get('installerRequired'):
+        print('Installer required for Orbis ' + release_label(tag) + '. Back up your data and run the CLI installer on this server.')
+        print('https://github.com/twentylines/orbis#install')
+        return 0
     build = offer.get('buildNumber')
     print('Update available  Orbis ' + release_label(tag) + (f'  Build {build}' if build else ''))
     if check_only or not sys.stdin.isatty():

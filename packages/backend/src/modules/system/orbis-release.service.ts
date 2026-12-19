@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { eq, gt, lte, rcompare, valid } from 'semver';
+import { eq, gt, lt, lte, major, rcompare, valid } from 'semver';
 import {
   isPublishedOrbisReleaseTag,
   isStableOrbisReleaseTag,
@@ -30,6 +30,9 @@ export type OrbisRelease = {
   kind?: 'feature' | 'maintenance';
   priority?: 'critical';
   criticalThrough?: string;
+  minimumOtaVersion?: string;
+  installerRequired?: true;
+  installedStatus?: 'deprecated' | 'critical';
 };
 
 export type OrbisReleaseCatalog = { releases: OrbisRelease[]; complete: boolean };
@@ -137,7 +140,7 @@ function releaseFromManifest(
   tag: string,
   channel: OrbisReleaseChannel,
   qualified: boolean,
-): Pick<OrbisRelease, 'priority' | 'criticalThrough'> | null {
+): Pick<OrbisRelease, 'priority' | 'criticalThrough' | 'minimumOtaVersion'> | null {
   const releaseChannel = isStableOrbisReleaseTag(tag) ? 'stable' : 'nightly';
   let manifest: unknown;
   try {
@@ -163,6 +166,8 @@ function releaseFromManifest(
   ) {
     return null;
   }
+  const minimumOtaVersion = manifest.minimumOtaVersion;
+  if (minimumOtaVersion !== undefined && (!isPublishedOrbisReleaseTag(minimumOtaVersion) || !lt(minimumOtaVersion, tag))) return null;
   const criticalThrough = manifest.criticalThrough;
   const validMarker =
     typeof criticalThrough === 'string' &&
@@ -172,6 +177,7 @@ function releaseFromManifest(
     lte(criticalThrough, tag);
   if (criticalThrough !== undefined && criticalThrough !== null && !validMarker) return null;
   return {
+    ...(minimumOtaVersion ? { minimumOtaVersion } : {}),
     ...(manifest.updatePriority === 'critical' ? { priority: 'critical' as const } : {}),
     ...(validMarker ? { criticalThrough: criticalThrough as string } : {}),
   };
@@ -210,6 +216,28 @@ export class OrbisReleaseService {
   private pending = new Map<OrbisReleaseChannel, Promise<OrbisRelease | null>>();
   private catalog: { value: OrbisReleaseCatalog; expiresAt: number } | null = null;
   private catalogPending: Promise<OrbisReleaseCatalog> | null = null;
+
+  private advisory?: { expires: number; value: Promise<OrbisRelease['installedStatus']> };
+
+  // Fetch one public map. Never send the installed version or accept remote UI text.
+  installedStatus() {
+    const installed = process.env.ORBIS_VERSION;
+    if (!isPublishedOrbisReleaseTag(installed)) return undefined;
+    if (!this.advisory || this.advisory.expires <= Date.now()) {
+      const previous = this.advisory?.value;
+      const value = this.request(`https://raw.githubusercontent.com/${REPO}/main/build-status.json`, 'GET', 32 * 1024, 3000)
+        .then((body) => {
+          const statuses: unknown = JSON.parse(body);
+          if (!isRecord(statuses) || Array.isArray(statuses)) throw new Error('Invalid build notices');
+          const status = statuses[installed];
+          if (status === 'critical' || status === 'deprecated' || status === undefined) return status;
+          throw new Error('Invalid build notice');
+        })
+        .catch(() => previous);
+      this.advisory = { expires: Date.now() + CACHE_MS, value };
+    }
+    return this.advisory.value;
+  }
 
   private async request(url: string, method: 'GET' | 'HEAD', maxBytes = 0, timeout = 12_000): Promise<string> {
     const response = await fetch(url, {
@@ -433,6 +461,16 @@ export class OrbisReleaseService {
       release = (await this.pending.get(channel)) as OrbisRelease | null;
     }
     const installed = process.env.ORBIS_VERSION;
+    if (
+      release &&
+      installed &&
+      valid(installed) &&
+      valid(release.tag) &&
+      gt(release.tag, installed) &&
+      (major(release.tag) !== major(installed) || (release.minimumOtaVersion && lt(installed, release.minimumOtaVersion)))
+    ) {
+      release = { ...release, installerRequired: true };
+    }
     if (
       !release ||
       release.priority === 'critical' ||

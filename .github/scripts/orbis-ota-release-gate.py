@@ -142,6 +142,11 @@ def requires_legacy_responder(case, source_tag, target_tag):
     return source_tag == "v0.9.13" and requires_reload_document(case, target_tag)
 
 
+def first_installed_cli(source_tag, target_tag):
+    # Stable 0.9.13 shipped without the host command.
+    return (source_tag, target_tag) == ("v0.9.13", "v0.9.14")
+
+
 def release_assets(role):
     name = "release-manifest.json" if role == "bridge" else "qualified-release-manifest.json"
     return {name: 16 * 1024, **INSTALLER_ASSETS}
@@ -160,7 +165,8 @@ def rehearsal_receipt(result, environment):
     if case == SAME_RUNTIME_PUBLIC and (
             environment.get("GITHUB_RUN_ID") == environment["DRAFT_TARGET_RUN"]
             or environment.get("GITHUB_WORKFLOW_REF", "").endswith("/installer-recovery.yml@refs/heads/main")):
-        need(result.get("publicCliVerified") is True, "The installed CLI did not offer this public release.")
+        if not first_installed_cli(environment["DRAFT_BRIDGE_TAG"], environment["DRAFT_TARGET_TAG"]):
+            need(result.get("publicCliVerified") is True, "The installed CLI did not offer this public release.")
         need(result.get("publicRejectionsVerified") is True, "The installed reader did not reject invalid offers.")
     phase, *requirements = CASES[case]
     architecture = environment["DRAFT_ARCHITECTURE"]
@@ -254,6 +260,9 @@ def rehearsal_receipt(result, environment):
         need(progress.get("legacyResponderObserved") is True and result.get("legacyResponderRemoved") is True,
              "The installed rehearsal did not verify temporary update responder cleanup.")
         approval["legacyResponderCleanupVerified"] = True
+        if first_installed_cli(bridge_tag, target_tag):
+            need(result.get("installedCliCurrentVerified") is True, "The upgraded CLI did not verify the installed release.")
+            approval["installedCliCurrentVerified"] = True
         need(result.get("postOtaLocalRecoveryVerified") is True,
              "The installed rehearsal did not verify local recovery after the update.")
         approval["postOtaLocalRecoveryVerified"] = True
@@ -307,6 +316,9 @@ def validate_receipt(receipt, case):
             keys.add("legacyResponderCleanupVerified")
             need(receipt.get("legacyResponderCleanupVerified") is True,
                  "The rehearsal receipt did not verify temporary update responder cleanup.")
+            if first_installed_cli(bridge.get("tag"), target_tag):
+                keys.add("installedCliCurrentVerified")
+                need(receipt.get("installedCliCurrentVerified") is True, "The upgraded CLI check is missing.")
             keys.add("postOtaLocalRecoveryVerified")
             need(receipt.get("postOtaLocalRecoveryVerified") is True,
                  "The rehearsal receipt did not verify local recovery after the update.")

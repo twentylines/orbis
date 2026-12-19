@@ -242,8 +242,9 @@ export class SystemController {
   @UseGuards(AuthGuard)
   @Get('/orbis-release')
   async latestOrbisRelease(@Query('channel') channel: unknown, @Res() response: Response) {
-    const release = await this.orbisReleases.latest(requireReleaseChannel(channel) ?? (await this.channels.read()).channel);
-    response.json(release);
+    const selected = requireReleaseChannel(channel) ?? (await this.channels.read()).channel;
+    const [release, installedStatus] = await Promise.all([this.orbisReleases.latest(selected), this.orbisReleases.installedStatus()]);
+    response.json(release && installedStatus ? { ...release, installedStatus } : release);
   }
 
   @UseGuards(AuthGuard)

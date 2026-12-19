@@ -12,7 +12,7 @@ The host service verifies the release tag, source commit and immutable image dig
 
 During an update, keep the dashboard tab open. The same address switches to a maintenance page while Core restarts. It uses fresh Sentinel readings for the current job and release, with the Host or update worker as a fallback. During download, the page shows transferred bytes out of the compressed image size, excluding layers Docker already has. If the registry and Docker layer list cannot be matched, it reports the bytes observed and leaves the total pending. Unpacking shows completed layers. Installation, restart and verification follow reported steps. Orbis reopens after the update result and dashboard readiness checks agree. If an update stops, choose **Open Sentinel** or follow the [server recovery instructions](INSTALLATION.md#local-recovery-for-an-interrupted-update).
 
-With the Beta 5 host command, run `orbis update --check` on the server to see the available Orbis release. Run `orbis update` in a terminal to review it and confirm installation. You can follow progress in the dashboard. `orbis update all` still updates apps only.
+Run `orbis update --check` on the server to see the available Orbis release. Run `orbis update` in a terminal to review it and confirm installation. You can follow progress in the dashboard. `orbis update all` still updates apps only.
 
 Core updates require an authenticated operator, a healthy enrolled image and the Orbis host service. If an older installation cannot start an update from the browser, rerun the current installer on that server:
 
@@ -21,6 +21,16 @@ curl -fsSL https://twentylines.github.io/orbis/install | sudo python3
 ```
 
 For an existing Orbis installation, this upgrades the host helper and updates Orbis automatically. It retains accounts, settings and apps. An already current release is reported as up to date; an older pinned installer cannot downgrade it. See [installation requirements](INSTALLATION.md) and [host service setup and recovery](HOST-SERVICE.md).
+
+### Older builds and recovery
+
+**Deprecated build** warns that automatic updates may fail. **Critical vulnerability** means the installed version has a known security issue. Check for a fixed release even if your channel has no update yet. An advisory cannot install or remove software.
+
+**Installer required** appears for a new major version or a release whose tested upgrade path starts after your installed version. Take a verified backup first. Run the CLI installer above on the same server and select the existing installation. It refreshes the supporting services and uses the normal compatibility and health checks. Do not uninstall, erase data or choose a fresh installation to work around an error.
+
+If the dashboard stops responding, open Sentinel at `/recovery/` or run `orbis recovery` in a server terminal. Recover an interrupted update before starting another one. When no update needs recovery, type `restart` to restart just the dashboard. Check the result with `orbis doctor`. If Host itself is unavailable, check `systemctl status orbis-host.service` and keep the installation and backups intact.
+
+Maintainers can set an exact published tag to `"deprecated"` or `"critical"` in [build-status.json](build-status.json) on main. Remove its entry to clear the notice. Clients starting with 0.9.14 read the map on update checks, normally every ten minutes while open. The map contains no commands. The release pipeline sets the minimum OTA version separately from the tested predecessor.
 
 ### Moving on from Orbis 0.9.1
 

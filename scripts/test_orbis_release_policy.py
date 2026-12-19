@@ -14,6 +14,15 @@ FIXTURES = json.loads((ROOT / "packages/common/src/schemas/fixtures/orbis-releas
 
 
 class OrbisReleasePolicyTests(unittest.TestCase):
+    def test_installer_only_for_untested_or_major_upgrades(self):
+        required = POLICY.installer_required
+        self.assertTrue(required('v0.9.12', 'v0.9.14', 'v0.9.13'))
+        self.assertFalse(required('v0.9.13', 'v0.9.14', 'v0.9.13'))
+        self.assertFalse(required('v0.9.14-rc.3', 'v0.9.14', 'v0.9.13'))
+        self.assertTrue(required('v0.9.14', 'v1.0.0'))
+        self.assertFalse(required('v1.0.0', 'v0.9.14', 'v0.9.13'))
+        self.assertFalse(required('v0.9.12', 'v0.9.13'))
+
     def test_shared_labels_across_installer_and_publisher(self):
         launcher = runpy.run_path(str(ROOT / "scripts/install-orbis.py"))
         guided = runpy.run_path(str(ROOT / "scripts/orbis-install-ui.py"))

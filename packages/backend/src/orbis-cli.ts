@@ -350,11 +350,13 @@ export async function availableRelease(dataDir: string, installed = process.env.
   });
   if (status !== 200 || !isPublishedOrbisReleaseTag(installed)) throw new AppJobError('Could not check for Orbis updates.');
   if (payload === null) return null;
-  const release = payload as { tag?: unknown; imageManifestUrl?: unknown } | undefined;
+  const release = payload as { tag?: unknown; imageManifestUrl?: unknown; installerRequired?: unknown; installedStatus?: unknown } | undefined;
   if (!isPublishedOrbisReleaseTag(release?.tag)) throw new AppJobError('The Orbis release could not be verified.');
-  if (orbisVersionOrder(release.tag, installed) !== 1) return null;
+  const buildStatus = release.installedStatus;
+  const notice = buildStatus === 'critical' || buildStatus === 'deprecated' ? { installedStatus: buildStatus } : {};
+  if (orbisVersionOrder(release.tag, installed) !== 1) return notice.installedStatus ? { tag: installed, ...notice } : null;
   if (!release.imageManifestUrl) throw new AppJobError('The new release is still being published. Try again later.');
-  return { tag: release.tag };
+  return { tag: release.tag, ...notice, ...(release.installerRequired === true ? { installerRequired: true } : {}) };
 }
 
 async function main(args: string[]) {

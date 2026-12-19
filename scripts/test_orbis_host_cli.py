@@ -82,6 +82,15 @@ class CommandTests(unittest.TestCase):
             request.assert_not_called()
             self.assertEqual(apps.call_args_list, [mock.call(['app', 'update', 'all']), mock.call(['app', 'update', 'photos:store'])])
 
+    def test_installer_required_never_requests_a_download(self):
+        cli.host_info.return_value = dict(enrolled=True, imageMatches=True, coreHealth='healthy', currentTag='v0.9.14')
+        with (mock.patch.object(cli, 'core_offer', return_value={'tag': 'v1.0.0', 'installerRequired': True, 'installedStatus': 'critical'}),
+              mock.patch.object(cli, 'update_request') as request, mock.patch('builtins.print') as output):
+            self.assertEqual(cli.update_orbis(False), 0)
+            self.assertIn('critical vulnerability', str(output.call_args_list))
+            self.assertIn('Installer required', str(output.call_args_list))
+            request.assert_not_called()
+
     def test_core_update_requires_confirmation_and_download_before_apply(self):
         current, target = 'v0.9.14-beta.4', 'v0.9.14-beta.5'
         cli.host_info.return_value = dict(enrolled=True, imageMatches=True, coreHealth='healthy', currentTag=current)

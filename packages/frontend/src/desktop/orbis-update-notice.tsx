@@ -8,10 +8,22 @@ export function OrbisUpdateNotice() {
   const { offer } = useHostUpdateWatch();
   const cluster = useCluster();
   if (!offer) return null;
-  const { busy, release } = offer;
-  if (!busy && !release) return null;
-  const critical = release?.priority === 'critical';
-  const label = busy ? 'Updating Orbis' : critical ? 'Critical update' : `Update to Orbis ${formatOrbisVersion(release?.tag ?? '')}`;
+  const { busy, release, latest } = offer;
+  const status = latest?.installedStatus;
+  const installer = latest?.installerRequired;
+  if (!busy && !release && !status && !installer) return null;
+  const critical = status === 'critical' || release?.priority === 'critical' || (installer && latest?.priority === 'critical');
+  const label = busy
+    ? 'Updating Orbis'
+    : status === 'critical'
+      ? 'Security warning'
+      : installer
+        ? 'Installer required'
+        : critical
+          ? 'Critical update'
+          : status
+            ? 'Deprecated build'
+            : `Update to Orbis ${formatOrbisVersion(release?.tag ?? '')}`;
   return (
     <Link
       to="/updates"
@@ -23,7 +35,7 @@ export function OrbisUpdateNotice() {
     >
       {busy ? (
         <IconRefresh className="orbis-update-spinning" size={18} aria-hidden="true" />
-      ) : critical ? (
+      ) : critical || installer || status ? (
         <IconAlertTriangle size={18} aria-hidden="true" />
       ) : (
         <IconDownload size={18} aria-hidden="true" />

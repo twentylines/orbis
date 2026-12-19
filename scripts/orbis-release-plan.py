@@ -60,6 +60,8 @@ def validate_manifest(raw: object) -> dict[str, str]:
         raise ValueError("release channel does not match the published version")
     if "updatePriority" in raw and raw["updatePriority"] not in ("normal", "critical"):
         raise ValueError("release update priority is invalid")
+    if "minimumOtaVersion" in raw and POLICY.version_order(raw["minimumOtaVersion"], raw["tag"], published=True) != -1:
+        raise ValueError("release manifest has an invalid minimum OTA version")
     marker = raw.get("criticalThrough")
     if marker is not None and (
         not isinstance(marker, str)

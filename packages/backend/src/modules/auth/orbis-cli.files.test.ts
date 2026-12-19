@@ -52,6 +52,15 @@ it('checks the dashboard channel with CLI authentication and only offers newer r
   for (const installed of ['v0.9.14-beta.5', 'v0.9.14-rc.1', 'v0.9.14']) expect(await availableRelease(directory, installed, port)).toBeNull();
 });
 
+it('keeps build warnings separate from installer-only upgrades', async () => {
+  await getCliSecret(directory);
+  const port = await listen((_req, res) => {
+    res.end(JSON.stringify({ tag: 'v1.0.0', imageManifestUrl: '/manifest', installedStatus: 'critical', installerRequired: true }));
+  });
+  expect(await availableRelease(directory, 'v0.9.14', port)).toEqual({ tag: 'v1.0.0', installedStatus: 'critical', installerRequired: true });
+  expect(await availableRelease(directory, 'v1.0.0', port)).toEqual({ tag: 'v1.0.0', installedStatus: 'critical' });
+});
+
 it('keeps a failed update check distinct from being up to date', async () => {
   await getCliSecret(directory);
   const port = await listen((_req, res) => {

@@ -810,6 +810,8 @@ def update_existing(root, reader, target, display, *, without_host_service=False
             return REPLACE.UPDATE.apply_update(root, current, target, reader.context, snapshot)
     with display.step("Checking the release and update readiness"):
         request = {"tag": target["tag"]}
+        if HOST.PLAN.POLICY.installer_required(current["tag"], target["tag"], target.get("minimumOtaVersion")):
+            request["installer"] = True
         if channel["channel"] == "nightly" and not target_nightly:
             request["returnToStable"] = True
         checked = host_request(socket_path, "/v1/plan", request)

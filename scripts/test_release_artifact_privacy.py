@@ -1051,7 +1051,7 @@ class ArtifactTests(unittest.TestCase):
         environment = {**os.environ, 'RELEASE_DIR': str(work), 'IMAGE': 'ghcr.io/twentylines/orbis',
                        'RELEASE_TAG': TAG, 'RELEASE_SHA': COMMIT, 'IMAGE_DIGEST': digest,
                        'RUNTIPI_COMPATIBILITY': '4.12.0', 'UPDATE_PRIORITY': 'normal',
-                       'CRITICAL_THROUGH': '', 'CRITICAL_FIXES': '[]'}
+                       'CRITICAL_THROUGH': '', 'CRITICAL_FIXES': '[]', 'MINIMUM_OTA': 'v0.5.0'}
 
         def run(staged, **values):
             return subprocess.run(['/bin/bash', '--noprofile', '--norc', '-eu', '-c', script], cwd=self.root,
@@ -1059,6 +1059,8 @@ class ArtifactTests(unittest.TestCase):
 
         self.assertEqual(run('').returncode, 0)
         manifest = self.root / 'release-manifest.json'
+        self.assertEqual(json.loads(manifest.read_bytes())['minimumOtaVersion'], 'v0.5.0')
+        self.assertNotEqual(run(digest, MINIMUM_OTA='v0.4.0').returncode, 0)
         original = manifest.read_bytes() + b'\n'
         manifest.write_bytes(original)
         self.assertEqual(run(digest).returncode, 0)

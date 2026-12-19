@@ -12,6 +12,9 @@ export type OrbisRelease = {
   kind?: 'feature' | 'maintenance';
   priority?: 'critical';
   criticalThrough?: string;
+  installedStatus?: 'deprecated' | 'critical';
+  installerRequired?: true;
+  minimumOtaVersion?: string;
 };
 export type OrbisReleaseCatalog = { releases: OrbisRelease[]; complete: boolean };
 export type OrbisReleaseHistory = OrbisReleaseCatalog & { truncated: boolean; context?: OrbisRelease | null };
@@ -99,7 +102,7 @@ export function newerOrbisRelease(release: OrbisRelease | undefined, installed: 
 }
 
 export function availableOrbisUpdate(release: OrbisRelease | undefined, build: OrbisBuild | undefined) {
-  return newerOrbisRelease(release, build?.version);
+  return !release?.installerRequired && newerOrbisRelease(release, build?.version);
 }
 
 export const orbisPublishedReleasesOptions = (channel?: OrbisReleaseChannel) =>

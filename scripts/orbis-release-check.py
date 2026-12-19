@@ -170,6 +170,7 @@ def check(tag: str) -> dict[str, object]:
         "image": f"{manifest['image']}@{manifest['digest']}",
         "runtipiCompatibility": manifest["runtipiCompatibility"],
         "installationProtocol": manifest.get("installationProtocol"),
+        **({"minimumOtaVersion": manifest["minimumOtaVersion"]} if "minimumOtaVersion" in manifest else {}),
         "platforms": platforms,
         "publishedAt": published_at,
         "releaseUrl": f"https://github.com/twentylines/orbis/releases/tag/{quote(tag)}",

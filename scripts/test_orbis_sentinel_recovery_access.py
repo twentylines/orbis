@@ -47,6 +47,16 @@ class SentinelRecoveryAccessTests(unittest.TestCase):
                     attempts.append(mock.call(job["id"]))
                 self.assertEqual(send.call_args_list, attempts)
 
+    def test_restart_is_an_explicit_idle_console_action(self):
+        with (mock.patch.object(SERVICE.os, 'geteuid', return_value=0),
+              mock.patch.object(SERVICE.sys.stdin, 'isatty', return_value=True),
+              mock.patch("builtins.input", side_effect=["", "restart"]), mock.patch("builtins.print"),
+              mock.patch.object(SERVICE, "_console_request", return_value=None) as send):
+            self.assertEqual(SERVICE.sentinel_console(), 0)
+            send.assert_called_once_with()
+            self.assertEqual(SERVICE.sentinel_console(), 0)
+            self.assertEqual(send.call_args_list, [mock.call(), mock.call(), mock.call(restart=True)])
+
     def test_console_stops_only_a_reconfirmed_stuck_job(self):
         job = dict(id="12345678-1234-4234-8234-123456789abc", targetTag="v0.9.14-rc.2", phase="restarting", state="running")
         for fresh in (job, {**job, 'state':'complete'}):

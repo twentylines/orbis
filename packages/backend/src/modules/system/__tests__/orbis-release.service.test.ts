@@ -318,6 +318,54 @@ describe('cumulative critical release priority', () => {
     vi.unstubAllEnvs();
   });
 
+  it('refreshes exact installed build warnings independently of releases and retains them through a failed check', async () => {
+    vi.stubEnv('ORBIS_VERSION', 'v0.9.14');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1);
+    const request = vi
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ 'v0.9.14': 'deprecated', 'v0.9.14-rc.3': 'critical' }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json({ 'v0.9.14': 'critical' }))
+      .mockResolvedValueOnce(Response.json({}));
+    const service = new OrbisReleaseService();
+    expect(await service.installedStatus()).toBe('deprecated');
+    expect(await service.installedStatus()).toBe('deprecated');
+    expect(request).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(61000);
+    expect(await service.installedStatus()).toBe('deprecated');
+    now.mockReturnValue(122000);
+    expect(await service.installedStatus()).toBe('critical');
+    now.mockReturnValue(183000);
+    expect(await service.installedStatus()).toBeUndefined();
+  });
+
+  it.each([
+    ['v0.9.12', true],
+    ['v0.9.13', false],
+    ['v0.9.14-rc.3', false],
+  ])('checks the published OTA floor from %s', async (from, blocked) => {
+    vi.stubEnv('ORBIS_VERSION', from);
+    const tag = 'v0.9.14';
+    vi.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ ...releaseMetadata(tag), assets: [{ name: 'qualified-release-manifest.json', state: 'uploaded' }] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          schema: 'orbis.release.v1',
+          image: 'ghcr.io/twentylines/orbis',
+          tag,
+          commit: 'a'.repeat(40),
+          digest: 'sha256:' + 'b'.repeat(64),
+          runtipiCompatibility: '4.12.0',
+          installationProtocol: 'orbis.installation-state.v1',
+          updatePriority: 'critical',
+          minimumOtaVersion: 'v0.9.13',
+        }),
+      );
+    const release = await new OrbisReleaseService().latest();
+    expect(release?.tag).toBe(tag);
+    expect(Boolean(release?.installerRequired)).toBe(blocked);
+  });
+
   it('carries an unapplied intermediate critical release onto the latest and catalogue target', async () => {
     vi.stubEnv('ORBIS_VERSION', 'v1.1.0');
     const request = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {

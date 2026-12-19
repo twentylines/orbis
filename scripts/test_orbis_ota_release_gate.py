@@ -484,6 +484,8 @@ def terminal(case, arch="amd64", env=ENV):
     if gate.requires_legacy_responder(case, env["DRAFT_BRIDGE_TAG"], env["DRAFT_TARGET_TAG"]):
         result["targetProgress"]["legacyResponderObserved"] = True
         result["legacyResponderRemoved"] = True
+        if env["DRAFT_TARGET_TAG"] == "v0.9.14":
+            result["installedCliCurrentVerified"] = True
         result["postOtaLocalRecoveryVerified"] = True
     return result
 
@@ -610,7 +612,7 @@ class SingleDispatchTests(unittest.TestCase):
         target = pair['target']
         publisher = Mock(STAGED_MANIFEST='qualified-release-manifest.json')
         reader = Mock()
-        reader.PLAN.validate_manifest.return_value = dict(target, commit=SOURCE, runtipiCompatibility='4.12.0',
+        reader.PLAN.validate_manifest.return_value = dict(target, commit=SOURCE, minimumOtaVersion=pair['bridge']['tag'], runtipiCompatibility='4.12.0',
                                                          image='ghcr.io/' + gate.REPO)
 
         def acquire(fetch, directory, *args):
@@ -639,6 +641,9 @@ class SingleDispatchTests(unittest.TestCase):
             publisher.rehearsal_assets.assert_called_once()
             with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, NOTES_SHA='0' * 64), \
                  self.assertRaisesRegex(self.flow.G['Refused'], 'notes changed'):
+                self.flow.qualify(Path(work), target['tag'], SOURCE, False)
+            reader.PLAN.validate_manifest.return_value['minimumOtaVersion'] = 'v0.1.0'
+            with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(self.flow.G['Refused'], 'OTA minimum'):
                 self.flow.qualify(Path(work), target['tag'], SOURCE, False)
 
 
@@ -1095,6 +1100,8 @@ class UpgradeReleaseGateTest(unittest.TestCase):
             base = case.removesuffix("-arm64")
             result = terminal(base, "amd64" if case == base else "arm64", env)
             receipt = seal(case, result, env)
+            with self.assertRaisesRegex(gate.Refused, "upgraded CLI"):
+                seal(case, {**result, "installedCliCurrentVerified": False}, env)
             self.assertIs(receipt.pop("legacyResponderCleanupVerified"), True)
             with self.assertRaisesRegex(gate.Refused, "temporary update responder cleanup"):
                 gate.validate_receipt(receipt, case)

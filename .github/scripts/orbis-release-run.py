@@ -168,6 +168,7 @@ def qualify(work, tag, commit, public):
     manifest = reader.PLAN.validate_manifest(json.loads((assets / publisher.STAGED_MANIFEST).read_bytes()))
     need((manifest['tag'], manifest['commit'], manifest['digest'], manifest['runtipiCompatibility'], manifest['image'])
          == (tag, commit, target['digest'], '4.12.0', f'ghcr.io/{repo}'), 'Signed image identity mismatch.')
+    need(manifest.get('minimumOtaVersion') == bridge['tag'], 'OTA minimum does not match the tested predecessor.')
     download(f'orbis-notes-{run}-{attempt}', work / 'notes')
     notes = work / 'notes/release-notes.md'
     need(hashlib.sha256(notes.read_bytes()).hexdigest() == os.environ['NOTES_SHA'], 'Release notes changed.')
@@ -176,6 +177,7 @@ def qualify(work, tag, commit, public):
         return
     need(G['TAG'].fullmatch(latest) and '-' not in latest, 'Invalid Stable pointer.')
     if stable:
+        need(latest == bridge['tag'], 'The installed rehearsal must start from the current Stable release.')
         need(reader.PLAN.POLICY.version_order(latest, tag) == -1, 'Stable must advance.')
     elif '-beta.' in tag:
         G['verify_next_beta_publication'](tag)

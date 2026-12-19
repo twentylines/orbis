@@ -14,4 +14,4 @@
   dataCompatibility: "orbis.data.v1",
   accountIdentifierCompatibility: "orbis.account-identifier.v1",
   migrationFingerprint: $migrationFingerprint
-}
+} + (if ($ARGS.named.minimumOtaVersion // "") == "" then {} else {minimumOtaVersion: $ARGS.named.minimumOtaVersion} end)

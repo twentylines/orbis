@@ -232,6 +232,16 @@ function LocalUpdates() {
     return status || (!appTasksUnresolved && !apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
   });
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
+  const buildWarning =
+    latest?.installedStatus === 'critical'
+      ? 'Critical vulnerability'
+      : latest?.installerRequired
+        ? 'Installer required'
+        : latest?.installedStatus === 'deprecated'
+          ? 'Deprecated build'
+          : latest?.priority === 'critical' && orbisUpdateAvailable
+            ? 'Critical update'
+            : undefined;
   const hostUpdateBlocked = eligibility.data?.hostUpdateSupported === false;
   const packageChangelog = useQuery({
     queryKey: ['orbis-host-package-changelog', selectedPackage],
@@ -625,7 +635,7 @@ function LocalUpdates() {
                             <>
                               Update available <strong>{formatOrbisVersion(latest.tag)}</strong>
                             </>
-                          ) : !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
+                          ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
                             'Up to date'
                           ) : (
                             <>
@@ -679,12 +689,30 @@ function LocalUpdates() {
                   <OrbisLogo size={80} plain />
                 </div>
               </div>
-              {latest?.priority === 'critical' && orbisUpdateAvailable && !jobBusy && !activeWatch ? (
-                <div className="desktop-critical-update" role="note" aria-label="Critical update">
+              {buildWarning && !jobBusy && !activeWatch ? (
+                <div className="desktop-critical-update" role="note" aria-label={buildWarning}>
                   <IconAlertTriangle size={22} aria-hidden="true" />
                   <div>
-                    <strong>Critical update</strong>
-                    <p>This release includes security fixes.</p>
+                    <strong>{buildWarning}</strong>
+                    {latest?.installedStatus === 'critical' ? (
+                      <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
+                    ) : null}
+                    {latest?.installerRequired ? (
+                      <p>
+                        {latest.priority === 'critical' ? 'This release includes security fixes. ' : ''}
+                        {latest.minimumOtaVersion
+                          ? `Direct updates require Orbis ${formatOrbisVersion(latest.minimumOtaVersion)} or later on the same major version. `
+                          : 'Major upgrades require the installer. '}
+                        Back up your data and run the <a href="https://github.com/twentylines/orbis#install">CLI installer</a> on this server. Keep
+                        your existing installation.
+                      </p>
+                    ) : latest?.installedStatus === 'deprecated' ? (
+                      <p>
+                        Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
+                        <a href="https://github.com/twentylines/orbis#install">CLI installer</a>.
+                      </p>
+                    ) : null}
+                    {latest?.priority === 'critical' && orbisUpdateAvailable ? <p>This release includes security fixes.</p> : null}
                   </div>
                 </div>
               ) : null}

@@ -948,6 +948,12 @@ class HostServiceTests(unittest.TestCase):
         with (mock.patch.object(SERVICE.DISCOVERY, 'local_docker', return_value=True),
               mock.patch.object(SERVICE.HOST, '_core_service_members', return_value=members)):
             self.assertEqual(self.service.recovery_controller_id(), dashboard['Id'])
+            for state in ("exited", "restarting"):
+                dashboard["State"]["Status"] = state
+                self.assertEqual(self.service.recovery_controller_id(restart=True), dashboard["Id"])
+                with self.assertRaises(ValueError):
+                    self.service.recovery_controller_id()
+            dashboard["State"]["Status"] = "running"
             for rows in ([], [dashboard, dashboard], [{**dashboard, 'Name': '/old'}],
                          [{**dashboard, 'State': {'Status': 'exited'}}], [{**dashboard, 'Id': 'short'}]):
                 members['runtipi'] = rows
@@ -1168,6 +1174,14 @@ class HostServiceTests(unittest.TestCase):
                     self.fail("locked package manager was ignored")
             opened.assert_called_once_with("/var/lib/dpkg/lock-frontend", SERVICE.os.O_RDWR | SERVICE.os.O_NOFOLLOW)
             closed.assert_called_once_with(51)
+
+    def test_installer_only_upgrade_still_needs_the_reviewed_plan(self):
+        target = manifest('v1.0.0', 'c')
+        with mock.patch.object(SERVICE, 'manifest_for_tag', return_value=target):
+            with self.assertRaisesRegex(ValueError, "CLI installer"):
+                self.service.plan(target["tag"])
+            planned = self.service.plan(target["tag"], installer=True)
+            self.assertEqual(planned["targetDigest"], target["digest"])
 
     def test_plan_binds_target_and_update_uses_the_same_snapshot(self):
         planned = self.service.plan(TARGET["tag"])

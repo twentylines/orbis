@@ -1114,6 +1114,10 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
           await record({ slot, state: 'no-update', at: Date.now(), message: 'Orbis is up to date.' });
           return;
         }
+        if (latest.installerRequired) {
+          await record({ slot, state: 'deferred', at: Date.now(), message: 'Run the Orbis CLI installer on this server to upgrade.' }, true);
+          return;
+        }
         targetTag = latest.tag;
       }
       if (!this.quiet(revision)) {

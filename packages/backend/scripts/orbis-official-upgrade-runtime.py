@@ -1990,6 +1990,14 @@ def legacy_bridge_updates(credential, predecessor, result):
     return operation
 
 
+def installed_cli_check():
+    command = Path('/usr/local/bin/orbis')
+    require(command.is_file() and not command.is_symlink() and command.stat().st_uid == 0
+            and not command.stat().st_mode & 0o022 and os.access(command, os.X_OK)
+            and command.read_bytes() == (HOST / 'orbis-host-cli.py').read_bytes(), 'installed-cli-identity-mismatch')
+    return subprocess.run([str(command), 'update', '--check'], capture_output=True, text=True, timeout=150)
+
+
 def verify_offer_rejections(reader, predecessor, target, release):
     # These mutations stay in memory. Only the genuine offer can reach apply.
     tag = target[0]
@@ -2082,13 +2090,17 @@ def fixture(environment, result, resources):
     dashboard_reset = False
     component_order = False
     reload_documents = False
-    legacy_handoff = False
+    legacy_handoff = first_cli = False
     if draft_case in (*FRESH_VERIFICATION_CASES, SAME_RUNTIME, SAME_RUNTIME_PUBLIC):
         gate = load('orbis-ota-release-gate', SCRIPTS.parent / '.github' / 'scripts')
         dashboard_reset = gate.requires_dashboard_reset(draft_case, target[0])
         component_order = gate.requires_component_order(draft_case, target[0])
         reload_documents = gate.requires_reload_document(draft_case, target[0])
         legacy_handoff = gate.requires_legacy_responder(draft_case, predecessor[0], target[0])
+        first_cli = legacy_handoff and gate.first_installed_cli(predecessor[0], target[0])
+        if first_cli:
+            require(tuple(predecessor[1:3]) == (gate.LEGACY_STABLE_INSTALLER_SOURCE, gate.LEGACY_STABLE_INSTALLER_TARGET['digest']),
+                    'legacy-cli-source-mismatch')
     stable_public = draft_case == SAME_RUNTIME_PUBLIC and '-' not in target[0]
     return_to_stable = stable_public and '-' in predecessor[0]
     if bridge or legacy_discovery:
@@ -2491,14 +2503,11 @@ def fixture(environment, result, resources):
                 verify_offer_rejections(installed, predecessor, target, release)
                 result['publicRejectionsVerified'] = True
                 result['phase'] = 'installed-cli-discovery'
-                command = Path('/usr/local/bin/orbis')
-                require(command.is_file() and not command.is_symlink() and command.stat().st_uid == 0
-                        and not command.stat().st_mode & 0o022 and os.access(command, os.X_OK)
-                        and command.read_bytes() == (HOST / 'orbis-host-cli.py').read_bytes(), 'installed-cli-identity-mismatch')
-                cli = subprocess.run([str(command), 'update', '--check'], capture_output=True, text=True, timeout=150)
-                require(cli.returncode == 0 and cli.stdout.split()[:4] == ['Update', 'available', 'Orbis', target[0]],
-                        'public-cli-offer-mismatch')
-                result['publicCliVerified'] = True
+                if not first_cli:
+                    cli = installed_cli_check()
+                    require(cli.returncode == 0 and cli.stdout.split()[:4] == ['Update', 'available', 'Orbis', target[0]],
+                            'public-cli-offer-mismatch')
+                    result['publicCliVerified'] = True
             result['phase'] = 'in-app-update-apply'
             ota_operation = helper.accept(runtime, cookie, predecessor, target, return_to_stable=return_to_stable)
             if accepted_window is not None:
@@ -2557,6 +2566,11 @@ def fixture(environment, result, resources):
             result['phase'] = 'post-ota-local-recovery'
             recovery.verify_post_ota(sys.modules[__name__], cookie, target, ota_operation)
             result['postOtaLocalRecoveryVerified'] = True
+            if first_cli:
+                result['phase'] = 'upgraded-cli-discovery'
+                cli = installed_cli_check()
+                require(cli.returncode == 0 and cli.stdout.strip() == 'Orbis is up to date.', 'upgraded-cli-status-mismatch')
+                result['installedCliCurrentVerified'] = True
         if stable_public:
             channel = helper.get(runtime, helper.CHANNEL, cookie)
             require(channel.get('current') == 'stable'

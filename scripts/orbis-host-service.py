@@ -391,6 +391,7 @@ def manifest_for_tag(tag: str) -> dict[str, str]:
             "commit": published["commit"],
             "digest": image.removeprefix(f"{PLAN.IMAGE}@"),
             "runtipiCompatibility": published["runtipiCompatibility"],
+            **({"minimumOtaVersion": published["minimumOtaVersion"]} if "minimumOtaVersion" in published else {}),
             **({"installationProtocol": published["installationProtocol"]} if "installationProtocol" in published else {}),
         }
     )
@@ -1852,7 +1853,7 @@ class HostService:
         if not state["available"]:
             raise ValueError(state["reason"])
 
-    def recovery_controller_id(self) -> str:
+    def recovery_controller_id(self, *, restart=False) -> str:
         if not DISCOVERY.local_docker(self.root, self.context):
             raise ValueError("The dashboard must be on this host.")
         members = HOST._core_service_members(self.root, self.context)
@@ -1862,7 +1863,8 @@ class HostService:
         if len(members["runtipi"]) == 1 and not HOST._ambiguous_core_compose(members, ("runtipi",)):
             row = members["runtipi"][0]
             if (row["Config"]["Labels"].get("com.docker.compose.project.working_dir") == str(self.root)
-                    and HOST.CONTAINER_ID.fullmatch(row["Id"]) and row.get("State", {}).get("Status") == "running"):
+                    and HOST.CONTAINER_ID.fullmatch(row["Id"])
+                    and row.get("State", {}).get("Status") in (("running", "exited", "restarting") if restart else ("running",))):
                 return row["Id"]
         raise ValueError("Could not identify this Orbis dashboard.")
 
@@ -1965,7 +1967,7 @@ class HostService:
                            capture_output=True, timeout=6, check=True)
             return {"jobId": identifier, "state": "accepted"}, lambda: None
         with self.lock, self.dashboard_control_guard(action):
-            target = self.recovery_controller_id()
+            target = self.recovery_controller_id(restart=action == "restart-orbis")
             responder = None
             if action == "suspend":
                 if not sentinel_component_status()["available"]:
@@ -1980,7 +1982,7 @@ class HostService:
                 self.busy = False
                 try:
                     with self.dashboard_control_guard(action):
-                        if self.recovery_controller_id() != target:
+                        if self.recovery_controller_id(restart=action == "restart-orbis") != target:
                             raise ValueError("The dashboard changed.")
                         self.busy = True
                         docker = ["/usr/bin/docker", "--context", self.context]
@@ -2893,7 +2895,7 @@ class HostService:
             else None,
         }
 
-    def plan(self, tag: str, return_to_stable: bool = False) -> dict:
+    def plan(self, tag: str, return_to_stable: bool = False, *, installer=False) -> dict:
         with self.lock:
             self.require_restart_clear()
             self.require_package_clear()
@@ -2906,7 +2908,11 @@ class HostService:
                 raise ValueError("resolve the previous host update before creating another plan")
             self.require_core_overlay_clear(previous)
         current = self.current_manifest()
-        target = manifest_for_tag(tag)
+        target = manifest_for_tag(tag).copy()
+        # The floor governs admission, not the installed image identity.
+        minimum = target.pop("minimumOtaVersion", None)
+        if not installer and POLICY.installer_required(current["tag"], target["tag"], minimum):
+            raise ValueError("Run the latest Orbis CLI installer on this server to upgrade in place.")
         channel = read_channel(self.root)
         self.validate_channel_plan(channel, current, target, return_to_stable)
         plan_id = str(uuid.uuid4())
@@ -5092,9 +5098,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ValueError("confirm one release channel and its displayed revision")
                 self.send_json(200, self.server.service.select_channel(data["channel"], data["revision"], data.get("acknowledgeNightly", False)))
             elif self.path == "/v1/plan":
+                installer = data.pop("installer", False)
+                if type(installer) is not bool or (installer and not trusted_capture_peer(self.connection)):
+                    return self.send_json(403, {"error": "Use the installer on the Orbis server."})
                 if not isinstance(data.get("tag"), str) or set(data) - {"tag", "returnToStable"} or type(data.get("returnToStable", False)) is not bool:
                     raise ValueError("request must contain one release tag")
-                self.send_json(200, self.server.service.plan(data["tag"], data.get("returnToStable", False)))
+                self.send_json(200, self.server.service.plan(data["tag"], data.get("returnToStable", False), installer=installer))
             elif self.path in {"/v1/download", "/v1/apply"}:
                 if set(data) != {"planId"} or not isinstance(data["planId"], str):
                     raise ValueError("request must contain one plan ID")
@@ -5246,7 +5255,7 @@ def serve(socket_path: Path, service: HostService) -> None:
         socket_path.unlink(missing_ok=True)
 
 
-def _console_request(job_id=None):
+def _console_request(job_id=None, *, restart=False):
     """Use only the installed, root-owned local service. No browser credentials."""
     connection = http.client.HTTPConnection("localhost", timeout=10)
     try:
@@ -5255,15 +5264,21 @@ def _console_request(job_id=None):
         connection.sock.connect("/run/orbis/host.sock")
         if not trusted_capture_peer(connection.sock):
             raise ValueError("Could not verify Orbis Host.")
-        if job_id is None:
+        if restart:
+            connection.request("POST", "/v1/recovery/control", json.dumps({"action": "restart-orbis"}), {"Content-Type": "application/json"})
+        elif job_id is None:
             connection.request("GET", "/v2/core-operation/progress")
         else:
             connection.request("POST", "/v1/recover", json.dumps({"jobId": job_id}), {"Content-Type": "application/json"})
         response = connection.getresponse()
         body = response.read(16385)
-        if len(body) > 16384 or response.status != (200 if job_id is None else 202):
+        if len(body) > 16384 or response.status != (202 if restart or job_id is not None else 200):
             raise ValueError("Orbis Host could not confirm this operation. Check its service log before retrying.")
         data = json.loads(body)
+        if restart:
+            if not isinstance(data, dict) or data.get("state") != "accepted" or not data.get("jobId"):
+                raise ValueError("Dashboard restart was not confirmed.")
+            return
         if job_id is None:
             return component_runner().progress_protocol().validate_progress(data)["job"]
         if data != {"jobId": job_id, "state": "recovering"}:
@@ -5278,21 +5293,22 @@ def sentinel_console():
     print("\n  Orbis Sentinel   /   Update recovery\n")
     while True:
         job = _console_request()
-        if job is None:
-            print("  No update is recorded. No changes made.")
+        if job is not None:
+            phase = job["phase"] or job["state"]
+            version = POLICY.display_version(POLICY.parse_version(job["targetTag"]))
+            print(f'  Orbis {version}    {job["state"]}    {phase.replace("-", " ")}')
+        if job is None or job["state"] not in ("queued", "running", "recovering", "interrupted"):
+            print("  Restart just the Orbis dashboard. Apps and their data stay in place.")
+            if input("  Type restart to continue, or press Enter to leave: ").strip() == "restart":
+                _console_request(restart=True)
+                print("  Restart requested. Run orbis doctor to check dashboard health.")
             return 0
-        phase = job["phase"] or job["state"]
-        version = POLICY.display_version(POLICY.parse_version(job["targetTag"]))
-        print(f'  Orbis {version}    {job["state"]}    {phase.replace("-", " ")}')
         if job["state"] == "interrupted":
             print("  Recover the verified release. A previous version is restored only with a safe rollback point.")
             print("  To stop Orbis instead, leave this menu and run orbis shutdown.")
             if input("  Type recover to continue, or press Enter to leave: ").strip() == "recover":
                 _console_request(job["id"])
                 print("  Recovery requested. Run this command again to check progress.")
-            return 0
-        if job["state"] not in ("queued", "running", "recovering"):
-            print("  Only interrupted updates can be recovered from this console.")
             return 0
         print("  If the update is stuck, stop it before recovery. Unsaved changes can be lost.")
         answer = input("  Type stop to interrupt this update, Enter to refresh, or q to leave: ").strip().lower()
@@ -5341,6 +5357,7 @@ def main() -> int:
             return 1
         except (ValueError, OSError, http.client.HTTPException):
             print("Sentinel could not confirm the operation. Check orbis-host.service and refresh status before retrying.", file=sys.stderr)
+            print("Keep your installation. Recovery guide: https://github.com/twentylines/orbis/blob/main/UPDATES.md", file=sys.stderr)
             return 2
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)

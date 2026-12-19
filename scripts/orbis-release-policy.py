@@ -46,6 +46,13 @@ def is_published_release_tag(tag: object) -> bool:
     return parse_published_tag(tag) is not None
 
 
+def installer_required(installed, target, minimum=None):
+    if version_order(target, installed, published=True) != 1:
+        return False
+    return (parse_published_tag(target)["numbers"][0] != parse_published_tag(installed)["numbers"][0]
+            or (minimum is not None and version_order(installed, minimum, published=True) not in (0, 1)))
+
+
 def display_version(parsed: dict[str, object] | None) -> str:
     if parsed is None:
         return "version unavailable"

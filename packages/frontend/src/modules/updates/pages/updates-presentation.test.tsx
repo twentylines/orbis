@@ -90,6 +90,8 @@ function renderLocalUpdates({
   includeAppUpdate = false,
   appUpdating = false,
   critical = false,
+  installedStatus,
+  installerRequired,
   releaseEligible = true,
   installedTag = 'v0.1.0',
   targetTag = 'v0.2.0',
@@ -116,6 +118,8 @@ function renderLocalUpdates({
   includeAppUpdate?: boolean;
   appUpdating?: boolean;
   critical?: boolean;
+  installedStatus?: 'critical' | 'deprecated';
+  installerRequired?: true;
   releaseEligible?: boolean;
   installedTag?: string;
   targetTag?: string;
@@ -153,6 +157,8 @@ function renderLocalUpdates({
     {
       tag: targetTag,
       ...offerBuild,
+      installedStatus,
+      installerRequired,
       imageManifestUrl: 'https://example.test/manifest.json',
       publishedAt: null,
       body: releaseBody,
@@ -623,4 +629,20 @@ test('a same-tag release alone cannot enable an update', () => {
   });
   expect(view).not.toContain('desktop-update-notice-critical');
   expect(view).not.toContain('aria-label="Update"');
+});
+
+test('installed warnings stay visible even when there is no newer release', () => {
+  for (const installedStatus of ['critical', 'deprecated'] as const) {
+    const view = renderLocalUpdates({ installedStatus, targetTag: 'v0.1.0' });
+    expect(view).toContain(installedStatus === 'critical' ? 'Critical vulnerability' : 'Deprecated build');
+    expect(view).not.toContain('Update to Orbis');
+  }
+});
+
+test('installer-only releases keep the critical notice without offering an OTA', () => {
+  const view = renderLocalUpdates({ installerRequired: true, critical: true });
+  expect(view).toContain('Installer required');
+  expect(view).toContain('security fixes');
+  expect(view).toContain('CLI installer');
+  expect(view).not.toContain('Update to Orbis');
 });

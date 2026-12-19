@@ -1856,7 +1856,7 @@ class ExplicitChannelTests(GuidedFixture):
             mock.call.enable(root, "test", source, source_custody=custody),
             mock.call.upgrade(root, "test", source, str(root), source_custody=custody),
             mock.call.request(socket, "/v1/status"),
-            mock.call.request(socket, "/v1/plan", {"tag": MANIFEST["tag"]}),
+            mock.call.request(socket, "/v1/plan", {"tag": MANIFEST["tag"], "installer": True}),
             mock.call.request(socket, "/v1/apply", {"planId": "bridge"}),
             mock.call.request(socket, "/v1/status"),
         ])
