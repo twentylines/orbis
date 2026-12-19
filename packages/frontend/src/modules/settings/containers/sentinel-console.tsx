@@ -214,8 +214,8 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
       });
       if (result?.jobId !== jobId || result.state !== 'accepted') throw Error();
     },
-    onSettled: async () => {
-      setReview(undefined);
+    onSettled: async (_, error, jobId) => {
+      setReview(error ? undefined : jobId);
       await host.refetch();
     },
   });
@@ -261,13 +261,10 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     return (
       <section className="sign-in">
         <h2>Orbis recovery</h2>
-        {update?.state === 'interrupted' ? (
-          <output>
-            On the server, run <code>orbis recovery</code> to restart or restore Orbis. To stop it, run <code>orbis shutdown</code>.
-          </output>
-        ) : (
-          <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>
-        )}
+        {update?.state !== 'interrupted' && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
+        <p>
+          On the server, run <code>orbis recovery</code> to restart or restore Orbis. To stop it, run <code>orbis shutdown</code>.
+        </p>
         {update ? (
           <p>
             Orbis {formatOrbisVersion(update.targetTag)} ·{' '}
@@ -407,7 +404,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                           <button type="button" className="quiet" disabled={recover.isPending} onClick={() => setReview(undefined)}>
                             Cancel
                           </button>
-                          <button type="button" disabled={!active || recover.isPending || host.isFetching} onClick={() => recover.mutate(job.id)}>
+                          <button type="button" disabled={!active || recover.isPending || interrupt.isPending} onClick={() => recover.mutate(job.id)}>
                             Confirm recovery
                           </button>
                         </div>

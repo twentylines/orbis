@@ -17,6 +17,23 @@ describe('DockerComposeBuilder', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
+  it.each(['example.com', 'orbis.invalid', 'jellyfin.tipi.local', '192.0.2.42:8080', 'media.mydomain.net'])(
+    'only enables public certificate requests for a public host (%s)',
+    (domain) => {
+      const input: DynamicComposeSchemaYaml = {
+        'x-runtipi': { schema_version: 2 },
+        services: { web: { image: 'nginx', 'x-runtipi': { is_main: true, internal_port: 80 } } },
+      };
+      const labels = yaml.parse(composeBuilder.getDockerCompose(input, { exposed: true, domain }, urn, subnet)).services.web.labels;
+      const tls = 'traefik.http.routers.nginx-store-id.tls';
+      if (domain === 'media.mydomain.net') expect(labels[`${tls}.certresolver`]).toBe('myresolver');
+      else {
+        expect(labels[tls]).toBe(true);
+        expect(labels[`${tls}.certresolver`]).toBeUndefined();
+      }
+    },
+  );
+
   describe('Variable interpolation', () => {
     it('should replace {{RUNTIPI_APP_ID}} in label values', () => {
       const doc = `x-runtipi:

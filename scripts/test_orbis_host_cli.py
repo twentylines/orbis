@@ -290,7 +290,8 @@ class CommandTests(unittest.TestCase):
 
     def test_shutdown_stops_only_owned_workers_and_rechecks_container_ids(self):
         unit = 'orbis-upgrade-reconcile-12345678-1234-4234-8234-123456789abc.service'
-        cli.run.return_value = unit + ' loaded active running\norbis-upgrade-site.service loaded active running'
+        responses = iter([unit + ' loaded active running\norbis-upgrade-site.service loaded active running'])
+        cli.run.side_effect = lambda *args, **kwargs: next(responses, '')
         cli.docker.return_value = ''
         with mock.patch.object(cli, 'inventory', return_value={**self.stack, cli.CORE: ('replacement', 'running')}):
             cli.stop(True, self.stack, self.units, {})
@@ -307,10 +308,14 @@ class CommandTests(unittest.TestCase):
     def test_interrupt_stops_only_the_selected_job(self):
         job = '12345678-1234-4234-8234-123456789abc'
         unit = 'orbis-upgrade-' + job + '.service'
-        cli.run.return_value = unit + ' loaded active running\n' + unit.replace('1234', '5678')
+        other = unit.replace('1234', '5678')
+        cli.run.side_effect = [unit + ' loaded active running\n' + other, '', other, other]
         self.assertTrue(cli.stop_update_workers(job))
-        cli.run.assert_called_with('systemctl', 'stop', unit, timeout=180)
+        cli.run.assert_any_call('systemctl', 'stop', unit, timeout=180)
         self.assertFalse(cli.stop_update_workers('other'))
+        cli.run.side_effect = [unit, '', unit]
+        with self.assertRaisesRegex(RuntimeError, 'still running'):
+            cli.stop_update_workers(job)
 
     def test_restart_still_checks_maintenance(self):
         cli.host_info.return_value = {'job': {'state': 'interrupted'}}

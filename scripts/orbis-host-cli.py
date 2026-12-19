@@ -462,7 +462,7 @@ def wake_legacy_worker(target, units):
     return False
 
 
-def stop_update_workers(operation=None, *, reconciliation=None):
+def active_update_workers(operation, reconciliation):
     # These units have KillMode=control-group and Restart=no. Wait for
     # systemd to reap the entire group before re-reading Docker state.
     workers = run('systemctl', 'list-units', '--state=active,activating,deactivating,reloading', '--plain',
@@ -476,8 +476,15 @@ def stop_update_workers(operation=None, *, reconciliation=None):
         if (match and (operation is None or match[1] == operation)
                 and (reconciliation is None or name.startswith('orbis-upgrade-reconcile-') == reconciliation)):
             owned.append(name)
+    return owned
+
+
+def stop_update_workers(operation=None, *, reconciliation=None):
+    owned = active_update_workers(operation, reconciliation)
     if owned:
         run('systemctl', 'stop', *owned, timeout=180)
+        if active_update_workers(operation, None):
+            raise RuntimeError('An Orbis update worker is still running. Retry recovery.')
     return bool(owned)
 
 

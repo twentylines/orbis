@@ -249,7 +249,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   const pollDelays = [];
   const browserProbes = [];
   let bypassResponder = false;
-  let now = 1000;
+  const now = 1000;
   const theme = {
     dataset: { jobId: id, targetTag },
     style: {
@@ -315,7 +315,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(theme.style['--orbit-accent'], '#b0997e');
   assert.equal(theme.dataset.still, '');
   assert.equal(elements['#sentinel'].href, storage.get(sentinelKey));
-  assert.equal(elements['#sentinel'].hidden, true);
+  assert.equal(elements['#sentinel'].hidden, false);
 
   for (const state of ['queued', 'running']) {
     job = { id, targetTag, state, phase: state === 'queued' ? null : 'preparing' };
@@ -363,11 +363,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.value, 2048);
   assert.equal(deadlines.size, 0);
-  now += 14_999;
-  await advance();
-  assert.equal(elements['#sentinel'].hidden, true);
-  now += 1;
-  await advance();
+  // The first missed sample must already offer recovery.
   assert.equal(elements['#sentinel'].hidden, false);
   job = confirmedDownload;
   job.download = { ...job.download, currentBytes: 8192, phase: 'extracting', layersComplete: 1, layersTotal: 2 };
@@ -377,7 +373,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(elements.progress.value, 1);
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.max, 2);
-  assert.equal(elements['#sentinel'].hidden, true);
+  assert.equal(elements['#sentinel'].hidden, false);
   job.download = { ...job.download, phase: 'complete' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Download complete');

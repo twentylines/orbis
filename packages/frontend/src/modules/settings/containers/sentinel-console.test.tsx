@@ -579,6 +579,14 @@ test('a stuck update can be stopped only after review, without submitting a rest
   await view.findByText(/Stop requested/);
   expect(calls()).toHaveLength(1);
   expect(JSON.parse(String(calls()[0]?.[1]?.body))).toEqual({ action: 'interrupt', jobId: id, recoveryToken: token, confirmation: 'STOP UPDATE' });
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'unavailable',
+    job: { state: 'interrupted', id, targetTag: 'v0.9.14-rc.2' },
+  });
+  await act(async () => client.invalidateQueries({ queryKey: ['orbis-host-update-status'] }));
+  expect(await view.findByText('Confirm recovery')).toBeTruthy();
+  expect(vi.mocked(hostRequest).mock.calls.some(([route]) => route === 'recover')).toBe(false);
   view.unmount();
   client.clear();
 });

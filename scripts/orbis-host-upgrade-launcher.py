@@ -441,7 +441,7 @@ def stage_worker(service, job):
     require('worker' not in job)
     setup = load_sibling('orbis-host-service-setup.py', 'orbis_worker_setup')
     source = Path(__file__).resolve(strict=True).parent
-    require(source == setup.INSTALL_DIR and setup._systemd_main_pid(service.root, service.context) == os.getpid())
+    require(source == setup.INSTALL_DIR and setup._systemd_main_pid(service.root, service.context, refresh_observer=True) == os.getpid())
     names = list(setup.SCRIPTS)
     require(1 <= len(names) <= 128 and len(set(names)) == len(names)
             and {'orbis-host-upgrade-launcher.py', 'orbis-host-upgrade-supervision.py',

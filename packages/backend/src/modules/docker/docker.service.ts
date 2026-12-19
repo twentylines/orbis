@@ -2,6 +2,7 @@ import { readOrdinaryUpdateResult } from '../app-lifecycle/update-result';
 import { activeAppServices } from './app-compose-profiles';
 import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
+import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
@@ -55,6 +56,25 @@ function updateAuthorityHash(value: unknown) {
   );
   if (Buffer.byteLength(bytes) > 4 * 1024 * 1024) throw updateImageError();
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+// Migrated overrides can restore an old public router after Orbis has generated local-only labels.
+function repairMigratedTls(effective: unknown, appUrn: AppUrn) {
+  if (!appUrn.endsWith(':migrated') || !record(effective) || !record(effective.services)) return false;
+  const prefix = `traefik.http.routers.${appUrn.split(':')[0]}.`;
+  let changed = false;
+  for (const service of Object.values(effective.services)) {
+    if (!record(service) || !record(service.labels)) continue;
+    const labels = service.labels;
+    const rule = labels[`${prefix}rule`];
+    if (labels['runtipi.appurn'] !== appUrn || labels['runtipi.managed'] !== 'true' || labels[`${prefix}tls.certresolver`] !== 'myresolver') continue;
+    const host = typeof rule === 'string' && /^Host\(`([^`]+)`\)$/.exec(rule)?.[1];
+    if (!host || supportsPublicCertificate(host)) continue;
+    delete labels[`${prefix}tls.certresolver`];
+    labels[`${prefix}tls`] = 'true';
+    changed = true;
+  }
+  return changed;
 }
 
 function capturePullConfiguration(effective: unknown, project: string, appUrn: AppUrn, transactionId: string, savedImages?: Record<string, string>) {
@@ -377,6 +397,7 @@ export class DockerService {
       if (!record(effective)) throw updateImageError();
       effective['x-orbis-fresh-active-services'] = activeAppServices(effective, freshProfiles);
     }
+    if (!saved) repairMigratedTls(effective, appUrn);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
     const directory = path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations');
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
@@ -576,21 +597,31 @@ export class DockerService {
         throw updateImageError();
     }
     const installed = this.appFilesManager.getAppPaths(appUrn).appInstalledDir;
-    const invocation = await prepareFrozenUpdateInvocation({
-      effective: { ...configuration, services: Object.fromEntries(servicesToPull) },
-      pins: original.volumes?.pins,
-      project,
-      projectDirectory: installed,
-      directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
-    });
+    const freeze = (effective: Record<string, unknown>) =>
+      prepareFrozenUpdateInvocation({
+        effective,
+        pins: original.volumes?.pins,
+        project,
+        projectDirectory: installed,
+        directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
+      });
+    let frozen: Record<string, unknown> = { ...configuration, services: Object.fromEntries(servicesToPull) };
+    let invocation = await freeze(frozen);
+    // A plan captured before the TLS repair must resume with its original labels.
     if (invocation.sha256 !== state.pulledImages.activationSha256) {
       await invocation.release();
-      throw updateImageError();
+      if (!repairMigratedTls(effective, appUrn)) throw updateImageError();
+      const repaired = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
+      frozen = { ...configuration, services: Object.fromEntries(repaired.servicesToPull) };
+      invocation = await freeze(frozen);
+      if (invocation.sha256 !== state.pulledImages.activationSha256) {
+        await invocation.release();
+        throw updateImageError();
+      }
     }
     const isCurrent = async () => updateAuthorityHash(await this.readUpdateOverrides(appUrn)) === state.context?.authoritySha256;
     let activationIssued = false;
     let createIssued = false;
-    const frozen: Record<string, unknown> = { ...configuration, services: Object.fromEntries(servicesToPull) };
     const args = (...commands: string[]) => ['--env-file', '/dev/null', '--profile', '*', ...invocation.args, ...commands];
     return {
       inputsSha256: state.context.authoritySha256,
@@ -706,11 +737,21 @@ export class DockerService {
     return { args, isCustomConfig, retainedImages: Boolean(retained), volumePins: volumes?.pins, projectDirectory: path.dirname(composeFile.path) };
   };
 
-  private async prepareVolumeInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, signal?: AbortSignal) {
-    if (!base.volumePins) return undefined;
+  private async prepareVolumeInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, signal?: AbortSignal, migrated?: AppUrn) {
+    if (!base.volumePins && !migrated) return undefined;
     signal?.throwIfAborted();
     const effective = await readEffectiveAppCompose(base.args, signal);
     signal?.throwIfAborted();
+    const repaired = migrated && repairMigratedTls(effective, migrated);
+    if (!base.volumePins) {
+      if (!repaired) return undefined;
+      return prepareFrozenUpdateInvocation({
+        effective,
+        project: migrated.replace(':', '_'),
+        projectDirectory: base.projectDirectory,
+        directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
+      });
+    }
     return prepareAppVolumeInvocation({
       effective,
       pins: base.volumePins,
@@ -758,7 +799,8 @@ export class DockerService {
         operation.push('--pull', 'never');
       }
     }
-    const frozen = await this.prepareVolumeInvocation(base, options?.signal);
+    const migrated = appUrn.endsWith(':migrated') && (operation[0] === 'up' || operation[0] === 'create');
+    const frozen = await this.prepareVolumeInvocation(base, options?.signal, migrated ? appUrn : undefined);
     try {
       return await this.runCompose([...(frozen?.args ?? args), ...operation], {
         fd: frozen?.fd,

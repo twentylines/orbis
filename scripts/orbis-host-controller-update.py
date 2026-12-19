@@ -518,6 +518,16 @@ def unbacked(record):
     return selected
 
 
+def disable_placeholder_acme(labels):
+    # Adopted Compose installs used example.com even without a public domain.
+    prefix = 'traefik.http.routers.dashboard-secure.'
+    if (labels.get(prefix + 'rule') == 'Host(`example.com`) && PathPrefix(`/`)'
+            and labels.get(prefix + 'tls.certresolver') == 'myresolver'
+            and labels.get(prefix + 'service') == 'dashboard'):
+        del labels[prefix + 'tls.certresolver']
+        labels[prefix + 'tls'] = 'true'
+
+
 class ControllerUpdate:
     def __init__(self, host, root, context, snapshot, current, target, state_dir):
         self.host, self.root, self.context = host, root, context
@@ -1301,6 +1311,7 @@ class ControllerUpdate:
             body['Labels']['io.orbis.controller-update'] = self.key
             # Traefik must reach the controller through the shared dashboard network.
             body['Labels']['traefik.docker.network'] = dashboard_network
+            disable_placeholder_acme(body['Labels'])
             # Preserve name-based network aliases used by the controller's peers.
             body['NetworkingConfig'] = {'EndpointsConfig': {name: {'Aliases': sorted({alias for alias in (endpoint.get('Aliases') or [])
                 if alias not in {source['Id'], source['Id'][:12]}})} for name, endpoint in source['NetworkSettings']['Networks'].items()}}

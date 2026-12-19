@@ -7,7 +7,13 @@ import { Button } from '@/components/ui/Button';
 import { useLocation, useRevalidator } from 'react-router';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { orbisUpdateHeading } from '@/desktop/orbis-version';
-import { maintenancePageReady, observeCoreOperationProgress, readCoreOperationProgress } from '@/desktop/core-operation-progress';
+import { updateIssues } from '@runtipi/common/schemas/update-issues';
+import {
+  type CoreOperationProgress,
+  maintenancePageReady,
+  observeCoreOperationProgress,
+  readCoreOperationProgress,
+} from '@/desktop/core-operation-progress';
 import { readUpdateSentinel, rememberUpdateSentinel } from '@/desktop/update-sentinel-portal';
 import {
   forgetSubmittedCoreUpdate,
@@ -137,6 +143,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const resetPhase = useSyncExternalStore(subscribeResetStartup, readResetStartupPhase, resetStartupPhaseServerSnapshot);
   const [snapshot, setSnapshot] = useState<OperationSnapshot | null>(null);
   const [job, setJob] = useState<RestoreJob | null>(null);
+  const [failure, setFailure] = useState<CoreOperationProgress['job']>(null);
   const [core, setCore] = useState<CoreUpdateWatch | null>(null);
   const [sentinelUrl, setSentinelUrl] = useState(readUpdateSentinel);
   const preparation = useCoreUpdatePreparation();
@@ -242,7 +249,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       if (ready) window.location.reload();
       else timer = setTimeout(probe, 2000);
     };
-    timer = setTimeout(probe, fallback === 'recovery' ? 0 : 12000);
+    void probe();
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -296,12 +303,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           : null,
     [job, core, activeKind],
   );
-  const [continueAfterReturn, setContinueAfterReturn] = useState<string | null>(null);
-  const awaitingReturn = core?.phase === 'returned' && continueAfterReturn !== core.id;
   const bootReady = operationBootIsReady(initialMarker.current, operationJob, snapshot);
   const continuity = useOperationDeparture(
     operationJob?.status === 'rolled-back' ? null : operationJob,
-    awaitingReturn || bootReady || !snapshot || snapshot.state !== 'idle' || Boolean(snapshot.unavailable),
+    bootReady || !snapshot || snapshot.state !== 'idle' || Boolean(snapshot.unavailable),
   );
   useEffect(() => {
     if (!visible) return;
@@ -314,6 +319,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       let progress: Promise<void> | undefined;
       let hostConfirmed = false;
       let progressConfirmed = false;
+      let recoveringCore = false;
       let host: Promise<{ data: Awaited<ReturnType<typeof readCoreStatus>> } | { error: unknown }> | undefined;
 
       const observeCore = (kind: 'update' | 'downgrade', submitted?: NonNullable<typeof resumedSubmission>) => {
@@ -352,6 +358,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
         progress ??= readCoreOperationProgress(controller.signal)
           .then(async (observedProgress) => {
+            const sample = observedProgress.job;
+            if (current && sample && (sample.state === 'interrupted' || sample.state === 'failed')) setFailure(sample);
             // A recovering worker can finish before Host reports the verified
             // original build. Let that same poll resolve before showing failure.
             if (observedProgress.job?.state === 'failed' && observedProgress.job.phase === 'recovering') {
@@ -363,7 +371,11 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             const previous = reviewed ?? coreRef.current ?? resumeCoreUpdate(marker);
             const job = observedProgress.job;
             if (!job || (previous && (previous.id !== job.id || previous.targetTag !== job.targetTag))) return;
-            const observedWatch = observeCoreOperationProgress(previous, observedProgress);
+            const seed =
+              !previous && recoveringCore && job.state === 'interrupted'
+                ? advanceCoreUpdate(null, { type: 'accepted', id: job.id, targetTag: job.targetTag, operation: kind })
+                : previous;
+            const observedWatch = observeCoreOperationProgress(seed, observedProgress);
             if (!observedWatch) return;
             progressConfirmed = true;
             follow({ ...observedWatch, operation: kind });
@@ -424,6 +436,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             : next.state === 'downgrading'
               ? 'downgrade'
               : (operation.current ?? marker?.operation));
+      recoveringCore = next.state === 'recovery' && (next.operation === 'update' || next.operation === 'downgrade');
       if (kind && operation.current && kind !== operation.current) {
         startedId.current = null;
         coreRef.current = null;
@@ -470,7 +483,12 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           let watch = coreRef.current ?? resumeCoreUpdate(marker);
           if (watch && marker?.jobId === watch.id && marker.operation === kind) startedId.current = watch.id;
           if (status.job && coreJobIsActive(status.job) && watch?.id !== status.job.id) watch = null;
-          if (!watch && marker?.operation === kind && marker.jobId === status.job?.id && validCoreUpdate(status.job.id, status.job.targetTag)) {
+          if (
+            !watch &&
+            status.job &&
+            validCoreUpdate(status.job.id, status.job.targetTag) &&
+            ((marker?.operation === kind && marker.jobId === status.job.id) || (recoveringCore && status.job.state === 'interrupted'))
+          ) {
             watch = advanceCoreUpdate(null, { type: 'accepted', id: status.job.id, targetTag: status.job.targetTag, operation: kind });
             startedId.current = status.job.id;
           }
@@ -639,12 +657,6 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     (signInRequired && authRoute && snapshot && operationAllowsDeparture(snapshot)) ||
     (!signInRequired && operationShowsContent(snapshot, authRoute, matchingTerminal && !bootReady, continuity.departing));
   const server = snapshot ?? { state: 'checking' as const, supported: true };
-  const restoredId = awaitingReturn && matchingTerminal && operationAllowsDeparture(server) ? core.id : null;
-  useEffect(() => {
-    if (!restoredId || !visible) return;
-    const timer = setTimeout(() => setContinueAfterReturn(restoredId), 2000);
-    return () => clearTimeout(timer);
-  }, [restoredId, visible]);
   const waiting = operationIsWaiting(server);
   // Match the shipped startup tree until the same-tab receipt has mounted on the client.
   const pendingPreparation = core ? null : (preparation ?? (resumedSubmission && { ...resumedSubmission, submitted: true }));
@@ -673,18 +685,28 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const cached = core?.phase === 'downloading' && core.download?.alreadyCached;
   const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
-  const reconnecting = core ? core.progressUnavailable === true : waiting;
+  const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
   const download =
     (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
   const work = core?.phase === 'updating-host' || core?.phase === 'updating-sentinel' ? core.component : undefined;
   const lastConfirmed = coreStage && !download ? `Last step · ${coreStage}` : undefined;
   const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
   const hostRecovery = server.state === 'recovery' && !automaticReturn && !job;
-  const interrupted = kind !== 'restore' && !automaticReturn && (core?.phase === 'failed' || server.state === 'recovery');
-  const sentinel =
-    interrupted || checkingSubmission || hostRecovery ? (sentinelUrl ?? '/recovery/') : reconnecting && kind !== 'restore' ? sentinelUrl : null;
-  const recoveryStatus =
-    kind === 'restore' ? 'Operation needs attention' : core?.phase === 'failed' ? coreStage : coreUpdateTitle('interrupted', kind);
+  const interrupted = kind !== 'restore' && core?.phase === 'failed';
+  const sentinel = sentinelUrl ?? '/recovery/';
+  const recoveryLink = (
+    <Button asChild>
+      <a href={sentinel}>Open Sentinel</a>
+    </Button>
+  );
+  const terminalHelp = (
+    <p className="recovery-terminal">
+      On the server, run <code>orbis recovery</code>.
+    </p>
+  );
+  const report = interrupted && core && failure?.id === core.id && failure.targetTag === core.targetTag ? failure : null;
+  const reason = report?.issue ? updateIssues[report.issue] : undefined;
+  const recoveryStatus = kind === 'restore' ? 'Orbis couldn’t finish the operation.' : interrupted ? coreStage : 'Checking recovery';
   const stageStatus =
     server.stage === 'verifying' && kind !== 'restore' ? coreUpdateTitle('checking', kind) : server.stage && stageCopy[server.stage];
   const status =
@@ -697,12 +719,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   let progressStatus = download ? undefined : status;
   let progressDetail =
     actionError ??
+    (interrupted
+      ? reason || (core?.phase === 'failed' && !core.outcome && core.message) || 'The updater didn’t record a more specific cause.'
+      : undefined) ??
     (core?.phase === 'recovering' ? 'Orbis will reopen automatically.' : undefined) ??
     (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase)
       ? core.message || undefined
       : undefined) ??
     (job?.status === 'rolled-back' ? 'The restore did not complete. Your previous state was restored.' : undefined) ??
-    (hostRecovery && kind === 'restore' ? 'Open Sentinel to review host storage and recovery status.' : undefined);
+    (hostRecovery && kind === 'restore' ? 'Open Sentinel to check what happened and recover Orbis.' : undefined);
   if (rejected) {
     progressStatus = kind === 'downgrade' ? 'Downgrade couldn’t start' : 'Update couldn’t start';
     progressDetail = 'Check Updates and try again.';
@@ -723,7 +748,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     (kind !== 'restore' && core
       ? orbisUpdateHeading(core.phase === 'returned' ? core.returnedTag : core.targetTag)
       : server.state === 'recovery'
-        ? 'Recovery needed'
+        ? 'Orbis recovery'
         : kind === 'update'
           ? 'Updating Orbis'
           : kind === 'downgrade'
@@ -780,9 +805,27 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             <UpdateStages phase={pendingPreparation ? 'preparing' : (core?.phase ?? server.stage ?? 'preparing')} />
           ) : null
         }
-        progressContent={download ? <UpdateDownloadProgress value={download} lastReported={reconnecting} /> : undefined}
+        progressContent={
+          interrupted && core ? (
+            <dl className="recovery-report">
+              <dt>Last step</dt>
+              <dd>{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
+              <dt>Stop code</dt>
+              <dd>
+                {(report?.issue ?? [report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-'))
+                  .replaceAll('-', '_')
+                  .toUpperCase()}
+              </dd>
+              <dt>Update ID</dt>
+              <dd>{core.id}</dd>
+            </dl>
+          ) : download ? (
+            <UpdateDownloadProgress value={download} lastReported={reconnecting} />
+          ) : undefined
+        }
         active={
           !rejected &&
+          !interrupted &&
           (Boolean(pendingPreparation) ||
             reconnecting ||
             (core ? !['failed', 'returned'].includes(core.phase) : ['restoring', 'updating', 'downgrading'].includes(server.state)))
@@ -794,24 +837,20 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             : 'progress'
         }
         actions={
-          restoredId ? (
-            <Button onClick={() => setContinueAfterReturn(restoredId)}>Return to Orbis</Button>
-          ) : followingUpdate && signInRequired ? (
-            <Button asChild>
-              <a href="/login" target="_blank" rel="noreferrer">
-                Sign in to check progress
-              </a>
-            </Button>
-          ) : rejected ? (
+          rejected ? (
             <Button onClick={() => forgetSubmittedCoreUpdate(lostReply.id)}>Back to Updates</Button>
-          ) : checkingSubmission || reconnecting || interrupted ? (
-            sentinel ? (
-              <Button asChild variant="outline">
-                <a href={sentinel} target="_blank" rel="noreferrer">
-                  Open Sentinel
-                </a>
-              </Button>
-            ) : undefined
+          ) : interrupted || checkingSubmission || reconnecting || (kind !== 'restore' && !continuity.departing && !pendingPreparation) ? (
+            <>
+              {followingUpdate && signInRequired ? (
+                <Button asChild>
+                  <a href="/login" target="_blank" rel="noreferrer">
+                    Sign in to check progress
+                  </a>
+                </Button>
+              ) : null}
+              {recoveryLink}
+              {interrupted || hostRecovery || reconnecting ? terminalHelp : null}
+            </>
           ) : kind === 'restore' ? (
             <>
               {job?.canRecover ? (
@@ -840,12 +879,11 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                   Continue
                 </Button>
               ) : null}
-              {hostRecovery && sentinel ? (
-                <Button asChild variant="outline">
-                  <a href={sentinel} target="_blank" rel="noreferrer">
-                    Open Sentinel
-                  </a>
-                </Button>
+              {hostRecovery || job?.needsRecovery || job?.status === 'recovery-required' ? (
+                <>
+                  {recoveryLink}
+                  {terminalHelp}
+                </>
               ) : null}
             </>
           ) : undefined

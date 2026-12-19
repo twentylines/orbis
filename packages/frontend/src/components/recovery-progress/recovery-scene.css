@@ -41,7 +41,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   font-size: var(--recovery-title-size, clamp(2rem, 4vw, 2.75rem));
   line-height: 1.15;
 }
-.recovery-scene:is([data-variant="update"], [data-variant="downgrade"], [data-variant="restart"]) {
+.recovery-scene:not([data-variant="onboarding"]) {
   --recovery-content-gap: 16px;
   --recovery-title-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem);
   --recovery-status-size: 1rem;
@@ -182,9 +182,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   animation: recovery-scene-enter 720ms linear both;
 }
 /* The workspace yields to this scene immediately. Keep its status visible while it takes over. */
-.orbis-dialog-content.recovery-scene[data-state="open"]:where([data-variant="update"], [data-variant="downgrade"], [data-variant="restart"]):not(
-    [data-shared-backdrop="true"]
-  ) {
+.orbis-dialog-content.recovery-scene[data-state="open"]:not([data-variant="onboarding"], [data-shared-backdrop="true"]) {
   animation: none;
 }
 .orbis-dialog-content.recovery-scene[data-state="closed"] {
@@ -265,7 +263,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-b
   }
 }
 
-.recovery-scene:is([data-variant="update"], [data-variant="downgrade"], [data-variant="restart"]) .recovery-scene-content {
+.recovery-scene:not([data-variant="onboarding"]) .recovery-scene-content {
   --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint) 72%, white);
   width: min(100%, 29rem);
   gap: 1rem;
@@ -273,7 +271,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-b
   padding: 0;
 }
 /* Keep the same heading through wake, reconnect and the maintenance handoff. */
-.recovery-scene:is([data-variant="update"], [data-variant="downgrade"], [data-variant="restart"]) .modal-title {
+.recovery-scene:not([data-variant="onboarding"]) .modal-title {
   font:
     600 var(--recovery-title-size) / 1.2 system-ui,
     sans-serif;
@@ -469,4 +467,27 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-b
 .reset-interrupted button {
   background: white;
   color: black;
+}
+
+.recovery-scene-content .recovery-report {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  text-align: start;
+  width: 100%;
+  padding-block: 1rem;
+  margin: 0;
+  border-block: 1px solid var(--desktop-line);
+  font-size: 0.875rem;
+}
+.recovery-report dt {
+  color: #bfc9d3;
+}
+.recovery-report dd {
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.recovery-scene-content .recovery-terminal {
+  flex-basis: 100%;
+  font-size: 0.875rem;
 }

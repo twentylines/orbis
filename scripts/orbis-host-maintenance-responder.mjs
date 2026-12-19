@@ -714,8 +714,6 @@ function watchCoreUpdate() {
 
   let lastProgress;
   let lastPhase = -1;
-  let unavailableSince;
-  let waitingForReturnSince;
   async function updateProgress() {
     const sample = await readJson('/api/system/core-update-progress');
     let job = sample?.version === 1 && sample.job?.id === jobId && sample.job.targetTag === targetTag ? sample.job : null;
@@ -734,19 +732,16 @@ function watchCoreUpdate() {
       else lastPhase = forward ? rank : job.state === 'complete' ? phaseNames.indexOf('verifying') : -1;
     }
     // The job can settle before the proxy hands this route back to Orbis.
-    // Keep the recovery scene in place during that handoff, but offer help
-    // if the dashboard does not actually come back.
+    // Only a verified return can clear the failure.
     const returning = job?.state === 'failed' && job.phase === 'recovering';
-    if (returning) waitingForReturnSince ??= Date.now();
     const restored = job?.state === 'failed' && (await controllerReady());
-    if (returning && (restored || Date.now() - waitingForReturnSince < 15_000)) {
+    if (returning && restored) {
       job = { ...job, state: 'recovering' };
     }
     let message = '';
     let statusText = 'Checking update progress';
     let measured = false;
     if (job) {
-      unavailableSince = undefined;
       if (job.state === 'complete') statusText = phaseLabels.verifying;
       else if (job.state === 'failed') statusText = downgrading ? 'Downgrade failed' : 'Update failed';
       else if (job.state === 'interrupted') statusText = downgrading ? 'Downgrade interrupted' : 'Update interrupted';
@@ -816,10 +811,8 @@ function watchCoreUpdate() {
     progress.hidden = Boolean(lastProgress?.needsAttention);
     if (!measured) progress.removeAttribute('value');
     progress.setAttribute('aria-label', statusText);
-    if (!job) unavailableSince ??= Date.now();
-    const offerRecovery = lastProgress?.needsAttention || (unavailableSince !== undefined && Date.now() - unavailableSince >= 15_000);
     if (!sentinelAvailable) sentinel.href = '/recovery/';
-    sentinel.hidden = !offerRecovery;
+    sentinel.hidden = false;
     // A failed attempt can finish with the original release verified. Wait
     // for the actual dashboard route before leaving the maintenance scene.
     if (back) back.hidden = !restored || returning;
@@ -827,7 +820,6 @@ function watchCoreUpdate() {
       show(status, 'Orbis is ready');
       show(detail, downgrading ? 'Downgrade failed. Your version is unchanged.' : 'Update failed. Your version is unchanged.');
       sentinel.hidden = true;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
       return true;
     }
     return job?.state === 'complete';
@@ -1339,7 +1331,7 @@ function updateDocument(request, response, binding, state) {
   <p id="detail">Orbis will reopen automatically.</p>
 </div>
 <div class="actions">
-<a id="sentinel" target="_blank" rel="noopener noreferrer" hidden>${eye}Open Sentinel</a>
+<a id="sentinel" href="/recovery/">${eye}Open Sentinel</a>
 <button id="return" type="button" hidden>Return to Orbis</button>
 </div>
 <section id="report" hidden aria-label="Error details">

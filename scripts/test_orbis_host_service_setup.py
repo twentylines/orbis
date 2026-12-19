@@ -480,16 +480,44 @@ class OrbisHostServiceSetupTests(unittest.TestCase):
             drop_in = directory / "sentinel-observer.conf"
             drop_in.write_bytes(SETUP.OBSERVER_DROP_IN_CONTENT)
             properties = {"ActiveState": "active", "SubState": "running", "MainPID": "52", "FragmentPath": str(SETUP.UNIT_FILE), "DropInPaths": str(drop_in), "User": "root", "NeedDaemonReload": "no"}
-            def check(changes=None):
-                body = "\n".join(key + "=" + value for key, value in (properties | (changes or {})).items())
-                with mock.patch.object(SETUP.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=body)), mock.patch.object(SETUP, "OBSERVER_DROP_IN", drop_in), mock.patch.object(SETUP.HOST.AUTHORITY, "OWNER", os.getuid()), mock.patch.object(Path, "stat", autospec=True, side_effect=lambda path, *a, **kw: SimpleNamespace(st_uid=0) if str(path) == "/proc/52" else original_stat(path, *a, **kw)), mock.patch.object(Path, "read_bytes", autospec=True, side_effect=lambda path: b"\0".join(part.encode() for part in command) + b"\0" if str(path) == "/proc/52/cmdline" else original_read(path)):
-                    return SETUP._systemd_main_pid(root, "default")
+            def check(changes=None, refresh=False, after=None):
+                def result(overrides):
+                    body = "\n".join(key + "=" + value for key, value in (properties | (overrides or {})).items())
+                    return subprocess.CompletedProcess([], 0, stdout=body)
+                with mock.patch.object(SETUP.subprocess, "run", side_effect=[result(changes), result(after)]), mock.patch.object(SETUP, "OBSERVER_DROP_IN", drop_in), mock.patch.object(SETUP.HOST.AUTHORITY, "OWNER", os.getuid()), mock.patch.object(Path, "stat", autospec=True, side_effect=lambda path, *a, **kw: SimpleNamespace(st_uid=0) if str(path) == "/proc/52" else original_stat(path, *a, **kw)), mock.patch.object(Path, "read_bytes", autospec=True, side_effect=lambda path: b"\0".join(part.encode() for part in command) + b"\0" if str(path) == "/proc/52/cmdline" else original_read(path)):
+                    return SETUP._systemd_main_pid(root, "default", refresh_observer=refresh)
             original_stat, original_read = Path.stat, Path.read_bytes
             self.assertEqual(check(), 52)
             for changes in ({"DropInPaths": str(drop_in) + " /etc/other.conf"}, {"NeedDaemonReload": "yes"}):
                 with self.subTest(changes=changes), self.assertRaises(ValueError):
                     check(changes)
-            drop_in.write_bytes(SETUP.OBSERVER_DROP_IN_CONTENT + b"ExecStart=/evil\n")
+            stale = {"NeedDaemonReload": "yes"}
+            with mock.patch.object(SETUP.os, "getpid", return_value=52), mock.patch.object(SETUP, "run_systemctl") as reload:
+                self.assertEqual(check(stale, refresh=True), 52)
+                reload.assert_called_once_with("daemon-reload")
+                reload.reset_mock()
+                with self.assertRaises(ValueError):
+                    check(stale, refresh=True, after=stale)
+                reload.assert_called_once_with("daemon-reload")
+                with self.assertRaisesRegex(ValueError, 'drop-ins changed'):
+                    check(stale, refresh=True, after={"DropInPaths": ""})
+                vendor = Path(temporary) / '10-timeout-abort.conf'
+                vendor.write_bytes(b'[Service]\nTimeoutStopFailureMode=abort\n')
+                with mock.patch.object(SETUP.PROFILE, 'VENDOR_TIMEOUT', vendor):
+                    fedora = {"DropInPaths": f"{drop_in} {vendor}"}
+                    reload.reset_mock()
+                    self.assertEqual(check(stale | fedora, refresh=True, after=fedora), 52)
+                    reload.assert_called_once_with("daemon-reload")
+                    vendor.write_bytes(b'[Service]\nEnvironment=OTHER=1\n')
+                    reload.reset_mock()
+                    with self.assertRaises(ValueError):
+                        check(stale | fedora, refresh=True, after=fedora)
+                    reload.assert_not_called()
+                drop_in.write_bytes(SETUP.OBSERVER_DROP_IN_CONTENT + b"ExecStart=/evil\n")
+                reload.reset_mock()
+                with self.assertRaises(ValueError):
+                    check(stale, refresh=True)
+                reload.assert_not_called()
             with self.assertRaises(ValueError):
                 check()
             drop_in.write_bytes(SETUP.OBSERVER_DROP_IN_CONTENT)

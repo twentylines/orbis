@@ -196,8 +196,39 @@ function Child() {
   expect(scenes.at(-1)?.open).toBe(false);
   expect(storage.getItem(operationContinuityStorageName)).toBeNull();
   await act(async () => boot.unmount());
-  globalThis.fetch = previousFetch;
   const { loadOperationStatus } = await import('./operation-status');
+  // A fresh tab has no stored operation to disambiguate a restore from an interrupted update.
+  values.clear();
+  scenes.length = 0;
+  childRenders = 0;
+  Object.assign(globalThis, {
+    fetch: async (path: string) => {
+      if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'recovery', stage: 'recovering', operation: 'update' });
+      if (path === '/api/system/core-update-progress')
+        return Response.json({ version: 1, job: { id, targetTag, state: 'interrupted', phase: 'restarting', issue: 'file-missing' } });
+      if (path === '/api/system/build') return Response.json({ version: 'v0.9.1' });
+      if (path === '/api/host-updates/status')
+        return Response.json({ available: true, job: { id, targetTag, state: 'interrupted', phase: 'recovery-required' } });
+      return new Response(null, { status: 503 });
+    },
+  });
+  await loadOperationStatus(true);
+  const fresh = createRoot(container() as unknown as HTMLElement);
+  await act(async () => {
+    fresh.render(
+      <OperationBoundary>
+        <Child />
+      </OperationBoundary>,
+    );
+  });
+  expect(scenes.filter((scene) => scene.open).at(-1)).toMatchObject({
+    variant: 'update',
+    status: 'Update interrupted',
+    detail: 'The host couldn’t find a required file.',
+  });
+  expect(childRenders).toBe(0);
+  await act(async () => fresh.unmount());
+  globalThis.fetch = previousFetch;
   void loadOperationStatus(true);
 }
 const results = [];
@@ -230,7 +261,7 @@ for (const kind of ['active', 'terminal-hint', 'reported', 'cached', 'failed', '
   const open = scenes.filter((value) => value.open).at(-1);
   if (stopped) {
     expect(open?.status).toBe(kind === 'failed' ? 'Update failed' : 'Update interrupted');
-    expect(open?.detail).toBeUndefined();
+    expect(open?.detail).toContain('specific cause');
     expect(childRenders).toBe(0);
   } else if (kind === 'cached') {
     expect(open?.status).toBe('Preparing update');

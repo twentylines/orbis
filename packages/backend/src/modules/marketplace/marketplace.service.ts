@@ -229,8 +229,8 @@ export class MarketplaceService {
           created_at,
           supported_architectures,
           available,
-          catalog_format,
-          compatibility,
+          ...(catalog_format !== undefined && { catalog_format }),
+          ...(compatibility !== undefined && { compatibility }),
         }),
       );
 

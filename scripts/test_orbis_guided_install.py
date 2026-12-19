@@ -1003,6 +1003,9 @@ class NewInstallationTests(unittest.TestCase):
         root = Path('/opt/orbis/server')
         config = NEW.compose(root, HEALTHY['image'], '/run/selected-docker.sock', 18170, 18171)
         services, networks = config['services'], config['networks']
+        labels = services['runtipi']['labels']
+        self.assertEqual(labels['traefik.http.routers.dashboard-secure.tls'], 'true')
+        self.assertNotIn('traefik.http.routers.dashboard-secure.tls.certresolver', labels)
         self.assertEqual(services['runtipi']['networks'], ['tipi_main_network', 'tipi_core_network'])
         self.assertEqual(services['runtipi-reverse-proxy']['networks'], ['tipi_main_network'])
         for name in ('runtipi-db', 'runtipi-queue'):

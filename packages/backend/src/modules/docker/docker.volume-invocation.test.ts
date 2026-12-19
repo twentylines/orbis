@@ -15,7 +15,11 @@ import { DockerService } from './docker.service';
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), read: vi.fn(), prepare: vi.fn(), authority: vi.fn() }));
 vi.mock('node:child_process', async (original) => ({ ...(await original<typeof import('node:child_process')>()), spawn: mocks.spawn }));
-vi.mock('./app-volume-invocation', () => ({ readEffectiveAppCompose: mocks.read, prepareAppVolumeInvocation: mocks.prepare }));
+vi.mock('./app-volume-invocation', () => ({
+  readEffectiveAppCompose: mocks.read,
+  prepareAppVolumeInvocation: mocks.prepare,
+  prepareFrozenUpdateInvocation: mocks.prepare,
+}));
 vi.mock('./app-volume-authority', () => ({ readAppVolumeAuthority: mocks.authority }));
 const urn = 'app:test' as AppUrn;
 const pins = {
@@ -250,4 +254,33 @@ it('never runs compose when durable storage authority is missing or invalid', as
   expect(mocks.read).not.toHaveBeenCalled();
   expect(mocks.prepare).not.toHaveBeenCalled();
   expect(mocks.spawn).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['192.0.2.42:8080', 'myresolver', 'jellyfin:migrated', true],
+  ['example.com', 'myresolver', 'jellyfin:migrated', true],
+  ['tv.mydomain.net', 'myresolver', 'jellyfin:migrated', false],
+  ['example.com', 'custom', 'jellyfin:migrated', false],
+  ['example.com', 'myresolver', 'another:migrated', false],
+])('repairs only the managed default certificate resolver (%s, %s, %s)', async (host, resolver, owner, repaired) => {
+  const app = 'jellyfin:migrated' as AppUrn;
+  const prefix = 'traefik.http.routers.jellyfin.';
+  const labels: Record<string, string> = {
+    'runtipi.appurn': owner,
+    'runtipi.managed': 'true',
+    [`${prefix}rule`]: `Host(\`${host}\`)`,
+    [`${prefix}tls.certresolver`]: resolver,
+    [`${prefix}middlewares`]: 'runtipi',
+    'traefik.http.routers.custom.tls.certresolver': 'myresolver',
+  };
+  mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services: { web: { labels } } });
+  const run = service.composeApp(app, 'up --detach');
+  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+  child.emit('close', 0);
+  await run;
+  expect(mocks.prepare).toHaveBeenCalledTimes(repaired ? 1 : 0);
+  expect(labels[`${prefix}tls.certresolver`]).toBe(repaired ? undefined : resolver);
+  expect(labels[`${prefix}tls`]).toBe(repaired ? 'true' : undefined);
+  expect(labels[`${prefix}middlewares`]).toBe('runtipi');
+  expect(labels['traefik.http.routers.custom.tls.certresolver']).toBe('myresolver');
 });

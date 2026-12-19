@@ -25,7 +25,7 @@ function RecoverySpace({
   const clouds = useId();
   const open = useContext(DialogOpenContext);
   if (sharedBackdrop) return null;
-  if (variant === 'update' || variant === 'downgrade' || variant === 'restart')
+  if (variant !== 'onboarding')
     return (
       <div className="orbit-sky" aria-hidden="true">
         <div className="orbit-limb">
@@ -121,11 +121,7 @@ export function RecoveryScene({
       >
         <RecoverySpace active={visible && (active || departing)} departing={departing} variant={variant} sharedBackdrop={sharedBackdrop} />
         <div className="recovery-scene-content">
-          {variant === 'update' || variant === 'downgrade' || variant === 'restart' ? (
-            <OrbisLogo size={84} plain />
-          ) : progressContent ? null : (
-            <StartupMark label={status ?? title} />
-          )}
+          {variant !== 'onboarding' ? <OrbisLogo size={84} plain /> : progressContent ? null : <StartupMark label={status ?? title} />}
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="visually-hidden">Recovery status</DialogDescription>
           {updating && !progressContent ? <div className="recovery-update-readout">{readout}</div> : readout}

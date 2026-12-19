@@ -777,20 +777,22 @@ def _start_service() -> None:
     run_systemctl("enable", "--now", "orbis-host.service")
 
 
-def _systemd_main_pid(root: Path, context: str, *, credentials_only=False) -> int:
+def _systemd_main_pid(root: Path, context: str, *, credentials_only=False, refresh_observer=False, expected_paths=None) -> int:
     properties = ("ActiveState", "SubState", "MainPID", "FragmentPath", "DropInPaths", "User", "NeedDaemonReload")
     result = subprocess.run(["/usr/bin/systemctl", "show", "orbis-host.service", *["--property=" + key for key in properties]], capture_output=True, text=True, check=False)
     values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    if 'DropInPaths' in values:
-        values['DropInPaths'] = PROFILE.reviewed_paths(values['DropInPaths'], HOST.AUTHORITY, lambda: values.get('NeedDaemonReload'))
+    paths = values.get('DropInPaths')
+    if expected_paths is not None and paths != expected_paths:
+        raise ValueError("the host service drop-ins changed during reload")
+    if paths:
+        values['DropInPaths'] = PROFILE.reviewed_paths(paths, HOST.AUTHORITY, lambda: values.get('NeedDaemonReload'),
+                                                     allow_stale=refresh_observer)
     if (result.returncode or set(values) != set(properties) or values["ActiveState"] != "active"
             or values["SubState"] != "running" or values["FragmentPath"] != str(UNIT_FILE)
             or values["DropInPaths"] not in ("", str(OBSERVER_DROP_IN)) or values["User"] != "root"
             or not values["MainPID"].isdigit()):
         raise ValueError("the expected root systemd host service is not running")
     if values["DropInPaths"]:
-        if values["NeedDaemonReload"] != "no":
-            raise ValueError("the observer drop-in needs a systemd reload")
         with HOST.AUTHORITY.protected_directory(OBSERVER_DROP_IN.parent, private=False) as directory:
             with HOST.AUTHORITY.protected_file(directory, OBSERVER_DROP_IN.name, 4096, private=False) as content:
                 if content != OBSERVER_DROP_IN_CONTENT:
@@ -803,6 +805,13 @@ def _systemd_main_pid(root: Path, context: str, *, credentials_only=False) -> in
     process = Path("/proc") / str(pid)
     if pid <= 1 or process.stat().st_uid != 0 or (process / "cmdline").read_bytes() != b"\0".join(item.encode() for item in expected) + b"\0":
         raise ValueError("the systemd host service process does not match the installed helper")
+    if paths and values["NeedDaemonReload"] != "no":
+        if not refresh_observer or values["NeedDaemonReload"] != "yes" or pid != os.getpid():
+            raise ValueError("the observer drop-in needs a systemd reload")
+        # Only the verified staging process may refresh a stale registration, once.
+        run_systemctl("daemon-reload")
+        if _systemd_main_pid(root, context, credentials_only=credentials_only, expected_paths=paths) != pid:
+            raise ValueError("the host service process changed during reload")
     return pid
 
 

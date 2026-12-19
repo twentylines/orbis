@@ -1,3 +1,4 @@
+import { isUpdateIssue, type UpdateIssue } from '@runtipi/common/schemas/update-issues';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { advanceCoreUpdate, validCoreUpdate, validComponent, type ComponentProgress, type CoreUpdateWatch } from './core-update-state';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
@@ -11,6 +12,7 @@ export type CoreOperationProgress = {
     phase: (typeof phases)[number] | null;
     download?: DownloadProgress;
     component?: ComponentProgress;
+    issue?: UpdateIssue;
   } | null;
 };
 const phases = [
@@ -34,7 +36,8 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
   if (!item.job || typeof item.job !== 'object' || Array.isArray(item.job)) throw invalid();
   const job = item.job as Record<string, unknown>;
   if (
-    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component'].includes(key)) ||
+    Object.keys(job).some((key) => !['id', 'state', 'targetTag', 'phase', 'download', 'component', 'issue'].includes(key)) ||
+    (job.issue !== undefined && (typeof job.issue !== 'string' || (job.state !== 'failed' && job.state !== 'interrupted'))) ||
     typeof job.id !== 'string' ||
     typeof job.targetTag !== 'string' ||
     job.targetTag.length > 128 ||
@@ -67,6 +70,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
       state: job.state as NonNullable<CoreOperationProgress['job']>['state'],
       targetTag: job.targetTag,
       phase: job.phase as NonNullable<CoreOperationProgress['job']>['phase'],
+      ...(isUpdateIssue(job.issue) ? { issue: job.issue } : {}),
       ...(component ? { component } : {}),
       ...(download ? { download } : {}),
     },
@@ -75,7 +79,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
 
 export async function readCoreOperationProgress(signal?: AbortSignal): Promise<CoreOperationProgress> {
   const response = await dashboardFetch('/api/system/core-update-progress', {
-    headers: { 'X-Orbis-Progress': 'components' },
+    headers: { 'X-Orbis-Progress': 'components', 'X-Orbis-Diagnostics': '1' },
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',

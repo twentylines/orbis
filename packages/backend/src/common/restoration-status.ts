@@ -76,6 +76,7 @@ export async function readRestorationStatus(
 
 export type OperationStatus =
   | RestorationStatus
+  | { state: 'recovery'; stage: 'recovering'; operation: 'update' | 'downgrade' }
   | { state: 'updating' | 'downgrading' }
   | { state: 'resetting'; stage: 'preparing' | 'resetting' | 'recovering' };
 let corePreviouslyActive = false;
@@ -89,6 +90,8 @@ export async function readOperationStatus(
   if (core === 'idle') corePreviouslyActive = false;
   if (restore.state !== 'idle') return restore;
   if (core === 'checking' || (!core && corePreviouslyActive)) return { state: 'checking' };
+  if (core === 'update-recovery' || core === 'downgrade-recovery')
+    return { state: 'recovery', stage: 'recovering', operation: core === 'update-recovery' ? 'update' : 'downgrade' };
   if (core === 'recovery') return { state: 'recovery', stage: 'recovering' };
   if (core === 'updating' || core === 'downgrading') return { state: core };
   try {
@@ -129,8 +132,16 @@ export function createRestorationMiddleware(
         const progress = await readProgress();
         if (progress) {
           const parsed = parseCoreUpdateProgress(progress);
-          if (parsed.job?.component && request.headers['x-orbis-progress'] !== 'components') {
-            return response.json({ ...parsed, job: { ...parsed.job, component: undefined } });
+          if (parsed.job) {
+            const { component, issue, ...job } = parsed.job;
+            return response.json({
+              ...parsed,
+              job: {
+                ...job,
+                ...(component && request.headers['x-orbis-progress'] === 'components' && { component }),
+                ...(issue && request.headers['x-orbis-diagnostics'] === '1' && { issue }),
+              },
+            });
           }
           return response.json(parsed);
         }

@@ -181,6 +181,12 @@ it('serves only read-only sanitized progress independently of ordinary operation
     const result = await request(app.getHttpServer()).get('/api/system/core-update-progress');
     expect(result.status).toBe(200);
     expect(result.body).toEqual(coreProgress);
+    const stopped = { ...coreProgress, job: { ...coreProgress.job, state: 'interrupted', phase: 'restarting' } };
+    value = { ...stopped, job: { ...stopped.job, issue: 'file-missing' } };
+    const progress = () => request(app.getHttpServer()).get('/api/system/core-update-progress');
+    expect((await progress()).body).toEqual(stopped);
+    expect((await progress().set('X-Orbis-Diagnostics', '1')).body).toEqual(value);
+    expect(parseCoreUpdateProgress({ ...stopped, job: { ...stopped.job, issue: 'PRIVATE_FIXTURE' } })).toEqual(stopped);
     for (const phase of ['updating-sentinel', 'updating-host']) {
       const plain = { ...coreProgress, job: { ...coreProgress.job, phase } };
       value = { ...plain, job: { ...plain.job, component: { completed: 2, total: 4 } } };
@@ -320,6 +326,13 @@ it('uses protected root status, retains a lock on loss, and rejects extra root f
 
 it('locks for core updates and downgrades while retaining a lock on lost host status', async () => {
   const idle = async () => ({ state: 'idle' as const });
+  for (const operation of ['update', 'downgrade'] as const) {
+    expect(await readOperationStatus(idle, async () => `${operation}-recovery` as const)).toEqual({
+      state: 'recovery',
+      stage: 'recovering',
+      operation,
+    });
+  }
   expect(await readOperationStatus(idle, async () => 'updating')).toEqual({ state: 'updating' });
   expect(await readOperationStatus(idle, async () => null)).toEqual({ state: 'checking' });
   expect(await readOperationStatus(idle, async () => 'downgrading')).toEqual({ state: 'downgrading' });

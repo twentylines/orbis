@@ -174,3 +174,12 @@ test('measure only validated matching component work and reject stale counts wit
   for (const count of [-1, 1.5, 7]) expect(() => sample(count)).toThrow();
   expect(() => sample(1, 'installing')).toThrow();
 });
+
+test('shows a public diagnostic only for a failed or interrupted job', () => {
+  const stopped = { ...progress('installing', 'interrupted').job, issue: 'file-missing' };
+  expect(parseCoreOperationProgress({ version: 1, job: stopped }).job?.issue).toBe('file-missing');
+  expect(() => parseCoreOperationProgress({ version: 1, job: { ...stopped, state: 'running' } })).toThrow();
+  for (const issue of ['/private/log', 'constructor', 'new-host-code']) {
+    expect(parseCoreOperationProgress({ version: 1, job: { ...stopped, issue } }).job).toEqual(progress('installing', 'interrupted').job);
+  }
+});

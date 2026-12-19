@@ -211,6 +211,7 @@ export class DockerComposeBuilder {
           internalPort: xruntipiParams.internal_port,
           exposedLocal: form.exposedLocal,
           exposed: form.exposed,
+          domain: form.domain,
           enableAuth: form.enableAuth,
           localSubdomain: form.localSubdomain,
         })

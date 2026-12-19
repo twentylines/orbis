@@ -1,8 +1,14 @@
+import validator from 'validator';
+
+export const supportsPublicCertificate = (domain?: string) =>
+  Boolean(domain && validator.isFQDN(domain) && !/^(?:example\.(?:com|org|net))$|\.(?:lan|local|invalid|test|localhost|home\.arpa)$/i.test(domain));
+
 interface TraefikLabelsArgs {
   internalPort: number | string;
   appId: string;
   exposedLocal?: boolean;
   exposed?: boolean;
+  domain?: string;
   storeId: string;
   enableAuth?: boolean;
   localSubdomain?: string;
@@ -24,6 +30,7 @@ export class TraefikLabelsBuilder {
 
   addExposedLabels() {
     if (this.params.exposed) {
+      const tls = `traefik.http.routers.${this.params.appId}-${this.params.storeId}.tls`;
       Object.assign(this.labels, {
         'traefik.enable': true,
         [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-insecure.rule`]: 'Host(`${APP_DOMAIN}`)',
@@ -33,7 +40,7 @@ export class TraefikLabelsBuilder {
         [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.rule`]: 'Host(`${APP_DOMAIN}`)',
         [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.entrypoints`]: 'websecure',
         [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.service`]: `${this.params.appId}-${this.params.storeId}`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.tls.certresolver`]: 'myresolver',
+        ...(supportsPublicCertificate(this.params.domain) ? { [`${tls}.certresolver`]: 'myresolver' } : { [tls]: true }),
       });
 
       if (this.params.enableAuth) {

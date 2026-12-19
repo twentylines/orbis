@@ -38,7 +38,7 @@ WantedBy=sockets.target
 VENDOR_TIMEOUT = Path('/usr/lib/systemd/system/service.d/10-timeout-abort.conf')
 
 
-def reviewed_paths(paths, authority, needs_reload):
+def reviewed_paths(paths, authority, needs_reload, *, allow_stale=False):
     """Recognize Fedora's system-wide stop timeout without trusting other directives."""
     vendor = str(VENDOR_TIMEOUT)
     if vendor not in paths.split():
@@ -46,7 +46,7 @@ def reviewed_paths(paths, authority, needs_reload):
     with authority.protected_directory(VENDOR_TIMEOUT.parent, private=False) as directory:
         with authority.protected_file(directory, VENDOR_TIMEOUT.name, 4096, private=False) as body:
             lines = [line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith(b'#')]
-            if lines != [b'[Service]', b'TimeoutStopFailureMode=abort'] or needs_reload() != 'no':
+            if lines != [b'[Service]', b'TimeoutStopFailureMode=abort'] or needs_reload() not in (('no', 'yes') if allow_stale else ('no',)):
                 raise ValueError('Unexpected vendor timeout policy')
     return ' '.join(path for path in paths.split() if path != vendor)
 

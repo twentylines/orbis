@@ -624,9 +624,14 @@ class HostServiceTests(unittest.TestCase):
             receipt, launch = self.service.interrupt_update(identifier)
             self.assertEqual(receipt, {'jobId':identifier,'state':'accepted'})
             load.assert_not_called()
+            advanced = {**job, 'phase': 'restarting'}
+            SERVICE.write_private(self.service.job_file, advanced)
             launch()
             load.return_value.stop_update_workers.assert_called_once_with(identifier, reconciliation=False)
-            observe.assert_called_once_with(job)
+            observe.assert_called_once_with(advanced)
+            SERVICE.write_private(self.service.job_file, {**job, 'worker': {'schema': 'different'}})
+            launch()
+            load.return_value.stop_update_workers.assert_called_once()
             SERVICE.write_private(self.service.job_file, {**job, 'state':'complete'})
             launch()
             load.return_value.stop_update_workers.assert_called_once()
@@ -685,6 +690,13 @@ class HostServiceTests(unittest.TestCase):
         self.assertEqual(status['publisherSignatureRequiredFrom'], SERVICE.POLICY.FIRST_SIGNED_RELEASE)
         self.assertTrue(SERVICE.POLICY.require_signature(status['publisherSignatureRequiredFrom'], SERVICE.POLICY.version_order))
         self.assertFalse(SERVICE.POLICY.require_signature('v0.9.13', SERVICE.POLICY.version_order))
+
+    def test_recovery_direction_is_opt_in_and_follows_the_bound_manifests(self):
+        for source, target, state in [(CURRENT, TARGET, 'update-recovery'), (TARGET, CURRENT, 'downgrade-recovery')]:
+            SERVICE.write_private(self.service.job_file, {'schema': 'orbis.host-service-job.v1', 'state': 'interrupted',
+                                                           'current': source, 'target': target})
+            self.assertEqual(self.service.core_operation_maintenance(direction=True), {'state': state})
+            self.assertEqual(self.service.core_operation_maintenance(), {'state': 'recovery'})
 
     def test_status_admits_only_one_exit_observer_and_hides_abort_until_drain_finishes(self):
         identifier = str(uuid.uuid4())

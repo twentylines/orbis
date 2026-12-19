@@ -2,9 +2,36 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppStoreService } from '../app-stores/app-store.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
+import { SearchAppsDto } from './dto/marketplace.dto';
 import { MarketplaceService } from './marketplace.service';
 
 describe('marketplace search used by Store, global search and cluster installation', () => {
+  it('validates a mixed page before JSON serialization without inventing compatibility', async () => {
+    const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
+    const native = {
+      id: 'notes',
+      urn: 'notes:tools',
+      name: 'Notes',
+      short_desc: 'Write',
+      categories: ['utilities'],
+      deprecated: false,
+      available: true,
+      created_at: 0,
+      supported_architectures: ['amd64'],
+    };
+    const umbrel = {
+      ...native,
+      urn: 'notes:umbrel',
+      catalog_format: 'umbrel',
+      compatibility: { supported: false, reasons: ['Unsupported'], requires_auth: true },
+    };
+    vi.spyOn(service, 'getAvailableApps').mockResolvedValue([native, umbrel] as never);
+    const result = await service.searchApps({});
+    expect(SearchAppsDto.parseUnknown(result).data).toEqual([native, umbrel]);
+    expect(result.data[0]).not.toHaveProperty('compatibility');
+    expect(result.data[0]).not.toHaveProperty('catalog_format');
+  });
+
   it('keeps detail fields off the wire without changing the cached catalogue', async () => {
     const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
     const info = {

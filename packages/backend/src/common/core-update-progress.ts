@@ -1,4 +1,5 @@
 import { type } from 'arktype';
+import { isUpdateIssue } from '@runtipi/common/schemas/update-issues';
 
 const count = type('0 <= number.integer <= 9007199254740991');
 const download = type({
@@ -28,10 +29,12 @@ const job = type({
   targetTag: type('string <= 100').narrow((value) => /^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(value)),
   phase:
     "null | 'preparing' | 'downloading' | 'updating-sentinel' | 'updating-host' | 'installing' | 'restarting' | 'starting' | 'verifying' | 'recovering'",
+  'issue?': 'string',
   'download?': download,
   'component?': type({ completed: count, total: '1 <= number.integer <= 64' }).onUndeclaredKey('reject'),
 })
   .onUndeclaredKey('reject')
+  .narrow((job) => job.issue === undefined || job.state === 'interrupted' || job.state === 'failed')
   .narrow(
     (job) =>
       !job.component ||
@@ -43,5 +46,10 @@ const schema = type({ version: '1', job: job.or('null') }).onUndeclaredKey('reje
 export type CoreUpdateProgress = typeof schema.infer;
 export function parseCoreUpdateProgress(value: unknown): CoreUpdateProgress {
   if (!schema.allows(value)) throw new Error('Core update progress is unavailable.');
+  // A newer Host can report codes this dashboard cannot explain yet.
+  if (value.job?.issue !== undefined && !isUpdateIssue(value.job.issue)) {
+    const { issue: _issue, ...job } = value.job;
+    return { ...value, job };
+  }
   return value;
 }

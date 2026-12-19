@@ -439,6 +439,18 @@ class ControllerUpdateTests(unittest.TestCase):
         self.assertEqual(environment['ORBIS_COMMIT'], publication['commit'])
         self.assertEqual(environment['ORBIS_IMAGE_DIGEST'], publication['digest'])
 
+    def test_only_placeholder_dashboard_loses_public_resolver(self):
+        prefix = 'traefik.http.routers.dashboard-secure.'
+        for hostname, resolver in [('example.com', 'myresolver'), ('my.domain.net', 'myresolver'), ('example.com', 'custom')]:
+            labels = {prefix + 'rule': f'Host(`{hostname}`) && PathPrefix(`/`)', prefix + 'service': 'dashboard',
+                      prefix + 'tls.certresolver': resolver}
+            original = labels.copy()
+            C.disable_placeholder_acme(labels)
+            if hostname == 'example.com' and resolver == 'myresolver':
+                del original[prefix + 'tls.certresolver']
+                original[prefix + 'tls'] = 'true'
+            self.assertEqual(labels, original)
+
     def test_new_candidate_pins_only_the_reviewed_shared_dashboard_network(self):
         main = 'runtipi_tipi_main_network'
         custom = 'operator_dashboard_network'

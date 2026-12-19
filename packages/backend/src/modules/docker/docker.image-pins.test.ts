@@ -579,7 +579,7 @@ describe('exact activation reconstruction after a restart', () => {
     await stage?.close();
     stage = undefined;
   });
-  async function prepared() {
+  async function prepared(appUrn = urn, legacy = false) {
     const installed = path.join(root, 'installed');
     const data = path.join(root, 'data');
     await fs.mkdir(installed, { mode: 0o750 });
@@ -587,24 +587,51 @@ describe('exact activation reconstruction after a restart', () => {
     await fs.writeFile(path.join(installed, 'source.json'), 'old', { mode: 0o640 });
     await fs.writeFile(path.join(data, 'app.env'), 'OLD=kept', { mode: 0o600 });
     files.getAppPaths.mockReturnValue({ appInstalledDir: installed, appDataDir: data });
-    const created = await service.beginStagedAppUpdate(urn, randomUUID());
+    const created = await service.beginStagedAppUpdate(appUrn, randomUUID());
     if (!(created.transaction instanceof AppUpdateStage)) throw new Error('Expected request-bound stage');
     stage = created.transaction;
     await fs.mkdir(stage.targetDirectory, { mode: 0o750 });
     await fs.writeFile(path.join(stage.targetDirectory, 'source.json'), 'new', { mode: 0o640 });
     await stage.stageTarget('services: {}', 'TARGET=prepared');
     const effective = {
-      name: 'app_test',
+      name: appUrn.replace(':', '_'),
       [STAGED_UPDATE_DEFAULT_PLATFORM]: 'linux/arm64/v8',
-      services: { web: { image: manifest, labels: { 'runtipi.managed': 'true', 'runtipi.appurn': urn }, environment: { SETTING: 'kept' } } },
+      services: {
+        web: {
+          image: manifest,
+          labels: {
+            'runtipi.managed': 'true',
+            'runtipi.appurn': appUrn,
+            ...(appUrn.endsWith(':migrated') && {
+              'traefik.http.routers.app.rule': 'Host(`192.0.2.42:8080`)',
+              'traefik.http.routers.app.tls.certresolver': 'myresolver',
+            }),
+          },
+          environment: { SETTING: 'kept' },
+        },
+      },
     };
-    readEffectiveAppCompose.mockResolvedValue(effective);
+    readEffectiveAppCompose.mockResolvedValue(structuredClone(effective));
     const inspection = mock<Dockerode.Image>();
     inspection.inspect.mockResolvedValue({ Id: targetImage, Os: 'linux', Architecture: 'arm64' } as Dockerode.ImageInspectInfo);
     const docker = mock<Dockerode>();
     docker.getImage.mockReturnValue(inspection);
-    const plan = await service.prepareStagedAppUpdate(urn, stage.id, docker);
+    const plan = await service.prepareStagedAppUpdate(appUrn, stage.id, docker);
     const binding = await plan.pull();
+    if (legacy) {
+      const old = {
+        name: effective.name,
+        services: {
+          web: {
+            ...effective.services.web,
+            image: targetImage,
+            labels: { ...effective.services.web.labels, 'io.orbis.app-update.stage': stage.id },
+            platform: 'linux/arm64/v8',
+          },
+        },
+      };
+      binding.activationSha256 = createHash('sha256').update(JSON.stringify(old)).digest('hex');
+    }
     await stage.recordPulledImages(binding);
     await stage.recordContext({
       appId: 1,
@@ -621,7 +648,7 @@ describe('exact activation reconstruction after a restart', () => {
     await plan.release();
     const requestId = (await stage.read()).requestId;
     await stage.close();
-    stage = (await service.reopenStagedAppUpdate(urn, requestId, stage.id)).transaction;
+    stage = (await service.reopenStagedAppUpdate(appUrn, requestId, stage.id)).transaction;
     const dial = vi.fn((_options, callback) => callback(null, { Id: targetImage, Os: 'linux', Architecture: 'arm64' }));
     const local = { modem: { dial } } as unknown as Pick<Dockerode, 'modem'>;
     spawn.mockClear();
@@ -632,6 +659,20 @@ describe('exact activation reconstruction after a restart', () => {
     readEffectiveAppCompose.mockResolvedValue({ ...effective, services: { web: { ...effective.services.web, image: 'changed:tag' } } });
     return { docker, local, dial, binding, installed };
   }
+  it.each([true, false])('resumes the exact migrated certificate labels captured at staging (legacy %s)', async (legacy) => {
+    const app = 'app:migrated' as AppUrn;
+    const { local, binding } = await prepared(app, legacy);
+    if (!stage) throw new Error('Missing stage');
+    const resumed = await service.prepareResumedAppUpdate(app, stage, local);
+    try {
+      expect(resumed.binding).toEqual(binding);
+      const labels = prepareFrozenUpdateInvocation.mock.lastCall?.[0].effective.services.web.labels;
+      expect(labels['traefik.http.routers.app.tls.certresolver']).toBe(legacy ? 'myresolver' : undefined);
+      expect(labels['traefik.http.routers.app.tls']).toBe(legacy ? undefined : 'true');
+    } finally {
+      await resumed.release();
+    }
+  });
   it('rebuilds the exact plan from saved IDs without registry resolution or pulls', async () => {
     const { local, dial, binding, docker, installed } = await prepared();
     if (!stage) throw new Error('Missing stage');

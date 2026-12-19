@@ -52,12 +52,12 @@ export function restorePresentation(job: RestoreJob, reconnecting: boolean) {
       : job.status === 'rolled-back'
         ? 'Previous state restored'
         : recovery
-          ? 'Recovery needed'
+          ? 'Restore interrupted'
           : 'Restoring';
   const status = reconnecting
     ? 'Connecting to your server'
     : recovery
-      ? 'Restore could not finish'
+      ? 'Review the restore before continuing.'
       : job.status === 'succeeded'
         ? 'Your server is ready'
         : job.status === 'rolled-back'

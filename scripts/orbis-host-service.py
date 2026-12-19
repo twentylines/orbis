@@ -785,7 +785,7 @@ class HostService:
                     self.busy = False
         threading.Thread(target=run, daemon=True).start()
 
-    def core_operation_maintenance(self, *, status_read=False, retry_cleanup=None):
+    def core_operation_maintenance(self, *, status_read=False, retry_cleanup=None, direction=False):
         try:
             job = read_private(self.job_file)
             if retry_cleanup is not None and job != retry_cleanup:
@@ -801,13 +801,14 @@ class HostService:
             state = job.get("state")
             if state == "running":
                 return {"state": "downgrading" if order < 0 else "updating"}
+            recovery = ("downgrade-recovery" if order < 0 else "update-recovery") if direction else "recovery"
             if state in {"recovering", "interrupted"}:
-                return {"state": "recovery"}
+                return {"state": recovery}
             if state not in {"complete", "rolled-back", "failed"}:
                 return {"state": "checking"}
             if status_read and self.pending_pre_effect_maintenance(job):
                 self.start_status_observation(job)
-                return {"state": "recovery"}
+                return {"state": recovery}
             if retry_cleanup is None and job.get("maintenanceSettled") is True:
                 if not job.get("overlayId") or job.get("overlayCleanupRequired") is True:
                     return {"state": "idle"}
@@ -1931,12 +1932,14 @@ class HostService:
 
         def stop():
             try:
-                if read_private(self.job_file) != job:
+                # Progress can advance while Sentinel is returning the receipt.
+                current = read_private(self.job_file)
+                if not current or any(current.get(key) != job.get(key) for key in ('id', 'state', 'worker', 'current', 'target')):
                     return
                 cli = load_script("orbis-host-cli.py", "orbis_interrupt_cli")
                 cli.stop_update_workers(identifier, reconciliation=job['state'] != 'running')
-                if job['state'] == 'running':
-                    self.start_status_observation(job)
+                if current['state'] == 'running':
+                    self.start_status_observation(current)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 print(f"Could not confirm update interruption ({type(exc).__name__})", file=sys.stderr)
 
@@ -2597,7 +2600,7 @@ class HostService:
         return sentinel_update_sample()
 
     def interruption_details(self, progress):
-        # Only the maintenance page opts in. Keep private errors and paths off the public route.
+        # Keep private errors and paths off public progress routes.
         public = progress.get('job')
         if not public or public['state'] not in ('failed', 'interrupted'):
             return progress
@@ -4150,7 +4153,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not trusted_capture_peer(self.connection):
                 self.send_json(403, {"error": "core operation peer is unavailable"})
                 return
-            self.send_json(200, self.server.service.core_operation_maintenance(status_read=True))
+            self.send_json(200, self.server.service.core_operation_maintenance(status_read=True, direction=self.headers.get("X-Orbis-Direction") == "1"))
             return
         if self.path == "/v1/retained-restore/maintenance":
             if not trusted_capture_peer(self.connection):
