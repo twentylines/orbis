@@ -118,6 +118,11 @@ class SuspensionTests(unittest.TestCase):
 
     def test_stop_only_private_services(self):
         self.assertEqual(self.peers(), (self.db, self.queue))
+        self.containers[2]['HostConfig']['PortBindings'] = {'5672/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '5672'}]}
+        self.assertEqual(self.peers(), (self.db, self.queue))
+        self.containers[2]['HostConfig']['PortBindings'] = {'5672/tcp': [{'HostIp': '0.0.0.0', 'HostPort': '5672'}]}
+        self.assertEqual(self.peers(), ())
+        self.containers[2]['HostConfig']['PortBindings'] = {}
         self.network['Containers']['e' * 64] = {}
         self.assertEqual(self.peers(), ())
         del self.network['Containers']['e' * 64]
@@ -126,6 +131,16 @@ class SuspensionTests(unittest.TestCase):
         self.containers[1]['HostConfig']['PortBindings'] = {}
         self.containers[2]['Config']['Labels']['com.docker.compose.project.working_dir'] = '/other'
         self.assertEqual(self.peers(), ())
+
+    def test_stop_private_db_when_legacy_queue_is_retired(self):
+        containers_no_queue = self.containers[:2]
+        network_no_queue = {'Internal': True, 'Containers': {self.target: {}, self.db: {}}}
+        with mock.patch.object(
+            M.subprocess,
+            'check_output',
+            side_effect=[M.subprocess.CalledProcessError(1, 'docker'), json.dumps(containers_no_queue), json.dumps([network_no_queue])],
+        ):
+            self.assertEqual(M.suspension_peers(self.docker, self.target), (self.db,))
 
     def test_only_park_initiating_host_with_socket_activated_sentinel(self):
         with (mock.patch.object(M.subprocess, 'check_output', return_value='123\n'),
@@ -186,9 +201,11 @@ class SuspensionTests(unittest.TestCase):
             resume.assert_called_once_with(self.docker, self.target, (self.db, self.queue), (M.SENTINEL_UNIT, M.HOST_UNIT))
             M.wake('default', self.target, 'online')
             resume.assert_called_with(self.docker, self.target, (), ())
-            self.assertEqual(run.call_count, 3)
+            M.wake('default', self.target, 'parked', self.db)
+            resume.assert_called_with(self.docker, self.target, (self.db,), (M.SENTINEL_UNIT, M.HOST_UNIT))
+            self.assertEqual(run.call_count, 4)
             with self.assertRaises(ValueError):
-                M.wake('default', self.target, 'parked', self.db)
+                M.wake('default', self.target, 'parked', self.db, self.queue, 'e' * 64)
 
     def test_hidden_responder_pid_waits_for_power(self):
         with (mock.patch.object(M.subprocess, 'check_output', return_value='0'),

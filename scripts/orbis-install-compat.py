@@ -209,13 +209,72 @@ def database(reader, identifier: str, *, require_idle: bool = True) -> dict:
     return value
 
 
-def idle_app_queue(reader, identifier: str, *, stopped_controller: bool) -> dict:
+POSTGRES_QUEUE = "postgres.v1"
+
+
+def queue_backend(config):
+    backend = (config.get("Labels") or {}).get("io.orbis.queue.backend")
+    if backend not in (None, POSTGRES_QUEUE):
+        raise CompatibilityError("The controller queue backend is unsupported")
+    return backend
+
+
+def postgres_queue_command(identifier, user, name, sql):
+    if any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", value) for value in (user, name)):
+        raise CompatibilityError("The PostgreSQL queue database identity is invalid")
+    return ["exec", identifier, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", name, "-Atqc", sql]
+
+
+def postgres_queue_probe(identifier, user, name):
+    sql = """SET search_path = pg_catalog;
+SELECT json_build_object(
+  'idle', NOT EXISTS (SELECT FROM public.orbis_queue_jobs WHERE status IN ('pending','processing')),
+  'oid', (SELECT oid::bigint FROM pg_database WHERE datname=current_database()),
+  'listeners', (SELECT coalesce(json_agg(json_build_object('pid', pid, 'address', host(client_addr),
+                'user', usename, 'database', datname, 'started', backend_start)), '[]')
+                FROM pg_stat_activity WHERE application_name='orbis-queue-listener')
+)"""
+    return postgres_queue_command(identifier, user, name, sql)
+
+
+def require_idle_postgres(value, database, peers):
+    if (not isinstance(value, dict) or set(value) != {"idle", "listeners", "oid"} or value["idle"] is not True
+            or type(value["oid"]) is not int or value["oid"] != database["oid"] or not isinstance(value["listeners"], list)
+            or len(value["listeners"]) != (0 if peers is None else 1)):
+        raise CompatibilityError("The PostgreSQL queue is busy or its database or listeners changed")
+    if peers is not None:
+        listener = value["listeners"][0]
+        if (not isinstance(listener, dict) or set(listener) != {"pid", "address", "user", "database", "started"}
+                or listener["address"] not in peers or listener["user"] != database["user"] or listener["database"] != database["name"]
+                or type(listener["pid"]) is not int or listener["pid"] <= 0 or not isinstance(listener["started"], str) or not listener["started"]):
+            raise CompatibilityError("The PostgreSQL queue listener does not belong to the reviewed controller")
+
+
+def broker_inventory(reader, identifier: str) -> list:
     value = bounded_json(reader._read([
         "exec", identifier, "rabbitmqctl", "-q", "list_queues", "--formatter", "json",
         "name", "messages_ready", "messages_unacknowledged", "consumers",
     ]))
     if not isinstance(value, list) or len(value) > 4096:
         raise CompatibilityError("The application queue could not be reviewed")
+    return value
+
+
+def idle_broker_handoff(reader, identifier: str, *, stopped_controller: bool, standby: bool) -> None:
+    rows = broker_inventory(reader, identifier)
+    names = set()
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"] or row["name"] in names
+                or any(type(row.get(key)) is not int or row[key] < 0 for key in ("messages_ready", "messages_unacknowledged", "consumers"))
+                or row["messages_ready"] or row["messages_unacknowledged"] or (standby or stopped_controller) and row["consumers"]):
+            raise CompatibilityError("The legacy broker is busy or its inventory is invalid")
+        names.add(row["name"])
+    if not standby and "app-events-queue" not in names:
+        raise CompatibilityError("The application queue could not be identified")
+
+
+def idle_app_queue(reader, identifier: str, *, stopped_controller: bool) -> dict:
+    value = broker_inventory(reader, identifier)
     selected = [item for item in value if isinstance(item, dict) and item.get("name") == "app-events-queue"]
     if len(selected) != 1:
         raise CompatibilityError("The application queue could not be identified")

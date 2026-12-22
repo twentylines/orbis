@@ -192,6 +192,41 @@ export async function removeAppImagePins(directory: string, appUrn: string) {
   }
 }
 
+/** Called only after reset inventory and app identity are rechecked under the app mutex. */
+export async function discardAppImagePinUpdate(directory: string, appUrn: string, metadata: string, env: string) {
+  const guard = await updateGuard(directory, appUrn);
+  if (!guard) return;
+  const { staging, swap } = stagedPaths(directory, guard.id, metadata);
+  if (await directorySafe(staging, false)) {
+    const journal = await readUpdateJournal(staging, guard);
+    if (
+      !record(journal) ||
+      journal.version !== guard.version ||
+      journal.id !== guard.id ||
+      journal.phase !== guard.phase ||
+      journal.appUrn !== appUrn ||
+      journal.metadata !== metadata ||
+      journal.env !== env
+    )
+      throw recovery();
+    if (guard.version === 2) {
+      if (!sameDirectory(await fs.lstat(staging), journal.stagingIdentity)) throw recovery();
+      if (journal.swapIdentity && (await directorySafe(swap, false))) {
+        const parent = path.dirname(metadata);
+        if (!sameDirectory(await fs.lstat(parent), journal.metadataParent) || !sameDirectory(await fs.lstat(swap), journal.swapIdentity))
+          throw recovery();
+        await fs.rm(swap, { recursive: true });
+        await syncDirectory(parent);
+      }
+    }
+    await fs.rm(staging, { recursive: true });
+    await syncDirectory(directory);
+  }
+  await requireAppImagePinUpdate(directory, appUrn, guard.id);
+  await fs.unlink(updatePath(directory, appUrn));
+  await syncDirectory(directory);
+}
+
 export type AppImagePinUpdate = {
   id: string;
   prepare: () => Promise<void>;

@@ -126,6 +126,15 @@ class CompatibilityTests(unittest.TestCase):
         state = {"name": "app-events-queue", "messages_ready": 0, "messages_unacknowledged": 0, "consumers": 1}
         COMPAT.idle_app_queue(Reader([state]), "queue", stopped_controller=False)
 
+    def test_postgres_handoff_preserves_all_legacy_queues_and_allows_only_empty_standby(self):
+        base = {"name": "app-events-queue", "messages_ready": 0, "messages_unacknowledged": 0, "consumers": 0}
+        COMPAT.idle_broker_handoff(Reader([base]), "queue", stopped_controller=True, standby=False)
+        COMPAT.idle_broker_handoff(Reader([]), "queue", stopped_controller=True, standby=True)
+        for rows in ([], [base, base], [base, {**base, "name": "repo-queue", "messages_ready": 1}],
+                     [{**base, "consumers": 1}], [{**base, "messages_unacknowledged": True}]):
+            with self.subTest(rows=rows), self.assertRaises(COMPAT.CompatibilityError):
+                COMPAT.idle_broker_handoff(Reader(rows), "queue", stopped_controller=True, standby=False)
+
     def test_unknown_missing_and_malformed_queue_results_are_rejected(self):
         base = {"name": "app-events-queue", "messages_ready": 0, "messages_unacknowledged": 0, "consumers": 0}
         for value in [[], {}, [base, base], [{**base, "messages_ready": False}], [{**base, "consumers": -1}]]:

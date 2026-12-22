@@ -577,6 +577,13 @@ class TailscaleDashboardOriginTests(unittest.TestCase):
             network["Containers"][controller_id]["IPv4Address"] = "172.20.0.9/16"
             self.assertIsNone(TAILSCALE.private_controller_address(ROOT, "default", core))
             network["Containers"][controller_id]["IPv4Address"] = address + "/16"
+            network["Containers"].pop("f" * 64)
+            self.assertIsNone(TAILSCALE.private_controller_address(ROOT, "default", core))
+            core["imageId"] = "sha256:" + "1" * 64
+            for backend, expected in ((None, None), ("postgres.v1", address)):
+                with patch.object(TAILSCALE, "docker_read", side_effect=[json.dumps(network), json.dumps(backend)]) as read:
+                    self.assertEqual(TAILSCALE.private_controller_address(ROOT, "default", core), expected)
+                    self.assertEqual(read.call_args.args[2][-1], core["imageId"])
             network["Internal"] = False
             self.assertIsNone(TAILSCALE.private_controller_address(ROOT, "default", core))
 

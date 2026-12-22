@@ -529,6 +529,32 @@ class ControllerUpdateTests(unittest.TestCase):
                         self.assertEqual(self.updater.source_reconstruction_body(saved)['Labels'].get(label), explicit)
                 self.runtime.engine.assert_not_called()
 
+        # A missing physical broker is allowed only when both pinned images agree.
+        del by_name['runtipi-queue']
+        checkpoint.update(queueBackend=C.TOOLS.POSTGRES_QUEUE, roles={'1' * 64: 'controller', '4' * 64: 'database'})
+        proxy['NetworkSettings']['Networks'] = shared
+        source['NetworkSettings']['Networks'] = source_networks
+        source_networks[C.CORE_NETWORK]['IPAddress'] = '172.20.0.2'
+        by_name['runtipi-db']['NetworkSettings']['Networks'] = {C.CORE_NETWORK: {'NetworkID': 'd' * 64}}
+        config = {'Labels': {'io.orbis.queue.backend': C.TOOLS.POSTGRES_QUEUE}}
+        self.runtime.image.return_value = {'Config': config}
+        identity = {'name': 'tipi', 'user': 'tipi', 'oid': 43}
+        state = {'oid': 43, 'idle': True, 'listeners': [{'pid': 1, 'started': 'start-1', 'address': '172.20.0.2',
+                                                        'user': 'tipi', 'database': 'tipi'}]}
+        with (mock.patch.object(self.updater, 'reset_candidate_body', side_effect=lambda _record, body: body),
+              mock.patch.object(self.updater, 'proxy_candidate_body', side_effect=lambda body, **_: body),
+              mock.patch.object(self.updater, 'preserved', side_effect=RuntimeError('fixture stops before probe'))):
+            self.runtime.reader._object.side_effect = [{'ID': 'fixture-daemon'}, self.objects['2' * 64]]
+            with self.assertRaisesRegex(C.CapabilityError, 'preserve the PostgreSQL queue'):
+                self.updater.prepare(checkpoint)
+            target = {'Id': self.objects['2' * 64]['Image'], 'Config': config}
+            self.runtime.reader._object.side_effect = [{'ID': 'fixture-daemon'}, target, identity, state]
+            with self.assertRaisesRegex(RuntimeError, 'fixture stops before probe'):
+                self.updater.prepare(checkpoint)
+            saved = self.updater.save.call_args.args[0]
+            self.assertEqual(set(saved['peers']), {'runtipi-db'})
+            self.assertEqual(saved['postgresQueue'], identity)
+
     def test_capability_probe_never_starts_or_mounts_any_host_data(self):
         checkpoint = {'storage': {'backupScope': C.SCOPE}}
         self.record['checkpoint'] = checkpoint
@@ -867,6 +893,62 @@ class ControllerUpdateTests(unittest.TestCase):
             self.updater.wait_migration_peers(self.record)
         self.assertIsInstance(raised.exception.__cause__, detect.InspectionError)
         sleep.assert_not_called()
+
+    def postgres_record(self):
+        del self.record['peers']['runtipi-queue']
+        del self.record['peerDefinitions']['runtipi-queue']
+        self.record.update(checkpoint={'queueBackend': C.TOOLS.POSTGRES_QUEUE,
+                                       'roles': {'1' * 64: 'controller', '4' * 64: 'database'}},
+                           targetQueueBackend=C.TOOLS.POSTGRES_QUEUE, postgresQueue={'user': 'tipi', 'name': 'tipi', 'oid': 42})
+
+    def test_postgres_review_pins_current_listener_database_and_address(self):
+        self.postgres_record()
+        self.record['source']['NetworkSettings']['Networks']['managed']['IPAddress'] = '172.20.0.2'
+        identity = {'name': 'orbis_restore_123', 'user': 'tipi', 'oid': 43}
+        listener = {'address': '172.20.0.2', 'pid': 100, 'user': 'tipi', 'database': identity['name'], 'started': 'started'}
+        state = {'oid': 43, 'idle': True, 'listeners': [listener]}
+        self.runtime.reader._object.side_effect = [identity, state, identity, state]
+        self.updater.review_postgres_queue(self.record)
+        self.assertEqual(self.record['postgresQueue'], identity)
+        listener['address'] = '172.20.0.5'
+        with self.assertRaisesRegex(C.COMPAT.CompatibilityError, 'listener'):
+            self.updater.review_postgres_queue(self.record)
+
+    def test_postgres_upgrade_waits_for_only_database_and_rechecks_paused_queue(self):
+        self.postgres_record()
+        read = mock.Mock()
+        self.runtime.reader._read = read
+        original = self.runtime.reader._object
+        def observe(args):
+            if args[0] == 'exec':
+                self.assertEqual(args[1:3], ['4' * 64, 'psql'])
+                self.assertIn('public.orbis_queue_jobs', args[-1])
+                return {'oid': 42, 'idle': True, 'listeners': []}
+            return original(args)
+        self.runtime.reader._object = observe
+        self.updater.start_target()
+        read.assert_called_once_with(['exec', '4' * 64, 'pg_isready', '-U', 'tipi', '-d', 'tipi'])
+        self.assertIn(['start', '4' * 64], self.calls)
+        self.assertNotIn(['start', '5' * 64], self.calls)
+        self.assertIn(['start', self.record['candidateId']], self.calls)
+
+    def test_postgres_upgrade_refuses_missing_legacy_peer_and_wrong_database(self):
+        self.postgres_record()
+        bad = copy.deepcopy(self.record)
+        del bad['checkpoint']['queueBackend']
+        with self.assertRaisesRegex(ValueError, 'peer set'):
+            self.updater.peer_names(bad)
+        self.record['peers']['runtipi-db']['Id'] = '6' * 64
+        with self.assertRaisesRegex(ValueError, 'peer identity'):
+            self.updater.peer_names(self.record)
+
+    def test_postgres_upgrade_refuses_pending_jobs_or_listener_after_controller_stop(self):
+        self.postgres_record()
+        for state in ({'oid': 42, 'idle': False, 'listeners': []}, {'oid': 42, 'idle': True, 'listeners': [{}]},
+                      {'oid': 1, 'idle': True, 'listeners': []}):
+            self.runtime.reader._object = mock.Mock(return_value=state)
+            with self.assertRaises(C.COMPAT.CompatibilityError):
+                self.updater.require_postgres_idle(self.record)
 
     def test_412_target_waits_for_peers_and_verifies_database_before_and_after_start(self):
         installed = {"ledger": [{"createdAt": 1, "hash": "a" * 64}], "pendingApps": 0, "postgresMajor": 15}

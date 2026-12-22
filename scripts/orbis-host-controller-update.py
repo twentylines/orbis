@@ -1130,7 +1130,54 @@ class ControllerUpdate:
                 raise ValueError('Docker returned a different preserved application inventory')
             yield from rows
 
+    def peer_names(self, record):
+        checkpoint = record.get('checkpoint', {})
+        names = {'runtipi-db': 'database', 'runtipi-queue': 'queue'}
+        if checkpoint.get('queueBackend') == TOOLS.POSTGRES_QUEUE:
+            del names['runtipi-queue']
+            if (not record.get('postgresQueue') or record.get('targetQueueBackend') != TOOLS.POSTGRES_QUEUE
+                    or not TOOLS.core_roles(checkpoint)):
+                raise ValueError('The reviewed PostgreSQL queue identity is missing')
+        if set(record['peers']) != set(names) or set(record['peerDefinitions']) != set(names):
+            raise ValueError('The reviewed core peer set changed')
+        if 'roles' in checkpoint:
+            if checkpoint['roles'].get(record['source']['Id']) != 'controller':
+                raise ValueError('The reviewed controller identity changed')
+            for name, role in names.items():
+                if checkpoint['roles'].get(record['peers'][name]['Id']) != role:
+                    raise ValueError('The reviewed core peer identity changed')
+        return names
+
+    def review_postgres_queue(self, record):
+        database = record['peers']['runtipi-db']
+        controller = record['source']
+        addresses = self.runtime.queue_peer_addresses(controller, database)
+        query = ("SELECT json_build_object('name',datname,'user',usename,'oid',datid::bigint) "
+                 "FROM pg_catalog.pg_stat_activity WHERE application_name='orbis-queue-listener'")
+        reader = self.runtime.reader
+        identity = reader._object(['exec', database['Id'], 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'tipi', '-d', 'postgres', '-Atqc', query])
+        if set(identity) != {'name', 'user', 'oid'} or type(identity['oid']) is not int or identity['oid'] <= 0:
+            raise ValueError('The controller queue database is not identifiable')
+        record['postgresQueue'] = identity
+        self.require_postgres_idle(record, addresses)
+
+    def require_postgres_idle(self, record, peers=None):
+        database = record['postgresQueue']
+        args = COMPAT.postgres_queue_probe(record['peers']['runtipi-db']['Id'], database['user'], database['name'])
+        COMPAT.require_idle_postgres(self.runtime.reader._object(args), database, peers)
+
+    def require_broker_idle(self, record, *, stopped_controller):
+        if 'runtipi-queue' not in record['peers']:
+            return
+        identifier = record['peers']['runtipi-queue']['Id']
+        if record.get('targetQueueBackend') == TOOLS.POSTGRES_QUEUE:
+            COMPAT.idle_broker_handoff(self.runtime.reader, identifier, stopped_controller=stopped_controller,
+                                       standby='postgresQueue' in record)
+        elif self.migration_review(record):
+            COMPAT.idle_app_queue(self.runtime.reader, identifier, stopped_controller=stopped_controller)
+
     def preserved(self, record):
+        self.peer_names(record)
         self.require_reset_mount(record)
         self.require_cli_storage(record)
         CoreNetwork(self).verify(record)
@@ -1272,7 +1319,9 @@ class ControllerUpdate:
                     or overlay['proxyNetworks'].get(dashboard_network) != source_network_id
                     or proxy['NetworkSettings']['Networks'].get(dashboard_network, {}).get('NetworkID') != source_network_id):
                 raise ValueError('The reviewed dashboard network attachment changed')
-            peers = {name: self.runtime.inspect(name) for name in ('runtipi-db', 'runtipi-queue')}
+            brokerless = checkpoint.get('queueBackend') == TOOLS.POSTGRES_QUEUE
+            names = ('runtipi-db',) if brokerless else ('runtipi-db', 'runtipi-queue')
+            peers = {name: self.runtime.inspect(name) for name in names}
             record = {'schema': NO_BACKUP_POLICY if without_backup else POLICY, 'root': str(self.root), 'context': self.context, 'snapshot': str(self.snapshot),
                       'current': self.current, 'target': self.target, 'phase': 'preparing', 'nonce': secrets.token_hex(32),
                       'checkpoint': checkpoint, 'source': source, 'sourceDefinition': self.runtime.definition(source),
@@ -1285,6 +1334,15 @@ class ControllerUpdate:
             target_ref = self.target['image'] + '@' + self.target['digest']
             target_image = self.runtime.reader._object(['image', 'inspect', '--format', '{{json .}}', target_ref])
             source_image = self.runtime.image(source['Image'])
+            postgres_source = COMPAT.queue_backend(source_image.get('Config') or {}) == TOOLS.POSTGRES_QUEUE
+            postgres_target = COMPAT.queue_backend(target_image.get('Config') or {}) == TOOLS.POSTGRES_QUEUE
+            if (brokerless and not postgres_source) or (postgres_source and not postgres_target):
+                raise CapabilityError('The controller replacement does not preserve the PostgreSQL queue')
+            if postgres_source:
+                self.review_postgres_queue(record)
+            if postgres_target:
+                record['targetQueueBackend'] = TOOLS.POSTGRES_QUEUE
+            self.peer_names(record)
             body_record = {'id': self.key, 'nonce': record['nonce'],
                            'source': {'container': source, 'imageConfiguration': source_image.get('Config') or {}},
                            'target': {'creationReference': target_ref, 'publication': self.target}}
@@ -1300,10 +1358,10 @@ class ControllerUpdate:
                 image = COMPAT.image_ledger(reader, self.target)
                 database = COMPAT.database(reader, peers['runtipi-db']['Id'])
                 COMPAT.require_compatible(database['ledger'], image['ledger'])
-                COMPAT.idle_app_queue(reader, peers['runtipi-queue']['Id'], stopped_controller=False)
                 if image['imageId'] != target_image['Id']:
                     raise ValueError('The migration ledger probe does not match the pinned target image')
                 record['migrationCompatibility'] = {'database': database, 'image': image}
+            self.require_broker_idle(record, stopped_controller=False)
             body['Env'] = [item for item in body['Env'] if not item.startswith('ORBIS_CONTROLLER_PRESERVE_NETWORK_ACCESS=')]
             body['Env'].append('ORBIS_CONTROLLER_PRESERVE_NETWORK_ACCESS=1')
             for key in ('io.orbis.restore', 'io.orbis.restore.nonce', 'io.orbis.restore.role'):
@@ -1357,6 +1415,8 @@ class ControllerUpdate:
                 raise CapabilityError('The target does not support preserving live network access during controller updates')
             body = archive.extractfile(entries[0]).read(4097)
         capability = self.P.metadata(body, byte_limit=4096)
+        if record.get('targetQueueBackend') == TOOLS.POSTGRES_QUEUE and capability != NETWORK_CAPABILITY:
+            raise CapabilityError('PostgreSQL queue upgrades require the private network capability')
         if capability not in (CAPABILITY, CLI_CAPABILITY, NETWORK_CAPABILITY) and not (without_backup and capability == NO_BACKUP_CAPABILITY):
             raise CapabilityError('The target does not support preserving live network access during controller updates')
         if capability in (CLI_CAPABILITY, NETWORK_CAPABILITY):
@@ -1473,7 +1533,7 @@ class ControllerUpdate:
 
     def start_peers(self, record):
         self.preserved(record)
-        for name in ('runtipi-db', 'runtipi-queue'):
+        for name in self.peer_names(record):
             raw = self.runtime.inspect(record['peers'][name]['Id'])
             if not raw['State'].get('Running'):
                 self.runtime.change(['start', raw['Id']])
@@ -1491,7 +1551,10 @@ class ControllerUpdate:
         checks = (('runtipi-db', ['pg_isready', '-U', 'tipi', '-d', 'tipi']),
                   ('runtipi-queue', ['rabbitmq-diagnostics', '-q', 'check_running']))
         deadline = time.monotonic() + 90
+        names = self.peer_names(record)
         for name, command in checks:
+            if name not in names:
+                continue
             while True:
                 try:
                     reader._read(['exec', files[name]['Id'], *command])
@@ -1606,14 +1669,18 @@ class ControllerUpdate:
 
     def activate_target(self, record, candidate, progress):
         self.start_peers(record)
-        if (review := self.migration_review(record)) is not None:
+        review = self.migration_review(record)
+        if review is not None or record.get('targetQueueBackend') == TOOLS.POSTGRES_QUEUE:
             self.wait_migration_peers(record)
+            if record.get('postgresQueue'):
+                self.require_postgres_idle(record)
+            self.require_broker_idle(record, stopped_controller=True)
+        if review is not None:
             reader = self.runtime.reader
             database = COMPAT.database(reader, record['peers']['runtipi-db']['Id'])
             if database != review['database'] or review['image']['imageId'] != record['targetImageId']:
                 raise ValueError('The stopped controller database changed since its migration review')
             COMPAT.require_compatible(database['ledger'], review['image']['ledger'])
-            COMPAT.idle_app_queue(reader, record['peers']['runtipi-queue']['Id'], stopped_controller=True)
         self.runtime.change(['start', candidate['Id']])
         # Docker returns from start before Orbis is ready. Keep the restart
         # visible through startup and migrations, just like compose --wait.

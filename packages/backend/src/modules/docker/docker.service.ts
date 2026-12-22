@@ -30,9 +30,11 @@ import {
   readAppImagePins,
   writeAppImagePins,
   removeAppImagePins,
+  discardAppImagePinUpdate,
   withStagedUpdateOverrides,
   appUpdateStorage,
 } from './app-image-pins';
+import { backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
 import { readAppVolumeAuthority } from './app-volume-authority';
 import { AppUpdateStage, type AppUpdateStageInput } from './app-update-stage';
 import { migrationEngineRequest, migrationRecord } from './app-migration-engine';
@@ -220,12 +222,18 @@ export class DockerService {
     return requireNoAppImagePinUpdates(this.imagePinDirectory());
   }
 
+  public discardResetAppUpdate(appUrn: AppUrn) {
+    if (!resetOperationActive() || !backupMaintenanceLeaseHeld()) throw new Error('Reset maintenance is not active.');
+    const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
+    return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'));
+  }
+
   /** Retire only this deployment's active pins after a successful, guarded uninstall. Backup inventories are separate. */
   public async prepareAppUninstallCleanup(appUrn: AppUrn) {
+    const directory = this.imagePinDirectory();
     await this.requireAppImagePinUpdate(appUrn);
     const retained = await this.readAppImagePins(appUrn);
     const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
-    const directory = this.imagePinDirectory();
     return async () => {
       await this.requireAppImagePinUpdate(appUrn);
       for (const target of [appInstalledDir, appDataDir]) {
@@ -694,10 +702,6 @@ export class DockerService {
     await removeAppImagePins(this.imagePinDirectory(), appUrn);
   }
 
-  /**
-   * Get the base compose args for an app
-   * @param {string} appUrn - App name
-   */
   public getBaseComposeArgsApp = async (appUrn: AppUrn, options?: AppComposeOptions) => {
     let isCustomConfig = false;
 
@@ -707,7 +711,6 @@ export class DockerService {
     const { app } = await this.appsService.getApp(appUrn);
     const userConfigEnabled = app?.userConfigEnabled ?? true;
 
-    // User custom env file
     const userEnvFile = await this.appFilesManager.getUserEnv(appUrn);
     if (userEnvFile.content && userConfigEnabled) {
       isCustomConfig = true;
@@ -719,7 +722,6 @@ export class DockerService {
     const composeFile = await this.appFilesManager.getGeneratedDockerComposeYaml(appUrn);
     args.push('-f', composeFile.path);
 
-    // User defined overrides
     const userComposeFile = await this.appFilesManager.getUserComposeFile(appUrn);
     if (userComposeFile.content && userConfigEnabled) {
       isCustomConfig = true;
@@ -769,7 +771,6 @@ export class DockerService {
     const composeFile = path.join(dataDir, 'docker-compose.yml');
     args.push('-f', composeFile);
 
-    // User defined overrides
     const userComposeFile = path.join(dataDir, 'user-config', 'tipi-compose.yml');
     if (await this.filesystem.isFile(userComposeFile)) {
       args.push('--file', userComposeFile);
@@ -778,11 +779,6 @@ export class DockerService {
     return { args };
   };
 
-  /**
-   * Helpers to execute docker compose commands
-   * @param {string} appUrn - App name
-   * @param {string} command - Command to execute
-   */
   public async composeApp(appUrn: AppUrn, command: string, options?: AppComposeOptions) {
     const base = await this.getBaseComposeArgsApp(appUrn, options);
     const { args, isCustomConfig, retainedImages } = base;

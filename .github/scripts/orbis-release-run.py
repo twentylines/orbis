@@ -190,7 +190,7 @@ def qualify(work, tag, commit, public):
     need((manifest['tag'], manifest['commit'], manifest['digest'], manifest['runtipiCompatibility'], manifest['image'])
          == (tag, commit, target['digest'], '4.12.0', f'ghcr.io/{repo}'), 'Signed image identity mismatch.')
     floor = manifest.get('minimumOtaVersion')
-    if tag == 'v0.9.14':
+    if tag in ('v0.9.14', 'v0.9.15-beta.1'):
         need(floor is None, 'Sentinel dev.65 requires the original v1 manifest.')
         floor = reader.PLAN.POLICY.ota_minimum(tag)
     need(floor == bridge['tag'], 'OTA minimum does not match the tested predecessor.')

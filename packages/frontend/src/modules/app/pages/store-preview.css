@@ -129,7 +129,7 @@
   grid-column: 2;
   grid-row: 1;
   align-self: start;
-  padding: 20px 12px 0 0;
+  padding: 16px 16px 0 0;
 }
 .store-preview-controls .store-preview-close {
   position: static;

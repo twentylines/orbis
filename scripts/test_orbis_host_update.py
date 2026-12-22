@@ -33,7 +33,8 @@ class FakeDocker:
     def __init__(self, root: Path, fail_target_start: bool = False, remove_on_failed_start: bool = False):
         self.root = root
         self.image = CURRENT_IMAGE
-        self.states = {service: "running" for service in UPDATE.CORE_SERVICES}
+        self.services = UPDATE.CORE_SERVICES
+        self.states = {service: "running" for service in self.services}
         self.fail_target_start = fail_target_start
         self.remove_on_failed_start = remove_on_failed_start
         self.calls = []
@@ -85,6 +86,8 @@ class FakeDocker:
         if arguments[0] == "stop":
             self.states[arguments[1]] = "exited"
             return subprocess.CompletedProcess(arguments, 0, "stopped\n", "")
+        if arguments[0] == "compose" and arguments[-2:] == ["config", "--services"]:
+            return subprocess.CompletedProcess(arguments, 0, "\n".join(self.services), "")
         if arguments[0] == "compose" and "up" in arguments:
             contents = (self.root / "orbis-compose.yml").read_text()
             candidate = TARGET_IMAGE if TARGET["digest"] in contents else CURRENT_IMAGE
@@ -93,7 +96,7 @@ class FakeDocker:
                     del self.states["runtipi"]
                 return subprocess.CompletedProcess(arguments, 1, "", "synthetic failure")
             self.image = candidate
-            self.states = {service: "running" for service in UPDATE.CORE_SERVICES}
+            self.states = {service: "running" for service in self.services}
             return subprocess.CompletedProcess(arguments, 0, "started\n", "")
         raise AssertionError(f"unexpected Docker command: {arguments}")
 
@@ -126,6 +129,22 @@ class OrbisHostUpdateTests(unittest.TestCase):
         self.pull.start()
         self.addCleanup(self.pull.stop)
         UPDATE.HOST.write_state(self.root, UPDATE.HOST.installation_fingerprint(self.root, CURRENT, "test-daemon"))
+
+    def test_brokerless_core_starts_only_reviewed_services_and_rejects_legacy_omissions(self):
+        fake = FakeDocker(self.root)
+        del fake.states['runtipi-queue']
+        with mock.patch.object(UPDATE.HOST, 'docker', side_effect=fake):
+            with self.assertRaisesRegex(ValueError, 'configured queue'):
+                UPDATE.stop_core(self.root, 'test-daemon')
+            self.assertFalse(any(call[0] == 'stop' for call in fake.calls))
+            fake.services = UPDATE.REQUIRED_CORE_SERVICES
+            UPDATE.stop_core(self.root, 'test-daemon')
+            UPDATE.start_core(self.root, 'test-daemon')
+            self.assertEqual(set(fake.calls[-1][-3:]), set(fake.services))
+            self.assertNotIn('runtipi-queue', fake.calls[-1])
+            fake.services = ('runtipi',)
+            with self.assertRaisesRegex(ValueError, 'required core'):
+                UPDATE.start_core(self.root, 'test-daemon')
 
     def test_core_observation_uses_one_inspect_and_skips_environment(self):
         fake = FakeDocker(self.root)
@@ -831,7 +850,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
 
     def test_recover_restores_a_staged_transaction_after_interruption(self):
         fake = FakeDocker(self.root)
-        fake.states = {service: "exited" for service in UPDATE.CORE_SERVICES}
+        fake.states = {service: "exited" for service in fake.services}
         UPDATE.SNAPSHOT.capture(self.root, self.snapshot, CURRENT["tag"], "test-daemon")
         UPDATE.HOST.STAGE.stage(self.root, TARGET)
         record = {
@@ -875,7 +894,7 @@ class OrbisHostUpdateTests(unittest.TestCase):
 
     def test_corrupt_snapshot_blocks_recovery_before_restore(self):
         fake = FakeDocker(self.root)
-        fake.states = {service: "exited" for service in UPDATE.CORE_SERVICES}
+        fake.states = {service: "exited" for service in fake.services}
         UPDATE.SNAPSHOT.capture(self.root, self.snapshot, CURRENT["tag"], "test-daemon")
         (self.snapshot / "data" / "postgres" / "record").write_text("corrupt")
         record = {

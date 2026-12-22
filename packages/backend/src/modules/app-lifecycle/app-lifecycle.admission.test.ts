@@ -148,10 +148,10 @@ it.each(['start', 'stop', 'restart', 'reset', 'uninstall', 'restore'] as const)(
       });
     });
     await request(action);
-    await vi.waitFor(() => expect(status.emitEvent).toHaveBeenCalledWith(expect.objectContaining({ event: action + '_error' })));
+    await vi.waitFor(() => expect(status.emitEvent).toHaveBeenCalledWith(expect.objectContaining({ event: `${action}_error` })));
     expect(status.emitError).not.toHaveBeenCalled();
     expect(status.emitSuccess).not.toHaveBeenCalled();
-    expect(status.deleteApp).not.toHaveBeenCalled();
+    expect(repository.deleteAppById).not.toHaveBeenCalled();
     expect(repository.updateAppById).not.toHaveBeenCalled();
     expect(factory.createCommand).not.toHaveBeenCalled();
     expect(queue.publish).toHaveBeenCalledOnce();
@@ -201,6 +201,30 @@ it.each(['queued', 'running', 'succeeded', 'failed', 'interrupted'] as const)(
   },
 );
 
+it('settles a queued uninstall under the app lock even when delivery of its reply fails', async () => {
+  await request('uninstall');
+  const data = appEventSchema.assert(queue.publish.mock.calls[0]?.[0]);
+  expect(data).toMatchObject({ command: 'uninstall', appId: 7 });
+  repository.getAppByUrn.mockResolvedValue(createMockApp({ id: 7, status: 'uninstalling' }));
+  repository.deleteAppById.mockImplementation(async () => {
+    expect(mutex.resourceLocks.has(urn)).toBe(true);
+  });
+  const reply = vi.fn().mockRejectedValue(new Error('caller disconnected'));
+  await expect(service.invokeCommand(data, reply)).rejects.toThrow('caller disconnected');
+  expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(7);
+  expect(repository.deleteAppById).toHaveBeenCalledBefore(reply);
+});
+
+it('does not run a queued uninstall against a replacement installation', async () => {
+  const data = appEventSchema.assert({ command: 'uninstall', appId: 6, appUrn: urn, requestId: randomUUID(), form: {} });
+  repository.getAppByUrn.mockResolvedValue(createMockApp({ id: 7, status: 'uninstalling' }));
+  const reply = vi.fn();
+  await service.invokeCommand(data, reply);
+  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+  expect(execute).not.toHaveBeenCalled();
+  expect(repository.deleteAppById).not.toHaveBeenCalled();
+});
+
 it('uses guarded uninstall under reset maintenance and preserves backup archives and unrelated apps', async () => {
   const target = createMockApp({ id: 7, appName: 'fixture', appStoreSlug: 'store', status: 'running' });
   const verify = vi.fn().mockResolvedValue(undefined);
@@ -217,11 +241,17 @@ it('uses guarded uninstall under reset maintenance and preserves backup archives
     await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
     expect(execute).not.toHaveBeenCalled();
     expect(repository.deleteAppById).not.toHaveBeenCalled();
+    expect(factory.discardResetAppUpdate).not.toHaveBeenCalled();
+    factory.discardResetAppUpdate.mockImplementation(async (target) => {
+      expect(target).toBe(urn);
+      expect(mutex.resourceLocks.has(target)).toBe(true);
+    });
     execute.mockResolvedValueOnce({ success: false, message: 'App refused' });
     await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
     expect(repository.deleteAppById).not.toHaveBeenCalled();
     repository.getApps.mockResolvedValueOnce([target]).mockResolvedValueOnce([]);
     await service.eraseResetApps(approved, verify);
+    expect(factory.discardResetAppUpdate).toHaveBeenCalledBefore(factory.createCommand);
     expect(factory.createCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'uninstall', appUrn: urn, removeBackups: false }));
     expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(7);
     expect(queue.publish).not.toHaveBeenCalled();

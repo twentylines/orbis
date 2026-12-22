@@ -266,7 +266,7 @@ class HostPackagesTests(unittest.TestCase):
 class PackageKitTests(unittest.TestCase):
     def setUp(self):
         self.manager = object.__new__(PACKAGES.PackageKit)
-        self.manager.pk = SimpleNamespace(InfoEnum=SimpleNamespace(UPDATING=1, INSTALLING=2),
+        self.manager.pk = SimpleNamespace(InfoEnum=SimpleNamespace(UPDATING=1, INSTALLING=2, REMOVING=3),
             TransactionFlagEnum=SimpleNamespace(ONLY_TRUSTED=1, SIMULATE=2))
         self.manager.client = mock.Mock()
         self.manager.inventory = mock.Mock(return_value={"packages": [
@@ -308,6 +308,29 @@ class PackageKitTests(unittest.TestCase):
         items.return_value.append(self.action("example", 2))
         self.manager.verify_installed(reviewed["operations"])
 
+    def test_allows_old_kernel_rotation_but_blocks_running_kernel_and_other_removals(self):
+        self.manager.inventory.return_value = {"packages": [
+            {"name": "kernel-core:x86_64", "ready": True, "packageId": "kernel-core;7.3.10-300.fc45;x86_64;updates"},
+        ], "fullUpgradeOnly": False, "packageCount": 1}
+        self.manager.call.return_value.get_package_array.return_value = [
+            self.action("kernel-core", 2, "7.3.10-300.fc45"),
+            self.action("kernel-core", 3, "7.2.11-300.fc45"),
+        ]
+        with mock.patch.object(PACKAGES.platform, "release", return_value="7.3.5-300.fc45.x86_64"):
+            reviewed = self.manager.review(["kernel-core:x86_64"])
+            self.assertEqual(len(reviewed["operations"]), 1)
+            self.assertEqual(reviewed["operations"][0]["candidateVersion"], "7.3.10-300.fc45")
+        with mock.patch.object(PACKAGES.platform, "release", return_value="7.2.11-300.fc45.x86_64"):
+            with self.assertRaisesRegex(ValueError, "removals"):
+                self.manager.review(["kernel-core:x86_64"])
+        self.manager.call.return_value.get_package_array.return_value = [
+            self.action("kernel-core", 2, "7.3.10-300.fc45"),
+            self.action("other-pkg", 3, "1.0"),
+        ]
+        with mock.patch.object(PACKAGES.platform, "release", return_value="7.3.5-300.fc45.x86_64"):
+            with self.assertRaisesRegex(ValueError, "removals"):
+                self.manager.review(["kernel-core:x86_64"])
+
     def test_only_offer_fixed_tools_on_supported_mutable_hosts_with_missing_bindings(self):
         with (mock.patch.object(PACKAGES.platform, "freedesktop_os_release") as release,
               mock.patch.object(PACKAGES, "smart_tools_supported", return_value=False),
@@ -338,6 +361,27 @@ class PackageKitTests(unittest.TestCase):
         self.manager.call.assert_not_called()
         self.manager.call.return_value.get_package_array.return_value = [self.action("example", 1), self.action("dependency", 1)]
         self.assertEqual(len(self.manager.review(["example:x86_64", "dependency:x86_64"])["selected"]), 2)
+
+    def test_apply_completes_when_trailing_packagekit_error_leaves_all_versions_installed(self):
+        checked = {
+            "selected": [{"name": "kernel-core:x86_64", "packageId": "kernel-core;7.3.10-300.fc45;x86_64;updates"}],
+            "operations": [{"name": "kernel-core:x86_64", "candidateVersion": "7.3.10-300.fc45",
+                            "packageId": "kernel-core;7.3.10-300.fc45;x86_64;updates", "action": "install"}],
+        }
+        self.manager.output = None
+        self.manager.pk.RestartEnum = SimpleNamespace(SYSTEM=3, SECURITY_SYSTEM=4)
+        self.manager.transaction = mock.Mock(side_effect=ValueError("PackageKit could not complete this transaction."))
+        self.manager.verify_installed = mock.Mock()
+        with mock.patch.object(PACKAGES, "RESTART_MARKER") as marker:
+            self.manager.apply(checked)
+        self.manager.verify_installed.assert_called_once_with(checked["operations"])
+        marker.touch.assert_called_once_with(mode=0o600)
+
+        self.manager.verify_installed = mock.Mock(side_effect=ValueError("PackageKit did not confirm the reviewed versions."))
+        with mock.patch.object(PACKAGES, "RESTART_MARKER") as marker:
+            with self.assertRaisesRegex(ValueError, "could not complete"):
+                self.manager.apply(checked)
+            marker.touch.assert_not_called()
 
 
 if __name__ == "__main__":

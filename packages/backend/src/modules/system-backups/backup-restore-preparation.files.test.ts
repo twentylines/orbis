@@ -310,6 +310,16 @@ it.each(['host', 'port', 'user', 'password', 'database'] as const)('refuses a ta
   expect(prepareRestoreDatabase).not.toHaveBeenCalled();
 });
 
+it('prepares a PostgreSQL-only destination without manufacturing RabbitMQ credentials', async () => {
+  const test = await fixture();
+  const { environment, runtime } = test.options;
+  const original = await fs.readFile(environment, 'utf8');
+  await fs.writeFile(environment, original.replace(/^RABBITMQ_.*\n/gm, ''));
+  runtime.queue = { host: '', username: '', password: '' };
+  await prepare(test);
+  expect(prepareRestoreDatabase).toHaveBeenCalledOnce();
+});
+
 it('refuses a changed queue credential before any directory generations are allocated', async () => {
   const test = await fixture();
   test.options.runtime.queue.password = 'changed fixture';

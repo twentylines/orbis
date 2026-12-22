@@ -114,6 +114,11 @@ async function runGit(args: string[], options: { idleTimeoutMs?: number; operati
     'core.hooksPath=/dev/null',
     '-c',
     'core.symlinks=true',
+    // Keep threshold-based maintenance inside the same bounded Git operation.
+    '-c',
+    'gc.autoDetach=false',
+    '-c',
+    'maintenance.autoDetach=false',
     '-c',
     'http.lowSpeedLimit=1',
     '-c',

@@ -75,9 +75,10 @@ export class SystemService {
   public async getTelemetry() {
     if (this.telemetryCache && Date.now() < this.telemetryCache.expiresAt) return this.telemetryCache.result;
     if (!this.telemetryInFlight) {
+      const startedAt = Date.now();
       this.telemetryInFlight = this.readTelemetry()
         .then((result) => {
-          this.telemetryCache = { expiresAt: Date.now() + 1000, result };
+          this.telemetryCache = { expiresAt: startedAt + 1000, result };
           return result;
         })
         .finally(() => {

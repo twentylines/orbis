@@ -73,8 +73,4 @@ export class StatusManagerService {
   emitEvent(params: SSEAppEvent) {
     this.sseService.emit('app', params);
   }
-
-  async deleteApp(appId: number) {
-    await this.appRepository.deleteAppById(appId);
-  }
 }

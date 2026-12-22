@@ -1,5 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { queryOptions } from '@tanstack/react-query';
+import { useConnectionStore } from '@/stores/connection-store';
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 export type Telemetry = {
   sampledAt: string;
@@ -40,26 +41,70 @@ export type Telemetry = {
 };
 
 export const telemetryQueryKey = ['system-telemetry'] as const;
+export const hostTelemetryQueryKey = ['host-telemetry', '/api/system/host-telemetry'] as const;
+export const telemetryFreshMs = 2000;
+const channels = { telemetry: telemetryQueryKey, hostTelemetry: hostTelemetryQueryKey };
+type Channel = keyof typeof channels;
+
+// A live app connection can still lose either reading independently.
+export function createTelemetryReceiver(client: QueryClient) {
+  const timers = new Map<Channel, ReturnType<typeof setTimeout>>();
+  const receive = (channel: Channel, value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if (channel === 'telemetry' && (!('sampledAt' in value) || typeof value.sampledAt !== 'string')) return;
+    if (channel === 'hostTelemetry' && (!('available' in value) || typeof value.available !== 'boolean')) return;
+    const queryKey = channels[channel];
+    if (client.getQueryState(queryKey)?.fetchStatus === 'fetching') void client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData(queryKey, value);
+    const fresh = channel === 'telemetry' ? 'telemetryFresh' : 'hostTelemetryFresh';
+    if (!timers.has(channel)) useConnectionStore.setState({ [fresh]: true });
+    clearTimeout(timers.get(channel));
+    timers.set(
+      channel,
+      setTimeout(() => {
+        timers.delete(channel);
+        useConnectionStore.setState({ [fresh]: false });
+      }, telemetryFreshMs),
+    );
+  };
+  return {
+    accept(payload: Partial<Record<Channel, unknown>>) {
+      receive('telemetry', payload.telemetry);
+      receive('hostTelemetry', payload.hostTelemetry);
+    },
+    reset() {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      useConnectionStore.setState({ telemetryFresh: false, hostTelemetryFresh: false });
+    },
+  };
+}
+
+export function readingSchedule(streamFresh: boolean, live = true) {
+  return {
+    staleTime: streamFresh ? telemetryFreshMs : 800,
+    refetchInterval: streamFresh ? (false as const) : live ? 1000 : 30_000,
+    refetchIntervalInBackground: false,
+  };
+}
 
 export function hostCpuPercent(cpu?: Telemetry['cpu']) {
   const value = cpu?.totalPercent;
   return cpu?.scope === 'host-proc' && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
 }
 
-export function telemetryOptions(visible: boolean, path = '/api/system/telemetry', serverId?: string | null) {
+export function telemetryOptions(visible: boolean, path = '/api/system/telemetry', serverId?: string | null, streamFresh = false, live = true) {
+  const isLocal = path === '/api/system/telemetry';
   return queryOptions<Telemetry>({
-    queryKey:
-      path === '/api/system/telemetry' ? telemetryQueryKey : serverId ? ['cluster-server', serverId, 'telemetry'] : [...telemetryQueryKey, path],
+    queryKey: isLocal ? telemetryQueryKey : serverId ? ['cluster-server', serverId, 'telemetry'] : [...telemetryQueryKey, path],
     queryFn: async ({ signal }) => {
-      if (path === '/api/system/telemetry') return loadTelemetry(signal);
+      if (isLocal) return loadTelemetry(signal);
       const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('The selected server is unavailable');
       return response.json();
     },
     enabled: visible,
-    staleTime: 800,
-    refetchInterval: 1000,
-    refetchIntervalInBackground: false,
+    ...readingSchedule(isLocal && streamFresh, live),
   });
 }
 

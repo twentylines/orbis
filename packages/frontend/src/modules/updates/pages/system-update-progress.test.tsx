@@ -57,4 +57,10 @@ test('the exact capture interlock gets a recovery destination while other failur
   expect(other).not.toContain('APT candidate changed');
   expect(other).toContain('Check for updates again before continuing.');
   expect(other).not.toContain('Time Machine');
+  const removals = renderToStaticMarkup(
+    <MemoryRouter>
+      <UpdateRequestError error={new Error('The transaction requires removals or unsupported changes. Review updates locally.')} />
+    </MemoryRouter>,
+  );
+  expect(removals).toContain('This update requires removing or replacing packages.');
 });

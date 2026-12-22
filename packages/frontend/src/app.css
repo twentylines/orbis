@@ -1,6 +1,5 @@
 @import "./desktop/appearance-effects.css";
-@import "@tabler/core/dist/css/tabler.min.css";
-@import "@tabler/core/dist/css/tabler-themes.min.css";
+@import "./desktop/orbis-base.css";
 @import "./desktop/theme.css";
 @import "./desktop/field-focus.css";
 @import "./desktop/typography.css";

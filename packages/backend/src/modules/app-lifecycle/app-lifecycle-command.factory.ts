@@ -41,6 +41,10 @@ export class AppLifecycleCommandFactory {
     return this.moduleRef.get(AppJobService, { strict: false }).finish(event, context, result);
   }
 
+  discardResetAppUpdate(appUrn: typeof appEventSchema.infer.appUrn) {
+    return this.moduleRef.get(DockerService, { strict: false }).discardResetAppUpdate(appUrn);
+  }
+
   createCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership, job?: AppJobContext) {
     const command = this.createUncheckedCommand(eventData, ownership);
     if (job) command.setJobContext(job);

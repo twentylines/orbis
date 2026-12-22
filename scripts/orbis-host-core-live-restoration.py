@@ -1056,16 +1056,26 @@ class CoreLiveRestorationService:
         descriptor = {key: value for key, value in prepared.items() if key != 'marker'}
         require(prepared['marker'] == 'orbis.core-clean-target.v2/' + record['id'] + '/' + record['nonce'] + '/' + self.digest(descriptor))
 
+    def _check_retired_queue(self, record, facts):
+        # A fenced PostgreSQL database cannot accept a probe connection. The
+        # caller also proves no sessions, startup locks or prepared transactions.
+        binding = record['normalBootstrapQueue']
+        if binding.get('backend') == 'postgres.v1' and facts['allowConnections'] is False:
+            require(binding['id'] == record['originalDatabase']['id']
+                    and self.runtime.bootstrap_queue_binding(record) == binding)
+        else:
+            self.runtime.bootstrap_queues_quiet(record)
+
     def _retired(self, record):
         self._no_ambiguous(record)
         self._check_marker(record['id'])
         self._check_authentication(record, self._admission(record['id']))
         self._controller(record, stopped=True)
-        self.runtime.bootstrap_queues_quiet(record)
         self.runtime.validate_overlay(record)
         self._settled(record, 'live-worker')
         facts = self._facts(record)
         require(facts == record['databaseFacts'] | {'allowConnections': False})
+        self._check_retired_queue(record, facts)
         isolated = self._sql_isolated(record)
         require(self._facts(record) == facts)
         self._settled(record, 'live-worker')
@@ -1240,7 +1250,7 @@ class CoreLiveRestorationService:
                 stopped = any(item['name'] == 'controller-stop' for item in record['operations'])
                 if stopped:
                     self._controller(record, stopped=True)
-                    self.runtime.bootstrap_queues_quiet(record)
+                    self._check_retired_queue(record, facts)
                     isolated = self._sql_isolated(record, allow_restart=True)
                     require(self._facts(record, allow_restart=True) == facts)
                     self._immutable(identifier, 'abort-quiescence.json', {'schema': 'orbis.core-live-abort-quiescence.v1',

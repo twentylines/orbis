@@ -33,7 +33,6 @@ INSTALLER_STORAGE_PROTOCOL = 'orbis.installer.storage.v1'
 SCHEMA = "orbis.new-installation.v2"
 IMAGES = {
     "postgres": "postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",  # renovate: tag=17.11-alpine3.24
-    "rabbitmq": "rabbitmq@sha256:8668a6ed4a878a6619213d9d5721dd4983ecb662312fe233816e1d1ff8a96753",  # renovate: tag=4.4.0
     "traefik": "traefik@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28",  # renovate: tag=v3.7.20
 }
 NETWORK = "runtipi_tipi_main_network"
@@ -76,7 +75,7 @@ def compose(root, image, endpoint, http, https, reset_binding=None, installer_st
     def bind(source, target, readonly=False):
         return {"type": "bind", "source": str(source), "target": target, "read_only": readonly, "bind": {"create_host_path": False}}
     common = {"restart": "unless-stopped", "networks": ["tipi_main_network"]}
-    core = {**common, "container_name": "runtipi", "image": image, "env_file": [str(root / ".env")], "environment": {"NODE_ENV": "production"}, "depends_on": {"runtipi-db": {"condition": "service_healthy"}, "runtipi-queue": {"condition": "service_started"}}, "healthcheck": {"test": ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"], "interval": "3s", "timeout": "3s", "retries": 60, "start_period": "15s"}}
+    core = {**common, "container_name": "runtipi", "image": image, "env_file": [str(root / ".env")], "environment": {"NODE_ENV": "production"}, "depends_on": {"runtipi-db": {"condition": "service_healthy"}}, "healthcheck": {"test": ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"], "interval": "3s", "timeout": "3s", "retries": 60, "start_period": "15s"}}
     # The internal bridge has no external gateway. Main remains the only
     # external route, including on supported Engines before GwPriority existed.
     core["networks"] = ["tipi_main_network", "tipi_core_network"]
@@ -94,7 +93,6 @@ def compose(root, image, endpoint, http, https, reset_binding=None, installer_st
     return {"x-orbis-proxy-host-identity": proxy_declaration, "services": {
         "runtipi": core,
         "runtipi-db": {**common, "networks": ["tipi_core_network"], "container_name": "runtipi-db", "image": IMAGES["postgres"], "stop_grace_period": "1m", "environment": {"POSTGRES_USER": "tipi", "POSTGRES_DB": "tipi", "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?}"}, "volumes": [bind(root / "data/postgres", "/var/lib/postgresql/data")], "healthcheck": {"test": ["CMD-SHELL", "pg_isready -U tipi -d tipi"], "interval": "3s", "timeout": "3s", "retries": 60}},
-        "runtipi-queue": {**common, "networks": ["tipi_core_network"], "container_name": "runtipi-queue", "image": IMAGES["rabbitmq"], "environment": {"RABBITMQ_DEFAULT_USER": "tipi", "RABBITMQ_DEFAULT_PASS": "${RABBITMQ_PASSWORD:?}"}, "volumes": [bind(root / "data/rabbitmq", "/var/lib/rabbitmq")]},
         "runtipi-reverse-proxy": {**common, "container_name": "runtipi-reverse-proxy", "image": IMAGES["traefik"], "depends_on": {"runtipi": {"condition": "service_healthy"}}, "ports": [f"{http}:80", f"{https}:443"], "volumes": [bind(root / "traefik", "/etc/traefik", True), bind(proxy_declaration['mutableIdentity']['source'], "/shared"), bind(endpoint, "/var/run/docker.sock", True)]},
     }, "networks": {"tipi_main_network": {"name": NETWORK, "driver": "bridge", "labels": {"orbis.managed": "true"}},
                     "tipi_core_network": {"name": CORE_NETWORK, "driver": "bridge", "internal": True,
@@ -243,7 +241,7 @@ def finish(record, reader, journal):
         record["proxyHostIdentitySha256"] = hashlib.sha256(PROXY.P.canonical(ownership)).hexdigest()
         APPS.write_journal(journal, record)
         prepare_proxy_directory(root)
-        for name in ["media", "state", "repos", "apps", "logs", "traefik/dynamic", "traefik/tls", "user-config", "backups", "app-data", "cache", "data/postgres", "data/rabbitmq", ".secrets"]:
+        for name in ["media", "state", "repos", "apps", "logs", "traefik/dynamic", "traefik/tls", "user-config", "backups", "app-data", "cache", "data/postgres", ".secrets"]:
             target = root / name
             target.mkdir(mode=0o700, parents=True, exist_ok=True)
             if target.is_symlink() or not target.is_dir():
@@ -379,7 +377,7 @@ def install(root, reader, manifest, state, args, confirm, display=None, ask=None
         if preflight(root, reader, args) != (address, endpoint, storage, reset_approval):
             raise ValueError("The reviewed installation settings changed. Review setup again")
         OWNERSHIP.verify_installer_storage(HOST, root, storage, reader.context)
-        values = {"ROOT_FOLDER_HOST": str(root), "INTERNAL_IP": address, "TIPI_VERSION": base, "JWT_SECRET": secrets.token_hex(64), "POSTGRES_PASSWORD": secrets.token_hex(32), "RABBITMQ_USERNAME": "tipi", "RABBITMQ_PASSWORD": secrets.token_hex(32), "RABBITMQ_HOST": "runtipi-queue", "NGINX_PORT": str(args.http_port), "NGINX_PORT_SSL": str(args.https_port), "TZ": "UTC", "LOCAL_DOMAIN": "orbis.lan", "DOMAIN": "orbis.invalid"}
+        values = {"ROOT_FOLDER_HOST": str(root), "INTERNAL_IP": address, "TIPI_VERSION": base, "JWT_SECRET": secrets.token_hex(64), "POSTGRES_PASSWORD": secrets.token_hex(32), "NGINX_PORT": str(args.http_port), "NGINX_PORT_SSL": str(args.https_port), "TZ": "UTC", "LOCAL_DOMAIN": "orbis.lan", "DOMAIN": "orbis.invalid"}
         try:
             memory_match = re.search(r"^MemTotal:\s+(\d+)\s+kB$", Path("/proc/meminfo").read_text(), re.MULTILINE)
             memory_total = int(memory_match[1]) * 1024 if memory_match else 0

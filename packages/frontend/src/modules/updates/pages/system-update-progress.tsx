@@ -137,33 +137,48 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
             <h3 aria-live="polite">{title}</h3>
             {job.message && job.message !== title ? <p>{job.message}</p> : null}
           </div>
+          {complete ? null : (
+            <button
+              type="button"
+              className="desktop-update-action secondary host-job-header-toggle"
+              ref={toggle}
+              aria-controls={outputId}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <span className="orbis-control-label">View operation details</span>
+              <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
+            </button>
+          )}
         </header>
       )}
       {complete ? (
         log
       ) : (
         <>
-          <div className="host-job-summary">
-            {busy ? <strong aria-live="polite">{title}</strong> : null}
-            {busy && !checking && job.operationCount !== undefined && job.operationCount > 0 ? (
-              <span className="host-job-count">
-                {job.operationCount} {job.operationCount === 1 ? 'change' : 'changes'}
-              </span>
-            ) : null}
-            <button
-              type="button"
-              className="host-job-toggle"
-              ref={toggle}
-              aria-controls={outputId}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {busy ? 'View live output' : 'View operation details'}
-              <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
-            </button>
-            {busy ? <progress aria-label={title} /> : null}
-            {busy && detail && detail !== title ? <span className="host-job-detail">{detail}</span> : null}
-          </div>
+          {busy ? (
+            <div className="host-job-summary">
+              <strong aria-live="polite">{title}</strong>
+              {!checking && job.operationCount !== undefined && job.operationCount > 0 ? (
+                <span className="host-job-count">
+                  {job.operationCount} {job.operationCount === 1 ? 'change' : 'changes'}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="host-job-toggle"
+                ref={toggle}
+                aria-controls={outputId}
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                View live output
+                <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
+              </button>
+              <progress aria-label={title} />
+              {detail && detail !== title ? <span className="host-job-detail">{detail}</span> : null}
+            </div>
+          ) : null}
           <div className="host-update-expansion" ref={expansion} id={outputId} data-expanded={expanded} inert={!expanded}>
             <div>{log}</div>
           </div>
@@ -175,12 +190,15 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
 
 export function UpdateRequestError({ error }: { error: Error }) {
   const captureHeld = /a protected controller capture requires completion or explicit reconciliation/i.test(error.message);
+  const removalsRequired = /requires removals or unsupported changes/i.test(error.message);
   return (
     <div className="system-update-error" role="alert">
       <p>
         {captureHeld
           ? 'A Time Machine capture is holding system changes. Review the capture before starting an update.'
-          : 'Check for updates again before continuing.'}
+          : removalsRequired
+            ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
+            : 'Check for updates again before continuing.'}
       </p>
       {captureHeld ? (
         <Link className="desktop-update-action" to="/settings?tab=time-machine">

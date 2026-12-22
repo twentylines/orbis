@@ -819,33 +819,49 @@ class CoreOverlay:
                 and raw['HostConfig'].get('RestartPolicy') == {'Name': 'no', 'MaximumRetryCount': 0})
 
 
+def _private_peer_ports_safe(name, bindings):
+    """Allow empty bindings on any private peer, or standard loopback-only 5672 on runtipi-queue."""
+    if not bindings:
+        return True
+    if name != 'runtipi-queue' or not isinstance(bindings, dict) or set(bindings) != {'5672/tcp'}:
+        return False
+    entries = bindings.get('5672/tcp')
+    return (isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict)
+            and entries[0].get('HostIp') == '127.0.0.1')
+
+
 def suspension_peers(docker, target):
-    """Only stop the private database and queue of this exact controller."""
+    """Only stop the private database (and legacy queue if present) of this exact controller."""
     network = 'runtipi_tipi_core_network'
-    names = ('runtipi-db', 'runtipi-queue')
-    try:
-        controller, *peers = json.loads(subprocess.check_output(
-            [*docker, 'container', 'inspect', target, *names], timeout=10, stderr=subprocess.DEVNULL))
-        root = controller['Config']['Labels']['com.docker.compose.project.working_dir']
-        if controller['Id'] != target or not os.path.isabs(root) or len(peers) != len(names):
-            return ()
-        ids = []
-        for name, peer in zip(names, peers):
-            labels = peer['Config']['Labels']
-            if (peer['Name'] != '/' + name or labels['com.docker.compose.service'] != name
-                    or labels['com.docker.compose.project'] != 'runtipi'
-                    or labels['com.docker.compose.project.working_dir'] != root
-                    or peer['State']['Status'] != 'running' or peer['HostConfig']['PortBindings']
-                    or set(peer['NetworkSettings']['Networks']) != {network}
-                    or not re.fullmatch('[a-f0-9]{64}', peer['Id'])):
+    for names in (('runtipi-db', 'runtipi-queue'), ('runtipi-db',)):
+        try:
+            controller, *peers = json.loads(subprocess.check_output(
+                [*docker, 'container', 'inspect', target, *names], timeout=10, stderr=subprocess.DEVNULL))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        try:
+            root = controller['Config']['Labels']['com.docker.compose.project.working_dir']
+            if controller['Id'] != target or not os.path.isabs(root) or len(peers) != len(names):
                 return ()
-            ids.append(peer['Id'])
-        private, = json.loads(subprocess.check_output(
-            [*docker, 'network', 'inspect', network], timeout=10, stderr=subprocess.DEVNULL))
-        if private['Internal'] is True and set(private['Containers']) == {target, *ids}:
-            return tuple(ids)
-    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
-        pass
+            ids = []
+            for name, peer in zip(names, peers):
+                labels = peer['Config']['Labels']
+                if (peer['Name'] != '/' + name or labels['com.docker.compose.service'] != name
+                        or labels['com.docker.compose.project'] != 'runtipi'
+                        or labels['com.docker.compose.project.working_dir'] != root
+                        or peer['State']['Status'] != 'running'
+                        or not _private_peer_ports_safe(name, peer['HostConfig']['PortBindings'])
+                        or set(peer['NetworkSettings']['Networks']) != {network}
+                        or not re.fullmatch('[a-f0-9]{64}', peer['Id'])):
+                    return ()
+                ids.append(peer['Id'])
+            private, = json.loads(subprocess.check_output(
+                [*docker, 'network', 'inspect', network], timeout=10, stderr=subprocess.DEVNULL))
+            if private['Internal'] is True and set(private['Containers']) == {target, *ids}:
+                return tuple(ids)
+            return ()
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            return ()
     # Custom or shared services must stay available to other workloads.
     return ()
 
@@ -971,7 +987,7 @@ def container_running(docker, identity):
 
 
 def wake(context, target, state, *peers):
-    if (len(peers) not in (0, 2) or state not in ('parked', 'online')
+    if (len(peers) not in (0, 1, 2) or state not in ('parked', 'online')
             or not all(re.fullmatch('[a-f0-9]{64}', value) for value in (target, *peers))):
         raise ValueError('Invalid wake request')
     # A machine shutdown also stops transient units. Leave boot to the normal

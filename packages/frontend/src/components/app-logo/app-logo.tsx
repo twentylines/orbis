@@ -5,10 +5,13 @@ import './app-logo.css';
 const loadedLogos = new Set<string>();
 const failedLogos = new Map<string, number>();
 const fallbackLogo = '/app-not-found.jpg';
+const MAX_LOGO_CACHE = 1024;
+const MAX_CONCURRENT_PRELOADS = 6;
+const MAX_QUEUED_PRELOADS = 240;
 
 const rememberLogo = (source: string) => {
   failedLogos.delete(source);
-  if (loadedLogos.size >= 512) loadedLogos.delete(loadedLogos.values().next().value ?? '');
+  if (loadedLogos.size >= MAX_LOGO_CACHE) loadedLogos.delete(loadedLogos.values().next().value ?? '');
   loadedLogos.add(source);
 };
 
@@ -16,7 +19,7 @@ const failedRecently = (source: string) => (failedLogos.get(source) ?? 0) > Date
 const rememberFailure = (source: string) => {
   if (!source.startsWith('/api/marketplace/apps/')) return;
   loadedLogos.delete(source);
-  if (failedLogos.size >= 512) failedLogos.delete(failedLogos.keys().next().value ?? '');
+  if (failedLogos.size >= MAX_LOGO_CACHE) failedLogos.delete(failedLogos.keys().next().value ?? '');
   failedLogos.set(source, Date.now() + 15_000);
 };
 
@@ -25,26 +28,60 @@ function appLogoSource(urn?: string) {
 }
 
 const warmingLogos = new Map<string, HTMLImageElement>();
+const preloadQueue: Array<{ source: string; priority: 'auto' | 'low' }> = [];
+const queuedSources = new Set<string>();
 
-export function preloadAppLogos(urns: string[], priority: 'auto' | 'low' = 'auto') {
-  for (const urn of urns.slice(0, 12)) {
-    const source = appLogoSource(urn);
-    if (loadedLogos.has(source) || failedRecently(source) || warmingLogos.has(source) || warmingLogos.size >= 12) continue;
+function drainLogoPreloadQueue() {
+  while (warmingLogos.size < MAX_CONCURRENT_PRELOADS && preloadQueue.length > 0) {
+    const next = preloadQueue.shift();
+    if (!next) break;
+    queuedSources.delete(next.source);
+    if (loadedLogos.has(next.source) || failedRecently(next.source) || warmingLogos.has(next.source)) continue;
     const image = new Image();
-    image.fetchPriority = priority;
+    image.fetchPriority = next.priority;
     image.decoding = 'async';
-    warmingLogos.set(source, image);
-    const finished = () => warmingLogos.delete(source);
+    warmingLogos.set(next.source, image);
+    const finish = () => {
+      warmingLogos.delete(next.source);
+      drainLogoPreloadQueue();
+    };
     image.onerror = () => {
-      rememberFailure(source);
-      finished();
+      rememberFailure(next.source);
+      finish();
     };
     image.onload = () => {
-      rememberLogo(source);
-      finished();
+      const decode = typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve();
+      void decode.finally(() => {
+        rememberLogo(next.source);
+        finish();
+      });
     };
-    image.src = source;
+    image.src = next.source;
   }
+}
+
+export function preloadAppLogos(urns: string[], priority: 'auto' | 'low' = 'auto') {
+  if (typeof Image === 'undefined') return;
+  if (priority === 'low') {
+    for (let index = preloadQueue.length - 1; index >= 0; index--) {
+      const item = preloadQueue[index];
+      if (item?.priority === 'low') {
+        queuedSources.delete(item.source);
+        preloadQueue.splice(index, 1);
+      }
+    }
+  }
+  const incoming: Array<{ source: string; priority: 'auto' | 'low' }> = [];
+  for (const urn of urns) {
+    if (preloadQueue.length + incoming.length >= MAX_QUEUED_PRELOADS) break;
+    const source = appLogoSource(urn);
+    if (loadedLogos.has(source) || failedRecently(source) || warmingLogos.has(source) || queuedSources.has(source)) continue;
+    queuedSources.add(source);
+    incoming.push({ source, priority });
+  }
+  if (priority === 'auto') preloadQueue.unshift(...incoming);
+  else preloadQueue.push(...incoming);
+  drainLogoPreloadQueue();
 }
 
 type AppLogoProps = {

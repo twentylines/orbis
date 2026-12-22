@@ -57,3 +57,10 @@ test('remote readings retain their server cache and cancel their request when th
     globalThis.fetch = originalFetch;
   }
 });
+
+test('local telemetry suspends HTTP polling only while its own stream is fresh and retains remote cadence', () => {
+  expect(telemetryOptions(true, '/api/system/telemetry', null, true).refetchInterval).toBe(false);
+  expect(telemetryOptions(true, '/api/system/telemetry', null, false).refetchInterval).toBe(1000);
+  expect(telemetryOptions(true, '/api/system/telemetry', null, false, false).refetchInterval).toBe(30_000);
+  expect(telemetryOptions(true, '/api/cluster/servers/other/read/telemetry', 'other', true).refetchInterval).toBe(1000);
+});

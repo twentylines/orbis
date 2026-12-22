@@ -3,7 +3,15 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Header, 
 import { requireRecovery, sameOperator, unlockRecovery } from './recovery-session';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { acquireBackupMaintenance, backupMaintenanceActive, BackupDrainBusyError, holdShutdown } from '@/common/backup-maintenance';
+import {
+  acquireBackupMaintenance,
+  backupMaintenanceActive,
+  backupMaintenanceOutsideResetActive,
+  BackupDrainBusyError,
+  holdShutdown,
+  resetOperationActive,
+  resetRecoveryHeld,
+} from '@/common/backup-maintenance';
 import { notifyShutdown, readOperationStatus } from '@/common/restoration-status';
 import { AuthService } from '../auth/auth.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -89,7 +97,7 @@ export class RecoveryControlController {
   @Post('control')
   @Header('Cache-Control', 'no-store')
   @HttpCode(202)
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async control(@Req() request: Request, @Body() body: unknown) {
     const invalid = () => new BadRequestException('Confirm one recovery action.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
@@ -134,7 +142,16 @@ export class RecoveryControlController {
 
     const busy = () => new ConflictException('Wait for the current operation to finish.');
     const stopping = action === 'stop-orbis' || action === 'restart-orbis';
-    if (!stopping && action !== 'suspend' && backupMaintenanceActive()) throw busy();
+    const powerOverride = stopping || action === 'suspend' || action === 'restart' || action === 'shutdown';
+    // A paused/interrupted reset must never lock out Sentinel's master power controls.
+    const pausedReset = resetRecoveryHeld() && !resetOperationActive();
+    const blockedByMaintenance = () => (powerOverride && pausedReset ? backupMaintenanceOutsideResetActive() : backupMaintenanceActive());
+    const statusBlocked = (state: string) => {
+      if (stopping) return false;
+      if (powerOverride && pausedReset && state === 'resetting') return false;
+      return state !== 'idle';
+    };
+    if (!stopping && action !== 'suspend' && blockedByMaintenance()) throw busy();
     const actor = await this.auth.operatorActionContext(request);
     if (recoveryToken !== undefined) requireRecovery(actor, recoveryToken);
     else await this.auth.verifySensitiveAction(actor.userId, password as string, totpCode);
@@ -142,14 +159,15 @@ export class RecoveryControlController {
     // Recheck the session below before handing one request to Host.
     const drain = AbortSignal.timeout(32_000);
     if (action === 'suspend') {
-      while (backupMaintenanceActive() && !request.aborted && !drain.aborted) {
+      while (blockedByMaintenance() && !request.aborted && !drain.aborted) {
         await new Promise<void>((resolve) => setTimeout(resolve, 250));
       }
       if (request.aborted || drain.aborted) throw busy();
     }
-    if (!stopping && (backupMaintenanceActive() || (await readOperationStatus()).state !== 'idle')) throw busy();
+    if (!stopping && (blockedByMaintenance() || statusBlocked((await readOperationStatus()).state))) throw busy();
     // The admission request is exempt from the mutation count, like reset.
-    const release = stopping
+    const bypassLease = stopping || (powerOverride && pausedReset);
+    const release = bypassLease
       ? holdShutdown()
       : await acquireBackupMaintenance(drain).catch((error) => {
           if (error instanceof BackupDrainBusyError) throw busy();
@@ -157,7 +175,7 @@ export class RecoveryControlController {
         });
     try {
       const current = await this.auth.operatorActionContext(request);
-      if (request.aborted || !sameOperator(current, actor) || (!stopping && (await readOperationStatus()).state !== 'idle')) throw busy();
+      if (request.aborted || !sameOperator(current, actor) || (!stopping && statusBlocked((await readOperationStatus()).state))) throw busy();
       if (recoveryToken !== undefined) requireRecovery(current, recoveryToken);
       const receipt = await this.host.recoveryControl(action);
       if (receipt.jobId && ((action === 'stop-orbis' && receipt.state === 'accepted') || (action === 'shutdown' && receipt.state === 'restarting'))) {

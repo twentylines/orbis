@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LoggerService } from '@/core/logger/logger.service';
-import { AMQPConnectionError, AMQPError, ConsumerStatus, type Connection, type RPCClient, type Consumer } from 'rabbitmq-client';
+import { ConsumerStatus, QueueConnectionError, QueueError, type PgQueueConnection, type QueueConsumer, type QueueRPCClient } from './pg-queue';
 import { type } from 'arktype';
 import { scheduleCron, validateCronPattern, type ScheduledCronTask } from './cron-scheduler';
 import type { EventPublisher } from './event.publisher';
@@ -56,7 +56,7 @@ export class QueueLifecycle {
   }
 
   public async runWorker(callback: () => Promise<void>) {
-    if (this.sealed) return ConsumerStatus.REQUEUE;
+    if (this.sealed) return ConsumerStatus.DEFER;
     const leave = this.enter();
     const context: { active: boolean; admission?: () => void } = { active: true };
     try {
@@ -89,7 +89,7 @@ export class QueueLifecycle {
 export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: boolean; message: string }>> {
   private enabled = installationMode().phase === 'normal' && !coreCaptureRecoveryRequired();
   private deferredConsumer?: () => void;
-  private consumer?: Consumer;
+  private consumer?: QueueConsumer;
   private backupPaused = false;
   private admittedPublications = 0;
   private readonly admittedConsumers = new Map<string, { parent: () => void; fingerprint: string; claimed: boolean }>();
@@ -145,8 +145,8 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
   }
 
   constructor(
-    private rabbit: Connection,
-    private rpcClient: RPCClient,
+    private rabbit: PgQueueConnection,
+    private rpcClient: QueueRPCClient,
     private publisher: EventPublisher,
     private queueName: string,
     private workers: number,
@@ -216,35 +216,50 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
         async (req, reply) =>
           this.lifecycle.runWorker(async () => {
             const release = this.claimAdmittedConsumer(req) ?? (await waitForBackupMutation(`${this.queueName} consumer`));
-            let rpcSuccess = false;
-            let rpcResultMessage = '';
-
             try {
               this.lifecycle.bindMutation(release);
-              await callback(req.body, reply, { redelivered: req.redelivered });
-              rpcSuccess = true;
-              rpcResultMessage = 'RPC processed successfully.';
-            } catch (error) {
-              this.logger.error('Error in consumer callback:', error);
-              await reply({ success: false, message: (error as Error)?.message } as InferIn<R>);
-              rpcSuccess = false;
-              rpcResultMessage = error instanceof Error ? error.message : String(error);
-            } finally {
-              const eventToPublish = {
-                queueName: this.queueName,
-                requestData: req.body,
-                rpcStatus: rpcSuccess ? 'success' : 'failure',
-                rpcMessage: rpcResultMessage,
-                requestId: req.body.requestId,
-                timestamp: new Date().toISOString(),
+              // A worker can have waited through a maintenance hold longer than its original lease.
+              if (req.verifyClaim && !(await req.verifyClaim())) throw new QueueError('STALE_CLAIM', 'Queue job ownership expired.');
+              const payload = req.body as Infer<T> & { eventId: string; requestId?: string; command?: string; jobVersion?: number };
+              let completion: Promise<void> | undefined;
+              const finish = (response: unknown) => {
+                completion ??= Promise.resolve(reply(response));
+                return completion;
               };
-
-              const routingKey = `rpc.${rpcSuccess ? 'processed' : 'error'}.${this.queueName}`;
+              let processed = false;
+              let message = 'RPC processed successfully.';
               try {
-                await this.publisher.publish(routingKey, eventToPublish);
-              } finally {
-                release();
+                // Only app commands with explicit receipt/recovery handling can consume a redelivery.
+                if (
+                  this.queueName === 'app-events-queue' &&
+                  req.redelivered &&
+                  payload.command &&
+                  !['install', 'update', 'restore', 'generate_env'].includes(payload.command) &&
+                  !(payload.command === 'backup' && payload.jobVersion === 1)
+                ) {
+                  message = 'The previous app operation was interrupted. Check its state before retrying.';
+                  await this.observe('unconfirmed', payload);
+                  await finish({ success: false, message, operationBlocked: true, statePreserved: true });
+                } else {
+                  await callback(payload, finish, { redelivered: req.redelivered });
+                  await finish({ success: true, message: '' });
+                  processed = true;
+                }
+              } catch (error) {
+                this.logger.error('Error in consumer callback:', error);
+                message = error instanceof Error ? error.message : String(error);
+                await finish({ success: false, message });
               }
+              await this.publisher.publish(`rpc.${processed ? 'processed' : 'error'}.${this.queueName}`, {
+                queueName: this.queueName,
+                requestData: payload,
+                rpcStatus: processed ? 'success' : 'failure',
+                rpcMessage: message,
+                requestId: payload.requestId,
+                timestamp: new Date().toISOString(),
+              });
+            } finally {
+              release();
             }
           }),
       );
@@ -254,7 +269,7 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
     }
   }
 
-  async publish(event: unknown): Promise<{ success: boolean; message: string } | Infer<R>> {
+  async publish(event: unknown): Promise<{ success: boolean; message: string; operationBlocked?: boolean } | Infer<R>> {
     const leave = this.lifecycle.admitPublication();
     if (!leave) return { success: false, message: 'Queue is shutting down. Retry after restart.' };
     try {
@@ -264,7 +279,7 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
     }
   }
 
-  private async publishWhileRunning(event: unknown): Promise<{ success: boolean; message: string } | Infer<R>> {
+  private async publishWhileRunning(event: unknown): Promise<{ success: boolean; message: string; operationBlocked?: boolean } | Infer<R>> {
     if (!this.enabled) return { success: false, message: INSTALLATION_MESSAGE };
     const operation = `${this.queueName} publisher`;
     const continuation = this.lifecycle.borrowMutation(operation);
@@ -285,10 +300,19 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
   }
 
   private fingerprint(body: unknown) {
+    // JSONB changes object key order at every depth. Preserve array order and JSON scalar types.
+    const canonical = JSON.stringify(body, (_key, value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, value[key]]),
+      );
+    });
     return createHash('sha256')
       .update(this.queueName)
       .update('\0')
-      .update(JSON.stringify(body) ?? 'undefined')
+      .update(canonical ?? 'undefined')
       .digest('hex');
   }
 
@@ -306,7 +330,10 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
     return release;
   }
 
-  private async publishAdmitted(event: unknown, parent: () => void): Promise<{ success: boolean; message: string } | Infer<R>> {
+  private async publishAdmitted(
+    event: unknown,
+    parent: () => void,
+  ): Promise<{ success: boolean; message: string; operationBlocked?: boolean } | Infer<R>> {
     let accepted: Infer<T> | undefined;
     try {
       const eventData = this.eventSchema(event as never);
@@ -318,7 +345,7 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
 
       const admission = randomUUID();
       this.admittedConsumers.set(admission, { parent, fingerprint: this.fingerprint(eventData), claimed: false });
-      let res: Awaited<ReturnType<RPCClient['send']>>;
+      let res: Awaited<ReturnType<QueueRPCClient['send']>>;
       try {
         res = await this.rpcClient.send({ routingKey: this.queueName, headers: { [admissionHeader]: admission } }, eventData);
       } finally {
@@ -332,13 +359,15 @@ export class Queue<T extends ArkTypeSchema, R extends ArkTypeSchema<{ success: b
       throw new Error(`Invalid response schema: ${response.summary}`);
     } catch (err) {
       if (accepted !== undefined) await this.observe('unconfirmed', accepted);
-      if (err instanceof AMQPConnectionError) {
+      if (err instanceof QueueConnectionError) {
         this.logger.error('Connection to the queue was lost. Try restarting your instance before retrying.');
       }
 
-      if (err instanceof AMQPError) {
+      if (err instanceof QueueError) {
         if (err.code === 'RPC_TIMEOUT') {
-          this.logger.error('The queue timed out while processing the request. Try restarting your instance before retrying.');
+          this.logger.error('The queue reply timed out. Check the operation before retrying.');
+          // The accepted command may still run. Do not let a caller undo its reservation or app state.
+          if (this.queueName === 'app-events-queue') return { success: false, message: err.message, operationBlocked: true };
         }
         return { success: false, message: err.message };
       }

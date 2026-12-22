@@ -22,7 +22,7 @@ export type CorePayloadExpectation = {
   checkpointSha256: string;
   captureReceiptSha256: string;
   resourceCount: number;
-  images: Record<'controller' | 'database' | 'queue', string>;
+  images: { controller: string; database: string; queue?: string };
   compatibility: TimeMachineCoreMetadata['compatibility'];
   checkpoint: { bytes: number; sha256: string };
 };
@@ -87,7 +87,7 @@ export function validateCorePayloadExpectation(value: unknown): CorePayloadExpec
     !Number.isSafeInteger(value.resourceCount) ||
     (value.resourceCount as number) < 1 ||
     (value.resourceCount as number) > 4096 ||
-    !exact(value.images, ['controller', 'database', 'queue']) ||
+    (!exact(value.images, ['controller', 'database', 'queue']) && !exact(value.images, ['controller', 'database'])) ||
     Object.values(value.images).some((id) => typeof id !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(id)) ||
     !exact(value.checkpoint, ['bytes', 'sha256']) ||
     !hash(value.checkpoint.sha256) ||
@@ -187,6 +187,19 @@ async function checkPlatform(file: string, image: RetainedImage, compatibility: 
   if (config.os !== compatibility.os || config.architecture !== compatibility.architecture) throw fail();
 }
 
+export function validateCoreImageInventory(raw: unknown, images: CorePayloadExpectation['images']) {
+  const inventory = validateRetainedImageInventory(raw);
+  const roles = Object.keys(images);
+  if (
+    inventory.images.length < 1 ||
+    inventory.images.length > roles.length ||
+    inventory.bindings.length !== roles.length ||
+    roles.some((role) => !inventory.bindings.some((binding) => binding.key === role && binding.imageId === Reflect.get(images, role)))
+  )
+    throw fail();
+  return inventory;
+}
+
 /** This expectation is not an HTTP/user authentication input. The authenticated root
  * client must independently bind it to the active
  * job and source. This transport verifier does not establish root authority or queue
@@ -200,19 +213,7 @@ export async function prepareCorePayload(options: {
 }): Promise<VerifiedCorePayload> {
   options.signal.throwIfAborted();
   const expected = validateCorePayloadExpectation(options.expectation);
-  const inventory = validateRetainedImageInventory(options.imageInventory);
-  if (
-    inventory.images.length < 1 ||
-    inventory.images.length > 3 ||
-    inventory.bindings.length !== 3 ||
-    inventory.bindings
-      .map((item) => item.key)
-      .sort()
-      .join(',') !== 'controller,database,queue'
-  )
-    throw fail();
-  const expectedImages: Record<string, string> = expected.images;
-  if (inventory.bindings.some((binding) => binding.imageId !== expectedImages[binding.key])) throw fail();
+  const inventory = validateCoreImageInventory(options.imageInventory, expected.images);
   inventory.images.sort((a, b) => (a.imageId < b.imageId ? -1 : a.imageId > b.imageId ? 1 : 0));
   inventory.bindings.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const entries: CorePayloadEntry[] = [

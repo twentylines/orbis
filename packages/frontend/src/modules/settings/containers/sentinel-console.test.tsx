@@ -621,3 +621,24 @@ test('reset offers takeover during an update and requires fresh credentials for 
   view.unmount();
   client.clear();
 });
+
+test('failed updates surface recovery actions directly instead of leaving Sentinel stuck on update status', async () => {
+  const client = new QueryClient();
+  const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'unavailable',
+    job: { state: 'failed', id, targetTag: 'v0.9.15-beta.1' },
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  expect(await view.findByText('Failed')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Review recovery' })).toBeTruthy();
+  expect(view.queryByText('Review Orbis updates')).toBeNull();
+  view.unmount();
+  client.clear();
+});

@@ -137,15 +137,14 @@ function rebase(options: RebaseOptions, core: boolean) {
       'POSTGRES_DBNAME',
       'POSTGRES_USERNAME',
       'POSTGRES_PASSWORD',
-      'RABBITMQ_HOST',
-      'RABBITMQ_USERNAME',
-      'RABBITMQ_PASSWORD',
       'ROOT_FOLDER_HOST',
       'RUNTIPI_APP_DATA_PATH',
       'ARCHITECTURE',
       'TIPI_VERSION',
     ])
       if (!decoded[field]) throw failed();
+    const broker = [decoded.RABBITMQ_HOST, decoded.RABBITMQ_USERNAME, decoded.RABBITMQ_PASSWORD];
+    if (broker.some(Boolean) && !broker.every(Boolean)) throw failed();
     if (!['amd64', 'arm64'].includes(decoded.ARCHITECTURE as string)) throw failed();
     for (const field of ['ROOT_FOLDER_HOST', 'RUNTIPI_APP_DATA_PATH']) if (!decoded[field]?.startsWith('/')) throw failed();
     const source = sourceSettings(options.recovery.userSettings);

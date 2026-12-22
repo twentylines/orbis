@@ -1,4 +1,7 @@
+import { hostTelemetryQueryKey, telemetryFreshMs } from './telemetry';
+import { useWindowVisible } from './window-visibility';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { useConnectionStore } from '@/stores/connection-store';
 import type { HostBattery, HostTelemetry } from '@runtipi/common/schemas';
 import { useQuery } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -7,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import '../components/ui/dropdown.css';
 import './host-battery.css';
 
-const path = '/api/system/host-telemetry';
+const path = hostTelemetryQueryKey[1];
 
 type BatterySample = { battery: HostBattery; receivedAt: number };
 
@@ -222,17 +225,23 @@ export function HostBatteryButton({ battery }: { battery: HostBattery }) {
 export function HostBatteryIndicator() {
   const previous = useRef<BatterySample | null>(null);
   const [now, setNow] = useState(Date.now);
+  const visible = useWindowVisible();
+  const streamFresh = useConnectionStore((state) => state.hostTelemetryFresh);
   const query = useQuery<HostTelemetry>({
-    queryKey: ['host-telemetry', path],
+    queryKey: hostTelemetryQueryKey,
+    enabled: visible,
     queryFn: async ({ signal }) => {
       const response = await dashboardFetch(path, { credentials: 'include', signal });
       if (!response.ok) throw new Error('Unable to read host devices');
       return response.json() as Promise<HostTelemetry>;
     },
-    refetchInterval: (query) => {
-      const reading = query.state.data;
-      return reading?.available ? (reading.stale ? 2000 : 60_000) : reading?.reason === 'Collecting host readings.' ? 2000 : 60_000;
-    },
+    staleTime: streamFresh ? telemetryFreshMs : 0,
+    refetchInterval: streamFresh
+      ? false
+      : (query) => {
+          const reading = query.state.data;
+          return reading?.available ? (reading.stale ? 2000 : 60_000) : reading?.reason === 'Collecting host readings.' ? 2000 : 60_000;
+        },
     refetchIntervalInBackground: false,
     retry: false,
   });

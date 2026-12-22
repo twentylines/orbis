@@ -78,7 +78,7 @@ export function SystemGauges({ cpu, clockGHz, memoryUsed, memoryTotal, memorySco
               data-high={highUsage(value)}
               aria-label={`${title}, ${value === null ? 'unavailable' : `${value.toFixed(1)} percent${highUsage(value) ? ', high' : ''}`}${caption ? `, ${caption}` : ''}${simulated ? ', simulated preview' : ''}${description && description !== title ? `, ${description}` : ''}`}
             >
-              <span className="system-dial" style={{ '--dial-progress': `${Math.max(0, Math.min(100, value ?? 0))}%` } as CSSProperties}>
+              <span className="system-dial" style={{ '--dial-progress': `${Math.max(0, Math.min(100, value ?? 0)).toFixed(1)}%` } as CSSProperties}>
                 <Icon size={16} aria-hidden="true" />
                 <strong>{value === null ? '—' : `${value.toFixed(value < 10 ? 1 : 0)}%`}</strong>
               </span>

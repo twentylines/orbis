@@ -7,14 +7,19 @@ import { assertNoPrivateBuildPaths } from './scripts/production-artifact-privacy
 import { productionHealthAssets } from './scripts/production-health-assets';
 
 // setupSwagger() is strictly disabled when NODE_ENV === 'production'. Stubbing
-// @nestjs/swagger decorators during production bundling removes swagger, lodash,
-// and js-yaml from main.js without changing development OpenAPI generation.
+// @nestjs/swagger decorators and nestjs-arktype's eager toJsonSchema() calls
+// during production bundling removes swagger, lodash, js-yaml, and ~150+ MiB of
+// startup schema/JSON-Schema allocations without changing dev OpenAPI generation.
 const swaggerStubPath = path.resolve(import.meta.dirname, 'src', 'common', 'production-swagger-stub.ts');
+const arktypeStubPath = path.resolve(import.meta.dirname, 'src', 'common', 'production-arktype-stub.ts');
 const productionSwaggerStub: BunPlugin = {
   name: 'orbis-production-swagger-stub',
   setup(build) {
     build.onResolve({ filter: /^(?:@nestjs\/swagger|isomorphic-git)$/ }, () => ({
       path: swaggerStubPath,
+    }));
+    build.onResolve({ filter: /^nestjs-arktype$/ }, () => ({
+      path: arktypeStubPath,
     }));
   },
 };

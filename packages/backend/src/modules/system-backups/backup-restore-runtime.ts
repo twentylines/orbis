@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type Dockerode from 'dockerode';
 import dotenv from 'dotenv';
 import { type } from 'arktype';
-import { Connection } from 'rabbitmq-client';
+import { Client } from 'pg';
 import { BackupRequirementError, privateBackupDirectory } from './backup-files';
 import { backupDockerExec } from './backup-docker-exec';
 import { BackupRestoreJournal } from './backup-restore-journal';
@@ -76,7 +76,7 @@ const operationSchema = type({
   apps: type({ '+': 'reject', container: snapshot, project: type('string').narrow((value) => /^[a-zA-Z0-9_-]{1,255}$/.test(value)) })
     .array()
     .narrow((items) => items.length <= 1024),
-  queue: type({ '+': 'reject', host: text, username: text, password: 'string <= 4096' }),
+  queue: type({ '+': 'reject', host: 'string <= 4096', username: 'string <= 4096', password: 'string <= 4096' }),
   database: type({
     '+': 'reject',
     connection: restoreDatabaseConnectionSchema,
@@ -496,20 +496,27 @@ export class BackupRestoreDockerRuntime implements RestoreRuntime {
     signal.throwIfAborted();
   }
   private async idleQueues() {
-    const queue = new Connection({
-      hostname: this.operation.queue.host,
-      username: this.operation.queue.username,
-      password: this.operation.queue.password,
-      connectionTimeout: 10_000,
+    if (!('database' in this.operation)) return;
+    const conn = this.operation.database.connection;
+    const client = new Client({
+      host: conn.host,
+      port: conn.port,
+      user: conn.user,
+      password: conn.password,
+      database: conn.database,
+      connectionTimeoutMillis: 10_000,
     });
-    queue.on('error', () => undefined);
     try {
-      for (const name of ['app-events-queue', 'repo-queue', 'system-events-queue']) {
-        const current = await queue.queueDeclare({ queue: name, durable: true, autoDelete: false });
-        if (current.consumerCount || current.messageCount) throw failed();
-      }
+      await client.connect();
+      const exists = await client.query<{ present: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orbis_queue_jobs') AS present",
+      );
+      if (exists.rows[0]?.present === false) return;
+      if (exists.rows[0]?.present !== true) throw failed();
+      const active = await client.query("SELECT 1 FROM public.orbis_queue_jobs WHERE status IN ('pending', 'processing') LIMIT 1");
+      if (active.rows.length) throw failed();
     } finally {
-      await queue.close();
+      await client.end().catch(() => undefined);
     }
   }
   async preflightWriters() {

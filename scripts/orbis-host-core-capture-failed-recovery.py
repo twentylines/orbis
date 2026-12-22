@@ -226,18 +226,24 @@ class FailedCaptureRecovery:
         return {row['id']: self.W.CORE.TX.APPS.digest(self.M.capture.observation(reader, row['id'])) for row in rows}
 
     def dependencies(self, reader):
-        roles = {}
+        roles, controllers = {}, []
         for row in reader.containers():
             raw = reader.app(row['id']);labels = raw['labels']
             if (labels.get('com.docker.compose.project') != 'runtipi'
                     or labels.get('com.docker.compose.project.working_dir') != str(self.root)):
                 continue
+            if labels.get('com.docker.compose.service') == 'runtipi':
+                controllers.append(row['id'])
             role = {'runtipi-db': 'database', 'runtipi-queue': 'queue'}.get(labels.get('com.docker.compose.service'))
             if role is None:continue
             require(role not in roles)
             self.completion.require_dependency_ready(self.W, reader, row['id'], role)
             roles[role] = {'id': row['id'], 'observationSha256': self.digest(self.M.capture.observation(reader, row['id']))}
-        require(set(roles) == {'database', 'queue'})
+        if set(roles) == {'database'}:
+            require(len(controllers) == 1)
+            self.W.CORE.TX.require_brokerless(self.root, reader, controllers[0])
+        else:
+            require(set(roles) == {'database', 'queue'})
         return roles
 
     def unchanged_inputs(self, review):

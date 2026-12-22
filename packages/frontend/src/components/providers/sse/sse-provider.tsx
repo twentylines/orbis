@@ -3,7 +3,7 @@ import { useSSE } from '@/lib/hooks/use-sse';
 import { extractAppUrn } from '@/utils/app-helpers';
 import type { AppUrn } from '@runtipi/common/types';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, type PropsWithChildren } from 'react';
+import { useEffect, useMemo, useRef, type PropsWithChildren } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
@@ -14,6 +14,9 @@ import { useBrowserPresence } from '@/desktop/browser-presence';
 import { useAppContext } from '@/context/app-context';
 import { AppNotification } from '@/components/notifications/app-notification';
 import { clientStatusHintEvent } from '@/components/recovery-progress/operation-status';
+import { createTelemetryReceiver } from '@/desktop/telemetry';
+
+const appStreamParams = new URLSearchParams({ client: '1', telemetry: '1' });
 
 const announcePreferences = () => window.dispatchEvent(new Event(preferenceChangeEvent));
 const newRefreshBatch = () => ({
@@ -30,6 +33,8 @@ const newRefreshBatch = () => ({
 export const SSEProvider = ({ children }: PropsWithChildren) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const telemetry = useMemo(() => createTelemetryReceiver(queryClient), [queryClient]);
+  useEffect(() => telemetry.reset, [telemetry]);
   const navigate = useNavigate();
   const location = useLocation();
   const { userSettings } = useAppContext();
@@ -87,7 +92,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
 
   const streamStatus = useSSE({
     topic: 'app',
-    params: new URLSearchParams({ client: '1' }),
+    params: appStreamParams,
     onOpen: () => {
       announcePreferences();
       window.dispatchEvent(new Event(clientStatusHintEvent));
@@ -96,6 +101,8 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
     },
     onPreferencesChanged: announcePreferences,
     onTasksChanged: () => refresh({ tasks: true }),
+    onTelemetry: telemetry.accept,
+    onError: telemetry.reset,
     onClientStatusChanged: () => {
       announcePreferences();
       refresh({ context: true });

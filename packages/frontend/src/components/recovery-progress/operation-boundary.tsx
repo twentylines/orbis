@@ -126,6 +126,20 @@ async function normalControllerReady(signal: AbortSignal) {
     return false;
   }
 }
+function sameOperationSnapshot(a: OperationSnapshot | null, b: OperationSnapshot | null) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.state === b.state &&
+    a.operation === b.operation &&
+    a.stage === b.stage &&
+    a.progress === b.progress &&
+    a.supported === b.supported &&
+    a.unavailable === b.unavailable &&
+    a.resetGeneration === b.resetGeneration &&
+    a.resetLabel === b.resetLabel
+  );
+}
 export function OperationBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const revalidator = useRevalidator();
@@ -444,7 +458,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         setJob(null);
       }
       if (kind) operation.current = kind;
-      if (next.state !== 'idle') setSnapshot(next);
+      if (next.state !== 'idle') setSnapshot((previous) => (sameOperationSnapshot(previous, next) ? previous : next));
       if (observed.current && kind === 'restore') {
         try {
           const raw = await backupRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
@@ -531,7 +545,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
       }
       if (!current) return;
-      setSnapshot(next);
+      setSnapshot((previous) => (sameOperationSnapshot(previous, next) ? previous : next));
       timer = setTimeout(
         check,
         next.state === 'idle'
@@ -839,7 +853,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         actions={
           rejected ? (
             <Button onClick={() => forgetSubmittedCoreUpdate(lostReply.id)}>Back to Updates</Button>
-          ) : interrupted || checkingSubmission || reconnecting || (kind !== 'restore' && !continuity.departing && !pendingPreparation) ? (
+          ) : interrupted || hostRecovery || reconnecting || (followingUpdate && signInRequired) ? (
             <>
               {followingUpdate && signInRequired ? (
                 <Button asChild>

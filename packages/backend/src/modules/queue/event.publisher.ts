@@ -1,19 +1,19 @@
 import { LoggerService } from '@/core/logger/logger.service';
-import type { Connection, Publisher } from 'rabbitmq-client';
+import type { PgQueueConnection, QueuePublisher } from './pg-queue';
 
 export class EventPublisher {
-  private publisher: Publisher;
+  private publisher?: QueuePublisher;
   private closing?: Promise<void>;
 
   constructor(
-    private rabbit: Connection,
+    private broker: PgQueueConnection,
     private logger: LoggerService,
     private eventExchange: string,
   ) {}
 
   public initialize() {
     try {
-      this.publisher = this.rabbit.createPublisher({
+      this.publisher = this.broker.createPublisher({
         confirm: true,
         maxAttempts: 3,
         exchanges: [
@@ -25,9 +25,9 @@ export class EventPublisher {
           },
         ],
       });
-      this.logger.info(`EventPublisher: Exchange '${this.eventExchange}' asserted.`);
+      this.logger.info(`EventPublisher: Queue '${this.eventExchange}' ready.`);
     } catch (error) {
-      this.logger.error('Failed to initialize EventPublisher channel or assert exchange:', error);
+      this.logger.error('Failed to initialize EventPublisher:', error);
       throw error;
     }
   }
@@ -58,7 +58,7 @@ export class EventPublisher {
   private async closePublisher(): Promise<void> {
     if (this.publisher) {
       await this.publisher.close();
-      this.logger.info('EventPublisher channel closed.');
+      this.logger.info('EventPublisher closed.');
     }
   }
 }

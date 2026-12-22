@@ -80,6 +80,8 @@ function renderLocalUpdates({
   operatingSystem = 'Ubuntu 24.04 LTS',
   releaseBody = 'Release notes',
   releaseChannel = 'stable',
+  lookup,
+  section = 'system',
   coreRequest,
   runningCore = false,
   unbackedInterrupted = false,
@@ -108,6 +110,8 @@ function renderLocalUpdates({
   operatingSystem?: string;
   releaseBody?: string;
   releaseChannel?: 'stable' | 'nightly';
+  lookup?: 'channel' | 'release' | 'refresh' | 'failed';
+  section?: 'system' | 'apps';
   coreRequest?: 'review';
   runningCore?: boolean;
   unbackedInterrupted?: boolean;
@@ -255,8 +259,17 @@ function renderLocalUpdates({
       },
     );
   }
+  if (lookup === 'channel') client.removeQueries({ queryKey: orbisReleaseChannelsOptions().queryKey });
+  const releaseKey = orbisReleasesOptions(releaseChannel).queryKey;
+  if (lookup === 'release') client.removeQueries({ queryKey: releaseKey });
+  if (lookup === 'refresh') client.getQueryCache().find({ queryKey: releaseKey })?.setState({ fetchStatus: 'fetching' });
+  if (lookup === 'failed')
+    client
+      .getQueryCache()
+      .find({ queryKey: releaseKey })
+      ?.setState({ status: 'error', error: new Error('Unavailable') });
   const markup = renderToStaticMarkup(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[`/updates?section=${section}`]}>
       <QueryClientProvider client={client}>
         <UserContextProvider>
           <AppContextProvider>
@@ -400,6 +413,30 @@ test('the global check runs both admitted sources independently even if one fail
   expect(await checkUpdateSources(pending, { ...request, checkOrbis: async () => 'checked', checkSystem: undefined })).toEqual([
     { status: 'fulfilled', value: 'checked' },
   ]);
+});
+
+test('initial Orbis discovery uses the same scanning view as a manual check', () => {
+  for (const lookup of ['channel', 'release'] as const) {
+    const markup = renderLocalUpdates({ lookup });
+    expect(markup).toContain('data-check-transition="true"');
+    expect(markup.match(/Checking for updates…/g)).toHaveLength(1);
+    expect(markup).toMatch(/desktop-update-check[^>]*aria-disabled="true"[^>]*aria-busy="true"/);
+    expect(markup).toMatch(/desktop-update-views" hidden="" inert=""/);
+    expect(markup).not.toContain('Checking published Orbis releases');
+    expect(markup).not.toContain('Checking the selected release channel');
+  }
+});
+
+test('Orbis discovery leaves cached results, applications and ongoing operations visible', () => {
+  const cached = renderLocalUpdates({ lookup: 'refresh' });
+  expect(cached).toContain('Update available');
+  expect(cached).not.toContain('desktop-update-scanning');
+  for (const options of [{ section: 'apps' }, { runningCore: true }, { unbackedInterrupted: true }, { jobState: 'running' }] as const) {
+    expect(renderLocalUpdates({ ...options, lookup: 'release' })).not.toContain('desktop-update-scanning');
+  }
+  const failed = renderLocalUpdates({ lookup: 'failed' });
+  expect(failed).not.toContain('desktop-update-scanning');
+  expect(failed).toContain('Published Orbis releases could not be checked');
 });
 
 test('an active check replaces the inventory and keeps the toolbar in place', () => {

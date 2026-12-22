@@ -34,7 +34,7 @@
   justify-content: space-between;
   gap: 16px;
   flex: none;
-  padding: 10px 14px;
+  padding: 12px;
   cursor: grab;
   touch-action: none;
   color: var(--desktop-chrome-ink);

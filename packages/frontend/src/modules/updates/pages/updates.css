@@ -457,7 +457,7 @@
   min-inline-size: 0;
 }
 .system-update-progress:is([data-state="failed"], [data-state="interrupted"]) {
-  padding: 16px 18px 4px;
+  padding: 16px;
   border-radius: 20px;
   background: color-mix(in srgb, var(--desktop-negative) 7%, transparent);
 }
@@ -523,8 +523,17 @@
 }
 .system-update-progress > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 12px 16px;
+}
+.system-update-progress > header > div {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.host-job-header-toggle {
+  flex: none;
+  margin-inline-start: auto;
 }
 .host-job-icon {
   display: grid;
@@ -617,14 +626,21 @@
   font-variant-numeric: tabular-nums;
 }
 .system-update-error {
-  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
   margin-block: 16px;
   border: 1px solid var(--desktop-line);
   border-radius: 12px;
 }
+.system-update-error:last-child {
+  margin-bottom: 0;
+}
 .system-update-error p {
-  margin: 0 0 12px;
-  line-height: 1.6;
+  margin: 0;
+  line-height: 1.5;
 }
 .desktop-updates-card > p {
   color: var(--desktop-muted);
@@ -1272,7 +1288,8 @@ p.desktop-host-package-versions {
   position: relative;
   display: flex;
   flex-direction: column;
-  overflow: clip;
+  overflow-x: visible;
+  overflow-y: clip;
 }
 .host-update-expansion .desktop-update-terminal {
   /* The rounded frame itself shrinks instead of sliding behind a square clip. */
@@ -1282,7 +1299,7 @@ p.desktop-host-package-versions {
   display: grid;
   gap: 1.25rem;
   min-width: 0;
-  margin-top: var(--update-section-gap);
+  margin-top: 1.2rem;
   text-align: center;
 }
 .core-install-readout:empty {
@@ -1627,8 +1644,6 @@ button[aria-expanded="true"] > .update-disclosure {
 .desktop-updates-card-orbis .desktop-updates-product-content {
   grid-area: 3 / 1;
   width: 100%;
-}
-.desktop-updates-card-orbis:has(> .desktop-critical-update) .desktop-updates-product-content {
   padding-block-end: 0;
 }
 .desktop-updates-card-orbis .desktop-update-summary {

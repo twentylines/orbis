@@ -29,6 +29,15 @@ async function collect(source: Readable) {
   for await (const part of source) parts.push(Buffer.from(part));
   return Buffer.concat(parts);
 }
+it('requires exactly the image roles attested by the host with or without a broker', async () => {
+  const { options } = await fixture();
+  const legacy = structuredClone(options.expectation);
+  delete options.expectation.images.queue;
+  await expect(prepareCorePayload(options)).rejects.toThrow();
+  options.imageInventory.bindings = options.imageInventory.bindings.filter(({ key }) => key !== 'queue');
+  await expect(prepareCorePayload(options)).resolves.toBeDefined();
+  await expect(prepareCorePayload({ ...options, expectation: legacy })).rejects.toThrow();
+});
 it.each(['docker', 'oci'] as const)('streams canonical frame and exact authenticated %s content with immutable portable metadata', async (kind) => {
   const value = await fixture(kind);
   const token = await prepareCorePayload(value.options);

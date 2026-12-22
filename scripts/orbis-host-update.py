@@ -41,6 +41,7 @@ HOST = load_script("orbis-host.py", "orbis_host_for_update")
 CHECK = HOST.IDENTITY.PUBLICATION.CHECK
 SNAPSHOT = load_script("orbis-snapshot.py", "orbis_snapshot_for_update")
 CONTROLLER = load_script("orbis-host-controller-update.py", "orbis_controller_update")
+REQUIRED_CORE_SERVICES = ("runtipi-reverse-proxy", "runtipi", "runtipi-db")
 CORE_SERVICES = ("runtipi-reverse-proxy", "runtipi", "runtipi-queue", "runtipi-db")
 JOURNAL_SCHEMA = "orbis.update.v1"
 NO_BACKUP_JOURNAL_SCHEMA = "orbis.update-no-backup.v1"
@@ -587,7 +588,9 @@ def core_ownership(root: Path, context: str, allow_absent: bool = False) -> set[
     existing = set(
         docker_checked(context, ["ps", "--all", "--format", "{{.Names}}"], root, "Docker could not list containers").splitlines()
     )
-    if not allow_absent and any(service not in existing for service in CORE_SERVICES):
+    if not allow_absent and "runtipi-queue" not in existing and "runtipi-queue" in configured_core(root, context):
+        raise ValueError("the configured queue container is missing")
+    if not allow_absent and any(service not in existing for service in REQUIRED_CORE_SERVICES):
         raise ValueError("an enrolled core container is missing")
     for service in CORE_SERVICES:
         if service not in existing:
@@ -758,12 +761,22 @@ def stop_core(root: Path, context: str, allow_absent: bool = False) -> None:
             raise RuntimeError("a core service is still writing to the installation")
 
 
+def configured_core(root: Path, context: str) -> set[str]:
+    names = docker_checked(context, HOST.compose_args(root) + ["config", "--services"], root, "Docker Compose could not list core services")
+    services = set(names.splitlines())
+    if not set(REQUIRED_CORE_SERVICES) <= services:
+        raise ValueError("Docker Compose is missing a required core service")
+    return services
+
+
 def start_core(root: Path, context: str, force_recreate: bool = False) -> None:
     HOST.require_unambiguous_core_compose(root, context)
+    configured = configured_core(root, context)
+    services = [name for name in ("runtipi", "runtipi-db", "runtipi-queue", "runtipi-reverse-proxy") if name in configured]
     command = HOST.compose_args(root) + ["up", "--detach", "--no-build", "--wait", "--pull", "never"]
     if force_recreate:
         command.append("--force-recreate")
-    command.extend(("runtipi", "runtipi-db", "runtipi-queue", "runtipi-reverse-proxy"))
+    command.extend(services)
     docker_checked(context, command, root, "Docker Compose could not start the core services")
 
 

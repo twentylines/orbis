@@ -1452,7 +1452,7 @@ async function main() {
           if (sample.name === 'updates') {
             for (const label of [
               'Reading installed Orbis build…',
-              'Checking published Orbis releases…',
+              'Checking for updates…',
               'Checking the local host service…',
               'Reading the host package cache…',
             ])

@@ -350,6 +350,7 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading] 
 }
 .orbis-reset-step {
   max-width: 100%;
+  min-height: 1.4em;
   color: #c4d2e8;
   font-size: 0.9375rem;
   line-height: 1.4;

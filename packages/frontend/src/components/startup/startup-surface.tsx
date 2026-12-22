@@ -279,14 +279,14 @@ export function StartupSurface({
             <span className="orbis-startup-message-loading">{title}</span>
             <span className="orbis-startup-message-reset">{resetTitle}</span>
           </h1>
-          {resetting && !needsDetail ? (
-            <output className="orbis-reset-step">{resetLabel ?? (resetPhase === 'handoff' ? 'Preparing setup' : 'Preparing reset')}</output>
-          ) : null}
           {scanning || progress !== undefined ? (
             <div className={percentage === undefined ? 'orbis-startup-scan' : 'orbis-startup-progress-meter'}>
               <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
               {percentage !== undefined ? <span aria-hidden="true">{Math.floor(percentage)}%</span> : null}
             </div>
+          ) : null}
+          {resetting && !needsDetail ? (
+            <output className="orbis-reset-step">{resetLabel ?? (resetPhase === 'handoff' ? 'Preparing setup' : '')}</output>
           ) : null}
           {needsDetail ? <p className="orbis-startup-detail">{message}</p> : null}
         </div>

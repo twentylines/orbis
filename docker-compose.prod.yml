@@ -39,16 +39,6 @@ services:
     networks:
       - tipi_main_network
 
-  runtipi-queue:
-    container_name: runtipi-queue
-    image: rabbitmq:4-alpine
-    restart: unless-stopped
-    environment:
-      RABBITMQ_DEFAULT_USER: tipi
-      RABBITMQ_DEFAULT_PASS: tipi
-    networks:
-      - tipi_main_network
-
   runtipi:
     build:
       context: .
@@ -59,8 +49,6 @@ services:
     depends_on:
       runtipi-db:
         condition: service_healthy
-      runtipi-queue:
-        condition: service_started
     container_name: runtipi
     restart: unless-stopped
     stop_grace_period: 1h
@@ -99,9 +87,6 @@ services:
       NODE_ENV: production
       ROOT_FOLDER_HOST: ${PWD}/.internal
       POSTGRES_PASSWORD: postgres
-      RABBITMQ_USERNAME: tipi
-      RABBITMQ_PASSWORD: tipi
-      RABBITMQ_HOST: runtipi-queue
       INTERNAL_IP: 127.0.0.1
       TIPI_VERSION: 4.10.1
       LOG_LEVEL: debug

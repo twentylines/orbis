@@ -5,7 +5,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
 import { type } from 'arktype';
-import { Connection } from 'rabbitmq-client';
+import { PgQueueConnection } from './pg-queue';
 import { EventPublisher } from './event.publisher';
 import { type ArkTypeSchema, Queue, QueueLifecycle, type QueueObserver, queueCaptureWasRefused } from './queue.entity';
 import { installationMode } from '@/common/installation-mode';
@@ -40,7 +40,7 @@ export type CaptureSetupRefusal = {
 
 @Injectable()
 export class QueueFactory {
-  private rabbit: Connection;
+  private rabbit: PgQueueConnection;
   private connectionGeneration = 0;
   private isInitialized = false;
   private initializationPromise: Promise<void> | null = null;
@@ -145,7 +145,7 @@ export class QueueFactory {
           checking.addEventListener('abort', cancelled, { once: true });
           if (checking.aborted) cancelled();
         });
-        let observed: Awaited<ReturnType<Connection['queueDeclare']>>;
+        let observed: Awaited<ReturnType<PgQueueConnection['queueDeclare']>>;
         try {
           observed = await Promise.race([
             Promise.resolve().then(() => connection.queueDeclare({ queue: name, durable: true, autoDelete: false })),
@@ -235,7 +235,7 @@ export class QueueFactory {
             cancellation.addEventListener('abort', cancelled, { once: true });
             if (cancellation.aborted) cancelled();
           });
-          let observed: Awaited<ReturnType<Connection['queueDeclare']>>;
+          let observed: Awaited<ReturnType<PgQueueConnection['queueDeclare']>>;
           try {
             observed = await Promise.race([
               Promise.resolve().then(() => connection.queueDeclare({ queue: name, durable: true, autoDelete: false })),
@@ -286,7 +286,7 @@ export class QueueFactory {
           checking.addEventListener('abort', cancel, { once: true });
           if (checking.aborted) cancel();
         });
-        let state: Awaited<ReturnType<Connection['queueDeclare']>>;
+        let state: Awaited<ReturnType<PgQueueConnection['queueDeclare']>>;
         try {
           state = await Promise.race([
             Promise.resolve().then(() => connection.queueDeclare({ queue: name, durable: true, autoDelete: false })),
@@ -371,7 +371,7 @@ export class QueueFactory {
             cancellation.addEventListener('abort', cancelled, { once: true });
             if (cancellation.aborted) cancelled();
           });
-          let state: Awaited<ReturnType<Connection['queueDeclare']>>;
+          let state: Awaited<ReturnType<PgQueueConnection['queueDeclare']>>;
           try {
             state = await Promise.race([connection.queueDeclare({ queue: name, durable: true, autoDelete: false }), aborted]);
           } finally {
@@ -609,7 +609,7 @@ export class QueueFactory {
         cancellation.addEventListener('abort', cancelled, { once: true });
         if (cancellation.aborted) cancelled();
       });
-      let state: Awaited<ReturnType<Connection['queueDeclare']>>;
+      let state: Awaited<ReturnType<PgQueueConnection['queueDeclare']>>;
       try {
         state = await Promise.race([connection.queueDeclare({ queue: name, durable: true, autoDelete: false }), aborted]);
       } finally {
@@ -673,7 +673,6 @@ export class QueueFactory {
 
   public async initializeConnection() {
     if (this.lifecycle.stopping) throw new Error('Queue is shutting down.');
-    // Prevent multiple simultaneous initialization attempts
     if (this.initializationPromise) {
       return this.initializationPromise;
     }
@@ -683,21 +682,25 @@ export class QueueFactory {
   }
 
   private async doInitialize() {
-    const { host, password, username } = this.config.get('queue');
+    const { host, port, username, password, database } = this.config.get('database');
 
-    this.rabbit ??= new Connection({
-      hostname: host,
-      username,
+    this.rabbit ??= new PgQueueConnection({
+      host,
+      port,
+      user: username,
       password,
-      connectionTimeout: 30000,
-      heartbeat: 60,
+      database,
     });
 
     this.rabbit.on('connection', () => {
       if (this.lifecycle.stopping) return;
       this.connectionGeneration++;
       this.isInitialized = true;
-      this.logger.info('Connected to the queue');
+      this.logger.info('Connected to the PostgreSQL queue');
+    });
+
+    this.rabbit.on('worker-error', (error) => {
+      this.logger.error('Queue worker could not confirm a job transition', error);
     });
 
     this.rabbit.on('error', (error) => {
@@ -706,7 +709,6 @@ export class QueueFactory {
       this.isInitialized = false;
     });
 
-    // Wait for the connection to be ready
     await this.waitForConnection();
   }
 
@@ -718,7 +720,7 @@ export class QueueFactory {
     }
 
     if (!this.rabbit.ready) {
-      throw new Error('Failed to connect to RabbitMQ within timeout period');
+      throw new Error('Failed to connect to PostgreSQL queue within timeout period');
     }
   }
 
@@ -739,7 +741,6 @@ export class QueueFactory {
   }) {
     if (this.lifecycle.stopping) throw new Error('Queue is shutting down.');
     if (this.captureHeld) throw new Error('Queues cannot be added during capture.');
-    // Ensure connection is ready before creating queue
     if (!this.isReady()) {
       this.logger.warn('Queue connection not ready, waiting for initialization...');
       await this.initializeConnection();

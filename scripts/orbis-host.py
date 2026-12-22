@@ -447,7 +447,10 @@ def _protected_lifecycle(root, manifest, context, image, action, members):
     service = SimpleNamespace(root=root, context=context, HOST=_host_module())
     settings = json.loads(_lifecycle_read(root, context, compose_args(root) + ['config', '--format', 'json']))['services']
     db, queue, main, proxy = CORE_SERVICES
-    supported = {db: set(), queue: set(), main: {db, queue}, proxy: {main}}
+    active_services = (db, queue, main, proxy) if (queue in settings or members.get(queue)) else (db, main, proxy)
+    supported = {db: set(), main: {db, queue} if queue in active_services else {db}, proxy: {main}}
+    if queue in active_services:
+        supported[queue] = set()
     healthy_services = {main}
     for name, allowed in supported.items():
         config = settings.get(name, {})
@@ -465,7 +468,8 @@ def _protected_lifecycle(root, manifest, context, image, action, members):
 
     def select(rows):
         canonical, prior = {}, []
-        for name, containers in rows.items():
+        for name in active_services:
+            containers = rows.get(name, [])
             matching = [row for row in containers if row['Name'] == '/' + name]
             if len(matching) != 1 or name != main and len(containers) != 1:
                 refuse()

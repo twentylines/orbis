@@ -1,7 +1,7 @@
 import { setRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import * as maintenance from '@/common/backup-maintenance';
 import { type } from 'arktype';
-import { Connection, type ConsumerHandler } from 'rabbitmq-client';
+import { PgQueueConnection as Connection, QueueError, type ConsumerHandler } from './pg-queue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -23,11 +23,21 @@ const rabbit = vi.hoisted(() => ({
   ready: true,
 }));
 
-vi.mock('rabbitmq-client', () => ({
-  Connection: vi.fn(function Connection() {
+vi.mock('./pg-queue', () => ({
+  PgQueueConnection: vi.fn(function PgQueueConnection() {
     return rabbit;
   }),
-  ConsumerStatus: { REQUEUE: 1 },
+  ConsumerStatus: { ACK: 0, REQUEUE: 1, DROP: 2, DEFER: 3 },
+  QueueError: class QueueError extends Error {
+    code: string;
+    constructor(code: string, message: string) {
+      super(message);
+      this.code = code;
+    }
+  },
+  QueueConnectionError: class QueueConnectionError extends Error {
+    code = 'CONNECTION_ERROR';
+  },
 }));
 
 describe('QueueFactory', () => {
@@ -44,16 +54,18 @@ describe('QueueFactory', () => {
     rabbit.queueDeclare.mockReset().mockResolvedValue({ messageCount: 0, consumerCount: 0 });
     rabbit.ready = true;
 
-    configurationService.get.calledWith('queue').mockReturnValue({
+    configurationService.get.calledWith('database').mockReturnValue({
       host: 'localhost',
-      password: 'guest',
-      username: 'guest',
+      port: 5432,
+      username: 'tipi',
+      password: 'secret',
+      database: 'tipi',
     });
   });
 
-  it('finishes a pre-admitted RPC through maintenance drain and still refuses new publications', async () => {
+  it('admits reordered JSONB objects during maintenance drain and still refuses new publications', async () => {
     const factory = new QueueFactory(loggerService, configurationService);
-    const queue = await factory.createQueue({ queueName: 'drain-continuation', eventSchema: type({ event: 'string' }) });
+    const queue = await factory.createQueue({ queueName: 'drain-continuation', eventSchema: type({ event: 'string', 'form?': 'unknown' }) });
     const rpc = rabbit.createRPCClient.mock.results.at(-1)?.value;
     const sent = Promise.withResolvers<{ body: unknown; headers?: Record<string, unknown> }>();
     const response = Promise.withResolvers<{ body: unknown }>();
@@ -68,15 +80,18 @@ describe('QueueFactory', () => {
     });
     const consumer = rabbit.createConsumer.mock.calls.at(-1)?.[1];
     if (!consumer) throw new Error('Missing consumer');
-    const publishing = queue.publish({ event: 'before-drain' });
+    const publishing = queue.publish({ event: 'before-drain', form: { nested: [{ longKey: 2, x: 1 }], a: true } });
     const request = await sent.promise;
     const abort = new AbortController();
     const waiting = maintenance.acquireBackupMaintenance(abort.signal);
     let release: (() => void) | undefined;
     const delivery = Promise.resolve(
-      consumer({ ...request, redelivered: false } as never, async (value) => {
-        response.resolve({ body: value });
-      }),
+      consumer(
+        { ...request, body: { form: { a: true, nested: [{ x: 1, longKey: 2 }] }, event: 'before-drain' }, redelivered: false },
+        async (value) => {
+          response.resolve({ body: value });
+        },
+      ),
     );
     try {
       await vi.waitFor(() => expect(callback).toHaveBeenCalledOnce());
@@ -756,7 +771,7 @@ describe('QueueFactory', () => {
     expect(rabbit.close).toHaveBeenCalledOnce();
     expect(consumer.close.mock.invocationCallOrder[0]).toBeLessThan(rpc.close.mock.invocationCallOrder[0] as number);
     expect(publisher.close.mock.invocationCallOrder[0]).toBeLessThan(rabbit.close.mock.invocationCallOrder[0] as number);
-    expect(await handler({ body: { event: 'late' } } as Parameters<ConsumerHandler>[0], vi.fn())).toBe(1);
+    expect(await handler({ body: { event: 'late' } } as Parameters<ConsumerHandler>[0], vi.fn())).toBe(3);
     expect(callback).toHaveBeenCalledOnce();
     expect(() => queue.onEvent(vi.fn())).toThrow('shutting down');
     await expect(factory.createQueue({ queueName: 'late', eventSchema: type({ event: 'string' }) })).rejects.toThrow('shutting down');
@@ -916,14 +931,66 @@ describe('QueueFactory', () => {
   it.each([true, false])('passes broker redelivery state (%s) independently of the request body', async (redelivered) => {
     const factory = new QueueFactory(loggerService, configurationService);
     const queue = await factory.createQueue({ queueName: 'app-events-queue', eventSchema: type({ event: 'string' }) });
-    const callback = vi.fn().mockResolvedValue(undefined);
+    const callback = vi.fn(async (_data, finish) => finish({ success: true, message: 'done' }));
     queue.onEvent(callback);
     const consumer = rabbit.createConsumer.mock.calls[0]?.[1];
     if (!consumer) throw new Error('Consumer was not registered');
     const body = { event: 'restore', redelivered: !redelivered };
     const reply = vi.fn().mockResolvedValue(undefined);
     await consumer({ body, redelivered } as Parameters<ConsumerHandler>[0], reply);
-    expect(callback).toHaveBeenCalledExactlyOnceWith(body, reply, { redelivered });
+    expect(callback).toHaveBeenCalledExactlyOnceWith(body, expect.any(Function), { redelivered });
+    expect(reply).toHaveBeenCalledExactlyOnceWith({ success: true, message: 'done' });
+  });
+
+  it('refuses ambiguous app replay but hands receipt-backed redelivery to the lifecycle engine', async () => {
+    const factory = new QueueFactory(loggerService, configurationService);
+    const queue = await factory.createQueue({ queueName: 'app-events-queue', eventSchema: type({ command: 'string' }) });
+    const callback = vi.fn(async (_event, reply) => reply({ success: true, message: 'reconciled' }));
+    queue.onEvent(callback);
+    const worker = rabbit.createConsumer.mock.calls[0]?.[1];
+    if (!worker) throw new Error('Missing worker');
+    const reply = vi.fn().mockResolvedValue(undefined);
+    for (const command of ['start', 'stop', 'restart', 'reset', 'uninstall', 'backup']) {
+      await worker({ body: { command }, redelivered: true }, reply);
+      expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ success: false, statePreserved: true, operationBlocked: true }));
+    }
+    expect(callback).not.toHaveBeenCalled();
+    for (const command of ['install', 'update', 'generate_env', 'restore', 'backup']) {
+      await worker({ body: { command, jobVersion: command === 'backup' ? 1 : undefined }, redelivered: true }, reply);
+      expect(reply).toHaveBeenLastCalledWith({ success: true, message: 'reconciled' });
+    }
+    expect(callback).toHaveBeenCalledTimes(5);
+    await factory.onModuleDestroy();
+  });
+
+  it('checks ownership after admission and publishes no completion event on lost ownership or a failed reply write', async () => {
+    const factory = new QueueFactory(loggerService, configurationService);
+    const queue = await factory.createQueue({ queueName: 'active', eventSchema: type({ event: 'string' }) });
+    const callback = vi.fn(async (_event, reply) => reply({ success: true, message: 'done' }));
+    queue.onEvent(callback);
+    const worker = rabbit.createConsumer.mock.calls[0]?.[1];
+    const publisher = rabbit.createPublisher.mock.results[0]?.value;
+    if (!worker || !publisher) throw new Error('Missing worker');
+    const req = { body: { event: 'active' }, redelivered: false };
+    const reply = vi.fn().mockRejectedValue(new Error('Lost storage'));
+    await expect(worker({ ...req, verifyClaim: async () => false }, reply)).rejects.toThrow('expired');
+    expect(callback).not.toHaveBeenCalled();
+    await expect(worker({ ...req, verifyClaim: async () => true }, reply)).rejects.toThrow('Lost storage');
+    expect(reply).toHaveBeenCalledOnce();
+    expect(publisher.send).not.toHaveBeenCalled();
+    await factory.onModuleDestroy();
+  });
+
+  it('keeps a timed-out app command unconfirmed so callers do not undo a running operation', async () => {
+    const observer = { queued: vi.fn(), unconfirmed: vi.fn() };
+    const factory = new QueueFactory(loggerService, configurationService);
+    const queue = await factory.createQueue({ queueName: 'app-events-queue', eventSchema: type({ command: 'string' }), observer });
+    const rpc = rabbit.createRPCClient.mock.results[0]?.value;
+    rpc.send.mockRejectedValueOnce(new QueueError('RPC_TIMEOUT', 'Still waiting'));
+    const event = { command: 'uninstall' };
+    await expect(queue.publish(event)).resolves.toMatchObject({ success: false, operationBlocked: true });
+    expect(observer.unconfirmed).toHaveBeenCalledExactlyOnceWith(event);
+    await factory.onModuleDestroy();
   });
 
   it('allows normal startup with queued work without a retained empty-queue preflight', async () => {

@@ -83,9 +83,9 @@ function checkConnection(environment: Uint8Array, runtime: Pick<RestorePreparati
   checkDatabaseConnection(environment, runtime.connection);
   const env = dotenv.parse(Buffer.from(environment));
   if (
-    env.RABBITMQ_HOST !== runtime.queue.host ||
-    env.RABBITMQ_USERNAME !== runtime.queue.username ||
-    env.RABBITMQ_PASSWORD !== runtime.queue.password
+    (env.RABBITMQ_HOST ?? '') !== runtime.queue.host ||
+    (env.RABBITMQ_USERNAME ?? '') !== runtime.queue.username ||
+    (env.RABBITMQ_PASSWORD ?? '') !== runtime.queue.password
   )
     throw failed();
 }

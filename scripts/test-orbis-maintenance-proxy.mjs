@@ -323,6 +323,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
     assert.equal(elements['#status'].textContent, 'Preparing update');
     assert.equal(elements['#steps'].children[0].dataset.state, 'current', 'Live progress always supersedes the handoff');
     assert.equal(elements['#detail'].textContent, 'Checking the release and available storage.');
+    assert.equal(elements['#sentinel'].hidden, true, 'Hide Open Sentinel while healthy update progress is flowing');
   }
 
   job = {
@@ -373,7 +374,7 @@ test('refresh loads the bound update without Orbis and returns only to verified 
   assert.equal(elements.progress.value, 1);
   assert.equal(elements.progress.hidden, false);
   assert.equal(elements.progress.max, 2);
-  assert.equal(elements['#sentinel'].hidden, false);
+  assert.equal(elements['#sentinel'].hidden, true);
   job.download = { ...job.download, phase: 'complete' };
   await advance();
   assert.equal(elements['#status'].textContent, 'Download complete');

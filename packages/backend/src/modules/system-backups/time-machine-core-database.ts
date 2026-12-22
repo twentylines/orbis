@@ -94,6 +94,20 @@ const schemaQueries = {
     FROM pg_catalog.pg_sequences WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema' ORDER BY 1,2`,
   extensions: 'SELECT extname AS name,extversion AS version FROM pg_catalog.pg_extension ORDER BY 1',
 };
+// PgQueueConnection owns this table outside Drizzle. Validate the complete PG 14–17
+// catalog separately so a drained queue never changes a legacy snapshot's identity.
+const queueCatalogSha256 = 'b6d97656c6d2502c970b5f5a8296f7b5cae7bcbbf2cbd6ec9f54ec87bfbe7978';
+async function separateQueueCatalog(client: Query, result: Catalog) {
+  const queue: Partial<Catalog> = {};
+  for (const key of ['tables', 'columns', 'constraints', 'indexes'] as const) {
+    const belongs = (row: Row) => row.schema === 'public' && row[key === 'tables' ? 'name' : 'table'] === 'orbis_queue_jobs';
+    queue[key] = result[key].filter(belongs);
+    result[key] = result[key].filter((row) => !belongs(row));
+  }
+  if (hash(queue) !== queueCatalogSha256) fail('catalog');
+  const active = await client.query("SELECT 1 FROM public.orbis_queue_jobs WHERE status IN ('pending', 'processing') LIMIT 1");
+  if (active.rows.length) fail('changed');
+}
 async function catalog(client: Query, signal: AbortSignal): Promise<Catalog> {
   const result = {} as Catalog;
   for (const name of Object.keys(schemaQueries) as (keyof Catalog)[]) {
@@ -114,6 +128,7 @@ async function catalog(client: Query, signal: AbortSignal): Promise<Catalog> {
     positions.set(key, { physical: column.position as number, logical });
     return { ...column, position: logical };
   });
+  if (result.tables.some((row) => row.schema === 'public' && row.name === 'orbis_queue_jobs')) await separateQueueCatalog(client, result);
   const version = catalogVersion(result);
   const commits = hasCommits(result);
   if (commits && version !== 2) fail('catalog');

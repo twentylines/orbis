@@ -223,7 +223,7 @@ def plan(root: Path, manifest: dict[str, str]) -> dict:
     if config_invariants(current) != config_invariants(candidate):
         raise ValueError("Orbis override would change more than the core image and build identity")
     services = current.get("services", {})
-    if not {"runtipi", "runtipi-db", "runtipi-queue", "runtipi-reverse-proxy"}.issubset(services):
+    if not {"runtipi", "runtipi-db", "runtipi-reverse-proxy"}.issubset(services):
         raise ValueError("the expected Runtipi core services are missing")
 
     return {

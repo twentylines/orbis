@@ -47,8 +47,10 @@ def is_published_release_tag(tag: object) -> bool:
 
 
 def ota_minimum(target, minimum=None):
-    # Sentinel dev.65 requires the original v1 manifest on the first Stable hop.
-    return "v0.9.13" if minimum is None and target == "v0.9.14" else minimum
+    # Sentinel dev.65 requires the original v1 manifest until a signed Sentinel accepts minimumOtaVersion.
+    if minimum is not None:
+        return minimum
+    return {"v0.9.14": "v0.9.13", "v0.9.15-beta.1": "v0.9.14"}.get(target)
 
 
 def installer_required(installed, target, minimum=None):

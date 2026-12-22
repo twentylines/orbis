@@ -22,6 +22,7 @@ type UmbrelMetadata = Pick<Awaited<ReturnType<typeof loadUmbrelPackage>>, 'info'
 
 export class AppStoreFilesManager {
   private readonly umbrelMetadata = new Map<AppUrn, { revision: string; metadata: UmbrelMetadata }>();
+  private readonly imageAssetCache = new Map<AppUrn, { directory: string; name: string; maxSize?: number; fromRepo: boolean }>();
 
   constructor(
     private readonly configuration: ConfigurationService,
@@ -157,10 +158,6 @@ export class AppStoreFilesManager {
     return { ...parsedConfig, description };
   }
 
-  /**
-   * Get the app info from the app store
-   * @param appUrn - The app id
-   */
   public async getAppInfoFromAppStore(appUrn: AppUrn, { includeDescription = true } = {}) {
     try {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
@@ -209,7 +206,6 @@ export class AppStoreFilesManager {
       return { path: appYamlPath, content };
     }
 
-    // Fallback to legacy docker-compose.json
     const dockerComposePath = path.join(appRepoDir, 'docker-compose.json');
 
     try {
@@ -223,10 +219,6 @@ export class AppStoreFilesManager {
     return { path: dockerComposePath, content: convertLegacyToYaml(content) };
   }
 
-  /**
-   * Copy the app from the repo to the installed apps folder
-   * @param appUrn - The app id
-   */
   public async copyAppFromRepoToInstalled(appUrn: AppUrn) {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const { appDataDir, appInstalledDir } = this.getAppPaths(appUrn);
@@ -294,14 +286,6 @@ export class AppStoreFilesManager {
     });
   }
 
-  /**
-   *  This function returns an object containing information about the updates available for the app with the provided id.
-   *  It checks if the app is installed or not and looks for the config.json file in the appropriate directory.
-   *  If the config.json file is invalid, it returns null.
-   *  If the app is not found, it returns null.
-   *
-   *  @param {string} appUrn - The app id.
-   */
   public async getAppUpdateInfo(appUrn: AppUrn) {
     const config = await this.getAppInfoFromAppStore(appUrn, { includeDescription: false });
     const paths = { ...this.getAppPaths(appUrn), appRepoDir: await this.getAppRepoDirectory(appUrn) };
@@ -323,10 +307,6 @@ export class AppStoreFilesManager {
     };
   }
 
-  /**
-   * Get the list of available app ids
-   * @returns The list of app ids
-   */
   public async getAvailableAppUrns() {
     const nativeFolder = this.getAppStoreFolder();
     const appsRepoFolder = (await this.filesystem.isDirectory(nativeFolder)) ? nativeFolder : this.getRepoRoot();
@@ -355,12 +335,6 @@ export class AppStoreFilesManager {
     return validApps.filter((app): app is string => app !== null).map((app) => `${app}:${this.storeConfig.slug}` as AppUrn);
   }
 
-  /**
-   * Given a template and a map of variables, this function replaces all instances of the variables in the template with their values.
-   *
-   * @param {string} template - The template to be rendered.
-   * @param {Map<string, string>} envMap - The map of variables and their values.
-   */
   private renderTemplate(template: string, envMap: Map<string, string>) {
     let renderedTemplate = template;
 
@@ -375,17 +349,14 @@ export class AppStoreFilesManager {
   public async copyDataDir(appUrn: AppUrn, envMap: Map<string, string>) {
     const { appInstalledDir, appDataDir } = this.getAppPaths(appUrn);
 
-    // return if app does not have a data directory
     if (!(await this.filesystem.isDirectory(path.join(appInstalledDir, 'data')))) {
       return;
     }
 
-    // Return if app has already a data directory
     if (await this.filesystem.pathExists(path.join(appDataDir, 'data'))) {
       return;
     }
 
-    // Create app-data folder
     await this.filesystem.createDirectory(path.join(appDataDir, 'data'));
 
     const dataDir = await this.filesystem.listFiles(path.join(appInstalledDir, 'data'));
@@ -439,7 +410,6 @@ export class AppStoreFilesManager {
       }),
     );
 
-    // Remove any .gitkeep files from the app-data folder at any level
     if (await this.filesystem.isDirectory(path.join(appDataDir, 'data'))) {
       await execFileAsync('find', [`${appDataDir}/data`, '-name', '.gitkeep', '-delete']).catch(() => {
         this.logger.error(`Error removing .gitkeep files from ${appDataDir}/data`);
@@ -447,8 +417,28 @@ export class AppStoreFilesManager {
     }
   }
 
+  private rememberImageAsset(appUrn: AppUrn, entry: { directory: string; name: string; maxSize?: number; fromRepo: boolean }) {
+    if (this.imageAssetCache.size >= 1024) this.imageAssetCache.delete(this.imageAssetCache.keys().next().value as AppUrn);
+    this.imageAssetCache.set(appUrn, entry);
+  }
+
   public async getAppImage(appUrn: AppUrn) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
+    const cached = this.imageAssetCache.get(appUrn);
+    if (cached) {
+      const installedMetadataExists = cached.fromRepo
+        ? await fs.promises.lstat(path.join(appInstalledDir, 'metadata')).then(
+            () => true,
+            () => false,
+          )
+        : false;
+      if (!installedMetadataExists) {
+        const selected = await readAppPackageAsset(cached.directory, cached.name, cached.maxSize).catch(() => undefined);
+        if (selected) return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+      }
+      this.imageAssetCache.delete(appUrn);
+    }
+
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     const { appDir } = this.configuration.get('directories');
     for (const name of ['metadata/logo.jpg', 'metadata/icon.png', 'metadata/icon.jpg', 'metadata/icon.svg']) {
@@ -458,7 +448,10 @@ export class AppStoreFilesManager {
           () => false,
         );
         const selected = exists ? await readAppPackageAsset(directory, name).catch(() => undefined) : undefined;
-        if (selected) return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+        if (selected) {
+          this.rememberImageAsset(appUrn, { directory, name, fromRepo: directory === appRepoDir });
+          return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+        }
       }
     }
     for (const name of ['icon.png', 'icon.jpg', 'icon.svg']) {
@@ -467,7 +460,10 @@ export class AppStoreFilesManager {
         () => false,
       );
       const selected = exists ? await readAppPackageAsset(appRepoDir, name, 1024 * 1024).catch(() => undefined) : undefined;
-      if (selected) return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+      if (selected) {
+        this.rememberImageAsset(appUrn, { directory: appRepoDir, name, maxSize: 1024 * 1024, fromRepo: true });
+        return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+      }
     }
     if (
       /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '') &&

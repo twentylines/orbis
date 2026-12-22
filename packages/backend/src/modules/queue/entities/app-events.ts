@@ -38,6 +38,7 @@ const appSettingsCommandSchema = type({
 
 const uninstallAppCommandSchema = type({
   command: type.unit('uninstall'),
+  appId: type('number.integer > 0').optional(),
   appUrn: arkAppUrn,
   form: queueAppFormSchema,
   requestId: 'string.uuid',

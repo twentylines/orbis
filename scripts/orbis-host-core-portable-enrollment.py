@@ -284,7 +284,7 @@ class CorePortableEnrollment:
                 or sha(self.P.canonical(inventory)) != manifest['imageInventorySha256']):
             raise fail()
         images = {entry.get('key'): entry.get('imageId') for entry in inventory['bindings'] if isinstance(entry, dict)}
-        if len(inventory['bindings']) != 3 or set(images) != {'controller', 'database', 'queue'}:
+        if len(inventory['bindings']) != len(images) or set(images) not in ({'controller', 'database', 'queue'}, {'controller', 'database'}):
             raise fail()
         expected = {key: manifest[key] for key in ('pointId', 'sourceSha256', 'checkpointSha256', 'resourceCount', 'compatibility')}
         expected.update(images=images, checkpoint={key: manifest['entries'][0][key] for key in ('bytes', 'sha256')})

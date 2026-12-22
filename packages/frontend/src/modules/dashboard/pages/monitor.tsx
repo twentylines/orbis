@@ -12,6 +12,7 @@ import { hostCpuPercent, telemetryOptions } from '@/desktop/telemetry';
 import { formatUptime } from '@/desktop/uptime';
 import './monitor.css';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { useConnectionStore } from '@/stores/connection-store';
 import { HostDevices, useHostReadings } from '../components/host-devices';
 import { DeviceHistoryWorkspace, HistoryHelp } from '../components/host-device-history';
 import { HostSensorsView } from '../components/host-sensors';
@@ -116,9 +117,10 @@ function ServerMonitor() {
   const selectedRange = searchParams.get('range');
   const range: MetricHistoryRange = selectedRange && Object.hasOwn(metricHistoryRanges, selectedRange) ? (selectedRange as MetricHistoryRange) : '1h';
   const history = useMetricHistory(range, section === 'performance' && monitorPerformanceResource(requestedMetric, location.hash) !== 'gpu');
+  const streamFresh = useConnectionStore((state) => state.telemetryFresh);
   const liveReadings = section === 'overview' || section === 'performance' || section === 'devices';
   // Keep session health observations, at a lower cadence away from the live charts.
-  const telemetry = useQuery({ ...telemetryOptions(visible, telemetryPath, selectedId), refetchInterval: liveReadings ? 1000 : 30_000 });
+  const telemetry = useQuery(telemetryOptions(visible, telemetryPath, selectedId, streamFresh, liveReadings));
   const sample = telemetry.data;
   const cpuPercent = hostCpuPercent(sample?.cpu);
   const sensors = useQuery(sensorOptions(visible, sensorsPath));

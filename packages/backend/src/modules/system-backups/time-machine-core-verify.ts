@@ -5,12 +5,12 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { timeMachineLimits } from '@runtipi/common/schemas/time-machine';
 import { backupGcmPlaintextLimit } from './backup-crypto';
-import { validateRetainedImageInventory } from './backup-image-retention';
 import {
   canonicalCoreJson,
   corePayloadLimits,
   prepareCorePayload,
   validateCorePayloadExpectation,
+  validateCoreImageInventory,
   type CorePayloadExpectation,
   type CorePayloadManifest,
 } from './time-machine-core-payload';
@@ -95,18 +95,7 @@ async function bounded(file: string, maximum: number, signal: AbortSignal) {
 }
 function manifestFrom(data: Buffer, expected: CorePayloadExpectation): CorePayloadManifest {
   const value = JSON.parse(data.toString('utf8'));
-  const inventory = validateRetainedImageInventory(value?.inventory);
-  if (
-    inventory.images.length < 1 ||
-    inventory.images.length > 3 ||
-    inventory.bindings.length !== 3 ||
-    inventory.bindings
-      .map((item) => item.key)
-      .sort()
-      .join(',') !== 'controller,database,queue' ||
-    inventory.bindings.some((item) => item.imageId !== Reflect.get(expected.images, item.key))
-  )
-    throw fail();
+  const inventory = validateCoreImageInventory(value?.inventory, expected.images);
   inventory.images.sort((a, b) => (a.imageId < b.imageId ? -1 : a.imageId > b.imageId ? 1 : 0));
   inventory.bindings.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const manifest: CorePayloadManifest = {

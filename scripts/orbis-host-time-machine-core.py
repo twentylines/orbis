@@ -105,8 +105,7 @@ class CoreCapture:
         TX.validate_review(value['checkpoint'])
         if (value['checkpoint']['storage'].get('backupScope') != SCOPE
                 or set(value['checkpoint']['roles']) != set(value['expected'])
-                or set(value['checkpoint']['roles'].values()) != {'controller', 'database', 'queue'}
-                or len(value['expected']) != 3):
+                or not TX.core_roles(value['checkpoint'])):
             raise CoreCaptureError('The completed core capture scope changed')
         if 'portableStorage' in value or 'portableStorageSha256' in settlement:
             mapping = MAP.validate(TX, value.get('portableStorage'), value['checkpoint'], value['original'])
@@ -249,8 +248,8 @@ class CoreCapture:
                     raise CoreCaptureError('The capture owner source binding changed')
                 bundle = self.snapshots / ('orbis-time-machine-core-' + point_id)
                 checkpoint = TX.review(self.root, reader, bundle, directory / 'checkpoint.json', scope=SCOPE)
-                if set(checkpoint['roles'].values()) != {'controller', 'database', 'queue'} or len(checkpoint['roles']) != 3:
-                    raise CoreCaptureError('A core capture must cover exactly controller, database and queue')
+                if not TX.core_roles(checkpoint):
+                    raise CoreCaptureError('A core capture must cover exactly the reviewed core writers')
                 rows = reader.containers()
                 TX.APPS.DETECT.validate_rows(rows)
                 original = {row['id']: self.observation(reader, row['id']) for row in rows}

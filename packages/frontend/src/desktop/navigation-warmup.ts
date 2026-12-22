@@ -29,7 +29,10 @@ export function useNavigationWarmup(eager = false) {
       const warm = async () => {
         const { search, category } = useAppStoreState.getState();
         const urns = await prepareNavigationData(client, path, { search, category });
-        preloadAppLogos(urns, 'low');
+        const current = useAppStoreState.getState();
+        if (document.visibilityState !== 'visible') return;
+        if (path === '/app-store' && (current.search !== search || current.category !== category || current.storeId)) return;
+        preloadAppLogos(urns, path === '/apps' ? 'auto' : 'low');
       };
       void warm().catch(() => requested.current.delete(path));
     },

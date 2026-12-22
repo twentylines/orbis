@@ -68,7 +68,7 @@ export function StoreTile({
             </div>
           )}
           <Skeleton loading={isLoading}>
-            <AppLogo className="orbis-store-logo" urn={app.urn} size={72} placeholder={isLoading} />
+            <AppLogo className="orbis-store-logo" urn={app.urn} size={72} placeholder={isLoading} loading={catalogueRow ? 'eager' : undefined} />
           </Skeleton>
           <span className="orbis-store-tile-categories">
             {app.categories.map((category, index) => (

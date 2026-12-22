@@ -36,9 +36,31 @@ RUNTIPI_CONFIGURATION_ORDER = (".env", "VERSION", "orbis-compose.yml")
 RUNTIPI_CONFIGURATION_FILES = frozenset(RUNTIPI_CONFIGURATION_ORDER)
 NO_RESTART = {"Name": "no", "MaximumRetryCount": 0}
 
+COMPAT = APPS.load_script("orbis-install-compat.py", "orbis_transaction_compat")
+POSTGRES_QUEUE = COMPAT.POSTGRES_QUEUE
+
 
 class TransactionError(ValueError):
     pass
+
+
+def require_brokerless(root, reader, controller):
+    image_id = reader.app(controller)["imageId"]
+    image = reader._object(["image", "inspect", "--format", "{{json .}}", image_id])
+    if image.get("Id") != image_id or COMPAT.queue_backend(image["Config"]) != POSTGRES_QUEUE:
+        raise TransactionError("A missing broker requires a verified PostgreSQL queue controller")
+    services = reader._read(APPS.HOST.compose_args(root) + ["config", "--services"]).splitlines()
+    if (not {"runtipi", "runtipi-db", "runtipi-reverse-proxy"} <= set(services)
+            or "runtipi-queue" in services or any(row["name"] == "runtipi-queue" for row in reader.containers())):
+        raise TransactionError("The reviewed installation and queue configuration disagree")
+
+
+def core_roles(checkpoint):
+    roles = list(checkpoint["roles"].values())
+    expected = {"controller", "database"}
+    if checkpoint.get("queueBackend") != POSTGRES_QUEUE:
+        expected.add("queue")
+    return len(roles) == len(expected) and set(roles) == expected
 
 
 def validate_review(value: dict) -> None:
@@ -56,9 +78,11 @@ def validate_review(value: dict) -> None:
         raise TransactionError("The reviewed container roles are invalid")
     if set(roles.values()) - {"controller", "proxy", "database", "queue", "app"}:
         raise TransactionError("The reviewed container role is unsupported")
-    for role in ("controller", "database", "queue"):
-        if list(roles.values()).count(role) != 1:
-            raise TransactionError("Exactly one controller, database and queue must be reviewed")
+    brokerless = "queueBackend" in value
+    if (brokerless and (value["queueBackend"] != POSTGRES_QUEUE or storage.get("backupScope") != STORAGE.LIVE_PROXY_SCOPE)
+            or list(roles.values()).count("queue") != (0 if brokerless else 1)
+            or any(list(roles.values()).count(role) != 1 for role in ("controller", "database"))):
+        raise TransactionError("Exactly one controller and database and the reviewed queue profile are required")
 
 
 def private_paths(root: Path, storage: dict, journal: Path) -> Path:
@@ -101,6 +125,9 @@ def review(root: Path, reader, bundle: Path, journal: Path, *, scope: str = "ful
         if role in {"controller", "database", "queue"} and item["state"] != "running":
             raise TransactionError("Start the original controller, database and queue before reviewing a checkpoint")
     value = {"schema": SCHEMA, "root": str(root), "dockerContext": reader.context, "journal": str(journal), "storage": storage, "roles": roles}
+    if "queue" not in roles.values() and scope == STORAGE.LIVE_PROXY_SCOPE:
+        require_brokerless(root, reader, controller)
+        value["queueBackend"] = POSTGRES_QUEUE
     if not backup:
         value["backupPolicy"] = "none"
     value["reviewId"] = APPS.digest(value)

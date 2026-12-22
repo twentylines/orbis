@@ -152,8 +152,8 @@ class CoreCaptureService:
                 self.capture.child(directory)
                 review = C.TX.review(self.root, reader, self.capture.snapshots / ('orbis-time-machine-core-' + point),
                                      directory / 'checkpoint-review.json', scope=C.SCOPE)
-                if len(review['roles']) != 3 or set(review['roles'].values()) != {'controller', 'database', 'queue'}:
-                    raise W.AdmissionError('Only the three core writers may be captured')
+                if not C.TX.core_roles(review):
+                    raise W.AdmissionError('Only the reviewed core writers may be captured')
                 if self.observe(reader) != observed:
                     raise W.AdmissionError('The source changed during capture preparation')
                 record = self.preparation(point, observed)
@@ -257,8 +257,8 @@ class CoreCaptureService:
                 self.capture.child(directory)
                 review = C.TX.review(self.root, reader, self.capture.snapshots / ('orbis-time-machine-core-' + point),
                                      directory / 'checkpoint-review.json', scope=C.SCOPE)
-                if len(review['roles']) != 3 or set(review['roles'].values()) != {'controller', 'database', 'queue'}:
-                    raise W.AdmissionError('Only the three core writers may be captured')
+                if not C.TX.core_roles(review):
+                    raise W.AdmissionError('Only the reviewed core writers may be captured')
                 if (self.observe(reader) != observed
                         or self.controller_reservation(observed['controller'], point) != reservation
                         or self.observe(reader) != observed):
@@ -309,8 +309,8 @@ class CoreCaptureService:
                 self.capture.child(directory)
                 review = C.TX.review(self.root, reader, self.capture.snapshots / ('orbis-time-machine-core-' + point),
                                      directory / 'checkpoint-review.json', scope=C.SCOPE)
-                if len(review['roles']) != 3 or set(review['roles'].values()) != {'controller', 'database', 'queue'}:
-                    raise W.AdmissionError('Only the three core writers may be captured')
+                if not C.TX.core_roles(review):
+                    raise W.AdmissionError('Only the reviewed core writers may be captured')
                 if (self.observe(reader) != observed
                         or self.controller_reservation(observed['controller'], point) != reservation
                         or self.observe(reader) != observed):
@@ -359,7 +359,7 @@ class CoreCaptureService:
             self.sentinel.require_reserved(point, intent.preparation)
             review = C.TX.review(self.root, reader, self.capture.snapshots / ('orbis-time-machine-core-' + point),
                                 intent.directory / 'checkpoint-review.json', scope=C.SCOPE)
-            if (len(review['roles']) != 3 or set(review['roles'].values()) != {'controller', 'database', 'queue'}
+            if (not C.TX.core_roles(review)
                     or W.digest(P.canonical(C.TX.semantic_review(review))) != intent.value['reviewSha256']):
                 raise W.AdmissionError('The preparation intent storage or writers changed')
             if (self.observe(reader) != observed

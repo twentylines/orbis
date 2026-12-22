@@ -529,12 +529,36 @@ class HostServiceTests(unittest.TestCase):
         stop.is_set.side_effect = [False] * len(records) + [True]
         prepare = mock.Mock(side_effect=[ValueError('independent listener still starting'), True])
         with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(SERVICE, '_trim_heap') as trim,
               mock.patch.object(SERVICE, 'load_script', return_value=SimpleNamespace(
                   prepare_completed_local_recovery=prepare)) as loader):
             self.service.supervise_completed_recovery(stop)
+        self.assertEqual(trim.call_count, prepare.call_count)
         self.assertEqual(prepare.call_args_list, [mock.call(self.service, job)] * 2)
         loader.assert_called_once_with("orbis-host-service-upgrade.py", "orbis_completed_recovery")
         self.assertFalse(self.service.job_file.exists())
+
+    def test_completed_recovery_backs_off_repeated_failures_and_resets_on_new_receipt(self):
+        job_a = {'schema': 'orbis.host-service-job.v1', 'id': 'a', 'state': 'complete', 'worker': {},
+                 'componentReceiptSha256': '1' * 64, 'maintenanceSettled': True}
+        job_b = {**job_a, 'id': 'b', 'componentReceiptSha256': '2' * 64}
+        records = [job_a, job_a, job_a, job_a, job_a, job_b]
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False] * len(records) + [True]
+        prepare = mock.Mock(side_effect=[ValueError('Host copy has an unexpected inventory')] * 3 + [True])
+        with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(SERVICE, '_trim_heap') as trim,
+              mock.patch.object(SERVICE, 'load_script', return_value=SimpleNamespace(
+                  prepare_completed_local_recovery=prepare))):
+            self.service.supervise_completed_recovery(stop)
+        self.assertEqual(trim.call_count, prepare.call_count)
+        # First 3 failures run on the 20s cadence, 4th & 5th are deferred by backoff, and job_b resets immediately.
+        self.assertEqual(prepare.call_args_list, [
+            mock.call(self.service, job_a),
+            mock.call(self.service, job_a),
+            mock.call(self.service, job_a),
+            mock.call(self.service, job_b),
+        ])
 
     def test_daemon_restart_still_records_an_interrupted_job_by_default(self):
         SERVICE.write_private(self.service.job_file, {"state": "running", "message": "original operation"})
@@ -1371,6 +1395,7 @@ class HostServiceTests(unittest.TestCase):
         self.assertEqual(SERVICE.read_private(self.service.package_job_file)["state"], "queued")
         command = launched.call_args.args[0]
         self.assertEqual(command[:2], ["/usr/bin/systemd-run", f"--unit=orbis-package-{plan['planId']}"])
+        self.assertIn("-B", command)
         self.assertEqual(command[-1], plan["planId"])
         with self.assertRaisesRegex(ValueError, "host package transaction"):
             self.service.plan(TARGET["tag"])

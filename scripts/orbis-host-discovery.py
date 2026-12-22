@@ -1018,7 +1018,7 @@ def configure_dashboard(root, context, *, observe_status=observe, request=local_
 
 
 def owned_core_container(root, context):
-    output = ('{"id":{{json .Id}},"running":{{json .State.Running}},"image":{{json .Config.Image}},"mounts":{{json .Mounts}},'
+    output = ('{"id":{{json .Id}},"imageId":{{json .Image}},"running":{{json .State.Running}},"image":{{json .Config.Image}},"mounts":{{json .Mounts}},'
               '"networks":{{json .NetworkSettings.Networks}}}')
     core = json.loads(docker_read(root, context, ["container", "inspect", "runtipi", "--format", output]))
     image = core.get("image")
@@ -1566,6 +1566,11 @@ def private_controller_address(root, context, core):
         candidates.remove(name)
         if (name == "runtipi") != (endpoint_id == identifier):
             return None
+    if candidates == {"runtipi-queue"} and re.fullmatch(r"sha256:[a-f0-9]{64}", str(core.get("imageId"))):
+        backend = json.loads(docker_read(root, context, ["image", "inspect", "--format",
+            '{{json (index .Config.Labels "io.orbis.queue.backend")}}', core["imageId"]]))
+        if backend == "postgres.v1":
+            candidates.clear()
     if candidates or str(ipaddress.IPv4Interface(endpoints[identifier].get("IPv4Address")).ip) != member[1]:
         return None
     return member[1]

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { RecoveryControlController } from './recovery-control.controller';
-import { acquireBackupMaintenance, backupMaintenanceActive } from '@/common/backup-maintenance';
+import { acquireBackupMaintenance, backupMaintenanceActive, setResetRecoveryRequired } from '@/common/backup-maintenance';
 const status = vi.hoisted(() => vi.fn());
 const shutdown = vi.hoisted(() => vi.fn());
 vi.mock('@/common/restoration-status', () => ({ readOperationStatus: status, notifyShutdown: shutdown }));
@@ -174,3 +174,25 @@ it('binds an interruption to a specific update and an unlocked operator', async 
   expect(host.interruptUpdate).toHaveBeenCalledExactlyOnceWith(jobId);
   expect(shutdown).not.toHaveBeenCalled();
 });
+
+it.each(['suspend', 'restart-orbis', 'restart', 'shutdown'] as const)(
+  'allows Sentinel master power control (%s) to override a paused/stuck reset',
+  async (action) => {
+    vi.useFakeTimers();
+    setResetRecoveryRequired(true);
+    try {
+      const { recoveryToken } = await controller.unlock(request, { password: 'fixture' });
+      status.mockResolvedValue({ state: 'resetting', stage: 'recovering' });
+      host.recoveryControl.mockResolvedValue({
+        state: action === 'restart' || action === 'shutdown' ? 'restarting' : 'accepted',
+        jobId: 'job',
+      });
+      await controller.control(request, { action, recoveryToken });
+      expect(host.recoveryControl).toHaveBeenCalledExactlyOnceWith(action);
+    } finally {
+      vi.advanceTimersByTime(16000);
+      setResetRecoveryRequired(false);
+      vi.useRealTimers();
+    }
+  },
+);

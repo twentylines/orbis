@@ -58,7 +58,8 @@ def storage(value, expected):
             or value['schema'] != MAP.SCHEMA or not valid_hash(value['reviewSha256']) or not valid_hash(value['storageIdentitySha256'])
             or value['hostPlatform'] != {key: expected['compatibility'][key] for key in ('os', 'architecture')}
             or not isinstance(value['resources'], list) or len(value['resources']) != expected['resourceCount']
-            or not isinstance(value['roles'], dict) or set(value['roles']) != MAP.ROLES):
+            or not isinstance(value['roles'], dict) or set(value['roles']) not in (MAP.ROLES, MAP.POSTGRES_ROLES)
+            or set(value['roles']) != set(expected['images'])):
         raise fail()
     for index, resource in enumerate(value['resources']):
         if (not exact(resource, {'index', 'kind', 'excludedPaths'}) or type(resource['index']) is not int
@@ -90,7 +91,7 @@ def storage(value, expected):
                 MAP.resource_address(value['resources'], mount)
         if destinations != sorted(set(destinations)):
             raise fail()
-    if len({entry['containerId'] for entry in value['roles'].values()}) != 3:
+    if len({entry['containerId'] for entry in value['roles'].values()}) != len(value['roles']):
         raise fail()
     database = value['database']
     if not exact(database, {'containerPath', 'resourceIndex', 'resourcePath'}):
@@ -201,7 +202,7 @@ def review_checkpoint(path, expected, authority, *, consume=None):
             or not isinstance(expected['pointId'], str) or not PACK.POINT.fullmatch(expected['pointId'])
             or not valid_hash(expected['sourceSha256']) or not valid_hash(expected['checkpointSha256'])
             or type(expected['resourceCount']) is not int or not 1 <= expected['resourceCount'] <= 4096
-            or not exact(expected['images'], MAP.ROLES)
+            or not isinstance(expected['images'], dict) or set(expected['images']) not in (MAP.ROLES, MAP.POSTGRES_ROLES)
             or any(not isinstance(image, str) or not re.fullmatch('sha256:[a-f0-9]{64}', image) for image in expected['images'].values())
             or not exact(expected['checkpoint'], {'bytes', 'sha256'}) or type(expected['checkpoint']['bytes']) is not int
             or not 1024 <= expected['checkpoint']['bytes'] <= LIMIT or not valid_hash(expected['checkpoint']['sha256'])

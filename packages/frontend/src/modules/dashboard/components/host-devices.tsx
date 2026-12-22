@@ -1,3 +1,4 @@
+import { readingSchedule } from '@/desktop/telemetry';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
@@ -5,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { useConnectionStore } from '@/stores/connection-store';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import type { OpenDeviceHistory } from './host-device-history';
 import { useNetworkWarmup } from './network-rate-warmup';
@@ -106,14 +108,14 @@ function MountPath({ mount }: { mount: string }) {
 
 export function useHostReadings(active = true) {
   const visible = useWindowVisible();
+  const streamFresh = useConnectionStore((state) => state.hostTelemetryFresh);
   const path = useServerPath()('/api/system/host-telemetry');
+  const isLocal = path === '/api/system/host-telemetry';
   return useQuery({
     queryKey: ['host-telemetry', path],
     queryFn: ({ signal }) => loadHostDevices(signal, path),
     enabled: visible && active,
-    staleTime: 800,
-    refetchInterval: 1000,
-    refetchIntervalInBackground: false,
+    ...readingSchedule(isLocal && streamFresh),
   });
 }
 

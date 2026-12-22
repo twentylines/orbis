@@ -126,6 +126,10 @@ class CommandTests(unittest.TestCase):
         source.write_bytes(source.read_bytes() + b'\n')
         setup._publish_cli(source, dest)
         self.assertEqual(dest.read_bytes(), source.read_bytes())
+        # Legacy -I managed commands must upgrade cleanly to -IB without manual removal.
+        dest.write_bytes(source.read_bytes().replace(b'#!/usr/bin/python3 -IB\n', b'#!/usr/bin/python3 -I\n', 1))
+        setup._publish_cli(source, dest)
+        self.assertEqual(dest.read_bytes(), source.read_bytes())
         dest.write_text('other command')
         with self.assertRaises(ValueError):
             setup._publish_cli(source, dest)
@@ -438,6 +442,22 @@ class CommandTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 cli.main([])
             local.assert_not_called()
+
+    def test_release_label_resolves_symlinked_sbin_command(self):
+        bin_dir = self.directory / 'bin'
+        bin_dir.mkdir()
+        cmd = bin_dir / 'orbis'
+        cmd.write_text('#!/usr/bin/python3 -IB\n')
+        sbin_dir = self.directory / 'sbin'
+        sbin_dir.symlink_to(bin_dir, target_is_directory=True)
+        with (mock.patch.object(cli, 'COMMAND', cmd),
+              mock.patch.object(cli, '__file__', str(sbin_dir / 'orbis')),
+              mock.patch.object(cli.runpy, 'run_path', return_value={
+                  'parse_version': lambda tag: {'tag': tag},
+                  'display_version': lambda parsed: '0.9.15 beta 1',
+              }) as run_path):
+            self.assertEqual(cli.release_label('v0.9.15-beta.1'), '0.9.15 beta 1')
+        run_path.assert_called_once_with('/opt/orbis/host-service/orbis-release-policy.py')
 
     def test_running_stack_is_not_restarted(self):
         cli.start(self.stack, self.units, {})

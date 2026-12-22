@@ -36,6 +36,14 @@ describe('core capture status contract', () => {
     expect(() => decodeCoreCaptureStatus({ ...base, state: 'reserved' }, { ...binding, sourceHoldSha256: h })).toThrow();
     expect(() => decodeCoreCaptureStatus({ ...base, state: 'reserved', ready: {} }, binding)).toThrow();
   });
+  it('accepts a bound controller and database without a retired broker', () => {
+    const raw = makeReady();
+    Reflect.deleteProperty(raw.ready.artifact.roleImageIds, 'queue');
+    expect(() => decodeCoreCaptureStatus(raw, binding)).toThrow();
+    expect(decodeCoreCaptureStatus(rehash(raw), binding)).toStrictEqual(raw);
+    Reflect.deleteProperty(raw.ready.artifact.roleImageIds, 'database');
+    expect(() => decodeCoreCaptureStatus(rehash(raw), binding)).toThrow();
+  });
   it('returns detached deeply frozen data and checks the artifact digest', () => {
     const raw = makeReady();
     const result = decodeCoreCaptureStatus(raw, binding);

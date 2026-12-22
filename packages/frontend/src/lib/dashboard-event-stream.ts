@@ -81,7 +81,7 @@ export function openDashboardEventStream(url: URL, handlers: StreamHandlers) {
     source.onopen = handlers.open;
     source.onerror = handlers.error;
     source.onmessage = handlers.event;
-    for (const type of ['desktop-preferences', 'client-status', 'tasks-changed', 'orbis-shutdown', 'host-shutdown']) {
+    for (const type of ['desktop-preferences', 'client-status', 'tasks-changed', 'telemetry', 'orbis-shutdown', 'host-shutdown']) {
       source.addEventListener(type, handlers.event as EventListener);
     }
     return () => source.close();

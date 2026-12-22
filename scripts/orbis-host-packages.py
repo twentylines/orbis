@@ -542,13 +542,21 @@ class PackageKit:
                 if label:
                     self.output.write(f"Planned {operation['action']}: {label}\n".encode())
             self.output.flush()
-        result = self.transaction(checked["selected"], simulate=False)
-        restart = result.get_require_restart_worst()
+        try:
+            result = self.transaction(checked["selected"], simulate=False)
+            restart = result.get_require_restart_worst()
+        except ValueError as error:
+            try:
+                self.verify_installed(checked["operations"])
+            except Exception:
+                raise error from None
+            restart = None
+        else:
+            self.verify_installed(checked["operations"])
         kernels = {"kernel-core", "kernel-default", "linux", "linux-lts", "linux-zen", "linux-hardened"}
         if (restart in {self.pk.RestartEnum.SYSTEM, self.pk.RestartEnum.SECURITY_SYSTEM}
                 or any(op["name"].split(":")[0] in kernels for op in checked["operations"])):
             RESTART_MARKER.touch(mode=0o600)
-        self.verify_installed(checked["operations"])
 
     def verify_installed(self, operations):
         names = sorted({op["name"].split(":")[0] for op in operations})
@@ -561,6 +569,11 @@ class PackageKit:
         try:
             result = method(*args, None, self.progress, None)
             if result.get_error_code() or result.get_exit_code() != self.pk.ExitEnum.SUCCESS:
+                error = result.get_error_code()
+                details = error.get_details() if error and hasattr(error, "get_details") else None
+                if self.output and details:
+                    self.output.write(f"PackageKit error: {str(details).strip()}\n".encode())
+                    self.output.flush()
                 raise ValueError("PackageKit could not complete this transaction. Check the host package manager.")
             return result
         except self.error as error:
@@ -626,14 +639,30 @@ class PackageKit:
             raise ValueError("Select the complete set of ready packages and check for updates again.")
         expected = {row["packageId"] for row in selected}
         operations = []
+        removing = []
+        installing_versions = {}
+        removing_kind = getattr(self.pk.InfoEnum, "REMOVING", None)
         for item in self.transaction(selected, simulate=True).get_package_array():
-            if item.get_info() not in {self.pk.InfoEnum.UPDATING, self.pk.InfoEnum.INSTALLING}:
+            info = item.get_info()
+            if info == removing_kind and removing_kind is not None:
+                removing.append(item)
+                continue
+            if info not in {self.pk.InfoEnum.UPDATING, self.pk.InfoEnum.INSTALLING}:
                 raise ValueError("The transaction requires removals or unsupported changes. Review updates locally.")
-            # RPM install-only packages (kernels) keep the previous version alongside the new one.
-            action = "upgrade" if item.get_id() in expected or item.get_info() == self.pk.InfoEnum.UPDATING else "install"
+            if info == self.pk.InfoEnum.INSTALLING:
+                installing_versions.setdefault((item.get_name(), item.get_arch()), set()).add(item.get_version())
+            action = "upgrade" if item.get_id() in expected or info == self.pk.InfoEnum.UPDATING else "install"
             expected.discard(item.get_id())
             operations.append({"name": f"{item.get_name()}:{item.get_arch()}", "candidateVersion": item.get_version(),
                                "packageId": item.get_id(), "action": action})
+        running_kernel = platform.release()
+        for item in removing:
+            name, arch, version = item.get_name(), item.get_arch(), item.get_version()
+            replacements = installing_versions.get((name, arch))
+            is_kernel = name == "kernel" or name.startswith("kernel-")
+            removes_running = bool(running_kernel and (running_kernel == version or running_kernel.startswith(f"{version}.")))
+            if not is_kernel or not replacements or version in replacements or removes_running:
+                raise ValueError("The transaction requires removals or unsupported changes. Review updates locally.")
         if expected:
             raise ValueError("PackageKit could not verify the complete selection.")
         return {"selected": selected, "operations": sorted(operations, key=lambda op: op["packageId"])}

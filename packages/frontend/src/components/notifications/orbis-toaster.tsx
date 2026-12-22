@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -74,10 +75,41 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
   const reducedMotion = useReducedMotion();
   const tray = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const hasVisibleNotifications = Boolean(prompt) || toasts.some((item) => item.visible);
+  const hoveredIds = useRef(new Set<string>());
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const visibleToasts = toasts.filter((item) => item.visible);
+  const hasVisibleNotifications = Boolean(prompt) || visibleToasts.length > 0;
+
   useEffect(() => {
-    if (!hasVisibleNotifications) handlers.endPause();
-  }, [hasVisibleNotifications, handlers.endPause]);
+    if (!hovered && !focused) return;
+    const activeIds = new Set(visibleToasts.map((item) => item.id));
+    if (prompt) activeIds.add(promptId);
+    for (const id of [...hoveredIds.current]) {
+      if (!activeIds.has(id)) hoveredIds.current.delete(id);
+    }
+    if (hoveredIds.current.size === 0 && hovered) setHovered(false);
+    if (!activeIds.size) setFocused(false);
+  }, [visibleToasts, prompt, hovered, focused]);
+
+  // react-hot-toast resets the pause clock on every start, even while already paused.
+  const paused = hasVisibleNotifications && (hovered || focused);
+  const resume = useEffectEvent(handlers.endPause);
+  useLayoutEffect(() => {
+    if (!paused) return;
+    handlers.startPause();
+    return () => resume();
+  }, [paused, handlers.startPause]);
+
+  const enterCard = (id: string) => {
+    if (hoveredIds.current.has(id)) return;
+    hoveredIds.current.add(id);
+    if (!hovered) setHovered(true);
+  };
+  const leaveCard = (id: string) => {
+    hoveredIds.current.delete(id);
+    if (hoveredIds.current.size === 0) setHovered(false);
+  };
 
   const restoreFocus = (id: string) => {
     const focused = document.activeElement;
@@ -98,6 +130,8 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
     target?.focus({ preventScroll: true });
   };
   const dismiss = (id: string) => {
+    hoveredIds.current.delete(id);
+    if (hoveredIds.current.size === 0) setHovered(false);
     restoreFocus(id);
     toast.dismiss(id);
   };
@@ -105,7 +139,7 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
     if (!event.currentTarget.contains(event.relatedTarget)) {
       previousFocus.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
     }
-    handlers.startPause();
+    setFocused(true);
   };
 
   if (typeof document === 'undefined') return null;
@@ -118,10 +152,6 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
       aria-live="off"
       data-desktop-mode={resolvedMode}
       data-desktop-preset={preferences.preset}
-      onMouseEnter={handlers.startPause}
-      onMouseLeave={() => {
-        if (!tray.current?.contains(document.activeElement)) handlers.endPause();
-      }}
       onFocusCapture={onFocus}
       onClickCapture={(event) => {
         if (!(event.target instanceof Element)) return;
@@ -130,7 +160,7 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
         if (id) restoreFocus(id);
       }}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) handlers.endPause();
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
       <AnimatePresence>
@@ -139,17 +169,26 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
             key={promptId}
             item={{ ...prompt, id: promptId, type: 'prompt', ariaProps: { role: 'status', 'aria-live': 'polite' } }}
             reducedMotion={reducedMotion}
+            onHoverStart={enterCard}
+            onHoverEnd={leaveCard}
             onDismiss={() => {
+              hoveredIds.current.delete(promptId);
+              if (hoveredIds.current.size === 0) setHovered(false);
               restoreFocus(promptId);
               prompt.onCancel();
             }}
           />
         )}
-        {toasts
-          .filter((item) => item.visible)
-          .map((item) => (
-            <NotificationCard key={item.id} item={item} reducedMotion={Boolean(reducedMotion)} onDismiss={dismiss} />
-          ))}
+        {visibleToasts.map((item) => (
+          <NotificationCard
+            key={item.id}
+            item={item}
+            reducedMotion={Boolean(reducedMotion)}
+            onHoverStart={enterCard}
+            onHoverEnd={leaveCard}
+            onDismiss={dismiss}
+          />
+        ))}
       </AnimatePresence>
     </aside>,
     document.body,
@@ -158,7 +197,19 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
 
 type PromptItem = Prompt & { type: 'prompt'; id: string; ariaProps: Toast['ariaProps'] };
 
-function NotificationCard({ item, reducedMotion, onDismiss }: { item: Toast | PromptItem; reducedMotion: boolean; onDismiss: (id: string) => void }) {
+function NotificationCard({
+  item,
+  reducedMotion,
+  onDismiss,
+  onHoverStart,
+  onHoverEnd,
+}: {
+  item: Toast | PromptItem;
+  reducedMotion: boolean;
+  onDismiss: (id: string) => void;
+  onHoverStart: (id: string) => void;
+  onHoverEnd: (id: string) => void;
+}) {
   const present = useIsPresent();
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
@@ -182,6 +233,9 @@ function NotificationCard({ item, reducedMotion, onDismiss }: { item: Toast | Pr
       aria-live={present ? item.ariaProps['aria-live'] : 'off'}
       aria-atomic="true"
       inert={!present}
+      onPointerEnter={() => present && onHoverStart(item.id)}
+      onPointerMove={() => present && onHoverStart(item.id)}
+      onPointerLeave={() => onHoverEnd(item.id)}
       onKeyDown={(event) => {
         if (present && item.type === 'prompt' && event.key === 'Escape') {
           event.stopPropagation();

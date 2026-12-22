@@ -55,6 +55,8 @@ describe('SSEController log query validation', () => {
 
   beforeEach(() => {
     service.shutdownEvents.mockReturnValue(EMPTY);
+    service.telemetryEvents.mockReset();
+    service.telemetryEvents.mockReturnValue(EMPTY);
     tasks.changesForClient.mockReset();
     tasks.changesForClient.mockReturnValue(EMPTY);
     preferences.changesFor.mockReset();
@@ -114,6 +116,46 @@ describe('SSEController log query validation', () => {
     expect(guest).toEqual([]);
     for (const subscription of subscriptions) subscription.unsubscribe();
     expect(changed.observed).toBe(false);
+  });
+
+  it('streams telemetry only to authenticated opted-in streams and shares one sampler across subscribers', async () => {
+    service.getTopicObservable.mockReturnValue(EMPTY);
+    const telemetry = new Subject<{ type: string; data: unknown }>();
+    service.telemetryEvents.mockReturnValue(telemetry as never);
+    const controller = new SSEController(service, preferences, activity, tasks, cache);
+    const opted: unknown[] = [];
+    const withoutFlag: unknown[] = [];
+    const guest: unknown[] = [];
+    const subscriptions = [
+      controller.appEvents({ user: { id: 1 } } as never, '1', undefined, '1').subscribe((event) => opted.push(event)),
+      controller.appEvents({ user: { id: 1 } } as never, '1').subscribe((event) => withoutFlag.push(event)),
+      controller.appEvents({} as never, '1', undefined, '1').subscribe((event) => guest.push(event)),
+    ];
+    const sample = { type: 'telemetry', data: { telemetry: { sampledAt: 'now' }, hostTelemetry: { available: false } } };
+    telemetry.next(sample);
+    expect(opted).toEqual([sample]);
+    expect(withoutFlag).toEqual([]);
+    expect(guest).toEqual([]);
+    for (const subscription of subscriptions) subscription.unsubscribe();
+    expect(telemetry.observed).toBe(false);
+
+    const realService = new SSEService(mock<LoggerService>(), {} as never);
+    let calls = 0;
+    realService.registerTelemetrySampler(async () => ({ telemetry: { tick: ++calls } }));
+    const receivedA: unknown[] = [];
+    const receivedB: unknown[] = [];
+    const subA = realService.telemetryEvents(50).subscribe((event) => receivedA.push(event));
+    await Promise.resolve();
+    expect(receivedA).toHaveLength(1);
+    const subB = realService.telemetryEvents(50).subscribe((event) => receivedB.push(event));
+    expect(receivedB).toEqual(receivedA);
+    expect(calls).toBe(1);
+    subA.unsubscribe();
+    subB.unsubscribe();
+    const countAfterStop = calls;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(calls).toBe(countAfterStop);
+    realService.onModuleDestroy();
   });
 
   it('delivers shutdown immediately while the controller is draining', async () => {

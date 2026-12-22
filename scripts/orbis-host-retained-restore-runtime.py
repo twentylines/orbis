@@ -34,6 +34,23 @@ APPS = load('orbis-install-apps.py', 'orbis_apps_for_retained_runtime')
 COMPAT = load('orbis-install-compat.py', 'orbis_compat_for_retained_runtime')
 BOOTSTRAP = load('orbis-host-normal-bootstrap.py', 'orbis_bootstrap_for_retained_runtime')
 RESET = load('orbis-reset-authority.py', 'orbis_reset_for_retained_runtime')
+POSTGRES_QUEUE = COMPAT.POSTGRES_QUEUE
+POSTGRES_ATTESTATION = 'orbis.normal-bootstrap-postgres.v1'
+BROKER_ATTESTATION = 'orbis.normal-bootstrap-broker.v1'
+
+
+def postgres_bootstrap(record):
+    if 'targetQueueBackend' in record:
+        if record['targetQueueBackend'] != POSTGRES_QUEUE:
+            raise fail()
+        return True
+    return 'target' not in record and COMPAT.queue_backend(record['source'].get('imageConfiguration') or {}) == POSTGRES_QUEUE
+
+
+def queue_service(record):
+    return 'runtipi-db' if postgres_bootstrap(record) else 'runtipi-queue'
+
+
 ROOTS = {'state', 'apps', 'repos', 'media', 'user-config', 'traefik', 'app-data'}
 CAPABILITY = {'schema': 'orbis.retained-worker-phase.v1', 'version': 1,
               'phases': ['prepare', 'promote', 'verify', 'rollback', 'commit'], 'commitStages': ['authorize', 'finish']}
@@ -1658,7 +1675,7 @@ class DockerRestoreRuntime:
             record['targetSettlementCapabilitySha256'] = self.require_target_settlement(verifier['Id'], historical_apps=True)
         else:
             record['targetSettlementCapabilitySha256'] = self.require_target_settlement(verifier['Id'])
-        record['normalBootstrapQueue'] = self.bootstrap_queue_binding(record)
+        self.bind_restore_queues(record, observed['Config'])
         record['normalBootstrapRequired'] = True
         self.manager.save(record)
         self.copy_migrations(record, verifier['Id'], graph)
@@ -1990,6 +2007,9 @@ class DockerRestoreRuntime:
         if (type(owner.get('oid')) is not int or not 0 < owner['oid'] <= 2 ** 32 - 1 or type(actual.get('oid')) is not int
                 or actual != {'oid': owner['oid'], 'marker': owner['marker'], 'owner': user}):
             raise fail()
+        if record.get('normalBootstrapRequired') and postgres_bootstrap(record):
+            self.postgres_evidence(record, {'containerId': database['Id'], 'imageId': database['Image'],
+                                            'user': user, 'name': expected_name, 'oid': owner['oid']})
         counts = operation['database']['counts']
         if set(counts) != {'user', 'app', 'app_store', 'link'} or any(type(value) is not int or not 0 <= value <= 2 ** 53 - 1 for value in counts.values()):
             raise fail()
@@ -2189,13 +2209,32 @@ class DockerRestoreRuntime:
             raise fail()
         return {'operationSha256': hashes[0], 'imageCaptureSha256': hashes[1], 'imageInventorySha256': hashes[2]}
 
+    def bind_restore_queues(self, record, target_config):
+        if COMPAT.queue_backend(target_config) == POSTGRES_QUEUE:
+            record['targetQueueBackend'] = POSTGRES_QUEUE
+        record['normalBootstrapQueue'] = self.bootstrap_queue_binding(record)
+        source = {'source': record['source']}
+        if postgres_bootstrap(source) != postgres_bootstrap(record):
+            record['sourceQueue'] = self.bootstrap_queue_binding(source)
+        if postgres_bootstrap(source):
+            binding = record.get('sourceQueue', record['normalBootstrapQueue'])
+            connection = record['stage']['bootstrap']['connection']
+            user, name = connection['user'], connection['database']
+            query = "SELECT json_build_object('oid',oid::bigint) FROM pg_catalog.pg_database WHERE datname=current_database()"
+            oid = self.reader._object(COMPAT.postgres_queue_command(binding['id'], user, name, query)).get('oid')
+            if type(oid) is not int or not 0 < oid <= 2 ** 32 - 1:
+                raise fail()
+            record['sourceQueueDatabase'] = {'containerId': binding['id'], 'imageId': binding['imageId'],
+                                             'name': name, 'user': user, 'oid': oid}
+
     def bootstrap_queue_binding(self, record):
+        service = queue_service(record)
         def observe(raw):
             labels, state = raw['Config'].get('Labels') or {}, raw['State']
             health = state.get('Health')
             if (not re.fullmatch(r'[a-f0-9]{64}', str(raw.get('Id')))
-                    or raw.get('Name') != '/runtipi-queue' or labels.get('com.docker.compose.project') != 'runtipi'
-                    or labels.get('com.docker.compose.service') != 'runtipi-queue'
+                    or raw.get('Name') != '/' + service or labels.get('com.docker.compose.project') != 'runtipi'
+                    or labels.get('com.docker.compose.service') != service
                     or labels.get('com.docker.compose.project.working_dir') != str(self.root)
                     or state.get('Running') is not True or state.get('Restarting') or state.get('Paused')
                     or health is not None and (not isinstance(health, dict) or health.get('Status') != 'healthy')):
@@ -2211,8 +2250,12 @@ class DockerRestoreRuntime:
             return {'id': raw['Id'], 'imageId': raw['Image'], 'definitionSha256': self.definition(raw),
                     'restartPolicy': copy.deepcopy(raw['HostConfig']['RestartPolicy']), 'networks': networks}
 
-        raw = self.inspect('runtipi-queue')
+        raw = self.inspect(service)
         binding = observe(raw)
+        if service == 'runtipi-db':
+            if raw['State'].get('Health', {}).get('Status') != 'healthy':
+                raise fail()
+            return {**binding, 'backend': POSTGRES_QUEUE}
         if raw['State'].get('Health') is None:
             started = raw['State'].get('StartedAt')
             if (not isinstance(started, str) or not started or started.startswith('0001-')
@@ -2236,7 +2279,7 @@ class DockerRestoreRuntime:
         if survivor != proof['survivor'] or any(database[key] != proof['database'][key] for key in database if key != 'environmentSha256'):
             raise fail()
         raw = self.inspect(record['candidateId'])
-        broker = self.inspect('runtipi-queue')
+        broker = self.inspect(queue_service(record))
         if self.bootstrap_queue_binding(record) != record.get('normalBootstrapQueue'):
             raise fail()
         result = {'candidateStartedAt': raw['State'].get('StartedAt'), 'brokerStartedAt': broker['State'].get('StartedAt')}
@@ -2259,10 +2302,54 @@ class DockerRestoreRuntime:
         output = self.bounded_output(args + fields[command], 1024 * 1024, min(7, remaining))
         return self.P.metadata(b'{"rows":' + output + b'}', byte_limit=1024 * 1024 + 16)['rows']
 
+    def postgres_evidence(self, record, database, peers=None, *, deadline=None):
+        binding = record['normalBootstrapQueue']
+        if (binding.get('backend') != POSTGRES_QUEUE or database['containerId'] != binding['id']
+                or database['imageId'] != binding['imageId'] or type(database['oid']) is not int or database['oid'] <= 0):
+            raise fail()
+        args = COMPAT.postgres_queue_probe(binding['id'], database['user'], database['name'])
+        remaining = 7 if deadline is None else min(7, deadline - time.monotonic())
+        if remaining <= 0:
+            raise fail()
+        output = self.bounded_output(['docker', '--context', self.context, *args], 8192, remaining)
+        value = self.P.metadata(output, byte_limit=8192)
+        COMPAT.require_idle_postgres(value, database, peers)
+        return value
+
     def bootstrap_queues_quiet(self, record):
         if self.bootstrap_queue_binding(record) != record.get('normalBootstrapQueue'):
             raise fail()
-        BOOTSTRAP.queues(self.bootstrap_rows(record, 'list_queues', time.monotonic() + 7), 0)
+        if 'sourceQueue' in record:
+            source = {'source': record['source'], 'normalBootstrapQueue': record['sourceQueue']}
+            if self.bootstrap_queue_binding(source) != record['sourceQueue']:
+                raise fail()
+            if not postgres_bootstrap(source):
+                BOOTSTRAP.queues(self.bootstrap_rows(source, 'list_queues', time.monotonic() + 7), 0)
+        else:
+            source = record
+        if 'sourceQueueDatabase' in record:
+            self.postgres_evidence(source, record['sourceQueueDatabase'])
+        if not postgres_bootstrap(record):
+            BOOTSTRAP.queues(self.bootstrap_rows(record, 'list_queues', time.monotonic() + 7), 0)
+            return
+        if 'originalDatabase' in record:
+            # Live Core checks run on both sides of controller stop.
+            original = record['originalDatabase']
+            database = {'containerId': original['id'], 'imageId': original['imageId'], 'name': record['databaseName'],
+                        'user': record['databaseRole'], 'oid': int(record['databaseFacts']['databaseOid'])}
+            controller = self.inspect(record['source']['controllerId'])
+            peers = None
+            if controller['State'].get('Running'):
+                peers = self.queue_peer_addresses(controller, self.inspect('runtipi-db'))
+            self.postgres_evidence(record, database, peers)
+        # Retained restore validates the prepared database in verify_database,
+        # after proving its generated name, OID, owner and transaction marker.
+
+    @staticmethod
+    def queue_peer_addresses(candidate, broker):
+        return [endpoint[key] for name, endpoint in candidate['NetworkSettings']['Networks'].items()
+                if endpoint.get('NetworkID') and endpoint['NetworkID'] == broker['NetworkSettings']['Networks'].get(name, {}).get('NetworkID')
+                for key in ('IPAddress', 'GlobalIPv6Address') if isinstance(endpoint.get(key), str) and endpoint[key]]
 
     def normal_bootstrap_ready(self, record, proof, lease):
         path = Path(record['stage']['journalPath']) / 'normal-bootstrap' / lease['id'] / 'ready.json'
@@ -2272,34 +2359,40 @@ class DockerRestoreRuntime:
         expected = {key: lease[key] for key in ('candidateStartedAt', 'brokerStartedAt')}
         if self.normal_bootstrap_material(record, proof) != expected:
             raise fail()
-        candidate, broker = self.inspect(record['candidateId']), self.inspect('runtipi-queue')
-        peers = []
-        for name, endpoint in candidate['NetworkSettings']['Networks'].items():
-            if endpoint.get('NetworkID') == broker['NetworkSettings']['Networks'].get(name, {}).get('NetworkID'):
-                peers.extend(endpoint[key] for key in ('IPAddress', 'GlobalIPv6Address')
-                             if isinstance(endpoint.get(key), str) and endpoint[key])
-        deadline = time.monotonic() + 25
+        candidate, broker = self.inspect(record['candidateId']), self.inspect(queue_service(record))
+        peers = self.queue_peer_addresses(candidate, broker)
+        deadline = time.monotonic() + min(25, (lease['expiresAt'] - int(time.time() * 1000)) / 1000)
         def rows(command):
             remaining = min(deadline - time.monotonic(), (lease['expiresAt'] - int(time.time() * 1000)) / 1000)
             if remaining <= 0:
                 raise fail()
             return self.bootstrap_rows(record, command, time.monotonic() + remaining)
-        before = BOOTSTRAP.queues(rows('list_queues'), 1)
-        observed_consumers = rows('list_consumers')
-        channels = rows('list_channels')
-        connections = rows('list_connections')
-        BOOTSTRAP.consumers(observed_consumers, channels, connections, peers)
-        after = BOOTSTRAP.queues(rows('list_queues'), 1)
+        if postgres_bootstrap(record):
+            before = self.postgres_evidence(record, proof['database'], peers, deadline=deadline)
+            after = self.postgres_evidence(record, proof['database'], peers, deadline=deadline)
+            schema = POSTGRES_ATTESTATION
+            evidence = {'databaseOid': proof['database']['oid'], 'listenerSha256': hashed(self.P.canonical(after['listeners'])),
+                        'queues': value['queues']}
+        else:
+            before = BOOTSTRAP.queues(rows('list_queues'), 1)
+            observed_consumers = rows('list_consumers')
+            channels = rows('list_channels')
+            connections = rows('list_connections')
+            BOOTSTRAP.consumers(observed_consumers, channels, connections, peers)
+            after = BOOTSTRAP.queues(rows('list_queues'), 1)
+            schema = BROKER_ATTESTATION
+            evidence = {'queues': after, 'consumersSha256': hashed(self.P.canonical(sorted(observed_consumers, key=lambda row: row['consumer_tag']))),
+                        'channelsSha256': hashed(self.P.canonical(sorted(channels, key=lambda row: row['pid']))),
+                        'connectionsSha256': hashed(self.P.canonical(sorted(connections, key=lambda row: row['pid'])))}
+        domain = (schema + '\n').encode()
         if (before != after
                 or self.normal_bootstrap_material(record, proof) != expected or int(time.time() * 1000) >= lease['expiresAt']):
             raise fail()
-        attestation = {'schema': 'orbis.normal-bootstrap-broker.v1', 'version': 1, 'transactionId': record['id'], 'pointId': record['pointId'],
+        attestation = {'schema': schema, 'version': 1, 'transactionId': record['id'], 'pointId': record['pointId'],
                        'bootstrapLeaseId': lease['id'], 'nodeReceiptSha256': hashed(body), 'candidateId': record['candidateId'],
                        'candidateStartedAt': lease['candidateStartedAt'], 'brokerId': broker['Id'], 'brokerImageId': broker['Image'],
                        'brokerStartedAt': lease['brokerStartedAt'], 'brokerDefinitionSha256': record['normalBootstrapQueue']['definitionSha256'],
-                       'queues': after, 'consumersSha256': hashed(self.P.canonical(sorted(observed_consumers, key=lambda row: row['consumer_tag']))),
-                       'channelsSha256': hashed(self.P.canonical(sorted(channels, key=lambda row: row['pid']))),
-                       'connectionsSha256': hashed(self.P.canonical(sorted(connections, key=lambda row: row['pid'])))}
+                       **evidence}
         parent = self.manager.directory(record['id']) / 'normal-bootstrap-evidence'
         parent.mkdir(mode=0o700, exist_ok=True)
         with self.a.protected_directory(parent):
@@ -2316,12 +2409,12 @@ class DockerRestoreRuntime:
             if (set(prior) != set(attestation) | {'observedAt', 'sha256'}
                     or {key: value for key, value in prior.items() if key not in {'observedAt', 'sha256'}} != attestation
                     or type(prior['observedAt']) is not int or not lease['startedAt'] <= prior['observedAt'] <= int(time.time() * 1000) < lease['expiresAt']
-                    or prior['sha256'] != hashed(b'orbis.normal-bootstrap-broker.v1\n' + self.P.canonical(descriptor))):
+                    or prior['sha256'] != hashed(domain + self.P.canonical(descriptor))):
                 raise fail()
             attestation = prior
         else:
             attestation['observedAt'] = int(time.time() * 1000)
-            attestation['sha256'] = hashed(b'orbis.normal-bootstrap-broker.v1\n' + self.P.canonical(attestation))
+            attestation['sha256'] = hashed(domain + self.P.canonical(attestation))
         broker_body = self.P.canonical(attestation)
         self.manager.CAPTURE.immutable(path / 'node-receipt.json', body)
         self.manager.CAPTURE.immutable(path / 'broker.json', broker_body)
@@ -2357,21 +2450,33 @@ class DockerRestoreRuntime:
                 or hashed(broker_body) != record.get('normalBootstrapBrokerSha256')):
             raise fail()
         observed = self.P.metadata(broker_body, byte_limit=8192)
-        fields = {'schema', 'version', 'transactionId', 'pointId', 'bootstrapLeaseId', 'nodeReceiptSha256', 'candidateId',
-                  'candidateStartedAt', 'brokerId', 'brokerImageId', 'brokerStartedAt', 'brokerDefinitionSha256', 'queues',
-                  'consumersSha256', 'channelsSha256', 'connectionsSha256', 'observedAt', 'sha256'}
-        expected = {'schema': 'orbis.normal-bootstrap-broker.v1', 'version': 1, 'transactionId': record['id'], 'pointId': record['pointId'],
+        if postgres_bootstrap(record):
+            schema = POSTGRES_ATTESTATION
+            database = proof['database']
+            binding = record['normalBootstrapQueue']
+            if (binding.get('backend') != POSTGRES_QUEUE or binding['id'] != database['containerId']
+                    or binding['imageId'] != database['imageId'] or type(observed.get('databaseOid')) is not int):
+                raise fail()
+            hashes = {'listenerSha256'}
+            evidence = {'databaseOid': database['oid'], 'queues': [{'name': name, 'messagesReady': 0, 'consumers': 1} for name in BOOTSTRAP.QUEUES]}
+        else:
+            schema = BROKER_ATTESTATION
+            hashes = {'consumersSha256', 'channelsSha256', 'connectionsSha256'}
+            evidence = {'queues': [{'name': name, 'messagesReady': 0, 'messagesUnacknowledged': 0, 'consumers': 1} for name in BOOTSTRAP.QUEUES]}
+        domain = (schema + '\n').encode()
+        expected = {'schema': schema, 'version': 1, 'transactionId': record['id'], 'pointId': record['pointId'],
                     'bootstrapLeaseId': lease['id'], 'nodeReceiptSha256': hashed(node_body), 'candidateId': record['candidateId'],
                     'candidateStartedAt': lease['candidateStartedAt'], 'brokerStartedAt': lease['brokerStartedAt'],
                     'brokerId': record['normalBootstrapQueue']['id'], 'brokerImageId': record['normalBootstrapQueue']['imageId'],
                     'brokerDefinitionSha256': record['normalBootstrapQueue']['definitionSha256'],
-                    'queues': [{'name': name, 'messagesReady': 0, 'messagesUnacknowledged': 0, 'consumers': 1} for name in BOOTSTRAP.QUEUES]}
+                    **evidence}
+        fields = set(expected) | hashes | {'observedAt', 'sha256'}
         if (not self.P.exact(observed, fields) or type(observed['version']) is not int
                 or any(observed[key] != value for key, value in expected.items())
                 or type(observed['observedAt']) is not int or not lease['startedAt'] <= observed['observedAt'] < lease['expiresAt']
                 or any(not isinstance(observed[key], str) or not re.fullmatch(r'[a-f0-9]{64}', observed[key])
-                       for key in ('consumersSha256', 'channelsSha256', 'connectionsSha256'))
-                or observed['sha256'] != hashed(b'orbis.normal-bootstrap-broker.v1\n' + self.P.canonical({key: value for key, value in observed.items() if key != 'sha256'}))):
+                       for key in hashes)
+                or observed['sha256'] != hashed(domain + self.P.canonical({key: value for key, value in observed.items() if key != 'sha256'}))):
             raise fail()
         # This is permanent as-of evidence. It must remain usable after normal
         # configuration/data writes and after the original lease expires.

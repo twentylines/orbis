@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { openDashboardEventStream } from '../dashboard-event-stream';
 
+type TelemetryPayload = {
+  telemetry?: unknown;
+  hostTelemetry?: unknown;
+};
+
 type Props<T> = {
   topic: T;
   onEvent: (event: Extract<SSE, { topic: T }>['data']) => void;
@@ -11,6 +16,7 @@ type Props<T> = {
   onPreferencesChanged?: () => void;
   onClientStatusChanged?: () => void;
   onTasksChanged?: () => void;
+  onTelemetry?: (data: TelemetryPayload) => void;
   params?: URLSearchParams;
 };
 
@@ -22,15 +28,16 @@ export const useSSE = <T extends Topic>({
   onPreferencesChanged,
   onClientStatusChanged,
   onTasksChanged,
+  onTelemetry,
   params,
 }: Props<T>) => {
-  const handlers = useRef({ onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged });
+  const handlers = useRef({ onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged, onTelemetry });
   const hasConnected = useRef(false);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
   const query = params?.toString() ?? '';
   useEffect(() => {
-    handlers.current = { onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged };
-  }, [onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged]);
+    handlers.current = { onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged, onTelemetry };
+  }, [onEvent, onError, onOpen, onPreferencesChanged, onClientStatusChanged, onTasksChanged, onTelemetry]);
 
   const visible = useWindowVisible();
   useEffect(() => {
@@ -79,6 +86,12 @@ export const useSSE = <T extends Topic>({
           };
           if (Object.hasOwn(callbacks, event.type)) {
             callbacks[event.type]?.();
+          } else if (event.type === 'telemetry') {
+            try {
+              handlers.current.onTelemetry?.(JSON.parse(event.data));
+            } catch (error) {
+              console.error('Failed to handle SSE telemetry:', error);
+            }
           } else if (event.type === 'message') {
             try {
               handlers.current.onEvent(JSON.parse(event.data));

@@ -3,8 +3,13 @@ import { colorizeLogs } from '@/modules/docker/helpers/colorize-logs';
 import { Injectable, type MessageEvent, type OnModuleDestroy } from '@nestjs/common';
 import type { SSE, Topic } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
-import { EMPTY, Observable, ReplaySubject, Subject, interval } from 'rxjs';
+import { EMPTY, Observable, ReplaySubject, Subject, interval, share, takeUntil } from 'rxjs';
 import { LoggerService } from '../logger/logger.service';
+
+export type TelemetrySample = {
+  telemetry?: unknown;
+  hostTelemetry?: unknown;
+};
 
 @Injectable()
 export class SSEService implements OnModuleDestroy {
@@ -12,7 +17,6 @@ export class SSEService implements OnModuleDestroy {
     private readonly logger: LoggerService,
     private readonly dockerService: DockerService,
   ) {
-    // Kill all topics with no subscribers
     this.cleanupTimer = interval(1000 * 60).subscribe(() => {
       this.topics.forEach((topic, key) => {
         if (!topic.observed) {
@@ -27,11 +31,62 @@ export class SSEService implements OnModuleDestroy {
   private topics: Map<Topic, Subject<MessageEvent>> = new Map();
   private readonly cleanupTimer;
   private readonly logStreams = new Set<() => void>();
+  private telemetrySampler: (() => Promise<TelemetrySample>) | null = null;
+  private telemetryStream: { intervalMs: number; stream: Observable<MessageEvent> } | null = null;
   private closing = false;
   private readonly stopped = new ReplaySubject<void>(1);
 
   shutdownEvents() {
     return this.stopped.asObservable();
+  }
+
+  registerTelemetrySampler(sampler: () => Promise<TelemetrySample>) {
+    this.telemetrySampler = sampler;
+    this.telemetryStream = null;
+  }
+
+  telemetryEvents(intervalMs = 1000): Observable<MessageEvent> {
+    if (this.closing || !this.telemetrySampler) return EMPTY;
+    if (this.telemetryStream?.intervalMs === intervalMs) return this.telemetryStream.stream;
+    const stream = new Observable<MessageEvent>((subscriber) => {
+      if (this.closing) {
+        subscriber.complete();
+        return;
+      }
+      let active = true;
+      let inFlight = false;
+      const sample = async () => {
+        if (!active || this.closing || inFlight || !this.telemetrySampler) return;
+        inFlight = true;
+        try {
+          const data = await this.telemetrySampler();
+          if (active && !this.closing && (data.telemetry !== undefined || data.hostTelemetry !== undefined)) {
+            subscriber.next({ type: 'telemetry', data } as MessageEvent);
+          }
+        } catch (error) {
+          if (active && !this.closing) this.logger.debug('Telemetry stream sample failed:', error);
+        } finally {
+          inFlight = false;
+        }
+      };
+      // Keep a fixed cadence and skip ticks while a slow probe is still running.
+      const timer = setInterval(() => void sample(), intervalMs);
+      void sample();
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }).pipe(
+      takeUntil(this.stopped),
+      share({
+        connector: () => new ReplaySubject<MessageEvent>(1),
+        resetOnRefCountZero: true,
+        resetOnComplete: true,
+        resetOnError: true,
+      }),
+    );
+    this.telemetryStream = { intervalMs, stream };
+    return stream;
   }
 
   onModuleDestroy() {
@@ -45,15 +100,11 @@ export class SSEService implements OnModuleDestroy {
     this.topics.clear();
   }
 
-  /**
-   * Emits an event to the specified topic.
-   */
   emit<T extends Topic>(topic: T, data: Extract<SSE, { topic: T }>['data'], appUrn?: AppUrn) {
     if (this.closing) return;
     let formattedTopic = topic;
 
     if (appUrn) {
-      // We want to use this topic for a specific app
       formattedTopic = `${topic}:${appUrn}` as T;
     }
 
@@ -68,16 +119,11 @@ export class SSEService implements OnModuleDestroy {
     currentTopic.next(event);
   }
 
-  /**
-   * Gets an observable for the specified topic.
-   * If the topic does not exist, it creates it.
-   */
   getTopicObservable(topic: Topic, appUrn?: AppUrn): Observable<MessageEvent> {
     if (this.closing) return EMPTY;
     let formattedTopic = topic;
 
     if (appUrn) {
-      // We want to use this topic for a specific app
       formattedTopic = `${topic}:${appUrn}` as Topic;
     }
 
@@ -90,10 +136,6 @@ export class SSEService implements OnModuleDestroy {
     return currentTopic.asObservable();
   }
 
-  /**
-   * Creates an observable for logs stream.
-   * It listens to the logs stream and emits the logs to the specified topic.
-   */
   async getLogStreamObservable(topic: Topic, maxLines: number, appUrn?: AppUrn): Promise<Observable<MessageEvent>> {
     if (this.closing || (topic !== 'app-logs' && topic !== 'runtipi-logs')) return EMPTY;
 

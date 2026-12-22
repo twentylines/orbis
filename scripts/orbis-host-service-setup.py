@@ -22,15 +22,29 @@ from pathlib import Path
 from contextlib import ExitStack, contextmanager
 
 
+_SCRIPT_CACHE = {}
+
+
 def load_script(name: str, module_name: str):
-    spec = importlib.util.spec_from_file_location(module_name, Path(__file__).with_name(name))
+    target = Path(__file__).with_name(name)
+    key = (str(target), module_name)
+    cached = _SCRIPT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(module_name, target)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    _SCRIPT_CACHE[key] = module
     return module
 
 
-SERVICE = load_script("orbis-host-service.py", "orbis_host_service_for_setup")
+_main_module = sys.modules.get("__main__")
+if (_main_module is not None and getattr(_main_module, "__file__", None)
+        and Path(_main_module.__file__).resolve() == Path(__file__).with_name("orbis-host-service.py").resolve()):
+    SERVICE = _main_module
+else:
+    SERVICE = load_script("orbis-host-service.py", "orbis_host_service_for_setup")
 HOST = SERVICE.HOST
 PROFILE = load_script("orbis-host-observer-profile.py", "orbis_observer_profile_for_setup")
 PLAN = SERVICE.PLAN
@@ -452,19 +466,42 @@ def _copy_file(pins, folder, name, maximum, **options):
     return body, binding
 
 
+def _verify_host_bytecode_cache(directory, source_fd, expected_names):
+    """Validate an existing root-owned __pycache__ directory so stale .pyc files never stall recovery."""
+    cache = directory / '__pycache__'
+    with HOST.AUTHORITY.protected_directory(cache, private=False) as cache_fd:
+        entries = sorted(os.listdir(cache_fd))
+        if len(entries) > 160:
+            raise ValueError("Host copy has an unexpected inventory")
+        for entry in entries:
+            module = re.fullmatch(r'([a-z-]+)\.cpython-[0-9]{2,4}(?:\.opt-[12])?\.pyc', entry)
+            if module is None or module[1] + '.py' not in expected_names:
+                raise ValueError("Host copy has an unexpected inventory")
+            original = os.stat(module[1] + '.py', dir_fd=source_fd, follow_symlinks=False)
+            cached = os.stat(entry, dir_fd=cache_fd, follow_symlinks=False)
+            if (not all(stat.S_ISREG(item.st_mode) and item.st_uid == os.geteuid()
+                        and not item.st_mode & 0o022 and item.st_nlink == 1 for item in (original, cached))
+                    or not 16 <= cached.st_size <= 2 * 1024 * 1024):
+                raise ValueError("Host copy has an unexpected inventory")
+
+
 def _copy_snapshot(pins, directory, unit):
     source = pins.enter_context(HOST.AUTHORITY.protected_directory(directory))
-    names = sorted(os.listdir(source))
+    raw_names = sorted(os.listdir(source))
+    has_pycache = '__pycache__' in raw_names
+    names = [name for name in raw_names if name != '__pycache__']
     if not 1 <= len(names) <= 128 or any(not re.fullmatch(r"(?:[a-z-]+\.py|orbis-[a-z-]+\.mjs)", name)
                                             for name in names):
         raise ValueError("Host copy has an unexpected inventory")
+    if has_pycache:
+        _verify_host_bytecode_cache(directory, source, set(names))
     inventory, files = {}, {}
     for name in names:
         digest, files[name] = _copy_file(pins, source, name, 1024 * 1024, digest_only=True)
         inventory[name] = digest.removeprefix("sha256:")
 
     def recheck_inventory():
-        if sorted(os.listdir(source)) != names:
+        if sorted(os.listdir(source)) != raw_names:
             raise ValueError("Host copy inventory changed while held")
 
     recheck_inventory()
@@ -854,9 +891,12 @@ def _verify_service(root: Path, context: str, ready: dict, *, credentials_only=F
 
 
 def _publish_cli(source, destination):
-    marker = b"#!/usr/bin/python3 -I\n# Orbis managed host command\n"
+    markers = (
+        b"#!/usr/bin/python3 -IB\n# Orbis managed host command\n",
+        b"#!/usr/bin/python3 -I\n# Orbis managed host command\n",
+    )
     body = source.read_bytes()
-    if not body.startswith(marker):
+    if not body.startswith(markers):
         raise ValueError("Unrecognised Host command")
     if destination.is_symlink():
         raise ValueError("Existing command is a symbolic link")
@@ -865,9 +905,10 @@ def _publish_cli(source, destination):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
             raise ValueError("Existing command is not managed by Orbis")
         with destination.open("rb") as existing:
-            if existing.read(len(marker)) != marker:
+            header = existing.read(max(len(item) for item in markers))
+            if not header.startswith(markers):
                 raise ValueError("Existing command is not managed by Orbis")
-            if existing.read(len(body)) == body[len(marker):] and stat.S_IMODE(info.st_mode) == 0o755:
+            if info.st_size == len(body) and header + existing.read(len(body)) == body and stat.S_IMODE(info.st_mode) == 0o755:
                 return
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".orbis-", delete=False) as output:
         temporary = Path(output.name)

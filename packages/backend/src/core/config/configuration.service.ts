@@ -20,9 +20,9 @@ const envSchema = type({
   POSTGRES_USERNAME: 'string',
   POSTGRES_PASSWORD: 'string',
   POSTGRES_PORT: type('number | string.numeric.parse').default(5432),
-  RABBITMQ_HOST: 'string',
-  RABBITMQ_USERNAME: 'string',
-  RABBITMQ_PASSWORD: 'string',
+  RABBITMQ_HOST: 'string = ""',
+  RABBITMQ_USERNAME: 'string = ""',
+  RABBITMQ_PASSWORD: 'string = ""',
   ARCHITECTURE: type.enumerated(...ARCHITECTURES).default('amd64'),
   INTERNAL_IP: 'string',
   TIPI_VERSION: 'string',
@@ -52,7 +52,6 @@ const envSchema = type({
   THEME_BASE: 'string',
   THEME_COLOR: 'string',
   MAX_BACKUPS: type('number | string.numeric.parse').default(0),
-  // Experimental flags
   EXPERIMENTAL_INSECURE_COOKIE: 'string',
 });
 

@@ -258,27 +258,34 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
   if (!host.data || host.isError) {
     const portal = readUpdateSentinel();
     const update = offline.data?.job;
+    const failedUpdate = update?.state === 'failed' || update?.state === 'interrupted';
     return (
       <section className="sign-in">
-        <h2>Orbis recovery</h2>
-        {update?.state !== 'interrupted' && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
-        <p>
-          On the server, run <code>orbis recovery</code> to restart or restore Orbis. To stop it, run <code>orbis shutdown</code>.
-        </p>
+        <h2>{failedUpdate ? 'Recovery required' : 'Orbis recovery'}</h2>
+        {!failedUpdate && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
         {update ? (
           <p>
             Orbis {formatOrbisVersion(update.targetTag)} ·{' '}
-            {update.state === 'interrupted' ? 'Update interrupted' : coreUpdatePhaseMessage(update.phase) || update.state}
+            {update.state === 'failed'
+              ? 'Update failed'
+              : update.state === 'interrupted'
+                ? 'Update interrupted'
+                : coreUpdatePhaseMessage(update.phase) || update.state}
           </p>
         ) : null}
+        <p>
+          On the server, run <code>orbis recovery</code> to restore or restart Orbis. To stop it, run <code>orbis shutdown</code>.
+        </p>
         {portal ? (
           <a className="btn" href={portal} rel="noreferrer">
             Open independent recovery
           </a>
         ) : null}
-        <a className="btn" href="/updates">
-          View update progress
-        </a>
+        {failedUpdate ? null : (
+          <a className="btn" href="/updates">
+            View update progress
+          </a>
+        )}
       </section>
     );
   }
@@ -289,16 +296,20 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
   const job = current?.job;
   const busy = coreJobIsActive(job);
   const updateDetail = coreUpdatePhaseMessage(job?.phase) ?? 'Following the update on your server…';
-  const interrupted = job?.state === 'interrupted' && validCoreUpdate(job.id, job.targetTag);
+  const interrupted =
+    (job?.state === 'interrupted' || (job?.state === 'failed' && current?.coreHealth !== 'healthy')) && validCoreUpdate(job.id, job.targetTag);
+  const failedHealthy = job?.state === 'failed' && current?.coreHealth === 'healthy';
   const companion = sentinel.isError ? undefined : sentinel.data;
   const phase = recover.isPending
     ? 'Starting recovery…'
     : current
       ? job?.state === 'interrupted'
         ? 'Interrupted'
-        : busy
-          ? 'In progress'
-          : 'Not completed'
+        : job?.state === 'failed'
+          ? 'Failed'
+          : busy
+            ? 'In progress'
+            : 'Not completed'
       : 'Reconnecting…';
   const download = job?.download;
   const lastSentinel = progress.isError ? null : progress.data;
@@ -389,7 +400,9 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                 ) : null}
                 {interrupted ? (
                   <div className="controller-return">
-                    <p className="description">The update to Orbis {formatOrbisVersion(job.targetTag)} stopped before it finished.</p>
+                    <p className="description">
+                      The update to Orbis {formatOrbisVersion(job.targetTag)} {job.state === 'failed' ? 'failed' : 'stopped before it finished'}.
+                    </p>
                     {recover.isError && recover.variables === job.id ? (
                       <output>Checking whether recovery started. Wait for the latest status before trying again.</output>
                     ) : null}
@@ -416,9 +429,10 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                     )}
                   </div>
                 ) : null}
-                {job?.state === 'failed' ? (
+                {failedHealthy ? (
                   <p className="description">
-                    <a href="/updates">Review Orbis updates</a>
+                    The update to Orbis {formatOrbisVersion(job.targetTag)} failed and your previous version is running. You can switch versions or
+                    use any recovery control below.
                   </p>
                 ) : null}
               </section>

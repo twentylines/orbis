@@ -24,6 +24,36 @@ describe('SSEService lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('samples on one-second boundaries without concurrent probes or work after unsubscribe', async () => {
+    const sample = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return { telemetry: { sampledAt: Date.now() } };
+    });
+    service.registerTelemetrySampler(sample);
+    const receive = vi.fn();
+    const first = service.telemetryEvents().subscribe(receive);
+    const second = service.telemetryEvents().subscribe(receive);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(receive).toHaveBeenCalledTimes(2);
+    sample.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return { telemetry: { sampledAt: Date.now() } };
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sample).toHaveBeenCalledTimes(2);
+    first.unsubscribe();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sample).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(receive).toHaveBeenCalledTimes(3);
+    expect(sample).toHaveBeenCalledTimes(3);
+    second.unsubscribe();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(receive).toHaveBeenCalledTimes(3);
+    expect(sample).toHaveBeenCalledTimes(3);
+  });
+
   it('completes topic subscriptions and releases its timer on shutdown', () => {
     const complete = vi.fn();
     const subscription = service.getTopicObservable('app').subscribe({ complete });

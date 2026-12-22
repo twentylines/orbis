@@ -233,6 +233,29 @@ class OrbisHostServiceSetupTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     os.fstat(descriptor)
 
+    def test_actual_copy_allows_verified_pycache_and_rejects_unexpected_cache_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary); os.chmod(base, 0o755)
+            install = base / "install"; install.mkdir(mode=0o700)
+            code = install / "orbis-host-service.py"; code.write_bytes(b"print('ok')\n"); os.chmod(code, 0o600)
+            unit = base / "orbis-host.service"; unit.write_bytes(b"[Unit]\n"); os.chmod(unit, 0o644)
+            cache = install / "__pycache__"; cache.mkdir(mode=0o755)
+            pyc = cache / "orbis-host-service.cpython-315.pyc"; pyc.write_bytes(b"0" * 64); os.chmod(pyc, 0o600)
+            with mock.patch.object(SETUP.HOST.AUTHORITY, "OWNER", os.geteuid()):
+                copied = SETUP.actual_copy(install, unit)
+                self.assertEqual(list(copied["inventory"]), ["orbis-host-service.py"])
+                orphan = cache / "missing-sibling.cpython-315.pyc"; orphan.write_bytes(b"0" * 64); os.chmod(orphan, 0o600)
+                with self.assertRaisesRegex(ValueError, "unexpected inventory"):
+                    SETUP.actual_copy(install, unit)
+                orphan.unlink()
+                junk = cache / "notes.txt"; junk.write_bytes(b"0" * 64); os.chmod(junk, 0o600)
+                with self.assertRaisesRegex(ValueError, "unexpected inventory"):
+                    SETUP.actual_copy(install, unit)
+                junk.unlink()
+                link = cache / "orbis-host-service.cpython-314.pyc"; link.symlink_to(pyc)
+                with self.assertRaisesRegex(ValueError, "unexpected inventory"):
+                    SETUP.actual_copy(install, unit)
+
     def test_copy_snapshot_rejects_identical_bytes_replacing_an_original_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary); code = base / "source.py"; unit = base / "source.service"

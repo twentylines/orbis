@@ -12,7 +12,7 @@ export type CoreCheckpointArtifact = {
   portableStorageSha256: string;
   manifestSha256: string;
   resourceCount: number;
-  roleImageIds: { controller: string; database: string; queue: string };
+  roleImageIds: { controller: string; database: string; queue?: string };
   compatibility: {
     os: 'linux';
     architecture: 'amd64' | 'arm64';
@@ -78,10 +78,10 @@ function artifact(raw: unknown, binding: CoreCaptureBinding): CoreCheckpointArti
     !hash(raw.manifestSha256) ||
     !integer(raw.resourceCount, 1, 4096) ||
     !record(raw.roleImageIds) ||
-    !keys(raw.roleImageIds, ['controller', 'database', 'queue']) ||
+    !keys(raw.roleImageIds, 'queue' in raw.roleImageIds ? ['controller', 'database', 'queue'] : ['controller', 'database']) ||
     !image(raw.roleImageIds.controller) ||
     !image(raw.roleImageIds.database) ||
-    !image(raw.roleImageIds.queue) ||
+    ('queue' in raw.roleImageIds && !image(raw.roleImageIds.queue)) ||
     !record(raw.compatibility) ||
     !keys(raw.compatibility, ['os', 'architecture', 'database', 'storageFormat']) ||
     raw.compatibility.os !== 'linux' ||
@@ -106,7 +106,11 @@ function artifact(raw: unknown, binding: CoreCaptureBinding): CoreCheckpointArti
     portableStorageSha256: raw.portableStorageSha256,
     manifestSha256: raw.manifestSha256,
     resourceCount: raw.resourceCount,
-    roleImageIds: Object.freeze({ controller: raw.roleImageIds.controller, database: raw.roleImageIds.database, queue: raw.roleImageIds.queue }),
+    roleImageIds: Object.freeze({
+      controller: raw.roleImageIds.controller,
+      database: raw.roleImageIds.database,
+      ...(image(raw.roleImageIds.queue) ? { queue: raw.roleImageIds.queue } : {}),
+    }),
     compatibility: Object.freeze({
       os: raw.compatibility.os,
       architecture: raw.compatibility.architecture,

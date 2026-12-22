@@ -204,6 +204,33 @@ class TransactionTests(unittest.TestCase):
             {"Type": "bind", "Source": str(config), "Destination": "/etc/traefik", "RW": True}]
         return TX.review(self.root, self.docker, self.bundle, self.journal, scope=TX.STORAGE.LIVE_PROXY_SCOPE, backup=False)
 
+    def test_brokerless_handoff_requires_verified_image_and_matching_compose(self):
+        del self.docker.services[identifier('runtipi-queue')]
+        original = self.docker._object
+        labels = {}
+        def inspect(arguments):
+            if arguments[:2] == ['image', 'inspect']:
+                return {'Id': arguments[-1], 'Config': {'Labels': labels}}
+            return original(arguments)
+        services = 'runtipi\nruntipi-db\nruntipi-reverse-proxy'
+        with mock.patch.object(self.docker, '_object', side_effect=inspect), mock.patch.object(
+                self.docker, '_read', create=True, return_value=services) as read:
+            with self.assertRaisesRegex(TX.TransactionError, 'verified PostgreSQL'):
+                self.no_backup_review()
+            labels['io.orbis.queue.backend'] = TX.POSTGRES_QUEUE
+            read.return_value += '\nruntipi-queue'
+            with self.assertRaisesRegex(TX.TransactionError, 'disagree'):
+                self.no_backup_review()
+            read.return_value = services
+            value = self.no_backup_review()
+            self.assertEqual(value['queueBackend'], TX.POSTGRES_QUEUE)
+            self.assertEqual(set(value['roles'].values()), {'controller', 'database'})
+            self.assertTrue(TX.core_roles(value))
+            record = TX.quiesce_without_backup(self.root, self.docker, value, host_writers_stopped=True)
+            self.assertEqual(TX.read_no_backup_handoff(self.journal, self.root, self.docker), record)
+            self.assertEqual(self.docker.services[identifier('runtipi-db')]['state'], 'exited')
+            self.assertEqual(self.docker.services[identifier('runtipi-reverse-proxy')]['state'], 'running')
+
     def test_no_backup_handoff_never_copies_storage_and_cannot_be_legacy_recovery(self):
         with mock.patch.object(TX.STORAGE.SNAPSHOT, "preflight", side_effect=AssertionError("No backup sizing")):
             value = self.no_backup_review()

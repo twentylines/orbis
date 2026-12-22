@@ -812,7 +812,8 @@ function watchCoreUpdate() {
     if (!measured) progress.removeAttribute('value');
     progress.setAttribute('aria-label', statusText);
     if (!sentinelAvailable) sentinel.href = '/recovery/';
-    sentinel.hidden = false;
+    // Only offer Sentinel on failure/interruption or when status checks fail; keep healthy upgrades uncluttered.
+    sentinel.hidden = !(lastProgress?.needsAttention || !job);
     // A failed attempt can finish with the original release verified. Wait
     // for the actual dashboard route before leaving the maintenance scene.
     if (back) back.hidden = !restored || returning;
@@ -1331,7 +1332,7 @@ function updateDocument(request, response, binding, state) {
   <p id="detail">Orbis will reopen automatically.</p>
 </div>
 <div class="actions">
-<a id="sentinel" href="/recovery/">${eye}Open Sentinel</a>
+<a id="sentinel" href="/recovery/" hidden>${eye}Open Sentinel</a>
 <button id="return" type="button" hidden>Return to Orbis</button>
 </div>
 <section id="report" hidden aria-label="Error details">

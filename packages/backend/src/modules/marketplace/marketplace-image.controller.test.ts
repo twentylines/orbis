@@ -8,7 +8,7 @@ import { MarketplaceController } from './marketplace.controller';
 import { MarketplaceService } from './marketplace.service';
 
 const imagePath = '/marketplace/apps/notes%3Afixture/image';
-const cache = 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400';
+const cache = 'public, max-age=86400, stale-while-revalidate=604800, stale-if-error=604800';
 const getAppImage = vi.fn();
 let app: INestApplication;
 

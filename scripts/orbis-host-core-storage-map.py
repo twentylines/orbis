@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 SCHEMA = 'orbis.time-machine-core-storage.v1'
 ROLES = {'controller', 'database', 'queue'}
+POSTGRES_ROLES = {'controller', 'database'}
 ARCHITECTURES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}
 
 
@@ -58,7 +59,7 @@ def capture(tx, definitions, reader, checkpoint, original):
     tx.validate_review(checkpoint)
     storage = checkpoint['storage']
     if (storage.get('backupScope') != 'controller-live-proxy.v1'
-            or set(checkpoint['roles'].values()) != ROLES or len(checkpoint['roles']) != 3):
+            or not tx.core_roles(checkpoint)):
         raise StorageMapError('Portable core storage requires the exact core capture scope')
     host = platform(reader)
     roles, images, database = {}, {}, None
@@ -142,7 +143,8 @@ def validate(tx, value, checkpoint, original):
             or value['hostPlatform'] not in ({'os': 'linux', 'architecture': 'amd64'}, {'os': 'linux', 'architecture': 'arm64'})
             or value['resources'] != [{'index': index, 'kind': item['kind'], 'excludedPaths': item.get('excludedPaths', [])}
                                       for index, item in enumerate(storage['resources'])]
-            or not isinstance(value['roles'], dict) or set(value['roles']) != ROLES):
+            or not tx.core_roles(checkpoint) or not isinstance(value['roles'], dict)
+            or set(value['roles']) != set(checkpoint['roles'].values())):
         raise StorageMapError('The saved core storage mapping is invalid')
     for role, entry in value['roles'].items():
         if not isinstance(entry, dict) or set(entry) != {'containerId', 'definitionSha256', 'imageId', 'platform', 'mounts'}:

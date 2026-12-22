@@ -7,6 +7,8 @@ transport boundary; the web API must separately authenticate its user.
 
 import argparse
 import base64
+import ctypes
+import gc
 import hashlib
 import http.client
 import http.server
@@ -36,12 +38,42 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 
+_SCRIPT_CACHE = {}
+_SCRIPT_LOCK = threading.Lock()
+try:
+    _LIBC = ctypes.CDLL('libc.so.6')
+    _MALLOC_TRIM = _LIBC.malloc_trim
+    _MALLOC_TRIM.argtypes = [ctypes.c_size_t]
+    _MALLOC_TRIM.restype = ctypes.c_int
+except (OSError, AttributeError):
+    _MALLOC_TRIM = None
+
+
+def _trim_heap():
+    gc.collect()
+    if _MALLOC_TRIM is not None:
+        try:
+            _MALLOC_TRIM(0)
+        except OSError:
+            pass
+
+
 def load_script(name: str, module_name: str):
-    spec = importlib.util.spec_from_file_location(module_name, Path(__file__).with_name(name))
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    target = Path(__file__).with_name(name)
+    key = (str(target), module_name)
+    cached = _SCRIPT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _SCRIPT_LOCK:
+        cached = _SCRIPT_CACHE.get(key)
+        if cached is not None:
+            return cached
+        spec = importlib.util.spec_from_file_location(module_name, target)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SCRIPT_CACHE[key] = module
+        return module
 
 
 @cache
@@ -890,6 +922,10 @@ class HostService:
         cleanup_id, attempts = None, 0
         settled = None
         upgrade = None
+        failed_key = None
+        failure_count = 0
+        next_retry_at = 0.0
+        last_error = None
         while not stop.is_set():
             try:
                 job = self.read_core_operation_record(self.job_file, optional=True)
@@ -923,13 +959,32 @@ class HostService:
                         if job.get('id') and job.get('overlayId') == job['id']:
                             self.core_operation_maintenance()
                     elif job['state'] == 'complete':
-                        if upgrade is None:
-                            upgrade = load_script('orbis-host-service-upgrade.py', 'orbis_completed_recovery')
-                        if upgrade.prepare_completed_local_recovery(self, job):
-                            settled = job['componentReceiptSha256']
-            except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
-                # The independent recovery preparation can retry without changing OTA progress or its receipt.
-                pass
+                        receipt_key = (job.get('id'), job['componentReceiptSha256'])
+                        if failed_key != receipt_key:
+                            failed_key, failure_count, next_retry_at, last_error = receipt_key, 0, 0.0, None
+                        now = time.monotonic()
+                        if now >= next_retry_at:
+                            if upgrade is None:
+                                upgrade = load_script('orbis-host-service-upgrade.py', 'orbis_completed_recovery')
+                            try:
+                                prepared = upgrade.prepare_completed_local_recovery(self, job)
+                            finally:
+                                _trim_heap()
+                            if prepared:
+                                settled = job['componentReceiptSha256']
+                                failure_count, next_retry_at, last_error = 0, 0.0, None
+                            else:
+                                failure_count += 1
+                                next_retry_at = 0.0 if failure_count < 3 else now + min(300, 60 * (failure_count - 2))
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as error:
+                # Back off unchanged recovery preparation failures instead of hammering CPU every 20s.
+                failure_count += 1
+                delay = 20 if failure_count < 3 else min(300, 60 * (failure_count - 2))
+                next_retry_at = 0.0 if failure_count < 3 else time.monotonic() + delay
+                summary = f'{type(error).__name__}: {error}'
+                if summary != last_error:
+                    last_error = summary
+                    print(f'Orbis local recovery preparation deferred ({delay}s): {summary}', file=sys.stderr)
             stop.wait(20)
 
     def review_retained_restore(self, request):
@@ -2481,7 +2536,7 @@ class HostService:
     def launch_package_worker(self, identifier: str) -> dict:
         command = [
             "/usr/bin/systemd-run", f"--unit=orbis-package-{identifier}", "--collect", "--property=Type=exec",
-            "/usr/bin/python3", str(Path(__file__).with_name("orbis-host-package-worker.py")), identifier,
+            "/usr/bin/python3", "-B", str(Path(__file__).with_name("orbis-host-package-worker.py")), identifier,
         ]
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)

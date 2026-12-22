@@ -15,13 +15,16 @@ describe('shared telemetry sampling', () => {
     vi.setSystemTime(new Date('2026-10-15T00:00:00Z'));
     const service = systemService({} as never, {} as never, {} as never);
     let probes = 0;
-    Reflect.set(service, 'readTelemetry', async () => ({ sampledAt: String(++probes) }));
+    Reflect.set(service, 'readTelemetry', async () => {
+      vi.advanceTimersByTime(200);
+      return { sampledAt: String(++probes) };
+    });
 
     const [first, simultaneous] = await Promise.all([service.getTelemetry(), service.getTelemetry()]);
     expect(first).toBe(simultaneous);
     expect(probes).toBe(1);
     expect(await service.getTelemetry()).toBe(first);
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(799);
     expect(await service.getTelemetry()).toBe(first);
     vi.advanceTimersByTime(1);
     const refreshed = await service.getTelemetry();

@@ -54,6 +54,20 @@ class CheckpointReviewTests(unittest.TestCase):
         self.file.write_bytes(output.getvalue())
         self.expected['checkpoint'] = {'bytes': self.file.stat().st_size, 'sha256': hashlib.sha256(self.file.read_bytes()).hexdigest()}
 
+    def test_postgres_only_checkpoint_matches_exact_role_set(self):
+        def migrate(rows, manifest):
+            mapping = manifest['portableStorage']
+            del mapping['roles']['queue']
+            manifest['portableStorageSha256'] = hashlib.sha256(R.PACK.canonical(mapping)).hexdigest()
+        self.rewrite(migrate)
+        with self.assertRaises(ValueError):
+            self.review()
+        del self.expected['images']['queue']
+        self.assertEqual(self.review()['roleImages'], self.expected['images'])
+        del self.expected['images']['database']
+        with self.assertRaises(ValueError):
+            self.review()
+
     def test_actual_packer_bytes_preserve_nanosecond_metadata_links_and_pg_version(self):
         result = self.review()
         self.assertEqual(result['pointId'], self.expected['pointId'])

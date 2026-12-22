@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   beginAppImagePinUpdate,
+  discardAppImagePinUpdate,
+  appUpdateStorage,
   requireAppImagePinUpdate,
   requireNoAppImagePinUpdates,
   requireStagedAppUpdateActivation,
@@ -123,6 +125,32 @@ describe('retained update metadata barrier', () => {
     if (pulled) await transaction.recordPulledImages(binding);
     return { ...f, original, transaction };
   };
+
+  it('releases the verified reset target without touching another app, live data or pins', async () => {
+    const f = await staged();
+    const sibling = await beginAppImagePinUpdate(directory, 'other:test', f.metadata, f.env);
+    await writeAppImagePins(directory, source, input);
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow();
+    await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).resolves.toBeNull();
+    await expect(fs.stat(f.transaction.targetDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await requireAppImagePinUpdate(directory, 'other:test', sibling.id)).toBeTruthy();
+    expect(await readAppImagePins(directory, source)).toBeTruthy();
+    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
+  });
+  it('preserves malformed guards and staging that cannot be bound to this reset target', async () => {
+    const f = await staged();
+    const guard = appUpdateStorage.updatePath(directory, source.appUrn);
+    const discard = () => discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
+    const journal = path.join(directory, `update-${f.transaction.id}`, 'journal.json');
+    const data = JSON.parse(await fs.readFile(journal, 'utf8'));
+    await fs.writeFile(journal, JSON.stringify({ ...data, appUrn: 'other:test' }));
+    await expect(discard()).rejects.toThrow();
+    await fs.writeFile(guard, '{');
+    await expect(discard()).rejects.toThrow();
+    expect(await fs.readFile(guard, 'utf8')).toBe('{');
+    expect(await fs.stat(f.transaction.targetDirectory)).toBeTruthy();
+  });
 
   it('prepares only private staged files before the original directory can be switched', async () => {
     const f = await staged(false);

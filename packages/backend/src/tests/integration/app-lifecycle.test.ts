@@ -42,7 +42,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { mock } from 'vitest-mock-extended';
 import waitFor from 'wait-for-expect';
 import { createAppInStore as createCatalogueApp } from '../utils/create-app-in-store';
-import { type TestDatabase, cleanTestData, createTestDatabase } from '../utils/create-test-database';
+import { type TestDatabase, cleanTestData, createTestDatabase, dropTestDatabase, testDatabaseOptions } from '../utils/create-test-database';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
 import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { UpdateAppHandler } from '@/modules/app-lifecycle/handlers/update-app.handler';
@@ -106,24 +106,8 @@ async function snapshotTree() {
   return Volume.fromJSON(entries).toTree();
 }
 
-vi.mock('rabbitmq-client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('rabbitmq-client')>();
-  return {
-    ...original,
-    Connection: class extends original.Connection {
-      constructor(options?: ConstructorParameters<typeof original.Connection>[0]) {
-        super(
-          process.env.ORBIS_TEST_QUEUE_PORT && typeof options === 'object'
-            ? { ...options, hostname: process.env.ORBIS_TEST_QUEUE_HOST ?? options.hostname, port: Number(process.env.ORBIS_TEST_QUEUE_PORT) }
-            : options,
-        );
-      }
-    },
-  };
-});
-
 let db: TestDatabase;
-const DB_NAME = 'applifecycletest';
+const DB_NAME = `applifecycletest_${randomUUID().replaceAll('-', '')}`;
 
 describe('Retained-storage app lifecycle', () => {
   let appLifecycleService: AppLifecycleService;
@@ -145,11 +129,8 @@ describe('Retained-storage app lifecycle', () => {
   const reposHelpers = mock<ReposHelpers>();
   reposHelpers.pullRepo.mockResolvedValue({ success: true, message: '' });
 
-  configurationService.get.calledWith('queue').mockReturnValue({
-    host: 'localhost',
-    password: 'guest',
-    username: 'guest',
-  });
+  const { user, ...database } = testDatabaseOptions(DB_NAME);
+  configurationService.get.calledWith('database').mockReturnValue({ ...database, username: user });
   configurationService.get.calledWith('directories').mockReturnValue({
     dataDir: DATA_DIR,
     appDir: APP_DIR,
@@ -186,6 +167,8 @@ describe('Retained-storage app lifecycle', () => {
     await queueFactory.onModuleDestroy();
     await realFs.rm(taskDirectory, { recursive: true, force: true });
     await realFs.rm(fixturePaths.root, { recursive: true, force: true });
+    await db.$client.end();
+    await dropTestDatabase(DB_NAME);
   });
 
   afterEach(async (context) => {
@@ -453,10 +436,8 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('install app', () => {
     it('should successfully install app and create expected directory structure', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'test' });
 
-      // act
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
 
       await waitFor(async () => {
@@ -464,12 +445,10 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // assert
       expect(await snapshotTree()).toMatchSnapshot();
     });
 
     it('should not delete an existing app-data folder even if the app is reinstalled', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'test2' });
 
       await fs.promises.mkdir(`${APP_DATA_DIR}/test/test2/data`, { recursive: true });
@@ -482,7 +461,6 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // assert
       expect(await snapshotTree()).toMatchSnapshot();
     });
   });
@@ -577,7 +555,6 @@ describe('Retained-storage app lifecycle', () => {
     });
 
     it('should successfully update an app to a newer version', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { tipi_version: 1 });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -593,7 +570,6 @@ describe('Retained-storage app lifecycle', () => {
       await fs.promises.mkdir(`${APP_DATA_DIR}/test/${appInfo.id}/data`, { recursive: true });
       await fs.promises.writeFile(`${APP_DATA_DIR}/test/${appInfo.id}/data/preserved.txt`, 'data to preserve');
 
-      // act
       await settle(appLifecycleService.updateApp({ appUrn: appInfo.urn, performBackup: false }));
 
       await waitFor(async () => {
@@ -680,7 +656,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('update all apps', () => {
     it('should update multiple apps that have newer versions available', async () => {
-      // arrange
       const app1Info = await createAppInStore('test', { id: 'app1', tipi_version: 1 });
       const app2Info = await createAppInStore('test', { id: 'app2', tipi_version: 2 });
       const app3Info = await createAppInStore('test', { id: 'app3', tipi_version: 3 });
@@ -703,7 +678,6 @@ describe('Retained-storage app lifecycle', () => {
       await createAppInStore('test', { id: 'app3', tipi_version: 4 });
       await db.update(appTable).set({ status: 'updating' }).where(eq(appTable.appName, app2Info.id)).execute();
 
-      // act
       await appLifecycleService.updateAllApps();
 
       await waitFor(async () => {
@@ -718,7 +692,6 @@ describe('Retained-storage app lifecycle', () => {
         expect(app3?.version).toBe(4);
       });
 
-      // assert
       const app1 = await appsRepository.getAppByUrn(app1Info.urn);
       const app2 = await appsRepository.getAppByUrn(app2Info.urn);
       const app3 = await appsRepository.getAppByUrn(app3Info.urn);
@@ -742,7 +715,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('app subnet assignment', () => {
     it('should assign a subnet to an app when started if it has none', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'subnet-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -758,10 +730,8 @@ describe('Retained-storage app lifecycle', () => {
       let app = await appsRepository.getAppByUrn(appInfo.urn);
       expect(app?.subnet).toBeNull();
 
-      // act
       await appLifecycleService.startApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('running');
@@ -775,7 +745,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('architecture-specific overrides', () => {
     it('should apply architecture-specific overrides when generating docker-compose file', async () => {
-      // arrange
       configurationService.get.calledWith('architecture').mockReturnValue('arm64');
       const appInfo = await createAppInStore('test', { id: 'arch-test' });
       const composeJson = {
@@ -803,7 +772,6 @@ describe('Retained-storage app lifecycle', () => {
       await fs.promises.mkdir(`${DATA_DIR}/repos/test/apps/arch-test`, { recursive: true });
       await fs.promises.writeFile(`${DATA_DIR}/repos/test/apps/arch-test/docker-compose.json`, JSON.stringify(composeJson));
 
-      // act
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
 
       await waitFor(async () => {
@@ -811,7 +779,6 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // assert
       const composeFileContent = await fs.promises.readFile(`${DATA_DIR}/apps/test/arch-test/docker-compose.generated.yml`, 'utf8');
       expect(composeFileContent).toContain('app:arm64-latest');
       expect(composeFileContent).not.toContain('app:latest');
@@ -820,7 +787,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('stop app', () => {
     it('should successfully stop a running app', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'stop-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -830,10 +796,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.stopApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('stopped');
@@ -843,7 +807,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('start app', () => {
     it('should successfully start a stopped app', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'start-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -860,10 +823,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('stopped');
       });
 
-      // act
       await appLifecycleService.startApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('running');
@@ -873,7 +834,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('restart app', () => {
     it('should successfully restart a running app', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'restart-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -883,10 +843,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.restartApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('running');
@@ -896,7 +854,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('uninstall app', () => {
     it('should successfully uninstall an installed app', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'uninstall-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -906,10 +863,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.uninstallApp({ appUrn: appInfo.urn, removeBackups: false });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app).toBeUndefined();
@@ -917,7 +872,6 @@ describe('Retained-storage app lifecycle', () => {
     });
 
     it('should successfully uninstall an app and remove its backups when removeBackups is true', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'uninstall-backup-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -927,10 +881,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.uninstallApp({ appUrn: appInfo.urn, removeBackups: true });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app).toBeUndefined();
@@ -940,7 +892,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('reset app', () => {
     it('should successfully reset an app and restart it if it was running', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'reset-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -953,10 +904,8 @@ describe('Retained-storage app lifecycle', () => {
       await fs.promises.mkdir(`${APP_DATA_DIR}/test/reset-test/data`, { recursive: true });
       await fs.promises.writeFile(`${APP_DATA_DIR}/test/reset-test/data/test.txt`, 'test data');
 
-      // act
       await appLifecycleService.resetApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('running');
@@ -970,7 +919,6 @@ describe('Retained-storage app lifecycle', () => {
     });
 
     it('should successfully reset an app and keep it stopped if it was stopped', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'reset-stopped-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -990,10 +938,8 @@ describe('Retained-storage app lifecycle', () => {
       await fs.promises.mkdir(`${APP_DATA_DIR}/test/reset-stopped-test/data`, { recursive: true });
       await fs.promises.writeFile(`${APP_DATA_DIR}/test/reset-stopped-test/data/test.txt`, 'test data');
 
-      // act
       await appLifecycleService.resetApp({ appUrn: appInfo.urn });
 
-      // assert
       await waitFor(async () => {
         const app = await appsRepository.getAppByUrn(appInfo.urn);
         expect(app?.status).toBe('stopped');
@@ -1045,7 +991,6 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('update app config', () => {
     it('should successfully update app configuration', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'config-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: {} }));
@@ -1055,16 +1000,13 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.updateAppSettings({ appUrn: appInfo.urn, form: { TEST_FIELD: 'new-value' } });
 
-      // assert
       const app = await appsRepository.getAppByUrn(appInfo.urn);
       expect(app?.config).toHaveProperty('TEST_FIELD', 'new-value');
     });
 
     it('should mark app as pending restart when config changes', async () => {
-      // arrange
       const appInfo = await createAppInStore('test', { id: 'config-restart-test' });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: { TEST_FIELD: 'old-value' } }));
@@ -1074,10 +1016,8 @@ describe('Retained-storage app lifecycle', () => {
         expect(app?.status).toBe('running');
       });
 
-      // act
       await appLifecycleService.updateAppSettings({ appUrn: appInfo.urn, form: { TEST_FIELD: 'new-value' } });
 
-      // assert
       const app = await appsRepository.getAppByUrn(appInfo.urn);
       expect(app?.pendingRestart).toBe(true);
     });

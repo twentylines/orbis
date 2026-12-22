@@ -405,7 +405,20 @@ function LocalUpdates() {
   const refreshSupported = host.data?.capabilities?.includes('packages.refresh.v1') === true;
   const externalPackages = host.data?.capabilities?.includes('packages.external.v1') === true;
   const osChecking = refreshPackages.isPending || (packageJobBusy && latestPackageJob?.kind === 'refresh');
-  const scanning = checking || (osChecking && !packageJob.isError);
+  // Only the first lookup needs a loading view. Keep cached results and active jobs visible.
+  const discoveringRelease =
+    section === 'system' &&
+    (channels.isLoading || releases.isLoading) &&
+    !activeWatch &&
+    !initialisingCore &&
+    !jobBusy &&
+    job?.state !== 'interrupted' &&
+    !systemJobActive &&
+    !installPackages.isPending;
+  const scanning = checking || discoveringRelease || (osChecking && !packageJob.isError);
+  useEffect(() => {
+    if (scanning) setAnimateCheck(true);
+  }, [scanning]);
   const canRefreshPackages =
     user.operator === true &&
     refreshSupported &&
@@ -432,10 +445,7 @@ function LocalUpdates() {
         : undefined;
     return checkUpdateSources(checkingUpdates, {
       blocked: !visible || scanning,
-      onChecking: (active) => {
-        if (active) setAnimateCheck(true);
-        setChecking(active);
-      },
+      onChecking: setChecking,
       checkOrbis: () => Promise.allSettled([checkRelease(), build.refetch(), apps.refetch(), ...(section === 'apps' ? [appTasks.refetch()] : [])]),
       checkSystem,
     });
@@ -489,7 +499,7 @@ function LocalUpdates() {
   }, [packageJob.data?.job?.id, packageJob.data?.job?.kind, packageJobState, systemPackages.refetch, host.refetch, queryClient]);
 
   return (
-    <div className="desktop-updates" data-check-transition={animateCheck || undefined}>
+    <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined}>
       <div className="desktop-updates-toolbar">
         <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
           {(
@@ -666,14 +676,12 @@ function LocalUpdates() {
                     />
                   </div>
                   <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
-                    {channels.isPending ? <output>Checking the selected release channel…</output> : null}
                     {channels.isError ? (
                       <p role="alert">
                         {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release information
                         is hidden until status recovers.
                       </p>
                     ) : null}
-                    {channels.data && !channels.isError && releases.isPending ? <output>Checking published Orbis releases…</output> : null}
                     {channels.data && !channels.isError && releases.isError ? (
                       <p role="alert">
                         {orbisReleaseErrorMessage(
@@ -1204,11 +1212,6 @@ function LocalUpdates() {
                     <div className="desktop-host-package-error" role="alert">
                       <p>Orbis couldn’t check system updates. Use Check for updates to try again.</p>
                     </div>
-                  ) : null}
-                  {packageJobNeedsInspection ? (
-                    <p role="alert" className="desktop-update-note">
-                      Installation paused. Review the last update before trying again.
-                    </p>
                   ) : null}
                   {failedRefresh ? (
                     <output className="desktop-update-note">

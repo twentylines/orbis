@@ -1,3 +1,4 @@
+import './common/arktype-runtime-config';
 import './common/controller-overlay-startup';
 
 import fs from 'node:fs';
@@ -65,7 +66,6 @@ async function setupSwagger(app: INestApplication) {
   normalizeOpenApiOperationIds(document);
   SwaggerModule.setup('api/docs', app, document);
 
-  // write the swagger.json file to the assets folder
   await fs.promises.writeFile(path.join(APP_DIR, 'packages', 'backend', 'src', 'swagger.json'), JSON.stringify(document, null, 2));
 }
 

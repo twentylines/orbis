@@ -55,7 +55,13 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
                 : 'Updates continue when this page is closed'}
         </span>
         {following ? null : (
-          <button type="button" onClick={() => setFollowing(true)}>
+          <button
+            type="button"
+            onClick={() => {
+              setFollowing(true);
+              if (terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
+            }}
+          >
             Follow output
           </button>
         )}

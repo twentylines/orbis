@@ -2,7 +2,7 @@ import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { orbisServiceLabel, type ContainerReading } from '@runtipi/common/schemas/container-telemetry';
-import { useRef, useState, type ReactNode } from 'react';
+import { memo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -84,7 +84,7 @@ export function ResourceSort({ label, className = '', sort, onChange }: Resource
   );
 }
 
-export function ContainerResources({ compact = false, appUrn }: { compact?: boolean; appUrn?: string }) {
+export const ContainerResources = memo(function ContainerResources({ compact = false, appUrn }: { compact?: boolean; appUrn?: string }) {
   const telemetry = useContainerTelemetry();
   const apps = useQuery(getInstalledAppsOptions());
   const { user } = useAppContext();
@@ -438,4 +438,4 @@ export function ContainerResources({ compact = false, appUrn }: { compact?: bool
       ) : null}
     </section>
   );
-}
+});

@@ -1,4 +1,6 @@
 .desktop-update-terminal {
+  min-width: 0;
+  max-width: 100%;
   margin-block: 18px;
   overflow: hidden;
   border: 1px solid var(--desktop-line);
@@ -13,7 +15,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 14px;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
   line-height: 1.5;
@@ -87,6 +89,7 @@
   color: var(--desktop-ink);
   background: var(--desktop-surface);
   font: inherit;
+  cursor: pointer;
 }
 @keyframes orbis-terminal-pulse {
   50% {

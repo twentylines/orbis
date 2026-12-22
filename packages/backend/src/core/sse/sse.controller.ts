@@ -52,7 +52,12 @@ export class SSEController {
   }
 
   @Sse('app')
-  appEvents(@Req() request: Request, @Query('client') client?: string, @Res({ passthrough: true }) response?: Response): Observable<MessageEvent> {
+  appEvents(
+    @Req() request: Request,
+    @Query('client') client?: string,
+    @Res({ passthrough: true }) response?: Response,
+    @Query('telemetry') telemetry?: string,
+  ): Observable<MessageEvent> {
     const observable = this.sseService.getTopicObservable('app');
     if (!request.user?.id) return observable;
     const stream = merge(
@@ -60,6 +65,7 @@ export class SSEController {
       this.preferences.changesFor(request.user.id).pipe(map((event) => ({ ...event, type: 'desktop-preferences' }))),
       client === '1' ? observeClientStatusChanges().pipe(map((type) => ({ data: { changed: true }, type: type || 'client-status' }))) : EMPTY,
       client === '1' ? this.tasks.changesForClient().pipe(map(() => ({ data: { changed: true }, type: 'tasks-changed' }))) : EMPTY,
+      client === '1' && telemetry === '1' ? this.sseService.telemetryEvents() : EMPTY,
     );
     return this.liveSession(
       request,

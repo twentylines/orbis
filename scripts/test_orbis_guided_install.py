@@ -974,10 +974,10 @@ class NewInstallationTests(unittest.TestCase):
     def test_new_stack_pins_every_image_and_keeps_database_ports_private(self):
         config = NEW.compose(Path("/opt/orbis/server"), HEALTHY["image"], "/run/selected-docker.sock", 18170, 18171)
         services = config["services"]
-        self.assertEqual(set(services), NEW.APPS.DETECT.CORE_SERVICES)
+        self.assertEqual(set(services), {"runtipi", "runtipi-db", "runtipi-reverse-proxy"})
         self.assertTrue(all("@sha256:" in service["image"] for service in services.values()))
         self.assertNotIn("ports", services["runtipi-db"])
-        self.assertNotIn("ports", services["runtipi-queue"])
+        self.assertNotIn("runtipi-queue", services)
         socket = next(m for m in services["runtipi"]["volumes"] if m["target"] == "/var/run/docker.sock")
         self.assertEqual(socket["source"], "/run/selected-docker.sock")
         self.assertTrue(socket["read_only"])
@@ -1008,9 +1008,10 @@ class NewInstallationTests(unittest.TestCase):
         self.assertNotIn('traefik.http.routers.dashboard-secure.tls.certresolver', labels)
         self.assertEqual(services['runtipi']['networks'], ['tipi_main_network', 'tipi_core_network'])
         self.assertEqual(services['runtipi-reverse-proxy']['networks'], ['tipi_main_network'])
-        for name in ('runtipi-db', 'runtipi-queue'):
+        for name in ('runtipi-db',):
             self.assertEqual(services[name]['networks'], ['tipi_core_network'])
             self.assertNotIn('ports', services[name])
+        self.assertNotIn('runtipi-queue', services)
         self.assertTrue(networks['tipi_core_network']['internal'])
         self.assertEqual(networks['tipi_core_network']['name'], NEW.CORE_NETWORK)
         self.assertFalse(networks['tipi_main_network'].get('internal', False))

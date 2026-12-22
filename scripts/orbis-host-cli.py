@@ -1,7 +1,9 @@
-#!/usr/bin/python3 -I
+#!/usr/bin/python3 -IB
 # Orbis managed host command
-"""Local Linux operator commands. Never create, remove or recreate workloads."""
+"""Local Linux operator commands. Normalization retires only the verified legacy broker."""
+import copy
 import fcntl
+import hashlib
 import ipaddress
 import json
 import math
@@ -13,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -24,6 +27,7 @@ HOST = 'orbis-host.service'
 UNITS = {HOST, 'orbis-sentinel.service', 'orbis-sentinel.socket', 'orbis-local-ota.service',
          *(f'orbis-lan@{port}.{kind}' for kind in ('service', 'socket') for port in (80, 443))}
 CORE, DB, QUEUE, PROXY = 'runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'
+REQUIRED_SERVICES = (DB, CORE, PROXY)
 SERVICES = (DB, QUEUE, CORE, PROXY)
 APP_HELP = """  orbis apps                  List installed apps and IDs
   orbis app start ID
@@ -43,6 +47,8 @@ HELP = f"""Orbis   /   Local operator
   orbis restart               Restart the dashboard
   orbis status                Show services and dashboard health
   orbis doctor                Check the local installation
+  orbis normalize --check     Inspect the legacy message queue
+  orbis normalize --apply     Retire the idle queue with the dashboard stopped
   orbis recovery              Check or recover an interrupted update
   orbis recovery enroll       Set up browser recovery on a prepared host
   orbis url | version         Show the dashboard address or release
@@ -263,7 +269,10 @@ def inventory(*, shutdown=False):
         name, identity, state, service, directory = row.split('\t')
         if name == service and name in SERVICES and Path(directory) == root:
             result[name] = (identity, state)
-    if set(result) != set(SERVICES) and not (shutdown and set(result) == {DB, QUEUE, PROXY}):
+    valid = {frozenset(REQUIRED_SERVICES), frozenset(SERVICES)}
+    if shutdown:
+        valid |= {frozenset((DB, PROXY)), frozenset((DB, QUEUE, PROXY))}
+    if frozenset(result) not in valid:
         raise RuntimeError('The Orbis Compose stack is incomplete or belongs to another directory.')
     return result
 
@@ -510,7 +519,7 @@ def stop(full, stack, units, saved):
             stop_containers([stack[CORE][0]])
     if full:
         with phase('Stopping managed apps and services'):
-            targets = [stack[name][0] for name in (PROXY, QUEUE, DB) if stack[name][1] == 'running']
+            targets = [stack[name][0] for name in (PROXY, QUEUE, DB) if name in stack and stack[name][1] == 'running']
             if saved.get('docker'):
                 stop_containers(saved['docker'])
             stop_containers(saved['apps'])
@@ -529,7 +538,7 @@ def start(stack, units, saved, *, animate=True):
         progress('Starting Orbis services')
         if missing:
             run('systemctl', 'start', *missing, timeout=180)
-        deps = [stack[n][0] for n in (DB, QUEUE) if stack[n][1] != 'running']
+        deps = [stack[n][0] for n in (DB, QUEUE) if n in stack and stack[n][1] != 'running']
         if deps:
             docker('start', *deps)
         wait_ready(stack[DB][0])
@@ -560,7 +569,9 @@ def start(stack, units, saved, *, animate=True):
 
 
 def release_label(tag):
-    path = Path('/opt/orbis/host-service/orbis-release-policy.py') if Path(__file__) == COMMAND else Path(__file__).with_name('orbis-release-policy.py')
+    path = (Path('/opt/orbis/host-service/orbis-release-policy.py')
+            if Path(__file__).resolve() == COMMAND.resolve()
+            else Path(__file__).with_name('orbis-release-policy.py'))
     policy = runpy.run_path(str(path))
     parsed = policy['parse_version'](tag)
     return policy['display_version'](parsed) if parsed else tag
@@ -685,6 +696,16 @@ def acquire_command_lock(lock, command):
             time.sleep(.2)
 
 
+@contextmanager
+def command_lock(command):
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    if STATE.is_symlink() or STATE.stat().st_uid or STATE.stat().st_mode & 0o077:
+        raise RuntimeError('The Orbis CLI state directory must be private to root.')
+    with (STATE / 'lock').open('a') as lock:
+        acquire_command_lock(lock, command)
+        yield
+
+
 def main(args):
     global root, context
     command, *rest = args or ['start']
@@ -697,9 +718,9 @@ def main(args):
     if command in ('--version', '-v'):
         command = 'version'
     if command not in ('start', 'resume', 'shutdown', 'suspend', 'restart', 'version', 'status', 'doctor',
-                       'url', 'logs', 'apps', 'app', 'update', 'backup', 'reset-password', 'recovery'):
+                       'url', 'logs', 'apps', 'app', 'update', 'backup', 'reset-password', 'recovery', 'normalize'):
         raise ValueError('Unknown command. Run orbis help.')
-    if rest and command not in ('logs', 'app', 'update', 'backup') and args != ['recovery', 'enroll']:
+    if rest and command not in ('logs', 'app', 'update', 'backup', 'normalize') and args != ['recovery', 'enroll']:
         raise ValueError('Unexpected argument. Run orbis help.')
     if os.geteuid() != 0:
         if (not args and interactive() and sys.stdin.isatty() and not os.getenv('SSH_CONNECTION')
@@ -724,6 +745,17 @@ def main(args):
         return 0
     if command == 'logs':
         return logs(rest)
+    if command == 'normalize':
+        if rest not in ([], ['--check'], ['--apply'], ['--json'], ['--check', '--json'], ['--apply', '--json']):
+            raise RuntimeError('Usage: orbis normalize [--check|--apply] [--json]')
+        apply_changes = '--apply' in rest
+        as_json = '--json' in rest
+        result = normalize_installation(root, context=context, dry_run=not apply_changes)
+        if as_json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(format_normalization_report(result))
+        return 0
     if command in ('apps', 'app', 'update', 'backup', 'reset-password'):
         if inventory()[CORE][1] != 'running':
             raise RuntimeError('Run orbis to start the dashboard first.')
@@ -747,11 +779,9 @@ def main(args):
             print('Host verified the running image.' if ok else 'Check enrollment, image and dashboard health.')
             return int(not ok or any(state != 'running' for _, state in stack.values()))
         return 0
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    if STATE.is_symlink() or STATE.stat().st_uid or STATE.stat().st_mode & 0o077:
-        raise RuntimeError('The Orbis CLI state directory must be private to root.')
-    with (STATE / 'lock').open('a') as lock:
-        acquire_command_lock(lock, command)
+    with command_lock(command):
+        if command != 'shutdown' and _normalization_journal(root, context).exists():
+            raise RuntimeError('Queue retirement was interrupted. Run orbis normalize --apply to recover it first.')
         stack = inventory(shutdown=True) if command == 'shutdown' else inventory()
         units = active_units()
         path = STATE / 'resume.json'
@@ -776,6 +806,481 @@ def main(args):
             stack = inventory()
         start(stack, units, saved, animate=command == 'start')
     return 0
+
+
+NORMALIZE_SCHEMA = 'orbis.compose-normalization.v1'
+LEGACY_QUEUE_ENV_KEYS = ('RABBITMQ_HOST', 'RABBITMQ_USERNAME', 'RABBITMQ_PASSWORD')
+
+
+def _norm_docker(ctx: str, args: list[str], cwd: Path | None = None, *, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    cmd = ['docker', '--context', ctx]
+    cmd.extend(args)
+    return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, check=False, timeout=timeout)
+
+
+def _norm_compose_cmd(install_root: Path, compose_override: Path | None = None) -> list[str]:
+    files = [
+        p for p in (
+            install_root / 'docker-compose.yml',
+            install_root / 'user-config' / 'tipi-compose.yml',
+            install_root / 'orbis-host-compose.yml',
+            install_root / 'orbis-compose.yml',
+        )
+        if p.is_file() and not p.is_symlink()
+    ]
+    if compose_override is not None:
+        files = [compose_override, *[p for p in files if p.name != 'docker-compose.yml']]
+    cmd = ['compose', '--project-name', 'runtipi']
+    if (install_root / '.env').is_file():
+        cmd.extend(['--env-file', str(install_root / '.env')])
+    for path in files:
+        cmd.extend(['-f', str(path)])
+    return cmd
+
+
+def normalize_compose_document(doc: dict) -> tuple[dict, list[str]]:
+    """Return a normalized copy of a parsed Compose dict and a list of changes."""
+    updated = copy.deepcopy(doc)
+    changes: list[str] = []
+    services = updated.get('services')
+    if not isinstance(services, dict):
+        return updated, changes
+    if QUEUE in services:
+        del services[QUEUE]
+        changes.append('removed legacy service runtipi-queue')
+    core = services.get(CORE)
+    if isinstance(core, dict):
+        depends = core.get('depends_on')
+        if isinstance(depends, dict) and QUEUE in depends:
+            del depends[QUEUE]
+            changes.append('removed runtipi-queue from runtipi.depends_on')
+        elif isinstance(depends, list) and QUEUE in depends:
+            core['depends_on'] = [item for item in depends if item != QUEUE]
+            changes.append('removed runtipi-queue from runtipi.depends_on')
+        env = core.get('environment')
+        if isinstance(env, dict):
+            removed = [key for key in LEGACY_QUEUE_ENV_KEYS if key in env]
+            for key in removed:
+                del env[key]
+            if removed:
+                changes.append(f"removed legacy RabbitMQ env keys ({', '.join(removed)}) from runtipi")
+        elif isinstance(env, list):
+            kept, removed = [], []
+            for entry in env:
+                key = str(entry).split('=', 1)[0].strip()
+                (removed if key in LEGACY_QUEUE_ENV_KEYS else kept).append(key if key in LEGACY_QUEUE_ENV_KEYS else entry)
+            if removed:
+                core['environment'] = kept
+                changes.append(f"removed legacy RabbitMQ env keys ({', '.join(removed)}) from runtipi")
+    return updated, changes
+
+
+def normalize_yaml_text(text: str) -> tuple[str, list[str]]:
+    """Deterministically strip legacy runtipi-queue blocks/dependencies from YAML Compose files."""
+    def indent_of(s: str) -> int:
+        return len(s) - len(s.lstrip(' '))
+
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    changes: list[str] = []
+    i = 0
+    in_services = False
+    services_indent = -1
+    current_service: str | None = None
+    service_indent = -1
+    in_depends = False
+    depends_indent = -1
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#'):
+            out.append(line)
+            i += 1
+            continue
+        indent = indent_of(line)
+        if indent == 0 and re.match(r'^services\s*:', stripped):
+            in_services, services_indent, current_service, in_depends = True, indent, None, False
+            out.append(line)
+            i += 1
+            continue
+        if in_services and indent <= services_indent and not stripped.startswith('-'):
+            in_services, current_service, in_depends = False, None, False
+        if in_services:
+            if current_service is None or indent <= service_indent:
+                match = re.match(r'^([a-zA-Z0-9_.-]+)\s*:\s*$', stripped)
+                if match:
+                    svc = match.group(1)
+                    if svc == QUEUE:
+                        block_indent = indent
+                        i += 1
+                        while i < len(lines):
+                            nxt = lines[i]
+                            nxt_s = nxt.strip()
+                            if nxt_s and not nxt_s.startswith('#') and indent_of(nxt) <= block_indent:
+                                break
+                            i += 1
+                        changes.append('removed legacy service runtipi-queue')
+                        continue
+                    current_service, service_indent, in_depends = svc, indent, False
+                    out.append(line)
+                    i += 1
+                    continue
+            if current_service == CORE:
+                if in_depends and indent <= depends_indent:
+                    in_depends = False
+                if re.match(r'^depends_on\s*:', stripped):
+                    in_depends, depends_indent = True, indent
+                    out.append(line)
+                    i += 1
+                    continue
+                if in_depends:
+                    if re.match(r'^-\s*runtipi-queue\s*$', stripped):
+                        changes.append('removed runtipi-queue from runtipi.depends_on')
+                        i += 1
+                        continue
+                    if re.match(r'^runtipi-queue\s*:', stripped):
+                        dep_indent = indent
+                        i += 1
+                        while i < len(lines):
+                            nxt = lines[i]
+                            nxt_s = nxt.strip()
+                            if nxt_s and not nxt_s.startswith('#') and indent_of(nxt) <= dep_indent:
+                                break
+                            i += 1
+                        changes.append('removed runtipi-queue from runtipi.depends_on')
+                        continue
+                if re.match(r'^(?:-\s*)?(?:RABBITMQ_HOST|RABBITMQ_USERNAME|RABBITMQ_PASSWORD)\s*[:=]', stripped):
+                    changes.append('removed legacy RabbitMQ env entry from runtipi')
+                    i += 1
+                    continue
+        out.append(line)
+        i += 1
+    return ''.join(out), list(dict.fromkeys(changes))
+
+
+def scan_app_compose_drift(install_root: Path) -> list[dict[str, str]]:
+    """Read-only scan of per-app overrides for stale Traefik ACME labels on non-exposed apps."""
+    advisories: list[dict[str, str]] = []
+    apps_dir = install_root / 'apps'
+    if not apps_dir.is_dir():
+        return advisories
+    for config_path in sorted(apps_dir.glob('*/*/config.json')):
+        if config_path.is_symlink() or not config_path.is_file():
+            continue
+        try:
+            cfg = json.loads(config_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(cfg, dict) or cfg.get('exposed') is True:
+            continue
+        app_dir = config_path.parent
+        app_id = f'{app_dir.parent.name}/{app_dir.name}'
+        for compose_name in ('docker-compose.yml', 'docker-compose.generated.yml'):
+            compose_path = app_dir / compose_name
+            if not compose_path.is_file() or compose_path.is_symlink():
+                continue
+            try:
+                body = compose_path.read_text(encoding='utf-8', errors='ignore')
+            except OSError:
+                continue
+            if 'tls.certresolver' in body and 'myresolver' in body:
+                advisories.append({
+                    'app': app_id,
+                    'file': str(compose_path),
+                    'issue': 'stale-acme-certresolver',
+                    'message': (
+                        f'Non-exposed app {app_id} still carries a Traefik ACME certresolver label in '
+                        f'{compose_name}; review or re-save app settings when convenient.'
+                    ),
+                })
+                break
+    return advisories
+
+
+def _checked_docker(root, ctx, args, timeout=30):
+    result = _norm_docker(ctx, args, cwd=root, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'Docker {args[0]} failed: {result.stderr.strip()}')
+    return result.stdout.strip()
+
+
+def _inspect_service(root, ctx, name):
+    res = _norm_docker(ctx, ['container', 'inspect', name], cwd=root)
+    if res.returncode:
+        if name == QUEUE and re.search(r'No such (?:container|object): runtipi-queue\s*$', res.stderr):
+            return None
+        raise RuntimeError(f'Could not verify {name}: {res.stderr.strip()}')
+    row, = json.loads(res.stdout)
+    labels = row['Config']['Labels']
+    if (not re.fullmatch('[a-f0-9]{64}', row['Id']) or row['Name'] != '/' + name
+            or labels.get('com.docker.compose.project') != 'runtipi'
+            or labels.get('com.docker.compose.service') != name
+            or labels.get('com.docker.compose.project.working_dir') != str(root)):
+        raise RuntimeError(f'Cannot verify ownership of {name}.')
+    return row
+
+
+def _rabbit(root, ctx, cid, action, *fields):
+    args = ['exec', cid, 'rabbitmqctl', '-q', action]
+    if not fields:
+        return _checked_docker(root, ctx, args)
+    rows = json.loads(_checked_docker(root, ctx, [*args, '--formatter', 'json', *fields]))
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or not set(fields) <= row.keys() for row in rows):
+        raise RuntimeError('Could not verify RabbitMQ inventory.')
+    return rows
+
+
+def _require_idle_broker(root, ctx, cid):
+    if _rabbit(root, ctx, cid, 'list_connections', 'name'):
+        raise RuntimeError('RabbitMQ still has connected clients.')
+    if _rabbit(root, ctx, cid, 'list_vhosts', 'name') != [{'name': '/'}]:
+        raise RuntimeError('Unexpected RabbitMQ virtual hosts.')
+    counts = ('messages_ready', 'messages_unacknowledged', 'consumers')
+    for row in _rabbit(root, ctx, cid, 'list_queues', 'name', *counts):
+        if any(type(row[field]) is not int or row[field] < 0 for field in counts):
+            raise RuntimeError('Could not verify RabbitMQ counts.')
+        if any(row[field] for field in counts):
+            raise RuntimeError('RabbitMQ still has queued or unacknowledged messages or active consumers.')
+
+
+def _require_idle_database(root, ctx, db, user, database):
+    def scalar(sql):
+        args = ['exec', db, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', database, '-tAc', sql]
+        return _checked_docker(root, ctx, args, 15)
+
+    if scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='orbis-queue-listener'") != '0':
+        raise RuntimeError('A PostgreSQL queue worker is still connected.')
+
+    exists = scalar("SELECT to_regclass('public.orbis_queue_jobs') IS NOT NULL")
+    if exists == 'f':
+        return
+    if exists != 't' or scalar("SELECT count(*) FROM public.orbis_queue_jobs WHERE status IN ('pending', 'processing')") != '0':
+        raise RuntimeError('PostgreSQL queue is busy or could not be verified.')
+
+
+def _parse_compose_file(path: Path) -> tuple[bool, dict | None, str]:
+    raw = path.read_text(encoding='utf-8')
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return True, parsed, raw
+    except ValueError:
+        pass
+    return False, None, raw
+
+
+def inspect_installation(install_root: Path, context: str = 'default') -> dict:
+    """Read-only inspection of Compose layout, legacy RabbitMQ presence, and per-app drift."""
+    install_root = Path(install_root).resolve()
+    compose_path = install_root / 'docker-compose.yml'
+    if not compose_path.is_file() or compose_path.is_symlink():
+        raise ValueError(f'Missing regular docker-compose.yml under {install_root}')
+    is_json, parsed, raw = _parse_compose_file(compose_path)
+    if is_json and parsed is not None:
+        _, compose_changes = normalize_compose_document(parsed)
+        services = parsed.get('services', {}) if isinstance(parsed.get('services'), dict) else {}
+    else:
+        _, compose_changes = normalize_yaml_text(raw)
+        services = {}
+        cfg_res = _norm_docker(context, _norm_compose_cmd(install_root) + ['config', '--format', 'json'], cwd=install_root)
+        if cfg_res.returncode == 0:
+            try:
+                services = json.loads(cfg_res.stdout).get('services', {})
+            except ValueError:
+                services = {}
+    queue_container = _inspect_service(install_root, context, QUEUE)
+    queue_ports = sorted(((queue_container.get('HostConfig') or {}).get('PortBindings') or {}).keys()) if queue_container else []
+    db_svc = services.get(DB, {}) if isinstance(services, dict) else {}
+    db_ports = db_svc.get('ports') or []
+    db_nets = db_svc.get('networks') or []
+    db_net_names = list(db_nets.keys()) if isinstance(db_nets, dict) else list(db_nets) if isinstance(db_nets, list) else []
+    drift = scan_app_compose_drift(install_root)
+    return {
+        'schema': NORMALIZE_SCHEMA,
+        'root': str(install_root),
+        'composeFormat': 'json' if is_json else 'yaml',
+        'needsNormalization': bool(compose_changes or queue_container is not None),
+        'legacyQueueInCompose': bool(compose_changes),
+        'plannedComposeChanges': compose_changes,
+        'legacyQueueContainer': {
+            'id': queue_container['Id'],
+            'status': (queue_container.get('State') or {}).get('Status'),
+            'hostPorts': queue_ports,
+        } if queue_container else None,
+        'databaseIsolation': {'networks': db_net_names, 'hasHostPorts': bool(db_ports)},
+        'appDriftWarnings': drift,
+    }
+
+
+def _sync_directory(directory):
+    fd = os.open(directory, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _publish(path, body, mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(body)
+            tmp.flush()
+            os.fchmod(tmp.fileno(), mode)
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+            _sync_directory(path.parent)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def _normalization_journal(root, ctx):
+    return STATE / ('normalize-' + hashlib.sha256(f'{root}\0{ctx}'.encode()).hexdigest() + '.json')
+
+
+def _recover_normalization(root, ctx, journal):
+    # Never roll back a completed removal, even if Docker lost its reply.
+    saved = json.loads(journal.read_bytes())
+    compose = root / 'docker-compose.yml'
+    queue = _inspect_service(root, ctx, QUEUE)
+    backup = root / saved['backup']
+    if not backup.is_file() or backup.is_symlink() or not compose.is_file() or compose.is_symlink():
+        raise RuntimeError('The Compose file or its backup could not be verified.')
+    original = backup.read_bytes()
+    if (hashlib.sha256(original).hexdigest() != saved['original']
+            or hashlib.sha256(compose.read_bytes()).hexdigest() not in (saved['original'], saved['candidate'])):
+        raise RuntimeError('Compose changed during normalization. Review the preserved backup.')
+    if queue is not None:
+        if queue['Id'] != saved['id']:
+            raise RuntimeError('Legacy queue identity changed. Review the preserved backup.')
+        if compose.read_bytes() != original:
+            _publish(compose, original, saved['mode'])
+        if queue['State']['Status'] == 'exited':
+            _checked_docker(root, ctx, ['start', queue['Id']], 60)
+            _checked_docker(root, ctx, ['exec', queue['Id'], 'rabbitmqctl', 'await_startup'], 60)
+        _rabbit(root, ctx, queue['Id'], 'resume_listeners')
+    elif hashlib.sha256(compose.read_bytes()).hexdigest() != saved['candidate']:
+        raise RuntimeError('Legacy queue disappeared before Compose was updated.')
+    journal.unlink()
+    _sync_directory(journal.parent)
+    if queue is not None:
+        backup.unlink()
+    return queue is None
+
+
+def _normalization_stack(root, ctx):
+    core = _inspect_service(root, ctx, CORE)
+    db = _inspect_service(root, ctx, DB)
+    queue = _inspect_service(root, ctx, QUEUE)
+    if core['State']['Status'] != 'exited' or db['State']['Status'] != 'running':
+        raise RuntimeError('Stop the dashboard and keep PostgreSQL running before retiring RabbitMQ.')
+    if not queue or queue['State']['Status'] != 'running':
+        raise RuntimeError('The legacy broker must be running to verify its queue.')
+    image, = json.loads(_checked_docker(root, ctx, ['image', 'inspect', core['Image']]))
+    if image['Id'] != core['Image'] or (image['Config'].get('Labels') or {}).get('io.orbis.queue.backend') != 'postgres.v1':
+        raise RuntimeError('Upgrade to an Orbis dashboard with PostgreSQL queue support first.')
+    env = dict(item.split('=', 1) for item in core['Config'].get('Env', []) if '=' in item)
+    for key in ('POSTGRES_HOST', 'POSTGRES_USERNAME', 'POSTGRES_DBNAME'):
+        env[key] = setting(root / '.env', key, env.get(key, DB if key == 'POSTGRES_HOST' else 'tipi'))
+    user, database = env['POSTGRES_USERNAME'], env['POSTGRES_DBNAME']
+    if env['POSTGRES_HOST'] != DB or any(not re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,62}', key) for key in (user, database)):
+        raise RuntimeError('Cannot verify the local PostgreSQL queue database.')
+    return core['Id'], db['Id'], queue['Id'], core['Config']['Image'], user, database
+
+
+def _normalize_locked(root, ctx):
+    journal = _normalization_journal(root, ctx)
+    if journal.exists():
+        _recover_normalization(root, ctx, journal)
+    report = inspect_installation(root, ctx)
+    if not report['needsNormalization']:
+        return {**report, 'applied': False, 'backupPath': None, 'retiredContainer': False}
+    stack = _normalization_stack(root, ctx)
+    _, db, cid, image, user, database = stack
+    compose = root / 'docker-compose.yml'
+    original = compose.read_bytes()
+    raw = original.decode()
+    mode = compose.stat().st_mode & 0o777
+    if report['composeFormat'] == 'json':
+        updated, changes = normalize_compose_document(json.loads(raw))
+        candidate = (json.dumps(updated, indent=2) + '\n').encode() if changes else original
+    else:
+        candidate = normalize_yaml_text(raw)[0].encode()
+
+    def resolved(file):
+        cmd = _norm_compose_cmd(root, file) + ['config', '--format', 'json']
+        return json.loads(_checked_docker(root, ctx, cmd))
+
+    with tempfile.NamedTemporaryFile(dir=root, suffix='.yml') as tmp:
+        tmp.write(candidate)
+        tmp.flush()
+        intended, _ = normalize_compose_document(resolved(compose))
+        actual = resolved(Path(tmp.name))
+        if actual != intended or actual['services'][CORE]['image'] != image:
+            raise RuntimeError('Normalized Compose does not match the installed services.')
+    _require_idle_database(root, ctx, db, user, database)
+    backup = root / f'.orbis-normalize-backup-{time.time_ns()}.yml'
+    _publish(backup, original)
+    saved = dict(backup=backup.name, mode=mode, id=cid, original=hashlib.sha256(original).hexdigest(),
+                 candidate=hashlib.sha256(candidate).hexdigest())
+    _publish(journal, json.dumps(saved).encode())
+    try:
+        _rabbit(root, ctx, cid, 'suspend_listeners')
+        _require_idle_broker(root, ctx, cid)
+        if _normalization_stack(root, ctx) != stack:
+            raise RuntimeError('The installation changed during normalization.')
+        _require_idle_database(root, ctx, db, user, database)
+        _checked_docker(root, ctx, ['stop', cid], 60)
+        if compose.is_symlink() or compose.read_bytes() != original:
+            raise RuntimeError('Compose changed during normalization.')
+        if candidate != original:
+            _publish(compose, candidate, mode)
+        _checked_docker(root, ctx, ['rm', cid])
+    except BaseException as error:
+        committed = _recover_normalization(root, ctx, journal)
+        if not committed or not isinstance(error, (RuntimeError, subprocess.SubprocessError)):
+            raise
+    else:
+        journal.unlink()
+        _sync_directory(journal.parent)
+    return {**inspect_installation(root, ctx), 'applied': True, 'composeUpdated': candidate != original,
+            'backupPath': str(backup), 'retiredContainer': True}
+
+
+def normalize_installation(install_root: Path, context: str = 'default', *, dry_run: bool = False) -> dict:
+    root = Path(install_root).resolve()
+    if dry_run:
+        return {**inspect_installation(root, context), 'recoveryRequired': _normalization_journal(root, context).exists()}
+    host = (Path('/opt/orbis/host-service/orbis-host.py') if Path(__file__).resolve() == COMMAND.resolve()
+            else Path(__file__).with_name('orbis-host.py'))
+    with command_lock('normalize'), runpy.run_path(str(host))['host_lock'](root):
+        return _normalize_locked(root, context)
+
+
+def format_normalization_report(report: dict) -> str:
+    lines = [f"Orbis Compose normalization ({report['root']})"]
+    if report.get('recoveryRequired'):
+        lines.append('Status: interrupted queue retirement. Run orbis normalize --apply to recover.')
+    elif report.get('applied'):
+        lines.append('Status: normalized cleanly')
+        if report.get('composeUpdated'):
+            lines.append(f"  - Updated docker-compose.yml (backup: {report.get('backupPath')})")
+        if report.get('retiredContainer'):
+            lines.append('  - Retired legacy runtipi-queue container')
+    elif report.get('needsNormalization'):
+        lines.append('Status: legacy RabbitMQ layout detected (run with --apply to normalize)')
+        for item in report.get('plannedComposeChanges', []):
+            lines.append(f'  - Compose: {item}')
+        if report.get('legacyQueueContainer'):
+            qc = report['legacyQueueContainer']
+            lines.append(f"  - Container: runtipi-queue ({qc['status']}, hostPorts={qc['hostPorts']})")
+    else:
+        lines.append('Status: already canonical (no legacy runtipi-queue)')
+    warnings = report.get('appDriftWarnings') or []
+    if warnings:
+        lines.append(f'Per-app advisories ({len(warnings)} — untouched; operator review recommended):')
+        for adv in warnings:
+            lines.append(f"  - {adv['message']}")
+    return '\n'.join(lines)
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ import { ContainerResources } from '@/components/container-resources/container-r
 import { telemetryOptions } from '@/desktop/telemetry';
 import { formatUptime } from '@/desktop/uptime';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { useConnectionStore } from '@/stores/connection-store';
 import { useHostReadings } from './host-devices';
 import { SystemGauges } from './system-gauges';
 import { statusBytes, statusNetwork } from './system-readings';
@@ -56,7 +57,8 @@ export function NetworkSummary({ network, visible }: { network: ReturnType<typeo
 
 export function HomeSystemStatus() {
   const visible = useWindowVisible();
-  const system = useQuery(telemetryOptions(visible));
+  const streamFresh = useConnectionStore((state) => state.telemetryFresh);
+  const system = useQuery(telemetryOptions(visible, '/api/system/telemetry', null, streamFresh));
   const sensors = useQuery(sensorOptions(visible));
   useObserveSystemHealth({ telemetry: system.data, sensors: sensors.data, telemetryError: system.isError, sensorsError: sensors.isError });
   const host = useHostReadings();

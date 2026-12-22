@@ -260,13 +260,23 @@ export class AppLifecycleService {
         } else {
           await this.recoverInterruptedRestore(data.appUrn);
         }
+        // Inline reset has its own inventory and receipt. Queued removals must finish
+        // under the worker's app mutex even when the original caller has gone away.
+        let uninstallId: number | undefined;
         if (verifyBeforeExecution) await verifyBeforeExecution();
+        else if (data.command === 'uninstall') {
+          const current = await this.appRepository.getAppByUrn(data.appUrn);
+          if (!current || current.status !== 'uninstalling' || (data.appId !== undefined && data.appId !== current.id))
+            throw new ConflictException('The app changed before uninstall.');
+          uninstallId = current.id;
+        }
         const command = install
           ? this.commandFactory.createCommand(data, install.ownership)
           : job
             ? this.commandFactory.createCommand(data, undefined, job)
             : this.commandFactory.createCommand(data);
         result = await command.execute(data.appUrn, install?.form ?? data.form);
+        if (result.success && uninstallId !== undefined) await this.appRepository.deleteAppById(uninstallId);
       } catch (err) {
         this.logger.error('Error invoking command:', err);
         result = { success: false, message: String(err) };
@@ -448,6 +458,7 @@ export class AppLifecycleService {
           const current = await this.appRepository.getAppByUrn(urn);
           if (!current || current.id !== id) throw new ConflictException('The app changed during reset.');
           receipt = await this.installAppHandler.resetReceipt(urn, current);
+          await this.commandFactory.discardResetAppUpdate(urn);
         },
       );
       if (!removed) throw new Error('App removal failed. Review this reset again.');

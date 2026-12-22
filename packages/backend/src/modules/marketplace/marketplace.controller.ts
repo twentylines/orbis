@@ -47,7 +47,7 @@ export class MarketplaceController {
 
     if (!image && !remoteUrl) throw new NotFoundException('App image not found');
 
-    res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400');
+    res.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800, stale-if-error=604800');
     if (remoteUrl) return res.redirect(302, remoteUrl);
 
     res.set({

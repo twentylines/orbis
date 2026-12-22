@@ -248,6 +248,64 @@ class BootstrapDriverTests(unittest.TestCase):
             return self.driver.P.canonical(self.outputs[command])
         self.driver.bounded_output = output
 
+    def postgres_fixture(self):
+        self.broker['Name'] = '/runtipi-db'
+        self.broker['Config']['Labels']['com.docker.compose.service'] = 'runtipi-db'
+        self.record['targetQueueBackend'] = D.POSTGRES_QUEUE
+        def inspect(identifier):
+            self.assertNotEqual(identifier, 'runtipi-queue')
+            return copy.deepcopy(self.broker if identifier in {'runtipi-db', self.broker['Id']} else self.candidate)
+        self.driver.inspect = inspect
+        self.record['normalBootstrapQueue'] = self.driver.bootstrap_queue_binding(self.record)
+        self.proof['database'].update(containerId=self.broker['Id'], imageId=self.broker['Image'], oid=42, user='tipi', name='restored')
+        self.listener = {'address': '172.20.0.2', 'pid': 123, 'started': 'start-1', 'user': 'tipi', 'database': 'restored'}
+        self.pg = {'oid': 42, 'idle': True, 'listeners': [self.listener]}
+        def output(args, maximum, timeout):
+            self.commands.append(args)
+            self.assertEqual(args[4:6], [self.broker['Id'], 'psql'])
+            self.assertIn('public.orbis_queue_jobs', args[-1])
+            self.assertIn('pg_stat_activity', args[-1])
+            return self.driver.P.canonical(self.pg)
+        self.driver.bounded_output = output
+
+    def test_postgres_restore_binds_source_database_and_requires_quiescence_before_cutover(self):
+        self.postgres_fixture()
+        config = {'Labels': {'io.orbis.queue.backend': 'postgres.v1'}}
+        self.record['source']['imageConfiguration'] = config
+        self.record['stage']['bootstrap'] = {'connection': {'user': 'tipi', 'database': 'tipi'}}
+        del self.record['targetQueueBackend']
+        self.driver.reader._object = mock.Mock(return_value={'oid': 42})
+        self.driver.bind_restore_queues(self.record, config)
+        self.assertEqual(self.record['sourceQueueDatabase']['oid'], 42)
+        with self.assertRaises(ValueError):
+            self.driver.bootstrap_queues_quiet(self.record)
+        self.pg.update(listeners=[])
+        self.driver.bootstrap_queues_quiet(self.record)
+        for change in ({'idle': False}, {'oid': 43}):
+            with mock.patch.dict(self.pg, change), self.assertRaises(ValueError):
+                self.driver.bootstrap_queues_quiet(self.record)
+
+    def test_postgres_restore_seals_candidate_listener_database_and_receipt(self):
+        self.postgres_fixture()
+        evidence = self.driver.normal_bootstrap_ready(self.record, self.proof, self.lease)
+        self.assertEqual(len(self.commands), 2)
+        self.record.update(normalBootstrapLease=self.lease, normalBootstrapReceiptSha256=evidence['nodeReceiptSha256'],
+                           normalBootstrapBrokerSha256=evidence['brokerAttestationSha256'])
+        self.driver.verify_normal_bootstrap_decision(self.record, self.proof)
+        self.proof['database']['oid'] += 1
+        with self.assertRaises(ValueError):
+            self.driver.verify_normal_bootstrap_decision(self.record, self.proof)
+
+    def test_postgres_restore_refuses_jobs_missing_foreign_or_duplicate_listener_and_wrong_database(self):
+        self.postgres_fixture()
+        for changed in ({'idle': False}, {'oid': 43}, {'listeners': []}, {'listeners': [self.listener, self.listener]},
+                        {'listeners': [{**self.listener, 'address': '172.20.0.8'}]}):
+            with mock.patch.dict(self.pg, changed), self.assertRaises(ValueError):
+                self.driver.normal_bootstrap_ready(self.record, self.proof, self.lease)
+        self.broker['State']['Health']['Status'] = 'unhealthy'
+        with self.assertRaises(ValueError):
+            self.driver.normal_bootstrap_ready(self.record, self.proof, self.lease)
+
     def test_actual_private_receipt_and_fixed_readonly_broker_queries_seal_root_readiness(self):
         digest = self.driver.normal_bootstrap_ready(self.record, self.proof, self.lease)
         self.assertEqual(digest['nodeReceiptSha256'], D.hashed(self.receipt_path.read_bytes()))

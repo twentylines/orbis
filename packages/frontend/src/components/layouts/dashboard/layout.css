@@ -497,8 +497,8 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning {
   align-items: center;
   gap: 12px;
   margin: -30px -30px 27px;
-  padding: 17px 22px;
-  min-height: 74px;
+  padding: 18px;
+  min-height: 72px;
   border: 0;
   border-bottom: 1px solid rgba(190, 221, 205, 0.12);
   border-radius: 24px 24px 0 0;

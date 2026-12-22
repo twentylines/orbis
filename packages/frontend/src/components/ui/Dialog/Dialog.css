@@ -65,7 +65,7 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
   align-items: center;
   gap: 20px;
   min-height: 80px;
-  padding: 18px 24px;
+  padding: 18px;
 }
 .orbis-dialog-heading {
   min-width: 0;
@@ -372,7 +372,7 @@ body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-fo
 body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
   min-height: auto;
   gap: 12px;
-  padding: 14px var(--orbis-dialog-gutter);
+  padding: var(--orbis-dialog-gutter);
 }
 .orbis-dialog-content[data-presentation="anchored"] .modal-title {
   font-size: 1rem;
