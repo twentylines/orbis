@@ -104,7 +104,7 @@ jobs:
         run: bun audit --production --audit-level high
 
       - name: Install theme media decoders
-        timeout-minutes: 4
+        timeout-minutes: 12
         run: |
           apt_options=(
             -o Acquire::Retries=2
