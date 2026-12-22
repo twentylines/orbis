@@ -117,6 +117,11 @@ jobs:
             apt_options+=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           fi
           sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+          # Azure throttles its mirror for some runners. Packages stay signature-checked on every mirror.
+          for mirror in '' http://archive.ubuntu.com/ubuntu/ http://mirrors.edge.kernel.org/ubuntu/; do
+            if [[ -n "$mirror" ]]; then echo "$mirror" | sudo tee /etc/apt/apt-mirrors.txt; fi
+            if sudo timeout 120 apt-get "${apt_options[@]}" install --download-only --no-install-recommends -y ffmpeg woff2; then break; fi
+          done
           sudo apt-get "${apt_options[@]}" install --no-install-recommends -y ffmpeg woff2
 
       - name: Verify maintenance proxy streaming
