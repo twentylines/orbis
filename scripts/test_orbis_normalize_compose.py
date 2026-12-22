@@ -143,6 +143,7 @@ class NormalizeTransactionTests(unittest.TestCase):
         self.count = '0'
         self.failure = None
         self.backend = 'postgres.v1'
+        self.inherited = {}
         self.state = self.root / 'state'
         self.enterContext(mock.patch.object(NORM._CLI, 'STATE', self.state))
         self.enterContext(mock.patch.object(NORM._CLI, 'STATE_OWNER', os.geteuid()))
@@ -165,6 +166,8 @@ class NormalizeTransactionTests(unittest.TestCase):
             result = [{'Id': 'sha256:1', 'Config': {'Labels': {'io.orbis.queue.backend': self.backend}}}]
         elif args[0] == 'compose':
             result = json.loads(Path(args[args.index('-f') + 1]).read_bytes())
+            if self.inherited:
+                result['services']['runtipi']['environment'] = dict(self.inherited)
         elif args[0] == 'exec' and args[1] == 'b' * 64:
             self.assertEqual(args[args.index('-d') + 1], 'orbis_restore_db')
             result = self.exists if 'to_regclass' in args[-1] else self.count
@@ -236,6 +239,43 @@ class NormalizeTransactionTests(unittest.TestCase):
         self.assertNotIn(b'runtipi-queue', self.compose.read_bytes())
         self.assertEqual(Path(result['backupPath']).read_bytes(), self.original)
         self.assertNotIn(['start', self.cid], self.calls)
+
+    def test_live_retirement_leaves_the_dashboard_running(self):
+        self.states['runtipi'], self.count = 'running', '1'
+        self.assertTrue(NORM._CLI.retire_legacy_queue(self.root, 'default')['retiredContainer'])
+        self.assertNotIn(b'runtipi-queue', self.compose.read_bytes())
+        self.assertEqual(self.states, {'runtipi': 'running', 'runtipi-db': 'running'})
+        self.assertFalse(NORM._CLI.retire_legacy_queue(self.root, 'default')['applied'])
+
+    def test_broker_settings_inherited_from_env_file_do_not_block_retirement(self):
+        self.inherited = {'RABBITMQ_HOST': 'runtipi-queue', 'RABBITMQ_PASSWORD': 'fixture', 'TZ': 'UTC'}
+        self.assertTrue(NORM.normalize_installation(self.root)['retiredContainer'])
+
+    def test_incomplete_edit_is_refused_before_touching_the_broker(self):
+        for remaining in ('service', 'dependency'):
+            document = json.loads(self.original)
+            if remaining == 'service':
+                del document['services']['runtipi']['depends_on']
+            else:
+                del document['services']['runtipi-queue']
+            real = NORM._CLI.normalize_compose_document
+            results = [real(json.loads(self.original)), (document, ['partial'])]
+            with (self.subTest(remaining=remaining),
+                  mock.patch.object(NORM._CLI, 'normalize_compose_document', side_effect=[*results, *results]),
+                  self.assertRaisesRegex(RuntimeError, 'still refers to RabbitMQ')):
+                NORM.normalize_installation(self.root)
+        self.assertFalse(any(a[0] in ('stop', 'rm') for a in self.calls))
+
+    def test_live_retirement_keeps_a_broker_that_is_or_could_be_needed(self):
+        self.states['runtipi'], self.count = 'running', '1'
+        busy = [{'name': 'app', 'messages_ready': 1, 'messages_unacknowledged': 0, 'consumers': 0}]
+        for field, value in [('backend', None), ('count', '0'), ('queues', busy), ('connections', [{'name': 'old'}])]:
+            with self.subTest(field=field), mock.patch.object(self, field, value), self.assertRaises(RuntimeError):
+                NORM._CLI.retire_legacy_queue(self.root, 'default')
+        with mock.patch.dict(self.states, {'runtipi': 'exited'}), self.assertRaises(RuntimeError):
+            NORM._CLI.retire_legacy_queue(self.root, 'default')
+        self.assertFalse(any(a[0] in ('stop', 'rm') for a in self.calls))
+        self.assertEqual(self.compose.read_bytes(), self.original)
 
     def test_command_lock_blocks_apply_but_allows_review(self):
         with NORM._CLI.command_lock('start'):

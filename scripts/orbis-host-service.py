@@ -918,6 +918,32 @@ class HostService:
                 pass
             stop.wait(5 if active is None else 20)
 
+    def supervise_legacy_queue(self, stop):
+        failures, last_error = 0, None
+        while not stop.wait(30 if failures < 3 else 300):
+            retiring = False
+            try:
+                cli = load_script('orbis-host-cli.py', 'orbis_legacy_queue_cli')
+                with self.lock, HOST.host_lock(self.root):
+                    job = self.read_core_operation_record(self.job_file, optional=True)
+                    if job and (job.get('overlayCleanupRequired') or job.get('overlayId') and job.get('maintenanceSettled') is not True):
+                        continue
+                    self.require_idle_core()
+                    self.require_healthy_core()
+                    retiring = True
+                    result = cli.retire_legacy_queue(self.root, self.context)
+                if result['applied']:
+                    print('Orbis retired the unused RabbitMQ container.', file=sys.stderr)
+                return
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, http.client.HTTPException,
+                    subprocess.SubprocessError) as error:
+                # An unfinished update or a suspended dashboard is expected. Only back off when retirement itself refuses.
+                failures += retiring
+                summary = f'{type(error).__name__}: {error}'
+                if retiring and summary != last_error:
+                    last_error = summary
+                    print(f'Orbis RabbitMQ retirement deferred: {summary}', file=sys.stderr)
+
     def supervise_completed_recovery(self, stop):
         cleanup_id, attempts = None, 0
         settled = None
@@ -5285,6 +5311,8 @@ def serve(socket_path: Path, service: HostService) -> None:
                                                       name="orbis-local-recovery-setup",
                                                       args=(recovery_stop,), daemon=True)
             local_recovery_thread.start()
+            threading.Thread(target=service.supervise_legacy_queue, name="orbis-legacy-queue",
+                             args=(recovery_stop,), daemon=True).start()
             threading.Thread(target=service.supervise_console, name="orbis-sentinel-console",
                              args=(recovery_stop,), daemon=True).start()
         try:

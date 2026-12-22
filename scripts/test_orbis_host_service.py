@@ -462,6 +462,23 @@ class HostServiceTests(unittest.TestCase):
         self.service.require_core_overlay_clear({**previous, 'current': {'tag': 'v0.9.14'}})
         overlay.legacy_responder_pending.assert_not_called()
 
+    def test_legacy_queue_retires_once_after_the_update_settles_and_backs_off_only_on_refusal(self):
+        job = {'id': 'one', 'overlayId': 'one', 'maintenanceSettled': True}
+        stop, retire = mock.Mock(), mock.Mock(side_effect=[RuntimeError('busy')] * 3 + [{'applied': True}])
+        stop.wait.return_value = False
+        records = [{**job, 'maintenanceSettled': False}, {**job, 'overlayCleanupRequired': True}, *[job] * 6]
+        idle = mock.Mock(side_effect=[ValueError('update running'), *[None] * 5])
+        healthy = mock.Mock(side_effect=[ValueError('suspended'), *[None] * 4])
+        with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
+              mock.patch.object(self.service, 'require_idle_core', idle),
+              mock.patch.object(self.service, 'require_healthy_core', healthy),
+              mock.patch.object(SERVICE.HOST, 'host_lock', return_value=nullcontext()),
+              mock.patch.object(SERVICE, 'load_script', return_value=mock.Mock(retire_legacy_queue=retire))):
+            self.service.supervise_legacy_queue(stop)
+        self.assertEqual(retire.call_args_list, [mock.call(self.service.root, self.service.context)] * 4)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [30] * 7 + [300])
+        self.assertFalse(self.service.lock.locked())
+
     def test_terminal_worker_retries_guarded_handoff_without_a_browser(self):
         identifier = str(uuid.uuid4())
         job = {'schema': 'orbis.host-service-job.v1', 'state': 'complete', 'worker': {},

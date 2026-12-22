@@ -1373,6 +1373,30 @@ def verify_component_order(journal, original_release, target_release):
             'installed-component-release-refused')
 
 
+def queue_container():
+    return run(DOCKER + ['container', 'ls', '--all', '--no-trunc', '--filter', 'name=^/runtipi-queue$', '--format', '{{.ID}}'])
+
+
+def postgres_queue():
+    image = run(DOCKER + ['container', 'inspect', '--format', '{{.Image}}', 'runtipi'])
+    return run(DOCKER + ['image', 'inspect', '--format', '{{index .Config.Labels "io.orbis.queue.backend"}}', image]) == 'postgres.v1'
+
+
+def verify_queue_retired():
+    # The updated Host removes RabbitMQ by itself. Everything else must keep running untouched.
+    names = ['runtipi', 'runtipi-db', 'runtipi-reverse-proxy']
+    template = '{{.Id}} {{.State.StartedAt}} {{.State.Running}}'
+    before = run(DOCKER + ['container', 'inspect', '--format', template, *names])
+    deadline = time.monotonic() + 300
+    while queue_container():
+        require(time.monotonic() < deadline, 'installed-queue-not-retired')
+        time.sleep(2)
+    require(run(DOCKER + ['container', 'inspect', '--format', template, *names]) == before, 'queue-retirement-restarted-core')
+    services = run(DOCKER + load('orbis-host').compose_args(ROOT) + ['config', '--services']).splitlines()
+    require('runtipi-queue' not in services and set(names) <= set(services), 'queue-retirement-compose-refused')
+    http('GET', '/api/health')
+
+
 def verify_controller_handoff(record, observed):
     # A healthy image alone would also pass after a Compose-only replacement.
     # Require proof of the same stopped-service handoff as a real in-app OTA.
@@ -1380,7 +1404,7 @@ def verify_controller_handoff(record, observed):
             and re.fullmatch(r'[0-9a-f]{64}', record.get('noBackupHandoffSha256') or '')
             and record['candidateId'] != record['source']['Id']
             and observed['runtipi']['id'] == record['candidateId'], 'controller-handoff-unverified')
-    for name in ('runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'):
+    for name in [name for name in ('runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy') if name in observed]:
         proxy = name == 'runtipi-reverse-proxy'
         before = record['proxy'] if proxy else record['peers'][name]
         now = observed[name]
@@ -1399,6 +1423,8 @@ def read_controller_handoff(snapshot, producer):
             and record['target']['digest'] == producer['targetDigest']
             and record['current']['digest'] == producer['previousDigest'], 'controller-handoff-binding-refused')
     names = ['runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy']
+    if postgres_queue() and not queue_container():
+        names.remove('runtipi-queue')
     template = '{"id":{{json .Id}},"running":{{json .State.Running}},"started":{{json .State.StartedAt}}}'
     lines = run(DOCKER + ['container', 'inspect', '--format', template, *names]).splitlines()
     require(len(lines) == len(names), 'controller-handoff-inventory-refused')
@@ -1477,7 +1503,8 @@ def completed(status, source, target, prior_operations=(), *, interrupted=False)
     require((ROOT / 'VERSION').read_text().strip() == target[3], 'installed-base-version-mismatch')
     require(run(DOCKER + ['inspect', '--format', '{{.State.Health.Status}}', 'runtipi-db']) == 'healthy',
             'installed-postgres-refused')
-    run(DOCKER + ['exec', 'runtipi-queue', 'rabbitmq-diagnostics', '-q', 'check_running'], code='installed-queue-refused')
+    if not postgres_queue():
+        run(DOCKER + ['exec', 'runtipi-queue', 'rabbitmq-diagnostics', '-q', 'check_running'], code='installed-queue-refused')
     quiescent(operation, interrupted=interrupted)
 
 
@@ -2612,6 +2639,11 @@ def fixture(environment, result, resources):
         result.update(coordinatedUpgradePassed=True, markerChecks=2, appAndProxyUninterrupted=True)
         result['phase'] = 'installed-private-network'
         verify_internal_network()
+        if postgres_queue():
+            result['phase'] = 'installed-queue-retirement'
+            verify_queue_retired()
+            verify_internal_network()
+            result['queueRetirementVerified'] = True
         result['privateNetworkVerified'] = True
         # The historical first beta.6 target predates the CLI app commands.
         if target[0] != 'v0.9.2-beta.6':

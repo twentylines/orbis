@@ -741,6 +741,15 @@ class ArtifactTests(unittest.TestCase):
             with self.subTest(promote=promote):
                 self.check_archived_registry_index(promote)
 
+    def test_a_beta_replaces_only_its_own_retired_image(self):
+        retired = SCAN.RETIRED_BETA_IMAGES['v0.9.15-beta.1']
+        for tag, archive in (('v0.9.15-beta.1', 'sha256:' + 'a' * 64), ('v0.9.15-beta.2', retired), ('v0.9.15-rc.1', retired)):
+            with self.subTest(tag=tag), mock.patch.object(SCAN.urllib.request, 'urlopen') as read, \
+                    self.assertRaisesRegex(SCAN.Rejected, 'invalid-image-promotion'):
+                SCAN.publish_image(None, 'sha256:' + 'b' * 64, tag, self.root / 'auth.json', COMMIT, create_tag=True,
+                                   archived_image_digest=archive, promote=True)
+            read.assert_not_called()
+
     def check_archived_registry_index(self, promote):
         auth = self.root / 'auth.json'
         auth.write_text('{}')

@@ -1044,12 +1044,17 @@ def _require_idle_broker(root, ctx, cid):
             raise RuntimeError('RabbitMQ still has queued or unacknowledged messages or active consumers.')
 
 
-def _require_idle_database(root, ctx, db, user, database):
+def _require_idle_database(root, ctx, db, user, database, live=False):
     def scalar(sql):
         args = ['exec', db, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', database, '-tAc', sql]
         return _checked_docker(root, ctx, args, 15)
 
-    if scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='orbis-queue-listener'") != '0':
+    listeners = scalar("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='orbis-queue-listener'")
+    if live:
+        if not re.fullmatch('[1-9][0-9]*', listeners):
+            raise RuntimeError('The dashboard is not using its PostgreSQL queue yet.')
+        return
+    if listeners != '0':
         raise RuntimeError('A PostgreSQL queue worker is still connected.')
 
     exists = scalar("SELECT to_regclass('public.orbis_queue_jobs') IS NOT NULL")
@@ -1168,12 +1173,13 @@ def _recover_normalization(root, ctx, journal):
     return queue is None
 
 
-def _normalization_stack(root, ctx):
+def _normalization_stack(root, ctx, live=False):
     core = _inspect_service(root, ctx, CORE)
     db = _inspect_service(root, ctx, DB)
     queue = _inspect_service(root, ctx, QUEUE)
-    if core['State']['Status'] != 'exited' or db['State']['Status'] != 'running':
-        raise RuntimeError('Stop the dashboard and keep PostgreSQL running before retiring RabbitMQ.')
+    if core['State']['Status'] != ('running' if live else 'exited') or db['State']['Status'] != 'running':
+        raise RuntimeError('The dashboard and PostgreSQL must be running before retiring RabbitMQ.' if live else
+                           'Stop the dashboard and keep PostgreSQL running before retiring RabbitMQ.')
     if not queue or queue['State']['Status'] != 'running':
         raise RuntimeError('The legacy broker must be running to verify its queue.')
     image, = json.loads(_checked_docker(root, ctx, ['image', 'inspect', core['Image']]))
@@ -1188,14 +1194,14 @@ def _normalization_stack(root, ctx):
     return core['Id'], db['Id'], queue['Id'], core['Config']['Image'], user, database
 
 
-def _normalize_locked(root, ctx):
+def _normalize_locked(root, ctx, live=False):
     journal = _normalization_journal(root, ctx)
     if journal.exists():
         _recover_normalization(root, ctx, journal)
     report = inspect_installation(root, ctx)
     if not report['needsNormalization']:
         return {**report, 'applied': False, 'backupPath': None, 'retiredContainer': False}
-    stack = _normalization_stack(root, ctx)
+    stack = _normalization_stack(root, ctx, live)
     _, db, cid, image, user, database = stack
     compose = root / 'docker-compose.yml'
     original = compose.read_bytes()
@@ -1216,9 +1222,13 @@ def _normalize_locked(root, ctx):
         tmp.flush()
         intended, _ = normalize_compose_document(resolved(compose))
         actual = resolved(Path(tmp.name))
+        if QUEUE in actual['services'] or QUEUE in (actual['services'][CORE].get('depends_on') or {}):
+            raise RuntimeError('Normalized Compose still refers to RabbitMQ.')
+        # Values inherited from .env survive the edit. They are unused without the broker.
+        actual, _ = normalize_compose_document(actual)
         if actual != intended or actual['services'][CORE]['image'] != image:
             raise RuntimeError('Normalized Compose does not match the installed services.')
-    _require_idle_database(root, ctx, db, user, database)
+    _require_idle_database(root, ctx, db, user, database, live)
     backup = root / f'.orbis-normalize-backup-{time.time_ns()}.yml'
     _publish(backup, original)
     saved = dict(backup=backup.name, mode=mode, id=cid, original=hashlib.sha256(original).hexdigest(),
@@ -1227,9 +1237,9 @@ def _normalize_locked(root, ctx):
     try:
         _rabbit(root, ctx, cid, 'suspend_listeners')
         _require_idle_broker(root, ctx, cid)
-        if _normalization_stack(root, ctx) != stack:
+        if _normalization_stack(root, ctx, live) != stack:
             raise RuntimeError('The installation changed during normalization.')
-        _require_idle_database(root, ctx, db, user, database)
+        _require_idle_database(root, ctx, db, user, database, live)
         _checked_docker(root, ctx, ['stop', cid], 60)
         if compose.is_symlink() or compose.read_bytes() != original:
             raise RuntimeError('Compose changed during normalization.')
@@ -1255,6 +1265,15 @@ def normalize_installation(install_root: Path, context: str = 'default', *, dry_
             else Path(__file__).with_name('orbis-host.py'))
     with command_lock('normalize'), runpy.run_path(str(host))['host_lock'](root):
         return _normalize_locked(root, context)
+
+
+def retire_legacy_queue(root: Path, ctx: str) -> dict:
+    """Retire RabbitMQ behind a running PostgreSQL-queue dashboard. The caller holds the Host lock."""
+    root = Path(root).resolve()
+    if not _normalization_journal(root, ctx).exists() and _inspect_service(root, ctx, QUEUE) is None:
+        return {'needsNormalization': False, 'applied': False}
+    with command_lock('normalize'):
+        return _normalize_locked(root, ctx, live=True)
 
 
 def format_normalization_report(report: dict) -> str:

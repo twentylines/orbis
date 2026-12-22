@@ -241,9 +241,9 @@ class ServiceLifecycleTests(unittest.TestCase):
                 service = SimpleNamespace(HOST=Mock(), root=root, context='fixture', state_dir=root,
                     discovery=Mock(), tailscale_probes=Mock(), resume_pending_retained_restore=Mock(), credential_service=None,
                     tailscale_tcp=Mock(), tailscale_enrollment=Mock(), credentials_only=False,
-                    supervise_completed_recovery=Mock(), supervise_console=Mock())
+                    supervise_completed_recovery=Mock(), supervise_console=Mock(), supervise_legacy_queue=Mock())
                 server, worker, relay, enrollment, local_recovery = Mock(), Mock(ident=1), Mock(ident=2), Mock(ident=3), Mock(ident=4)
-                boot, console = Mock(), Mock()
+                boot, console, legacy_queue = Mock(), Mock(), Mock()
                 observed = {}
                 def create_server(*args):
                     socket_file.touch(mode=0o600)
@@ -269,6 +269,10 @@ class ServiceLifecycleTests(unittest.TestCase):
                         self.assertEqual(args, (observed['stop'],))
                         self.assertFalse(args[0].is_set())
                         return console
+                    if name == 'orbis-legacy-queue':
+                        self.assertIs(target, service.supervise_legacy_queue)
+                        self.assertEqual(args, (observed['stop'],))
+                        return legacy_queue
                     if name == 'orbis-local-recovery-setup':
                         self.assertIs(target, service.supervise_completed_recovery)
                         self.assertEqual(args, (observed['stop'],))
@@ -286,6 +290,7 @@ class ServiceLifecycleTests(unittest.TestCase):
                     enrollment.start.assert_called_once()
                     local_recovery.start.assert_called_once()
                     console.start.assert_called_once()
+                    legacy_queue.start.assert_called_once()
                     if interrupted:
                         raise KeyboardInterrupt()
                 def joined(**kwargs):

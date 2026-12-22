@@ -952,6 +952,12 @@ def candidate_registry_tag(tag, candidate_ref):
     reject('invalid-candidate-publication')
 
 
+# Unreleased images whose version is being reused. A beta may replace only its exact entry.
+RETIRED_BETA_IMAGES = {
+    'v0.9.15-beta.1': 'sha256:6b081499d9522f359377af56a1783be93cdc2c922d34f727f4e1f96f14b89c5d',
+}
+
+
 def verify_archived_image(digest, headers):
     request = urllib.request.Request(f'https://ghcr.io/v2/twentylines/orbis/manifests/{digest}', headers=headers)
     with urllib.request.urlopen(request, timeout=15) as response:
@@ -961,7 +967,8 @@ def verify_archived_image(digest, headers):
 
 def publish_image(oci, digest, tag, authfile, commit, create_tag=False, candidate=False, candidate_ref=None,
                   archived_image_digest=None, promote=False):
-    if promote and (candidate or not create_tag or (archived_image_digest is not None and '-' in tag)):
+    if promote and (candidate or not create_tag or (
+            archived_image_digest is not None and '-' in tag and RETIRED_BETA_IMAGES.get(tag) != archived_image_digest)):
         reject('invalid-image-promotion')
     if (candidate and create_tag) or (not candidate and candidate_ref is not None):
         reject('invalid-candidate-publication')

@@ -46,7 +46,9 @@ def plan(tag, commit):
          'Supply a predecessor tag@run for a coordinated release. Legacy draft modes cannot publish.')
     archive = os.environ.get('ARCHIVED_IMAGE_DIGEST')
     if enabled and archive:
-        need('-' not in tag and G['DIGEST'].fullmatch(archive), 'Expected an exact archived Stable digest.')
+        retired = G['load_script']('release-artifact-privacy').RETIRED_BETA_IMAGES
+        need(G['DIGEST'].fullmatch(archive) and ('-' not in tag or retired.get(tag) == archive),
+             'Expected an exact archived Stable digest.')
     if enabled:
         bridge, _, run = predecessor.partition('@')
         need(G['TAG'].fullmatch(bridge) and G['RUN'].fullmatch(run), 'Invalid predecessor tag@run.')
