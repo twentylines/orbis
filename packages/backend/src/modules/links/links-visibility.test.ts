@@ -1,6 +1,6 @@
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { type INestApplication, type NestMiddleware, ValidationPipe } from '@nestjs/common';
+import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { fromAny } from '@total-typescript/shoehorn';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -60,7 +60,7 @@ describe('Guest dashboard visibility for saved links', () => {
       }
       next();
     }) as NestMiddleware['use']);
-    app.useGlobalPipes(new ArkValidationPipe(), new ValidationPipe());
+    app.useGlobalPipes(new ArkValidationPipe());
     await app.listen(0, '127.0.0.1');
   });
 

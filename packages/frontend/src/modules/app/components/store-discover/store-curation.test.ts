@@ -86,7 +86,7 @@ describe('catalogue-first Store presentation', () => {
     );
     const links = Array.from(html.matchAll(/href="\/app-store\/official\/(product-[0-9]+)"/g), ([, id]) => id);
     expect(links).toEqual(items.map((item) => item.id));
-    expect(html.match(/loading="lazy"/g)?.length).toBe(items.length);
+    expect(html.match(/loading="eager"/g)?.length).toBe(items.length);
   });
 
   test('catalogue, legacy discovery and unknown URLs choose Apps, and explicit Themes stays available', () => {

@@ -202,6 +202,8 @@ class RetainedAuthorityTests(unittest.TestCase):
             if args[0] == 'image':
                 local = dict(Id=creation, Os='linux', Architecture='arm64', RootFS=dict(Type='layers', Layers=self.observed['rootfsDiffIds']))
                 return subprocess.CompletedProcess(args, 0, json.dumps(local))
+            if '--services' in args:
+                return subprocess.CompletedProcess(args, 0, 'runtipi\nruntipi-db\nruntipi-queue\nruntipi-reverse-proxy\n')
             if 'up' in args:
                 reference = re.search(r'^    image: (.+)$', (root / 'orbis-compose.yml').read_text(), re.M)[1]
                 core.update(image=reference, health='unhealthy' if fail_target and reference == target_ref else 'healthy')

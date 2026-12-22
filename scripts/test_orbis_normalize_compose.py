@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -144,6 +145,7 @@ class NormalizeTransactionTests(unittest.TestCase):
         self.backend = 'postgres.v1'
         self.state = self.root / 'state'
         self.enterContext(mock.patch.object(NORM._CLI, 'STATE', self.state))
+        self.enterContext(mock.patch.object(NORM._CLI, 'STATE_OWNER', os.geteuid()))
         self.enterContext(mock.patch.object(NORM._CLI, '_norm_docker', side_effect=self.docker))
 
     def docker(self, ctx, args, cwd=None, timeout=30):

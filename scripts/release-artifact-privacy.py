@@ -65,6 +65,9 @@ PUBLIC_APK_FILES = {'sbin/apk': {
     'e1104e8cdecad9b693d56bdac481d62348a0857670d188f3d13d9c3e9400a6e7',
     # v3.25/main apk-tools-3.0.13-r0, x86_64.
     '3b0c74142f4dc9fb9051b8158ef872870ddbf96501197262b729e228329feac7',
+    # v3.25/main apk-tools-3.0.14-r0, x86_64 and aarch64 respectively.
+    '2450c7b178838b733f9908dfd8305c97d3a73f6f33f34e8256cd76ca8e6a233d',
+    '02d17f703f1da34b25fbe04807813bbc944d888fdf083a9bbf11afce78d271ef',
 }}
 PUBLIC_APK_MARKERS = {b'APK_PREUPGRADE_TOKEN', b'APK_SELFUPGRADE_TOKEN'}
 

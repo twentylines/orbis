@@ -22,6 +22,7 @@ from contextlib import contextmanager, nullcontext
 
 COMMAND = Path('/usr/local/bin/orbis')
 STATE = Path('/var/lib/orbis-cli')
+STATE_OWNER = 0
 POLICY = Path('/var/lib/orbis/state/sentinel-shutdown.json')
 HOST = 'orbis-host.service'
 UNITS = {HOST, 'orbis-sentinel.service', 'orbis-sentinel.socket', 'orbis-local-ota.service',
@@ -699,7 +700,7 @@ def acquire_command_lock(lock, command):
 @contextmanager
 def command_lock(command):
     STATE.mkdir(mode=0o700, exist_ok=True)
-    if STATE.is_symlink() or STATE.stat().st_uid or STATE.stat().st_mode & 0o077:
+    if STATE.is_symlink() or STATE.stat().st_uid != STATE_OWNER or STATE.stat().st_mode & 0o077:
         raise RuntimeError('The Orbis CLI state directory must be private to root.')
     with (STATE / 'lock').open('a') as lock:
         acquire_command_lock(lock, command)
