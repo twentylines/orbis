@@ -824,6 +824,25 @@ class ArtifactTests(unittest.TestCase):
             SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', True)
         self.assertEqual(api.call_args_list[-1], mock.call('git/refs', 'synthetic', {'ref': 'refs/tags/' + TAG, 'sha': COMMIT}))
 
+    def test_tag_creation_survives_a_github_failure_without_accepting_another_commit(self):
+        main = {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': COMMIT}}
+        tag = {'ref': 'refs/tags/' + TAG, 'object': {'type': 'commit', 'sha': COMMIT}}
+        other = {**tag, 'object': {'type': 'commit', 'sha': 'b' * 40}}
+        failed = SCAN.Rejected('git-reference-unverified')
+        for replies, waits, refused in (
+            ([main, None, failed, None, tag], [5], None), ([main, None, failed, tag], [5], None),
+            ([main, None, failed, other], [5], 'tag-mismatch'),
+            ([main, *[None, failed] * 4], [5, 15, 30], 'git-reference-unverified'),
+        ):
+            with self.subTest(waits=waits, refused=refused), \
+                    mock.patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': COMMIT}), \
+                    mock.patch.object(SCAN.time, 'sleep') as sleep, \
+                    mock.patch.object(SCAN, 'github_json', side_effect=replies) as api:
+                with self.assertRaisesRegex(SCAN.Rejected, refused) if refused else contextlib.nullcontext():
+                    SCAN.ensure_release_tag(TAG, COMMIT, 'synthetic', True)
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], waits)
+                self.assertEqual(api.call_count, len(replies))
+
     def test_dispatch_refuses_advanced_main_other_branches_and_replaced_tags(self):
         main = {'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': 'b' * 40}}
         with mock.patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': COMMIT}), \

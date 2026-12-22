@@ -17,6 +17,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -918,11 +919,20 @@ def ensure_release_tag(tag, commit, token, create):
         target = main.get('object', {})
         if main.get('ref') != 'refs/heads/main' or target.get('type') != 'commit' or target.get('sha') != commit:
             reject('main-advanced-before-publication')
-    ref = github_json('git/ref/tags/' + tag, token, missing=True)
-    if ref is None:
+    # GitHub can fail after creating the tag, so read it back before every retry.
+    for delay in (5, 15, 30, None):
+        ref = github_json('git/ref/tags/' + tag, token, missing=True)
+        if ref is not None:
+            break
         if not create:
             reject('release-tag-missing')
-        ref = github_json('git/refs', token, {'ref': 'refs/tags/' + tag, 'sha': commit})
+        try:
+            ref = github_json('git/refs', token, {'ref': 'refs/tags/' + tag, 'sha': commit})
+            break
+        except Rejected:
+            if delay is None:
+                raise
+            time.sleep(delay)
     if ref.get('ref') != 'refs/tags/' + tag:
         reject('release-tag-mismatch')
     target = ref.get('object', {})
