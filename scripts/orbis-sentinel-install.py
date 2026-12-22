@@ -68,6 +68,7 @@ DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PREPARATIONS = weakref.WeakKeyDictionary()
 _RETENTIONS = weakref.WeakKeyDictionary()
 _LEASES = weakref.WeakKeyDictionary()
+LEASE_WAIT = 120
 _OBSERVERS = weakref.WeakKeyDictionary()
 _OBSERVER_ATTEMPTS = weakref.WeakKeyDictionary()
 ACTIVATION_LEASE_PROTOCOL = 'orbis-sentinel.activation-lease.v1'
@@ -706,7 +707,15 @@ def activation_lease():
                     or stat.S_IMODE(info.st_mode) != 0o600):
                 raise SentinelInstallError('The Sentinel activation lock is untrusted')
             _LEASES[lease] = (directory, directory.identity(), descriptor, _seal(info))
-            lease.verify()
+            deadline = time.monotonic() + LEASE_WAIT
+            while True:
+                try:
+                    lease.verify()
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise
+                time.sleep(0.05)
             yield lease
             lease.verify()
         finally:

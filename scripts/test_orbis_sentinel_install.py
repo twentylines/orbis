@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import nullcontext
 from unittest import mock
@@ -544,13 +545,16 @@ class PreparationTests(unittest.TestCase):
                 lease.verify()
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                with self.assertRaises(BlockingIOError):
+                with mock.patch.object(INSTALL, 'LEASE_WAIT', 0), self.assertRaises(BlockingIOError):
                     with INSTALL.activation_lease():
                         self.fail('A second lease must not be admitted')
                 with self.assertRaises(INSTALL.SentinelInstallError):
                     INSTALL.ActivationLease().verify()
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaises(INSTALL.SentinelInstallError):
+                lease.verify()
+            threading.Timer(0.25, fcntl.flock, (other, fcntl.LOCK_UN)).start()
+            with INSTALL.activation_lease() as lease:
                 lease.verify()
         finally:
             os.close(other)

@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -73,6 +74,29 @@ class OrbisHostTests(unittest.TestCase):
                     with HOST.host_lock(self.root,inherited=lease):self.fail('Capture hold was bypassed')
         self.assertIsNone(HOST.LOCK_DESCRIPTOR.get())
         with HOST.host_lock(self.root):pass
+
+    def test_update_waits_for_a_background_check_but_not_for_a_protected_hold(self):
+        held, release = threading.Event(), threading.Event()
+
+        def background_check():
+            with HOST.host_lock(self.root):
+                held.set()
+                release.wait(5)
+
+        worker = threading.Thread(target=background_check)
+        worker.start()
+        self.assertTrue(held.wait(5))
+        with (mock.patch.object(HOST, 'UPDATE_LOCK_WAIT', 0), self.assertRaisesRegex(ValueError, 'in progress'),
+              HOST.host_lock_lease(self.root)):
+            self.fail('The lock was not exclusive')
+        threading.Timer(0.25, release.set).start()
+        with HOST.host_lock_lease(self.root), self.assertRaisesRegex(ValueError, 'in progress'), HOST.host_lock(self.root):
+            self.fail('The update lease was not exclusive')
+        worker.join()
+        with (mock.patch.object(HOST, 'require_no_capture_fence', side_effect=ValueError('capture hold')) as fence,
+              self.assertRaisesRegex(ValueError, 'capture hold'), HOST.host_lock_lease(self.root)):
+            self.fail('Capture hold was bypassed')
+        self.assertEqual(fence.call_count, 1)
 
     def test_start_requires_enrollment_and_uses_final_pinned_override(self):
         calls = []

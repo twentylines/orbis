@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,6 +45,8 @@ CONTROLLER_HANDOFF_OWNER = ContextVar("orbis_controller_handoff_owner", default=
 CORE_CAPTURE_OWNER = ContextVar("orbis_core_capture_owner", default=None)
 CORE_SERVICES = ("runtipi-db", "runtipi-queue", "runtipi", "runtipi-reverse-proxy")
 CONTAINER_ID = re.compile(r"[a-f0-9]{64}\Z")
+# Outlasts the longest background Docker repair, which can hold the lock for 115 seconds.
+UPDATE_LOCK_WAIT = 120
 
 
 def capture_fence_path(root: Path) -> Path:
@@ -184,8 +186,20 @@ def host_lock(root: Path, *, inherited=None):
 
 @contextmanager
 def host_lock_lease(root: Path):
-    """Retain both legacy and selected locks across component replacements."""
-    with _host_locks(root, None) as descriptors:
+    """Retain both legacy and selected locks across component replacements.
+
+    An accepted update waits for routine background checks instead of failing.
+    """
+    deadline = time.monotonic() + UPDATE_LOCK_WAIT
+    with ExitStack() as resources:
+        while True:
+            try:
+                descriptors = resources.enter_context(_host_locks(root, None))
+                break
+            except ValueError as error:
+                if not isinstance(error.__cause__, BlockingIOError) or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.05)
         yield descriptors
 
 
