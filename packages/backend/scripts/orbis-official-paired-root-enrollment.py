@@ -741,11 +741,13 @@ def _fixture_console(runtime, main, extra):
 
 
 def _quiesce(runtime, origin_review):
-    # Capture exact already-running fixture workloads. Leave the database, queue
-    # and native HTTPS edge up for the protected setup procedures.
     names = ('runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy')
     format_string = '{{.Id}} {{.State.Running}} {{index .Config.Labels "com.docker.compose.project.working_dir"}}'
-    observed = runtime.run(runtime.DOCKER + ['inspect', '--format', format_string, *names]).splitlines()
+    try:
+        observed = runtime.run(runtime.DOCKER + ['inspect', '--format', format_string, *names]).splitlines()
+    except runtime.Refused:
+        names = ('runtipi', 'runtipi-db', 'runtipi-reverse-proxy')
+        observed = runtime.run(runtime.DOCKER + ['inspect', '--format', format_string, *names]).splitlines()
     runtime.require(len(observed) == len(names), 'paired-root-workloads-refused')
     ids = []
     for line in observed:
@@ -754,9 +756,9 @@ def _quiesce(runtime, origin_review):
                         'paired-root-workloads-refused')
         ids.append(fields[0])
     running = set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
-    runtime.require(len(set(ids)) == 4 and origin_review['priorMain']['id'] == ids[0] and set(ids) <= running,
+    runtime.require(len(set(ids)) == len(names) and origin_review['priorMain']['id'] == ids[0] and set(ids) <= running,
                     'paired-root-workloads-refused')
-    main = ids[0]
+    main, proxy, peers = ids[0], ids[-1], ids[1:-1]
     console = running - set(ids)
     _fixture_console(runtime, main, console)
     previous_policy = origin_review['priorMain']['restartPolicy']
@@ -781,10 +783,10 @@ def _quiesce(runtime, origin_review):
         # transition requires restart to be disabled on the prior Main.
         runtime.run(runtime.DOCKER + ['update', '--restart', 'no', main], timeout=90,
                     code='paired-root-main-restart-disable-refused')
-    runtime.run(runtime.DOCKER + ['stop', main, ids[3]], timeout=90, code='paired-root-workload-stop-refused')
+    runtime.run(runtime.DOCKER + ['stop', main, proxy], timeout=90, code='paired-root-workload-stop-refused')
     main_state('false', stopped_policies, 'paired-root-main-quiescence-refused')
     runtime.require(set(runtime.run(runtime.DOCKER + ['ps', '--no-trunc', '--format', '{{.ID}}']).splitlines())
-                    == set(ids[1:3]) | console, 'paired-root-workloads-refused')
+                    == set(peers) | console, 'paired-root-workloads-refused')
 
 
 class _OriginTimeline:

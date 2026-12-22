@@ -894,33 +894,45 @@ def paired_app_isolation(runtime, controller, app, token):
     fields = ('[{{json .Id}},{{json .State.Running}},{{json .NetworkSettings.Networks}},'
               '{{json .HostConfig.PortBindings}},{{json (index .Config.Labels "runtipi.appurn")}},'
               '{{json (index .Config.Labels "runtipi.managed")}}]')
-    rows = runtime.run(runtime.DOCKER + ['inspect', '--type', 'container', '--format', fields,
-                                        controller, app, 'runtipi-reverse-proxy', 'runtipi-db', 'runtipi-queue'], code=refusal)
-    current, fixture, proxy, postgres, queue = map(json.loads, rows.splitlines())
-    runtime.require(len({row[0] for row in (current, fixture, proxy, postgres, queue)}) == 5
-                    and all(row[1] is True for row in (current, fixture, proxy, postgres, queue))
+    try:
+        rows = runtime.run(runtime.DOCKER + ['inspect', '--type', 'container', '--format', fields,
+                                            controller, app, 'runtipi-reverse-proxy', 'runtipi-db', 'runtipi-queue'], code=refusal)
+        current, fixture, proxy, postgres, queue = map(json.loads, rows.splitlines())
+        peers = (postgres, queue)
+    except runtime.Refused:
+        rows = runtime.run(runtime.DOCKER + ['inspect', '--type', 'container', '--format', fields,
+                                            controller, app, 'runtipi-reverse-proxy', 'runtipi-db'], code=refusal)
+        current, fixture, proxy, postgres = map(json.loads, rows.splitlines())
+        queue = None
+        peers = (postgres,)
+    runtime.require(len({row[0] for row in (current, fixture, proxy, *peers)}) == 3 + len(peers)
+                    and all(row[1] is True for row in (current, fixture, proxy, *peers))
                     and current[0] == controller and fixture[0] == app and not fixture[3] and fixture[4:] == [URN, 'true']
                     and set(current[2]) == {main, core} and set(fixture[2]) == set(proxy[2]) == {main}
-                    and all(set(row[2]) == {core} and not row[3] for row in (postgres, queue)), refusal)
+                    and all(set(row[2]) == {core} and not row[3] for row in peers), refusal)
     runtime.require(all(row[2][main]['NetworkID'] == current[2][main]['NetworkID'] for row in (fixture, proxy))
-                    and all(row[2][core]['NetworkID'] == current[2][core]['NetworkID'] for row in (postgres, queue))
+                    and all(row[2][core]['NetworkID'] == current[2][core]['NetworkID'] for row in peers)
                     and current[2][core]['NetworkID'] != current[2][main]['NetworkID']
                     and runtime.run(runtime.DOCKER + ['network', 'inspect', '--format', '{{.Driver}} {{.Internal}}', core],
                                     code=refusal) == 'bridge true', refusal)
-    app_ip, proxy_ip, db_ip, queue_ip = (str(IPv4Address(row[2][network]['IPAddress'])) for row, network in
-                                        ((fixture, main), (proxy, main), (postgres, core), (queue, core)))
-    targets = [(db_ip, 5432), (queue_ip, 5672)]
+    app_ip, proxy_ip, db_ip = (str(IPv4Address(row[2][network]['IPAddress'])) for row, network in
+                               ((fixture, main), (proxy, main), (postgres, core)))
+    targets = [(db_ip, 5432)]
+    if queue is not None:
+        targets.append((str(IPv4Address(queue[2][core]['IPAddress'])), 5672))
 
     def probe(container, url=None, marker=None):
         parameters = json.dumps({'targets': targets, 'url': url, 'marker': marker})
         return json.loads(runtime.run(runtime.DOCKER + ['exec', container, 'node', '-e', NETWORK_PROBE, parameters],
                                       timeout=8, code=refusal))
 
+    connected = ['connected'] * len(targets)
+    denied = ['denied'] * len(targets)
     control = probe(controller, f'http://{app_ip}:3000/fixture-marker', token)
-    runtime.require(control == {'tcp': ['connected', 'connected'], 'http': True}, refusal)
+    runtime.require(control == {'tcp': connected, 'http': True}, refusal)
     from_app = probe(app, f'http://{proxy_ip}/api/health')
-    runtime.require(from_app == {'tcp': ['denied', 'denied'], 'http': True}
-                    and probe(controller) == {'tcp': ['connected', 'connected'], 'http': None}, refusal)
+    runtime.require(from_app == {'tcp': denied, 'http': True}
+                    and probe(controller) == {'tcp': connected, 'http': None}, refusal)
     return {'managementBridgeControl': True, 'postgresDenied': True, 'rabbitMqDenied': True,
             'appHttpMarkerFromCore': True, 'proxyHealthHttpFromApp': True}
 

@@ -163,16 +163,17 @@ def verify_paired_transport(runtime, generation, result, probe):
 
 
 def _outage_pids(runtime, initial):
-    required = {'/runtipi', '/runtipi-db', '/runtipi-queue', '/runtipi-reverse-proxy'}
+    required = {'/runtipi', '/runtipi-db', '/runtipi-reverse-proxy'}
+    optional = {'/runtipi-queue', '/orbis-sentinel-console'}
     console = '/orbis-sentinel-console'
-    runtime.require(len(initial) in (4, 5) and all(re.fullmatch(r'[a-f0-9]{64}', value) for value in initial),
+    runtime.require(len(initial) in (3, 4, 5) and all(re.fullmatch(r'[a-f0-9]{64}', value) for value in initial),
                     'local-recovery-outage-workloads-refused')
     pids, ids = {}, {}
     for identifier in sorted(initial):
         name, pid = runtime.run(runtime.DOCKER + ['inspect', '--format', '{{.Name}} {{.State.Pid}}', identifier]).split()
         ids[name] = identifier
         pids[name] = int(pid)
-    runtime.require(len(ids) == len(initial) and required <= ids.keys() <= required | {console}
+    runtime.require(len(ids) == len(initial) and required <= ids.keys() <= required | optional
                     and all(pid > 1 for pid in pids.values()), 'local-recovery-outage-custody-refused')
     if console in ids:
         enrollment = runtime.load('orbis-official-paired-root-enrollment', Path(__file__).parent)

@@ -61,12 +61,16 @@ class OutageInventoryTests(unittest.TestCase):
             return guard._outage_pids(runtime, {str(i) * 64 for i in range(len(names))})
 
         self.assertEqual(len(inventory(core)), 4)
+        self.assertEqual(len(inventory(['/runtipi', '/runtipi-db', '/runtipi-reverse-proxy'])), 3)
         for names in (core + ['/other'], core + ['/runtipi'], core[1:] + ['/orbis-sentinel-console']):
             with self.assertRaises(Refused):
                 inventory(names)
         verify.assert_not_called()
         self.assertEqual(inventory(core + ['/orbis-sentinel-console'])['/orbis-sentinel-console'], 14)
         verify.assert_called_once_with(runtime, '0' * 64, {'4' * 64})
+        verify.reset_mock()
+        self.assertEqual(inventory(['/runtipi', '/runtipi-db', '/runtipi-reverse-proxy', '/orbis-sentinel-console'])['/orbis-sentinel-console'], 13)
+        verify.assert_called_once_with(runtime, '0' * 64, {'3' * 64})
 
 
 class PairedStoreTests(unittest.TestCase):

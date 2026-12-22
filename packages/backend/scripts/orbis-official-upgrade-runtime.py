@@ -1485,16 +1485,17 @@ def verify_internal_network():
     # Match the Engine's actual bridge membership, runtime network IDs and host
     # port mappings. A private declaration alone cannot establish isolation.
     network = load('orbis-host-controller-update', HOST).CORE_NETWORK
-    peers = {'runtipi-db', 'runtipi-queue'}
-    private_members = peers | {'runtipi'}
     bridge, = json.loads(run(DOCKER + ['network', 'inspect', network]))
     endpoints = bridge.get('Containers')
     identifier = bridge.get('Id')
     require(bridge.get('Name') == network and bridge.get('Driver') == 'bridge' and bridge.get('Scope') == 'local'
             and bridge.get('Internal') is True and isinstance(identifier, str)
             and re.fullmatch(r'[a-f0-9]{64}', identifier), 'installed-private-network-refused')
-    require(isinstance(endpoints, dict) and len(endpoints) == len(private_members)
-            and {item.get('Name') for item in endpoints.values()} == private_members,
+    require(isinstance(endpoints, dict), 'installed-private-bridge-membership-refused')
+    observed_members = {item.get('Name') for item in endpoints.values()}
+    peers = {'runtipi-db', 'runtipi-queue'} if 'runtipi-queue' in observed_members else {'runtipi-db'}
+    private_members = peers | {'runtipi'}
+    require(len(endpoints) == len(private_members) and observed_members == private_members,
             'installed-private-bridge-membership-refused')
     networks = {}
     for container in sorted(private_members | {'runtipi-reverse-proxy'}):
