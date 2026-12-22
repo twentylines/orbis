@@ -43,6 +43,24 @@ it('does not infer idle from a missing journal while the authorized reset is act
   expect(await status(async () => null)).toEqual({ state: 'resetting', stage: 'resetting' });
 });
 
+it('does not report recovering while an active reset is still releasing its operation lock', async () => {
+  const settlingLock: ResetJournal = { ...completed, phase: 'recovery' };
+  setResetOperationActive(true);
+  expect(await status(async () => settlingLock)).toEqual({ state: 'resetting', stage: 'resetting' });
+  setResetRecoveryRequired(true);
+  expect(await status(async () => settlingLock)).toEqual({ state: 'resetting', stage: 'recovering' });
+});
+
+it('does not report recovering when the reset settles while its journal is being read', async () => {
+  setResetOperationActive(true);
+  const settlesDuringRead = async (): Promise<ResetJournal> => {
+    setResetOperationActive(false);
+    return { ...completed, phase: 'recovery' };
+  };
+  expect(await status(settlesDuringRead)).toEqual({ state: 'resetting', stage: 'resetting' });
+  expect(await status()).toEqual({ state: 'idle' });
+});
+
 it('retains recovery after a completed journal when ownership or lease cleanup failed', async () => {
   setResetRecoveryRequired(true);
   expect(await status()).toEqual({ state: 'resetting', stage: 'recovering' });

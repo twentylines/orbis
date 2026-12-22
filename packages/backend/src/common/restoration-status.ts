@@ -95,7 +95,10 @@ export async function readOperationStatus(
   if (core === 'recovery') return { state: 'recovery', stage: 'recovering' };
   if (core === 'updating' || core === 'downgrading') return { state: core };
   try {
+    const activeBeforeRead = resetOperationActive();
     const reset = await readReset();
+    if ((activeBeforeRead || resetOperationActive()) && !resetRecoveryHeld())
+      return { state: 'resetting', stage: reset?.phase === 'prepared' ? 'preparing' : 'resetting' };
     if (reset && reset.phase !== 'complete')
       return { state: 'resetting', stage: reset.phase === 'recovery' ? 'recovering' : reset.phase === 'prepared' ? 'preparing' : 'resetting' };
     if (resetOperationActive()) return { state: 'resetting', stage: 'resetting' };

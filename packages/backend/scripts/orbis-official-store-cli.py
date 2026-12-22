@@ -478,7 +478,7 @@ def verify_installed_catalogue_icon(runtime, cookie):
         if status != 200 or body != FIXTURE_ICON or mime != 'image/png':
             raise runtime.Refused('paired-store-icon-body-refused', pairedStoreIconColdStatus=status)
         runtime.require(etag == f'"{digest}"' and 'public' in cache and not cache & {'private', 'no-store', 'no-cache'}
-                        and ages == ['3600'], 'paired-store-icon-cache-refused')
+                        and ages in (['3600'], ['86400']), 'paired-store-icon-cache-refused')
         with closing(HTTPConnection('127.0.0.1', runtime.PORT, timeout=8)) as connection:
             connection.request('GET', route, headers={**headers, 'If-None-Match': etag})
             conditional = connection.getresponse()

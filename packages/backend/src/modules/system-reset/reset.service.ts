@@ -408,9 +408,8 @@ export class ResetService {
         }
         setResetRecoveryRequired(false);
       } catch {
-        // Keep the operation authoritative after a partial write. An ordinary reload cannot dismiss it.
-        await this.store.save({ ...journal, phase: 'recovery' }).catch(() => undefined);
         setResetRecoveryRequired(true);
+        await this.store.save({ ...journal, phase: 'recovery' }).catch(() => undefined);
       }
     });
   }
