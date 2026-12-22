@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -B
 """Unit tests for scripts/orbis-normalize-compose.py."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -134,6 +135,10 @@ class NormalizeTransactionTests(unittest.TestCase):
             'runtipi-reverse-proxy': {'image': 'traefik'},
         }}).encode()
         self.compose.write_bytes(self.original)
+        self.enrollment = self.root / '.orbis-host-state.json'
+        self.enrolled = {'schema': 'orbis.host.v1', 'tag': 'v0.9.15-beta.1', 'files': {
+            'docker-compose.yml': hashlib.sha256(self.original).hexdigest(), '.env': 'e' * 64}}
+        self.enrollment.write_text(json.dumps(self.enrolled))
         self.states = {'runtipi': 'exited', 'runtipi-db': 'running', 'runtipi-queue': 'running'}
         self.cid = 'c' * 64
         self.calls = []
@@ -148,6 +153,11 @@ class NormalizeTransactionTests(unittest.TestCase):
         self.enterContext(mock.patch.object(NORM._CLI, 'STATE', self.state))
         self.enterContext(mock.patch.object(NORM._CLI, 'STATE_OWNER', os.geteuid()))
         self.enterContext(mock.patch.object(NORM._CLI, '_norm_docker', side_effect=self.docker))
+
+    def assert_enrolled(self):
+        digest = hashlib.sha256(self.compose.read_bytes()).hexdigest()
+        self.assertEqual(json.loads(self.enrollment.read_bytes()),
+                         {**self.enrolled, 'files': {**self.enrolled['files'], 'docker-compose.yml': digest}})
 
     def docker(self, ctx, args, cwd=None, timeout=30):
         self.calls.append(args)
@@ -229,6 +239,7 @@ class NormalizeTransactionTests(unittest.TestCase):
             self.assertEqual(self.compose.read_bytes(), self.original)
             self.assertEqual(self.states['runtipi-queue'], 'running')
             self.assertFalse(list(self.state.glob('normalize-*.json')))
+            self.assert_enrolled()
             self.assertIn('resume_listeners', self.calls[-1])
         self.assertIn(['start', self.cid], self.calls)
 
@@ -239,6 +250,38 @@ class NormalizeTransactionTests(unittest.TestCase):
         self.assertNotIn(b'runtipi-queue', self.compose.read_bytes())
         self.assertEqual(Path(result['backupPath']).read_bytes(), self.original)
         self.assertNotIn(['start', self.cid], self.calls)
+        self.assert_enrolled()
+
+    def test_retirement_keeps_the_installation_enrolled(self):
+        NORM.normalize_installation(self.root)
+        self.assertNotIn(b'runtipi-queue', self.compose.read_bytes())
+        self.assert_enrolled()
+        self.assertEqual(self.enrollment.stat().st_mode & 0o777, 0o600)
+
+    def test_unenrolled_or_sealed_compose_is_refused_before_touching_the_broker(self):
+        changed = {**self.enrolled, 'files': {**self.enrolled['files'], 'docker-compose.yml': 'f' * 64}}
+        for state, message in ((changed, 'since Orbis enrolled'), ({'schema': 'retained'}, 'RabbitMQ was kept')):
+            self.enrollment.write_text(json.dumps(state))
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                NORM.normalize_installation(self.root)
+            self.assertEqual(json.loads(self.enrollment.read_bytes()), state)
+        self.assertFalse(any(a[0] in ('stop', 'rm') or 'suspend_listeners' in a for a in self.calls))
+        self.assertEqual(self.compose.read_bytes(), self.original)
+
+    def test_power_loss_between_compose_and_enrollment_is_recovered(self):
+        cli = NORM._CLI
+        for removed in (False, True):
+            with (self.subTest(removed=removed), mock.patch.object(cli, '_enroll_compose', side_effect=KeyboardInterrupt),
+                  self.assertRaises(KeyboardInterrupt)):
+                NORM.normalize_installation(self.root)
+            if removed:
+                self.compose.write_bytes((json.dumps(cli.normalize_compose_document(json.loads(self.original))[0], indent=2) + '\n').encode())
+                self.states.pop('runtipi-queue')
+            cli.recover_legacy_queue(self.root, 'default')
+            self.assert_enrolled()
+            self.assertEqual('runtipi-queue' in self.states, not removed)
+            self.assertFalse(list(self.state.glob('normalize-*.json')))
+        cli.recover_legacy_queue(self.root, 'default')
 
     def test_live_retirement_leaves_the_dashboard_running(self):
         self.states['runtipi'], self.count = 'running', '1'

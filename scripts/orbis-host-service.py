@@ -929,6 +929,10 @@ class HostService:
                     if job and (job.get('overlayCleanupRequired') or job.get('overlayId') and job.get('maintenanceSettled') is not True):
                         continue
                     self.require_idle_core()
+                    # An interrupted retirement can leave Compose unenrolled, which reads as unhealthy.
+                    retiring = True
+                    cli.recover_legacy_queue(self.root, self.context)
+                    retiring = False
                     self.require_healthy_core()
                     retiring = True
                     result = cli.retire_legacy_queue(self.root, self.context)

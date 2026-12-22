@@ -28,6 +28,7 @@ HOST = 'orbis-host.service'
 UNITS = {HOST, 'orbis-sentinel.service', 'orbis-sentinel.socket', 'orbis-local-ota.service',
          *(f'orbis-lan@{port}.{kind}' for kind in ('service', 'socket') for port in (80, 443))}
 CORE, DB, QUEUE, PROXY = 'runtipi', 'runtipi-db', 'runtipi-queue', 'runtipi-reverse-proxy'
+HOST_STATE = '.orbis-host-state.json'
 REQUIRED_SERVICES = (DB, CORE, PROXY)
 SERVICES = (DB, QUEUE, CORE, PROXY)
 APP_HELP = """  orbis apps                  List installed apps and IDs
@@ -1143,6 +1144,29 @@ def _normalization_journal(root, ctx):
     return STATE / ('normalize-' + hashlib.sha256(f'{root}\0{ctx}'.encode()).hexdigest() + '.json')
 
 
+def _compose_enrollment(root):
+    path = root / HOST_STATE
+    if path.is_symlink():
+        raise RuntimeError('The Host enrollment could not be verified.')
+    if not path.exists():
+        return None
+    state = json.loads(path.read_bytes())
+    if state.get('schema') != 'orbis.host.v1':
+        raise RuntimeError('This restored installation has a sealed Compose file, so RabbitMQ was kept.')
+    return state
+
+
+def _enroll_compose(root, digest, known):
+    state = _compose_enrollment(root)
+    if state is None:
+        return
+    if state['files']['docker-compose.yml'] not in known:
+        raise RuntimeError('The Host enrollment changed during normalization.')
+    if state['files']['docker-compose.yml'] != digest:
+        state['files']['docker-compose.yml'] = digest
+        _publish(root / HOST_STATE, (json.dumps(state, indent=2) + '\n').encode())
+
+
 def _recover_normalization(root, ctx, journal):
     # Never roll back a completed removal, even if Docker lost its reply.
     saved = json.loads(journal.read_bytes())
@@ -1160,12 +1184,15 @@ def _recover_normalization(root, ctx, journal):
             raise RuntimeError('Legacy queue identity changed. Review the preserved backup.')
         if compose.read_bytes() != original:
             _publish(compose, original, saved['mode'])
+        _enroll_compose(root, saved['original'], (saved['original'], saved['candidate']))
         if queue['State']['Status'] == 'exited':
             _checked_docker(root, ctx, ['start', queue['Id']], 60)
             _checked_docker(root, ctx, ['exec', queue['Id'], 'rabbitmqctl', 'await_startup'], 60)
         _rabbit(root, ctx, queue['Id'], 'resume_listeners')
     elif hashlib.sha256(compose.read_bytes()).hexdigest() != saved['candidate']:
         raise RuntimeError('Legacy queue disappeared before Compose was updated.')
+    else:
+        _enroll_compose(root, saved['candidate'], (saved['original'], saved['candidate']))
     journal.unlink()
     _sync_directory(journal.parent)
     if queue is not None:
@@ -1207,6 +1234,9 @@ def _normalize_locked(root, ctx, live=False):
     original = compose.read_bytes()
     raw = original.decode()
     mode = compose.stat().st_mode & 0o777
+    enrolled = _compose_enrollment(root)
+    if enrolled is not None and enrolled['files']['docker-compose.yml'] != hashlib.sha256(original).hexdigest():
+        raise RuntimeError('Compose changed since Orbis enrolled this installation.')
     if report['composeFormat'] == 'json':
         updated, changes = normalize_compose_document(json.loads(raw))
         candidate = (json.dumps(updated, indent=2) + '\n').encode() if changes else original
@@ -1245,6 +1275,7 @@ def _normalize_locked(root, ctx, live=False):
             raise RuntimeError('Compose changed during normalization.')
         if candidate != original:
             _publish(compose, candidate, mode)
+            _enroll_compose(root, saved['candidate'], (saved['original'],))
         _checked_docker(root, ctx, ['rm', cid])
     except BaseException as error:
         committed = _recover_normalization(root, ctx, journal)
@@ -1265,6 +1296,15 @@ def normalize_installation(install_root: Path, context: str = 'default', *, dry_
             else Path(__file__).with_name('orbis-host.py'))
     with command_lock('normalize'), runpy.run_path(str(host))['host_lock'](root):
         return _normalize_locked(root, context)
+
+
+def recover_legacy_queue(root: Path, ctx: str) -> None:
+    """Settle an interrupted retirement. The caller holds the Host lock."""
+    root = Path(root).resolve()
+    journal = _normalization_journal(root, ctx)
+    if journal.exists():
+        with command_lock('normalize'):
+            _recover_normalization(root, ctx, journal)
 
 
 def retire_legacy_queue(root: Path, ctx: str) -> dict:

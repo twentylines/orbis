@@ -468,14 +468,17 @@ class HostServiceTests(unittest.TestCase):
         stop.wait.return_value = False
         records = [{**job, 'maintenanceSettled': False}, {**job, 'overlayCleanupRequired': True}, *[job] * 6]
         idle = mock.Mock(side_effect=[ValueError('update running'), *[None] * 5])
+        recover = mock.Mock()
         healthy = mock.Mock(side_effect=[ValueError('suspended'), *[None] * 4])
         with (mock.patch.object(self.service, 'read_core_operation_record', side_effect=records),
               mock.patch.object(self.service, 'require_idle_core', idle),
               mock.patch.object(self.service, 'require_healthy_core', healthy),
               mock.patch.object(SERVICE.HOST, 'host_lock', return_value=nullcontext()),
-              mock.patch.object(SERVICE, 'load_script', return_value=mock.Mock(retire_legacy_queue=retire))):
+              mock.patch.object(SERVICE, 'load_script', return_value=mock.Mock(
+                  retire_legacy_queue=retire, recover_legacy_queue=recover))):
             self.service.supervise_legacy_queue(stop)
         self.assertEqual(retire.call_args_list, [mock.call(self.service.root, self.service.context)] * 4)
+        self.assertEqual(recover.call_count, 5)
         self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [30] * 7 + [300])
         self.assertFalse(self.service.lock.locked())
 

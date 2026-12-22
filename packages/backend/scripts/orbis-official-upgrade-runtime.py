@@ -1392,8 +1392,11 @@ def verify_queue_retired():
         require(time.monotonic() < deadline, 'installed-queue-not-retired')
         time.sleep(2)
     require(run(DOCKER + ['container', 'inspect', '--format', template, *names]) == before, 'queue-retirement-restarted-core')
-    services = run(DOCKER + load('orbis-host').compose_args(ROOT) + ['config', '--services']).splitlines()
+    host = load('orbis-host')
+    services = run(DOCKER + host.compose_args(ROOT) + ['config', '--services']).splitlines()
     require('runtipi-queue' not in services and set(names) <= set(services), 'queue-retirement-compose-refused')
+    require(host.saved_state(ROOT)['files']['docker-compose.yml'] == host.file_digest(ROOT / 'docker-compose.yml'),
+            'queue-retirement-enrollment-refused')
     http('GET', '/api/health')
 
 
